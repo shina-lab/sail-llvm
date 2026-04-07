@@ -156,6 +156,22 @@ add_test(
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
 )
 
+# Sail extern test: a Sail program declares mem_read/mem_write as
+# externs, we provide their C implementations, and verify the linked
+# binary produces the right output. Demonstrates the runtime-extern
+# path for user-supplied platform functions.
+add_test(
+  NAME e2e_extern
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/extern.sail
+    -DEXTRA_C=${CMAKE_CURRENT_SOURCE_DIR}/e2e/extern_impl.c
+    -DEXPECT=42\n100\n7\n149
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/extern
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_extern_e2e.cmake
+)
+
 # Phase 2 milestone: every .sail file in sail-x86's model/ must parse
 # without error under --parse-only. Locks in the parser coverage we've
 # achieved against regression.
