@@ -63,7 +63,7 @@ add_test(
     -DSAILC=$<TARGET_FILE:sailc>
     -DRT=$<TARGET_FILE:sail_llvm_rt>
     -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/loops.sail
-    -DEXPECT=55\n5050
+    -DEXPECT=55\n5050\n55\n5050
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/loops
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
 )

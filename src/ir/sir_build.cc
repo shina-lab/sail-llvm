@@ -463,6 +463,61 @@ private:
         // Other LHS forms (Field/Index/Call setter) deferred.
         return kInvalidValue;
       }
+      case ExprKind::Foreach: {
+        // foreach (i from lo to hi [by step]) body
+        //
+        // Lowered as:
+        //   slot = alloca i64
+        //   store lo, slot
+        //   br cond
+        // cond:
+        //   i = load slot
+        //   c = i <= hi   (or i >= hi for downto)
+        //   cond_br c, body, exit
+        // body:
+        //   <body, with i bound to current value>
+        //   i' = i +/- step
+        //   store i', slot
+        //   br cond
+        // exit:
+        SType ity = st(SKind::FInt, 64);
+        ValueId slot = emit_alloca(ity);
+        ValueId lo = e->iter_lo ? lower_expr(e->iter_lo) : emit_const_int(0);
+        ValueId hi = e->iter_hi ? lower_expr(e->iter_hi) : emit_const_int(0);
+        emit_store(slot, lo, ity);
+        ValueId step =
+            e->iter_step ? lower_expr(e->iter_step) : emit_const_int(1);
+        uint32_t bb_cond = cur_->fresh_block();
+        uint32_t bb_body = cur_->fresh_block();
+        uint32_t bb_exit = cur_->fresh_block();
+        emit_br(bb_cond);
+        emit_label(bb_cond);
+        ValueId i_val = emit_load(slot, ity);
+        SInstr cmp;
+        cmp.k = e->iter_downto ? IKind::ICmpSGe : IKind::ICmpSLe;
+        cmp.ty = st(SKind::Bool);
+        cmp.args = {i_val, hi};
+        ValueId c = emit(std::move(cmp));
+        emit_cond_br(c, bb_body, bb_exit);
+        emit_label(bb_body);
+        // Make the loop variable visible inside the body.
+        if (e->iter_name.valid()) {
+          mutables_[e->iter_name.id] = {slot, ity};
+        }
+        lower_expr(e->body);
+        // Increment / decrement.
+        ValueId cur_i = emit_load(slot, ity);
+        SInstr add;
+        add.k = e->iter_downto ? IKind::Sub : IKind::Add;
+        add.ty = ity;
+        add.args = {cur_i, step};
+        ValueId next_i = emit(std::move(add));
+        emit_store(slot, next_i, ity);
+        emit_br(bb_cond);
+        emit_label(bb_exit);
+        if (e->iter_name.valid()) mutables_.erase(e->iter_name.id);
+        return kInvalidValue;
+      }
       case ExprKind::While: {
         uint32_t bb_cond = cur_->fresh_block();
         uint32_t bb_body = cur_->fresh_block();

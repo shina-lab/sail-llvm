@@ -1608,23 +1608,37 @@ private:
       return e;
     }
     if (consume(TokKind::Kw_foreach)) {
-      // foreach (i from lo to hi by step) body
-      // For Phase 2 we just consume the structure.
-      if (consume(TokKind::LParen)) {
-        int depth = 1;
-        while (!at(TokKind::Eof) && depth > 0) {
-          if (at(TokKind::LParen)) depth++;
-          else if (at(TokKind::RParen)) depth--;
-          if (depth == 0) break;
-          advance();
-        }
-        expect(TokKind::RParen, "')'");
-      }
-      Expr *body = parse_expr();
+      // foreach (i from lo to hi [by step]) body
+      // also: foreach (i from lo downto hi)
       Expr *e = arena_.make<Expr>();
       e->kind = ExprKind::Foreach;
+      bool full = false;
+      if (consume(TokKind::LParen)) {
+        if (at(TokKind::Ident)) {
+          e->iter_name = peek().value;
+          advance();
+        }
+        if (consume(TokKind::Kw_from)) {
+          e->iter_lo = parse_expr();
+        }
+        if (consume(TokKind::Kw_to)) {
+          e->iter_hi = parse_expr();
+        } else if (at(TokKind::Ident) &&
+                   std::string(interner_.str(peek().value)) == "downto") {
+          advance();
+          e->iter_hi = parse_expr();
+          e->iter_downto = true;
+        }
+        if (consume(TokKind::Kw_by)) {
+          e->iter_step = parse_expr();
+        }
+        expect(TokKind::RParen, "')'");
+        full = true;
+      }
+      Expr *body = parse_expr();
       e->body = body;
       e->range = range_from(start);
+      (void)full;
       return e;
     }
     if (consume(TokKind::Kw_while)) {

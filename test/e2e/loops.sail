@@ -10,7 +10,17 @@ function sum_iter(n : int) -> int = {
   s
 }
 
+function sum_foreach(n : int) -> int = {
+  var s : int = 0;
+  foreach (i from 1 to n) {
+    s = s + i
+  };
+  s
+}
+
 function main() = {
   print_int(sum_iter(10));
-  print_int(sum_iter(100))
+  print_int(sum_iter(100));
+  print_int(sum_foreach(10));
+  print_int(sum_foreach(100))
 }

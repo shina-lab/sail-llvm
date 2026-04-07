@@ -184,6 +184,12 @@ struct Expr {
   // Index range
   Expr *idx_lo = nullptr;
   Expr *idx_hi = nullptr;
+  // Foreach: induction variable name and lo/hi/step
+  Symbol iter_name;
+  Expr *iter_lo = nullptr;
+  Expr *iter_hi = nullptr;
+  Expr *iter_step = nullptr;
+  bool iter_downto = false;
   // Filled in by sema:
   void *type = nullptr;
 };
