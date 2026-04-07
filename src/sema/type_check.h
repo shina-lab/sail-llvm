@@ -30,6 +30,23 @@ struct EnumInfo {
   std::unordered_map<uint32_t, int64_t> variant_tag;
 };
 
+// Union information: variants and their payload types.
+struct UnionVariantInfo {
+  Symbol name;
+  // Payload element types (empty for nullary variants). Tuples are
+  // expanded to their constituents here.
+  std::vector<Type *> payload_types;
+};
+
+struct UnionInfo {
+  Symbol name;
+  std::vector<UnionVariantInfo> variants;
+  std::unordered_map<uint32_t, int64_t> variant_tag;  // variant id -> tag
+  // Maximum payload arity across all variants — used to size the
+  // common runtime layout.
+  uint32_t max_payload = 0;
+};
+
 struct ElaboratedProgram {
   // function name -> Type* (Fn type)
   std::unordered_map<uint32_t, Type *> globals;
@@ -43,6 +60,15 @@ struct ElaboratedProgram {
   // appears in expression position. Lets the SIR builder lower
   // `Red` (enum variant) as a ConstInt of the right tag.
   std::unordered_map<uint32_t, int64_t> enum_variant_value;
+  // Registered union definitions, keyed by union name id.
+  std::unordered_map<uint32_t, UnionInfo> unions;
+  // variant name id -> (union name id, tag, payload arity)
+  struct UnionVariantRef {
+    uint32_t union_id;
+    int64_t tag;
+    uint32_t arity;
+  };
+  std::unordered_map<uint32_t, UnionVariantRef> union_variant_ref;
 };
 
 void type_check(const std::vector<File> &files, Arena &type_arena,

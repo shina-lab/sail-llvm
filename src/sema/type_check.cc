@@ -93,10 +93,10 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     case TypeNodeKind::List:
       return make_simple(a, TypeKind::Unknown);
     case TypeNodeKind::Named: {
-      // Look up the named type in the struct registry. If it's a known
-      // struct, build a Tuple Type with the field types in declaration
-      // order — codegen treats structs as tuples internally — and stamp
-      // the struct's name id so Field access can find it later.
+      // Look up the named type in the struct/union registry. If it's a
+      // known aggregate, build a Tuple Type — codegen treats structs and
+      // unions as tuples internally — and stamp the originating name id
+      // so field/constructor access can find it later.
       if (prog && tn->name.valid()) {
         auto it = prog->structs.find(tn->name.id);
         if (it != prog->structs.end()) {
@@ -109,6 +109,23 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
           t->children = kids;
           t->struct_name_id = tn->name.id;
           return t;
+        }
+        auto uit = prog->unions.find(tn->name.id);
+        if (uit != prog->unions.end()) {
+          // Layout: i64 tag + max_payload * i64 slots.
+          uint32_t n = 1 + uit->second.max_payload;
+          Type *t = make_simple(a, TypeKind::Tuple);
+          t->n_children = n;
+          Type **kids = a.make_array<Type *>(n);
+          for (uint32_t i = 0; i < n; i++)
+            kids[i] = make_simple(a, TypeKind::Int);
+          t->children = kids;
+          t->struct_name_id = tn->name.id;
+          return t;
+        }
+        // Could be an enum: lower as Int
+        if (prog->enums.find(tn->name.id) != prog->enums.end()) {
+          return make_simple(a, TypeKind::Int);
         }
       }
       return make_simple(a, TypeKind::Unknown);
@@ -336,11 +353,35 @@ private:
         out_->structs[d->name.id] = std::move(info);
         break;
       }
-      case DeclKind::UnionDef:
+      case DeclKind::UnionDef: {
         type_names_.insert(d->name.id);
-        for (uint32_t i = 0; i < d->n_union_vars; i++)
-          out_->globals[d->union_vars[i].name.id] = unknown();
+        UnionInfo info;
+        info.name = d->name;
+        for (uint32_t i = 0; i < d->n_union_vars; i++) {
+          UnionVariantInfo vi;
+          vi.name = d->union_vars[i].name;
+          if (d->union_vars[i].ty) {
+            // Payload type may be a tuple — flatten it.
+            const TypeNode *pty = d->union_vars[i].ty;
+            if (pty->kind == TypeNodeKind::Tuple) {
+              for (uint32_t j = 0; j < pty->n_children; j++)
+                vi.payload_types.push_back(
+                    lower_type_node(pty->children[j], arena_, out_));
+            } else {
+              vi.payload_types.push_back(lower_type_node(pty, arena_, out_));
+            }
+          }
+          info.variants.push_back(vi);
+          info.variant_tag[vi.name.id] = int64_t(i);
+          if (vi.payload_types.size() > info.max_payload)
+            info.max_payload = uint32_t(vi.payload_types.size());
+          out_->globals[vi.name.id] = unknown();
+          out_->union_variant_ref[vi.name.id] =
+              {d->name.id, int64_t(i), uint32_t(vi.payload_types.size())};
+        }
+        out_->unions[d->name.id] = std::move(info);
         break;
+      }
       case DeclKind::EnumDef: {
         type_names_.insert(d->name.id);
         EnumInfo info;

@@ -242,7 +242,7 @@ struct TypeScheme {
 
 struct StructField {
   Symbol name;
-  TypeNode *ty;
+  TypeNode *ty = nullptr;
 };
 
 struct EnumVariant {
@@ -251,7 +251,7 @@ struct EnumVariant {
 
 struct UnionVariant {
   Symbol name;
-  TypeNode *ty;   // payload type or null for nullary
+  TypeNode *ty = nullptr;   // payload type or null for nullary
 };
 
 struct FunDef {
