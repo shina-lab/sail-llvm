@@ -463,6 +463,73 @@ private:
         // Other LHS forms (Field/Index/Call setter) deferred.
         return kInvalidValue;
       }
+      case ExprKind::Match: {
+        // Phase 3 minimal: match on int / bits literals with optional
+        // wildcard or var binding. Each non-wildcard arm becomes an
+        // icmp-eq + cond_br chain ending in either the wildcard arm or
+        // a fall-through to the join block.
+        Type *eat = static_cast<Type *>(e->type);
+        SType result_ty = lower_type(eat);
+        if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
+            expected_ty_stack_.back().k != SKind::Unit) {
+          result_ty = expected_ty_stack_.back();
+        }
+        ValueId scrut = lower_expr(e->body);
+        SType scrut_ty = value_ty_for(scrut);
+        ValueId slot = kInvalidValue;
+        if (result_ty.k != SKind::Unit) slot = emit_alloca(result_ty);
+        uint32_t bb_join = cur_->fresh_block();
+        for (uint32_t i = 0; i < e->n_arms; i++) {
+          MatchArm *a = &e->arms[i];
+          Pattern *p = a->pat;
+          if (!p) continue;
+          uint32_t bb_arm = cur_->fresh_block();
+          uint32_t bb_next = cur_->fresh_block();
+          ValueId match_cond = kInvalidValue;
+          if (p->kind == PatKind::Wildcard || p->kind == PatKind::Var) {
+            match_cond = emit_const_int(1, 1);
+          } else if (p->kind == PatKind::IntLit) {
+            uint32_t w = scrut_ty.width ? scrut_ty.width : 64;
+            ValueId k = emit_const_int(p->int_val, w);
+            SInstr cmp;
+            cmp.k = IKind::ICmpEq;
+            cmp.ty = st(SKind::Bool);
+            cmp.args = {scrut, k};
+            match_cond = emit(std::move(cmp));
+          } else if (p->kind == PatKind::BitsLit) {
+            Expr tmp{};
+            tmp.kind = ExprKind::BitsLit;
+            tmp.name = p->name;
+            ValueId k = lower_expr(&tmp);
+            SInstr cmp;
+            cmp.k = IKind::ICmpEq;
+            cmp.ty = st(SKind::Bool);
+            cmp.args = {scrut, k};
+            match_cond = emit(std::move(cmp));
+          } else {
+            match_cond = emit_const_int(0, 1);
+          }
+          emit_cond_br(match_cond, bb_arm, bb_next);
+          emit_label(bb_arm);
+          if (p->kind == PatKind::Var && p->name.valid())
+            locals_[p->name.id] = scrut;
+          if (a->guard) {
+            ValueId g = lower_expr(a->guard);
+            uint32_t bb_armbody = cur_->fresh_block();
+            emit_cond_br(g, bb_armbody, bb_next);
+            emit_label(bb_armbody);
+          }
+          ValueId av = lower_expr(a->body);
+          if (slot != kInvalidValue && av != kInvalidValue)
+            emit_store(slot, av, result_ty);
+          emit_br(bb_join);
+          emit_label(bb_next);
+        }
+        emit_br(bb_join);
+        emit_label(bb_join);
+        if (slot != kInvalidValue) return emit_load(slot, result_ty);
+        return kInvalidValue;
+      }
       case ExprKind::Foreach: {
         // foreach (i from lo to hi [by step]) body
         //
