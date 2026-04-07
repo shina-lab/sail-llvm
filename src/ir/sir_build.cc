@@ -118,6 +118,14 @@ private:
 
   std::vector<SType> expected_ty_stack_;
 
+  // Mutable bindings (introduced by `var`): name -> (alloca slot, type).
+  // Var reads load from the slot; Assign writes store to it.
+  struct MutableSlot {
+    ValueId slot;
+    SType ty;
+  };
+  std::unordered_map<uint32_t, MutableSlot> mutables_;
+
   // Look up the SIR type of a previously-emitted ValueId. We walk the
   // current function's instruction list backward — fine because most
   // operands are recently produced. Phase 4 will track this in a map.
@@ -267,6 +275,10 @@ private:
         return emit(std::move(i));
       }
       case ExprKind::Var: {
+        // Mutable read: load from the slot.
+        auto mit = mutables_.find(e->name.id);
+        if (mit != mutables_.end())
+          return emit_load(mit->second.slot, mit->second.ty);
         auto it = locals_.find(e->name.id);
         if (it != locals_.end()) return it->second;
         diag_.error(e->range.begin,
@@ -403,11 +415,24 @@ private:
         return emit(std::move(i));
       }
       case ExprKind::Let: {
+        // bool_val is set by the parser to mark `var` (mutable) bindings.
+        bool is_var = e->bool_val;
         ValueId v = lower_expr(e->value);
-        if (e->pat && e->pat->kind == PatKind::Var && e->pat->name.valid())
-          locals_[e->pat->name.id] = v;
-        // Expression-form let has a body; statement-form let has no body
-        // and the bound name lives until the end of the surrounding block.
+        if (e->pat && e->pat->kind == PatKind::Var && e->pat->name.valid()) {
+          if (is_var) {
+            // Allocate a stack slot, store initial value, remember the slot.
+            SType vty = value_ty_for(v);
+            ValueId slot = emit_alloca(vty);
+            emit_store(slot, v, vty);
+            // Mark the local as mutable: we record the slot id in mutables_,
+            // and the locals_ map carries the slot too (loads happen on
+            // every Var read).
+            mutables_[e->pat->name.id] = {slot, vty};
+            locals_[e->pat->name.id] = slot;
+          } else {
+            locals_[e->pat->name.id] = v;
+          }
+        }
         if (e->body) return lower_expr(e->body);
         return kInvalidValue;
       }
@@ -419,6 +444,49 @@ private:
         if (v != kInvalidValue && cur_->return_ty.k != SKind::Unit)
           ret.args.push_back(v);
         cur_->instrs.push_back(std::move(ret));
+        return kInvalidValue;
+      }
+      case ExprKind::Assign: {
+        // LHS is e->body (set by parser); RHS is e->value.
+        Expr *lhs = e->body;
+        ValueId rhs = lower_expr(e->value);
+        if (lhs && lhs->kind == ExprKind::Var) {
+          auto mit = mutables_.find(lhs->name.id);
+          if (mit != mutables_.end()) {
+            emit_store(mit->second.slot, rhs, mit->second.ty);
+          } else {
+            // Sail allows assigning to immutable bindings via shadowing
+            // in some cases; we just rebind the local SSA value.
+            locals_[lhs->name.id] = rhs;
+          }
+        }
+        // Other LHS forms (Field/Index/Call setter) deferred.
+        return kInvalidValue;
+      }
+      case ExprKind::While: {
+        uint32_t bb_cond = cur_->fresh_block();
+        uint32_t bb_body = cur_->fresh_block();
+        uint32_t bb_exit = cur_->fresh_block();
+        emit_br(bb_cond);
+        emit_label(bb_cond);
+        ValueId c = lower_expr(e->cond);
+        emit_cond_br(c, bb_body, bb_exit);
+        emit_label(bb_body);
+        lower_expr(e->body);
+        emit_br(bb_cond);
+        emit_label(bb_exit);
+        return kInvalidValue;
+      }
+      case ExprKind::Repeat: {
+        // repeat body until cond — body runs at least once.
+        uint32_t bb_body = cur_->fresh_block();
+        uint32_t bb_exit = cur_->fresh_block();
+        emit_br(bb_body);
+        emit_label(bb_body);
+        lower_expr(e->body);
+        ValueId c = lower_expr(e->cond);
+        emit_cond_br(c, bb_exit, bb_body);
+        emit_label(bb_exit);
         return kInvalidValue;
       }
       case ExprKind::If: {
