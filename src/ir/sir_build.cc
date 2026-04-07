@@ -355,6 +355,89 @@ private:
           i.args = {x};
           return emit(std::move(i));
         }
+        // Bitvector built-ins lowered inline.
+        if ((name == "unsigned" || name == "sail_unsigned") &&
+            e->n_children == 1) {
+          ValueId v = lower_expr(e->children[0]);
+          SType vt = value_ty_for(v);
+          if (vt.k == SKind::FBits && vt.width < 64) {
+            SInstr z;
+            z.k = IKind::ZExt;
+            z.ty = st(SKind::FInt, 64);
+            z.args = {v};
+            return emit(std::move(z));
+          }
+          return v;
+        }
+        if ((name == "signed" || name == "sail_signed") && e->n_children == 1) {
+          ValueId v = lower_expr(e->children[0]);
+          SType vt = value_ty_for(v);
+          if (vt.k == SKind::FBits && vt.width < 64) {
+            SInstr s;
+            s.k = IKind::SExt;
+            s.ty = st(SKind::FInt, 64);
+            s.args = {v};
+            return emit(std::move(s));
+          }
+          return v;
+        }
+        if ((name == "zero_extend" || name == "sail_zero_extend") &&
+            e->n_children >= 1) {
+          // Sail signature: zero_extend(implicit('m), bits('n)) -> bits('m)
+          // The first explicit arg in source is the value; the implicit
+          // width comes from context. We approximate by inspecting the
+          // sema-inferred type, falling back to 64.
+          ValueId v = lower_expr(e->children[e->n_children - 1]);
+          SType vt = value_ty_for(v);
+          uint32_t target_w = 64;
+          if (e->type) {
+            SType tt = lower_type(static_cast<Type *>(e->type));
+            if (tt.k == SKind::FBits) target_w = tt.width;
+          }
+          if (vt.k == SKind::FBits && target_w > vt.width) {
+            SInstr z;
+            z.k = IKind::ZExt;
+            z.ty = st(SKind::FBits, target_w);
+            z.args = {v};
+            return emit(std::move(z));
+          }
+          return v;
+        }
+        if ((name == "sign_extend" || name == "sail_sign_extend") &&
+            e->n_children >= 1) {
+          ValueId v = lower_expr(e->children[e->n_children - 1]);
+          SType vt = value_ty_for(v);
+          uint32_t target_w = 64;
+          if (e->type) {
+            SType tt = lower_type(static_cast<Type *>(e->type));
+            if (tt.k == SKind::FBits) target_w = tt.width;
+          }
+          if (vt.k == SKind::FBits && target_w > vt.width) {
+            SInstr s;
+            s.k = IKind::SExt;
+            s.ty = st(SKind::FBits, target_w);
+            s.args = {v};
+            return emit(std::move(s));
+          }
+          return v;
+        }
+        if ((name == "truncate" || name == "sail_truncate") &&
+            e->n_children >= 1) {
+          ValueId v = lower_expr(e->children[0]);
+          uint32_t target_w = 0;
+          if (e->n_children >= 2 &&
+              e->children[1]->kind == ExprKind::IntLit) {
+            target_w = uint32_t(e->children[1]->int_val);
+          }
+          if (target_w > 0) {
+            SInstr t;
+            t.k = IKind::Trunc;
+            t.ty = st(SKind::FBits, target_w);
+            t.args = {v};
+            return emit(std::move(t));
+          }
+          return v;
+        }
         // Map Sail names to runtime names for builtins.
         Symbol callee;
         if (name == "print_endline")
@@ -462,6 +545,47 @@ private:
         }
         // Other LHS forms (Field/Index/Call setter) deferred.
         return kInvalidValue;
+      }
+      case ExprKind::Index: {
+        // bv[hi..lo] -> trunc((bv >> lo), hi - lo + 1)
+        // bv[i]      -> trunc((bv >> i), 1)
+        ValueId v = lower_expr(e->value);
+        SType vt = value_ty_for(v);
+        // Phase 3 only handles literal indices for correctness.
+        int64_t lo = 0, hi = 0;
+        bool ok = false;
+        if (e->idx_lo && e->idx_lo->kind == ExprKind::IntLit) {
+          if (e->idx_hi && e->idx_hi->kind == ExprKind::IntLit) {
+            // Note: in Sail with `default Order dec` the syntax is
+            // bv[hi..lo] (high index first). Our parser stores the
+            // first index in idx_lo and the second in idx_hi; we treat
+            // them as (hi, lo).
+            hi = e->idx_lo->int_val;
+            lo = e->idx_hi->int_val;
+            ok = true;
+          } else {
+            hi = lo = e->idx_lo->int_val;
+            ok = true;
+          }
+        }
+        if (!ok || vt.k != SKind::FBits) return v;
+        uint32_t result_w = uint32_t(hi - lo + 1);
+        // Shift right by lo
+        ValueId shamt = emit_const_int(lo, vt.width);
+        SInstr sh;
+        sh.k = IKind::LShr;
+        sh.ty = vt;
+        sh.args = {v, shamt};
+        ValueId shifted = emit(std::move(sh));
+        // Truncate to result width
+        if (result_w < vt.width) {
+          SInstr tr;
+          tr.k = IKind::Trunc;
+          tr.ty = st(SKind::FBits, result_w);
+          tr.args = {shifted};
+          return emit(std::move(tr));
+        }
+        return shifted;
       }
       case ExprKind::Match: {
         // Phase 3 minimal: match on int / bits literals with optional
