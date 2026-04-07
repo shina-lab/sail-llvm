@@ -688,6 +688,42 @@ private:
         i.args = vals;
         return emit(std::move(i));
       }
+      case ExprKind::StructUpdate: {
+        // { base with f = v, ... } — copy base, override the named fields.
+        ValueId base = lower_expr(e->value);
+        SType bt = value_ty_for(base);
+        if (bt.k != SKind::Tuple || bt.struct_name_id == 0) {
+          diag_.error(e->range.begin, "struct update on non-struct value");
+          return base;
+        }
+        auto it = prog_.structs.find(bt.struct_name_id);
+        if (it == prog_.structs.end()) return base;
+        const StructInfo &si = it->second;
+        // Extract every field, override the named ones.
+        std::vector<ValueId> vals(si.field_names.size(), kInvalidValue);
+        std::vector<SType> elem_tys;
+        for (uint32_t i = 0; i < si.field_names.size(); i++) {
+          SInstr ext;
+          ext.k = IKind::TupleField;
+          ext.args = {base};
+          ext.int_val = int64_t(i);
+          ext.ty = (i < bt.n_elems) ? bt.elems[i] : st(SKind::FInt, 64);
+          vals[i] = emit(std::move(ext));
+          elem_tys.push_back(ext.ty);
+        }
+        for (uint32_t i = 0; i < e->n_fields; i++) {
+          auto fi = si.field_index.find(e->fields[i].name.id);
+          if (fi == si.field_index.end()) continue;
+          vals[fi->second] = lower_expr(e->fields[i].value);
+        }
+        SType tt = out_->make_tuple_ty(elem_tys);
+        tt.struct_name_id = bt.struct_name_id;
+        SInstr mk;
+        mk.k = IKind::MakeTuple;
+        mk.ty = tt;
+        mk.args = vals;
+        return emit(std::move(mk));
+      }
       case ExprKind::Field: {
         // e.f — look up f in the struct registry by the value's struct id.
         ValueId v = lower_expr(e->value);

@@ -96,7 +96,7 @@ add_test(
     -DSAILC=$<TARGET_FILE:sailc>
     -DRT=$<TARGET_FILE:sail_llvm_rt>
     -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/struct.sail
-    -DEXPECT=0\n0\n3\n4\n13\n24
+    -DEXPECT=0\n0\n3\n4\n13\n24\n100\n24
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/struct
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
 )

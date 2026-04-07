@@ -15,6 +15,8 @@ function shift(p : Point, dx : int, dy : int) -> Point = struct {
   y = p.y + dy,
 }
 
+function with_x(p : Point, nx : int) -> Point = { p with x = nx }
+
 function main() = {
   let o = origin();
   print_int(o.x);
@@ -24,5 +26,8 @@ function main() = {
   print_int(p.y);
   let q = shift(p, 10, 20);
   print_int(q.x);
-  print_int(q.y)
+  print_int(q.y);
+  let r = with_x(q, 100);
+  print_int(r.x);
+  print_int(r.y)
 }
