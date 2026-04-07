@@ -44,6 +44,14 @@ public:
     }
     out_ += "\n";
 
+    // Global registers.
+    for (const auto &r : module_.registers) {
+      out_ += "@";
+      out_ += interner_.str(r.name);
+      out_ += " = global " + llvm_type(r.ty) + " zeroinitializer\n";
+    }
+    if (!module_.registers.empty()) out_ += "\n";
+
     // Extern declarations.
     for (const auto &e : module_.externs) {
       out_ += "declare " + llvm_type(e.ret) + " @";
@@ -134,6 +142,7 @@ private:
       case IKind::ConstUnit:
       case IKind::Ret:
       case IKind::Store:
+      case IKind::RegStore:
       case IKind::Br:
       case IKind::CondBr:
       case IKind::Label:
@@ -408,6 +417,16 @@ private:
         }
         // Bind the SIR result ValueId to the last LLVM number.
         llvm_num_[i.result] = last_n;
+        break;
+      }
+      case IKind::RegLoad: {
+        out_ += "  " + val_ref(i.result) + " = load " + llvm_type(i.ty) +
+                ", ptr @" + std::string(interner_.str(i.str_val)) + "\n";
+        break;
+      }
+      case IKind::RegStore: {
+        out_ += "  store " + llvm_type(i.ty) + " " + val_ref(i.args[0]) +
+                ", ptr @" + std::string(interner_.str(i.str_val)) + "\n";
         break;
       }
       case IKind::TupleField: {

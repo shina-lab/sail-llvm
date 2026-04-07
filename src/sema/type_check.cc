@@ -169,27 +169,30 @@ public:
     install_builtins();
     // Pass 1a: register all type declarations first, so that subsequent
     // function signatures can resolve named types (struct fields, params)
-    // even when they're declared later in the same file.
+    // even when they're declared later in the same file. Includes
+    // RegisterDef so that registers are visible cross-file in pass 1b.
     for (const File &f : files) {
       for (uint32_t i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
         if (d->kind == DeclKind::StructDef ||
             d->kind == DeclKind::UnionDef ||
             d->kind == DeclKind::EnumDef ||
-            d->kind == DeclKind::TypeAlias) {
+            d->kind == DeclKind::TypeAlias ||
+            d->kind == DeclKind::RegisterDef) {
           register_decl(d);
         }
       }
     }
-    // Pass 1b: register everything else (function signatures, vals, lets,
-    // registers). lower_type_node now sees the full struct registry.
+    // Pass 1b: register everything else (function signatures, vals, lets).
+    // lower_type_node now sees the full struct registry.
     for (const File &f : files) {
       for (uint32_t i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
         if (d->kind != DeclKind::StructDef &&
             d->kind != DeclKind::UnionDef &&
             d->kind != DeclKind::EnumDef &&
-            d->kind != DeclKind::TypeAlias) {
+            d->kind != DeclKind::TypeAlias &&
+            d->kind != DeclKind::RegisterDef) {
           register_decl(d);
         }
       }
@@ -399,10 +402,13 @@ private:
         out_->enums[d->name.id] = std::move(info);
         break;
       }
-      case DeclKind::RegisterDef:
-        out_->globals[d->name.id] =
+      case DeclKind::RegisterDef: {
+        Type *rt =
             d->type ? lower_type_node(d->type, arena_, out_) : unknown();
+        out_->globals[d->name.id] = rt;
+        out_->registers[d->name.id] = rt;
         break;
+      }
       default:
         break;
     }

@@ -85,6 +85,17 @@ public:
     // without iterating prog_.functions linearly.
     for (FunDef *fd : prog_.functions) funcs_by_name_[fd->name.id] = fd;
 
+    // Emit a global per register.
+    for (const auto &kv : prog_.registers) {
+      SModule::Register r;
+      // We don't have the original Symbol — fish it out of locals_ via
+      // the interner reverse map. We just store the id-based key in r.name
+      // by creating a Symbol from the id.
+      r.name = Symbol{kv.first};
+      r.ty = lower_type_into(out_, kv.second);
+      out_->registers.push_back(r);
+    }
+
     // Find every monomorphic root: any function whose declared
     // signature has fully concrete parameter types. These are the
     // entry points; everything else is reached on-demand from their
@@ -649,6 +660,15 @@ private:
           return emit_load(mit->second.slot, mit->second.ty);
         auto it = locals_.find(e->name.id);
         if (it != locals_.end()) return it->second;
+        // Register read: load from the global @<reg>.
+        auto rit = prog_.registers.find(e->name.id);
+        if (rit != prog_.registers.end()) {
+          SInstr i;
+          i.k = IKind::RegLoad;
+          i.ty = lower_type_into(out_, rit->second);
+          i.str_val = Symbol{e->name.id};
+          return emit(std::move(i));
+        }
         // Enum variant in expression position: emit its tag value.
         auto eit = prog_.enum_variant_value.find(e->name.id);
         if (eit != prog_.enum_variant_value.end()) {
@@ -1077,9 +1097,16 @@ private:
           auto mit = mutables_.find(lhs->name.id);
           if (mit != mutables_.end()) {
             emit_store(mit->second.slot, rhs, mit->second.ty);
+          } else if (prog_.registers.find(lhs->name.id) !=
+                     prog_.registers.end()) {
+            // Register write: emit RegStore instruction.
+            SInstr i;
+            i.k = IKind::RegStore;
+            i.ty = lower_type_into(out_, prog_.registers.at(lhs->name.id));
+            i.args = {rhs};
+            i.str_val = Symbol{lhs->name.id};
+            cur_->instrs.push_back(std::move(i));
           } else {
-            // Sail allows assigning to immutable bindings via shadowing
-            // in some cases; we just rebind the local SSA value.
             locals_[lhs->name.id] = rhs;
           }
         }

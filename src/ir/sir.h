@@ -69,6 +69,9 @@ enum class IKind : uint8_t {
   // Tuples (lowered to LLVM literal struct types)
   MakeTuple,       // result := { args[0], args[1], ... }
   TupleField,      // result := extractvalue args[0], int_val
+  // Register access (str_val carries the register name as a Symbol).
+  RegLoad,         // result := load <ty>, ptr @<reg>
+  RegStore,        // store <ty> args[0], ptr @<reg>
 };
 
 struct SInstr {
@@ -112,6 +115,12 @@ struct SModule {
     std::vector<SType> params;
   };
   std::vector<Extern> externs;
+  // Global registers — emitted as `@name = global <ty> zeroinitializer`.
+  struct Register {
+    Symbol name;
+    SType ty;
+  };
+  std::vector<Register> registers;
 
   // Storage for tuple element type arrays referenced by SType::elems.
   // deque so push_back doesn't invalidate previously-handed-out pointers.

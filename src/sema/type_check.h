@@ -74,6 +74,8 @@ struct ElaboratedProgram {
   // happens lazily through lower_type_node, which has access to the
   // full registry by the time it's called from a use site.
   std::unordered_map<uint32_t, TypeNode *> type_aliases;
+  // Registers: name id -> declared type. Become LLVM globals.
+  std::unordered_map<uint32_t, Type *> registers;
 };
 
 void type_check(const std::vector<File> &files, Arena &type_arena,
