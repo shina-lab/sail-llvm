@@ -650,7 +650,10 @@ private:
                   ? "0"
                   : "undef";
           std::string src_ref;
-          if (src_ty.k != SKind::FInt && src_ty.k != SKind::FBits &&
+          if (field_ty.k == SKind::Str && src_ty.k == SKind::Str) {
+            // String pointer flows through unchanged.
+            src_ref = val_ref(i.args[k]);
+          } else if (src_ty.k != SKind::FInt && src_ty.k != SKind::FBits &&
               src_ty.k != SKind::Bool) {
             src_ref = placeholder;
           } else if (field_ty.k != SKind::FInt && field_ty.k != SKind::FBits &&
