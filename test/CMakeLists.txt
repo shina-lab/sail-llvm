@@ -194,6 +194,18 @@ add_test(
 )
 
 add_test(
+  NAME e2e_vector
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/vector.sail
+    -DEXTRA_C=${CMAKE_CURRENT_SOURCE_DIR}/e2e/vector_impl.c
+    -DEXPECT=60\n10\n40\n50
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/vector_test
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_extern_e2e.cmake
+)
+
+add_test(
   NAME e2e_extern
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
