@@ -89,7 +89,24 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
       return t;
     }
     case TypeNodeKind::Vector:
-    case TypeNodeKind::FVector:
+    case TypeNodeKind::FVector: {
+      // vector(N, T) — fixed-size array. We track the length and one
+      // element type. Length comes from the literal nexp constant if
+      // available; otherwise default 0 (unknown).
+      Type *t = make_simple(a, TypeKind::Vector);
+      int64_t len = 0;
+      if (tn->width_nexp && tn->width_nexp->kind == NExpKind::Const)
+        len = tn->width_nexp->int_val;
+      t->width = len;
+      if (tn->elem) {
+        Type *et = lower_type_node(tn->elem, a, prog);
+        Type **kids = a.make_array<Type *>(1);
+        kids[0] = et;
+        t->children = kids;
+        t->n_children = 1;
+      }
+      return t;
+    }
     case TypeNodeKind::List:
       return make_simple(a, TypeKind::Unknown);
     case TypeNodeKind::Named: {

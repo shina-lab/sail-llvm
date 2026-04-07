@@ -18,6 +18,7 @@ enum class TypeKind : uint8_t {
   Bits,        // fixed-width
   Tuple,
   Fn,
+  Vector,      // fixed-size array of T (length in `width`)
   Unknown,
 };
 

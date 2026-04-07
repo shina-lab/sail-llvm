@@ -19,6 +19,12 @@ std::string llvm_type(SType t) {
       return "i" + std::to_string(w);
     }
     case SKind::Str: return "ptr";
+    case SKind::Vector: {
+      uint32_t n = t.width ? t.width : 1;
+      SType e = (t.elems && t.n_elems > 0) ? t.elems[0] : st(SKind::FInt, 64);
+      if (e.k == SKind::Unit) e = st(SKind::FInt, 64);
+      return "[" + std::to_string(n) + " x " + llvm_type(e) + "]";
+    }
     case SKind::Tuple: {
       // Cap the element count to a sane upper bound to defend against
       // an SType whose n_elems was corrupted by an upstream bug.

@@ -15,14 +15,15 @@ namespace sail {
 // we only need straight-line statements.
 
 enum class SKind : uint8_t {
-  Unit, Bool, FBits, FInt, Str, Tuple,
+  Unit, Bool, FBits, FInt, Str, Tuple, Vector,
 };
 
 struct SType {
   SKind k = SKind::Unit;
-  uint32_t width = 0;  // FBits/FInt width in bits
+  uint32_t width = 0;  // FBits/FInt width in bits, Vector length
   // For Tuple: pointer to a heap-allocated array of element types,
   // owned by the SModule. n_elems is the count.
+  // For Vector: elems[0] is the element type; n_elems is unused (use width).
   const SType *elems = nullptr;
   uint32_t n_elems = 0;
   // For Tuple: optional name of the originating Sail struct (Symbol id),

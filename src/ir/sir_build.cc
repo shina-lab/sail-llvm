@@ -34,6 +34,19 @@ SType lower_type_into(SModule *out, const Type *t) {
       st_t.struct_name_id = t->struct_name_id;
       return st_t;
     }
+    case TypeKind::Vector: {
+      SType s;
+      s.k = SKind::Vector;
+      s.width = uint32_t(t->width);
+      if (t->n_children > 0 && t->children[0]) {
+        std::vector<SType> elems;
+        elems.push_back(lower_type_into(out, t->children[0]));
+        SType helper = out->make_tuple_ty(std::move(elems));
+        s.elems = helper.elems;
+        s.n_elems = 1;
+      }
+      return s;
+    }
     default: return st(SKind::Unit);
   }
 }
@@ -170,6 +183,10 @@ private:
         append_type_key(s, p.elems[i]);
       }
       s += "]";
+    } else if (p.k == SKind::Vector) {
+      s += "<";
+      if (p.n_elems > 0 && p.elems) append_type_key(s, p.elems[0]);
+      s += ">";
     }
   }
 
@@ -191,6 +208,11 @@ private:
       case SKind::FInt: s += "i" + std::to_string(p.width); break;
       case SKind::FBits: s += "B" + std::to_string(p.width); break;
       case SKind::Str: s += "s"; break;
+      case SKind::Vector:
+        s += "V" + std::to_string(p.width) + "x";
+        if (p.n_elems > 0 && p.elems) append_mangle(s, p.elems[0]);
+        else s += "u";
+        break;
       case SKind::Tuple:
         s += "T";
         if (p.struct_name_id) {
