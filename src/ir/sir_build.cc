@@ -580,6 +580,13 @@ private:
       return emit_const_int(0, w);
     }
     SType src = value_ty_for(v);
+    // Non-numeric source/target (Str, Tuple, Vector) — pass through if
+    // the kinds match. Otherwise we can't represent the conversion at
+    // SIR level, so fall back to a zero placeholder.
+    if (src.k == target.k && (src.k == SKind::Str || src.k == SKind::Tuple ||
+                              src.k == SKind::Vector || src.k == SKind::Unit)) {
+      return v;
+    }
     uint32_t sw = width_of(src);
     if (sw == 0) {
       uint32_t w = tw ? tw : 64;
@@ -1269,10 +1276,34 @@ private:
         auto user_it = funcs_by_name_.find(e->name.id);
         if (user_it != funcs_by_name_.end()) {
           FunDef *callee_fd = user_it->second;
+          // Build a list of expected SIR types from the callee's
+          // declared signature. We push these as the expected type
+          // around each lower_expr so StructLit args can pick up the
+          // right struct_name_id (otherwise the call-driven spec gets
+          // an anonymous tuple key and field accesses in the spec body
+          // can't find the struct registry).
+          std::vector<SType> expected_param_tys;
+          {
+            auto git = prog_.globals.find(callee_fd->name.id);
+            if (git != prog_.globals.end() && git->second &&
+                git->second->kind == TypeKind::Fn) {
+              const Type *fnt = git->second;
+              for (uint32_t i = 0; i < fnt->n_children; i++) {
+                expected_param_tys.push_back(
+                    lower_type_into(out_, fnt->children[i]));
+              }
+            }
+          }
           std::vector<ValueId> args;
           std::vector<SType> arg_tys;
           for (uint32_t i = 0; i < e->n_children; i++) {
+            bool pushed = false;
+            if (i < expected_param_tys.size()) {
+              expected_ty_stack_.push_back(expected_param_tys[i]);
+              pushed = true;
+            }
             ValueId v = lower_expr(e->children[i]);
+            if (pushed) expected_ty_stack_.pop_back();
             SType vt = value_ty_for(v);
             if (vt.k == SKind::Unit) {
               // Substitute a placeholder i64 zero to keep the LLVM
@@ -1532,6 +1563,28 @@ private:
         if (struct_id != 0) {
           auto it = prog_.structs.find(struct_id);
           if (it != prog_.structs.end()) si = &it->second;
+        }
+        // No surrounding expected type — try to identify the struct by
+        // its field set. Match the first registered struct whose field
+        // names exactly match (as a set) the literal's field names.
+        if (!si) {
+          for (const auto &kv : prog_.structs) {
+            const StructInfo &cand = kv.second;
+            if (cand.field_names.size() != e->n_fields) continue;
+            bool all_in = true;
+            for (uint32_t i = 0; i < e->n_fields; i++) {
+              if (cand.field_index.find(e->fields[i].name.id) ==
+                  cand.field_index.end()) {
+                all_in = false;
+                break;
+              }
+            }
+            if (all_in) {
+              struct_id = kv.first;
+              si = &cand;
+              break;
+            }
+          }
         }
         if (!si) {
           // Fall back: build an anonymous tuple in source order.

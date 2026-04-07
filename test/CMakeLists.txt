@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_struct_string
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/struct_string.sail
+    -DEXPECT=id=1/alice\nid=2/bob
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/struct_string
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_string_int
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
