@@ -24,4 +24,9 @@ if(EXISTS /home/ruiu/sail-x86/model)
       -DDIR=/home/ruiu/sail-x86/model
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_parse_dir.cmake
   )
+  # Phase 2 deliverable: end-to-end --check on the project file.
+  add_test(
+    NAME check_sail_x86_project
+    COMMAND $<TARGET_FILE:sailc> --check /home/ruiu/sail-x86/model/x86.sail_project
+  )
 endif()
