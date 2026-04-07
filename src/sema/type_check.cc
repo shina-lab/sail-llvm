@@ -49,7 +49,8 @@ Type *make_simple(Arena &a, TypeKind k) {
   return t;
 }
 
-Type *lower_type_node(const TypeNode *tn, Arena &a) {
+Type *lower_type_node(const TypeNode *tn, Arena &a,
+                      const ElaboratedProgram *prog = nullptr) {
   if (!tn) return make_simple(a, TypeKind::Unknown);
   switch (tn->kind) {
     case TypeNodeKind::Unit: return make_simple(a, TypeKind::Unit);
@@ -73,7 +74,7 @@ Type *lower_type_node(const TypeNode *tn, Arena &a) {
       t->n_children = tn->n_children;
       Type **kids = a.make_array<Type *>(tn->n_children);
       for (uint32_t i = 0; i < tn->n_children; i++)
-        kids[i] = lower_type_node(tn->children[i], a);
+        kids[i] = lower_type_node(tn->children[i], a, prog);
       t->children = kids;
       return t;
     }
@@ -82,18 +83,36 @@ Type *lower_type_node(const TypeNode *tn, Arena &a) {
       t->n_children = tn->n_children;
       Type **kids = a.make_array<Type *>(tn->n_children);
       for (uint32_t i = 0; i < tn->n_children; i++)
-        kids[i] = lower_type_node(tn->children[i], a);
+        kids[i] = lower_type_node(tn->children[i], a, prog);
       t->children = kids;
-      t->result = lower_type_node(tn->result, a);
+      t->result = lower_type_node(tn->result, a, prog);
       return t;
     }
     case TypeNodeKind::Vector:
     case TypeNodeKind::FVector:
     case TypeNodeKind::List:
       return make_simple(a, TypeKind::Unknown);
+    case TypeNodeKind::Named: {
+      // Look up the named type in the struct registry. If it's a known
+      // struct, build a Tuple Type with the field types in declaration
+      // order — codegen will treat structs as tuples internally.
+      if (prog && tn->name.valid()) {
+        auto it = prog->structs.find(tn->name.id);
+        if (it != prog->structs.end()) {
+          const StructInfo &si = it->second;
+          Type *t = make_simple(a, TypeKind::Tuple);
+          t->n_children = uint32_t(si.field_types.size());
+          Type **kids = a.make_array<Type *>(si.field_types.size());
+          for (size_t i = 0; i < si.field_types.size(); i++)
+            kids[i] = si.field_types[i];
+          t->children = kids;
+          return t;
+        }
+      }
+      return make_simple(a, TypeKind::Unknown);
+    }
     case TypeNodeKind::Var:
     case TypeNodeKind::Implicit:
-    case TypeNodeKind::Named:
     case TypeNodeKind::App:
       return make_simple(a, TypeKind::Unknown);
   }
@@ -279,10 +298,21 @@ private:
         // in expression position, so register a value with the alias name.
         out_->globals[d->name.id] = unknown();
         break;
-      case DeclKind::StructDef:
+      case DeclKind::StructDef: {
         type_names_.insert(d->name.id);
         out_->globals[d->name.id] = unknown();
+        StructInfo info;
+        info.name = d->name;
+        for (uint32_t i = 0; i < d->n_fields; i++) {
+          const StructField &f = d->fields[i];
+          info.field_names.push_back(f.name);
+          info.field_types.push_back(
+              f.ty ? lower_type_node(f.ty, arena_) : unknown());
+          info.field_index[f.name.id] = i;
+        }
+        out_->structs[d->name.id] = std::move(info);
         break;
+      }
       case DeclKind::UnionDef:
         type_names_.insert(d->name.id);
         for (uint32_t i = 0; i < d->n_union_vars; i++)
