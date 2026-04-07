@@ -14,8 +14,10 @@ std::string llvm_type(SType t) {
       return buf;
     }
     case SKind::FBits: {
+      // LLVM rejects i0; default unknown widths to i64.
+      uint32_t w = t.width ? t.width : 64;
       char buf[16];
-      std::snprintf(buf, sizeof(buf), "i%u", t.width);
+      std::snprintf(buf, sizeof(buf), "i%u", w);
       return buf;
     }
     case SKind::Str: return "ptr";
@@ -23,7 +25,11 @@ std::string llvm_type(SType t) {
       std::string s = "{";
       for (uint32_t i = 0; i < t.n_elems; i++) {
         if (i) s += ", ";
-        s += llvm_type(t.elems[i]);
+        SType e = t.elems[i];
+        // Replace Unit elements with i64 placeholders so the struct
+        // is well-formed (LLVM forbids void in aggregates).
+        if (e.k == SKind::Unit) e = st(SKind::FInt, 64);
+        s += llvm_type(e);
       }
       s += "}";
       return s;

@@ -156,6 +156,75 @@ private:
     return n;
   }
 
+  // When an instruction needs to emit prefix instructions (e.g.
+  // widening zext/trunc) and only THEN consume an SSA number for its
+  // own result, we defer the result allocation: free the pre-allocated
+  // number, emit the prefix, then re-allocate the next number for the
+  // result.
+  ValueId deferred_result_ = kInvalidValue;
+  void defer_result_realloc(ValueId result) {
+    auto it = llvm_num_.find(result);
+    if (it == llvm_num_.end()) return;
+    // The result was pre-allocated to next_llvm_num_ - 1 (since we
+    // increment monotonically). Reclaim it by decrementing.
+    if (it->second + 1 == next_llvm_num_) {
+      next_llvm_num_--;
+    }
+    llvm_num_.erase(it);
+    deferred_result_ = result;
+  }
+  void finalize_deferred_result() {
+    if (deferred_result_ == kInvalidValue) return;
+    alloc_llvm_num(deferred_result_);
+    deferred_result_ = kInvalidValue;
+  }
+
+  SType value_ty_for_emit(ValueId v) {
+    auto it = value_ty_.find(v);
+    if (it != value_ty_.end()) return it->second;
+    return st(SKind::FInt, 64);
+  }
+
+  static uint32_t type_width(SType t) {
+    switch (t.k) {
+      case SKind::Bool: return 1;
+      case SKind::FBits:
+      case SKind::FInt: return t.width ? t.width : 64;
+      default: return 0;
+    }
+  }
+
+  // Emit-time widening: if the value's actual width is smaller than
+  // the requested width, emit an inline `zext` and return the new
+  // SSA reference. Otherwise return the original reference. Used by
+  // icmp and binop emitters to defend against width mismatches that
+  // the SIR-level coerce missed.
+  std::string widen_for_emit(ValueId v, SType actual, uint32_t target_w) {
+    uint32_t aw = type_width(actual);
+    if (aw == 0 || aw == target_w) {
+      return val_ref(v);
+    }
+    if (aw > target_w) {
+      // Truncate.
+      uint32_t n = next_llvm_num_++;
+      char buf[64];
+      std::snprintf(buf, sizeof(buf), "  %%%u = trunc i%u %s to i%u\n", n,
+                    aw, val_ref(v).c_str(), target_w);
+      out_ += buf;
+      char r[16];
+      std::snprintf(r, sizeof(r), "%%%u", n);
+      return r;
+    }
+    uint32_t n = next_llvm_num_++;
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "  %%%u = zext i%u %s to i%u\n", n, aw,
+                  val_ref(v).c_str(), target_w);
+    out_ += buf;
+    char r[16];
+    std::snprintf(r, sizeof(r), "%%%u", n);
+    return r;
+  }
+
   // Returns true if the instruction emits an SSA value with a single
   // pre-allocatable %N. Multi-step instructions like MakeTuple manage
   // their own numbering.
@@ -325,9 +394,16 @@ private:
       case IKind::SDiv: case IKind::SRem: case IKind::Shl:
       case IKind::LShr: case IKind::AShr: case IKind::And:
       case IKind::Or: case IKind::Xor: {
+        defer_result_realloc(i.result);
+        uint32_t w = type_width(i.ty);
+        if (w == 0) w = 64;
+        SType ta = value_ty_for_emit(i.args[0]);
+        SType tb = value_ty_for_emit(i.args[1]);
+        std::string a_ref = widen_for_emit(i.args[0], ta, w);
+        std::string b_ref = widen_for_emit(i.args[1], tb, w);
+        finalize_deferred_result();
         out_ += "  " + val_ref(i.result) + " = " + binop_mnemonic(i.k) + " " +
-                llvm_type(i.ty) + " " + val_ref(i.args[0]) + ", " +
-                val_ref(i.args[1]) + "\n";
+                llvm_type(i.ty) + " " + a_ref + ", " + b_ref + "\n";
         break;
       }
       case IKind::ICmpEq: case IKind::ICmpNe:
@@ -335,12 +411,22 @@ private:
       case IKind::ICmpSGt: case IKind::ICmpSGe:
       case IKind::ICmpULt: case IKind::ICmpULe:
       case IKind::ICmpUGt: case IKind::ICmpUGe: {
-        // Operand type comes from the args, not from the result type (which is i1).
-        auto vt = value_ty_.find(i.args[0]);
-        SType arg_ty = vt != value_ty_.end() ? vt->second : st(SKind::FInt, 64);
+        // Pick the wider operand type and widen any narrower operand.
+        // The instruction's result number gets re-allocated after the
+        // widenings so SSA numbering stays sequential.
+        defer_result_realloc(i.result);
+        SType ta = value_ty_for_emit(i.args[0]);
+        SType tb = value_ty_for_emit(i.args[1]);
+        uint32_t wa = type_width(ta);
+        uint32_t wb = type_width(tb);
+        uint32_t w = wa > wb ? wa : wb;
+        if (w == 0) w = 64;
+        SType arg_ty = st(SKind::FInt, w);
+        std::string a_ref = widen_for_emit(i.args[0], ta, w);
+        std::string b_ref = widen_for_emit(i.args[1], tb, w);
+        finalize_deferred_result();
         out_ += "  " + val_ref(i.result) + " = icmp " + icmp_pred(i.k) + " " +
-                llvm_type(arg_ty) + " " + val_ref(i.args[0]) + ", " +
-                val_ref(i.args[1]) + "\n";
+                llvm_type(arg_ty) + " " + a_ref + ", " + b_ref + "\n";
         break;
       }
       case IKind::Neg: {
@@ -370,8 +456,13 @@ private:
         for (size_t a = 0; a < i.args.size(); a++) {
           if (a) out_ += ", ";
           auto vt = value_ty_.find(i.args[a]);
-          SType arg_ty = vt != value_ty_.end() ? vt->second : st(SKind::Unit);
-          out_ += llvm_type(arg_ty) + " " + val_ref(i.args[a]);
+          SType arg_ty = vt != value_ty_.end() ? vt->second : st(SKind::FInt, 64);
+          // Substitute Unit-typed arguments with i64 zero so the LLVM
+          // call has a valid argument.
+          if (arg_ty.k == SKind::Unit) arg_ty = st(SKind::FInt, 64);
+          std::string aref = val_ref(i.args[a]);
+          if (aref == "undef") aref = "0";
+          out_ += llvm_type(arg_ty) + " " + aref;
         }
         out_ += ")\n";
         break;
@@ -389,11 +480,36 @@ private:
       case IKind::Trunc: {
         auto vt = value_ty_.find(i.args[0]);
         SType src_ty = vt != value_ty_.end() ? vt->second : st(SKind::FInt, 64);
-        const char *op = i.k == IKind::ZExt ? "zext"
-                       : i.k == IKind::SExt ? "sext"
-                                            : "trunc";
-        out_ += "  " + val_ref(i.result) + " = " + op + " " + llvm_type(src_ty) +
-                " " + val_ref(i.args[0]) + " to " + llvm_type(i.ty) + "\n";
+        if (src_ty.k == SKind::Unit) src_ty = st(SKind::FInt, 64);
+        SType dst_ty = i.ty;
+        if (dst_ty.k == SKind::Unit) dst_ty = st(SKind::FInt, 64);
+        // If source and destination widths match, just bind result to
+        // source value (no instruction needed). Allocate a number to
+        // keep numbering valid by emitting an `add 0`.
+        uint32_t sw = type_width(src_ty);
+        uint32_t dw = type_width(dst_ty);
+        if (sw == 0 || dw == 0) {
+          out_ += "  " + val_ref(i.result) + " = add " + llvm_type(dst_ty) +
+                  " 0, 0\n";
+          break;
+        }
+        if (sw == dw) {
+          // Same width — just rebind via an add 0.
+          out_ += "  " + val_ref(i.result) + " = add " + llvm_type(dst_ty) +
+                  " 0, " + val_ref(i.args[0]) + "\n";
+          break;
+        }
+        const char *op;
+        if (sw < dw) {
+          op = (i.k == IKind::SExt) ? "sext" : "zext";
+        } else {
+          op = "trunc";
+        }
+        std::string src_ref = val_ref(i.args[0]);
+        if (src_ref == "undef") src_ref = "0";
+        out_ += "  " + val_ref(i.result) + " = " + op + " " +
+                llvm_type(src_ty) + " " + src_ref + " to " + llvm_type(dst_ty) +
+                "\n";
         break;
       }
       case IKind::Alloca:

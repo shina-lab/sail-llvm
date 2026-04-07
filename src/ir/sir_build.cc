@@ -1312,16 +1312,18 @@ private:
           if (it == si->field_index.end()) continue;
           vals[it->second] = lower_expr(e->fields[i].value);
         }
-        // Fill any missing fields with a zero of the right LLVM type.
+        // Fill missing fields and coerce each one to the field's LLVM
+        // type so insertvalue gets matching widths.
         std::vector<SType> elem_tys;
         for (size_t i = 0; i < si->field_types.size(); i++) {
           SType etyp = lower_type_into(out_, si->field_types[i]);
+          if (etyp.k == SKind::Unit) etyp = st(SKind::FInt, 64);
           elem_tys.push_back(etyp);
           if (vals[i] == kInvalidValue) {
-            // Default-initialize: zero of etyp width.
             uint32_t w = etyp.width ? etyp.width : 64;
             vals[i] = emit_const_int(0, w);
           }
+          vals[i] = coerce(vals[i], etyp);
         }
         SType tt = out_->make_tuple_ty(elem_tys);
         tt.struct_name_id = struct_id;
