@@ -256,9 +256,12 @@ private:
       if (i) out_ += ", ";
       ValueId vid = ValueId(i);
       uint32_t n = alloc_llvm_num(vid);
-      char buf[32];
-      std::snprintf(buf, sizeof(buf), "%s %%%u", llvm_type(fn.param_tys[i]).c_str(), n);
-      out_ += buf;
+      // Use std::string concatenation rather than snprintf-into-buf,
+      // since llvm_type can produce long strings (e.g. a 22-element
+      // tuple) that overflow a fixed-size buffer.
+      out_ += llvm_type(fn.param_tys[i]);
+      out_ += " %";
+      out_ += std::to_string(n);
       value_ty_[vid] = fn.param_tys[i];
     }
     out_ += ") {\nentry:\n";
@@ -432,17 +435,22 @@ private:
       case IKind::Neg: {
         auto vt = value_ty_.find(i.args[0]);
         SType ty = vt != value_ty_.end() ? vt->second : st(SKind::FInt, 64);
+        if (ty.k == SKind::Unit) ty = st(SKind::FInt, 64);
+        std::string aref = val_ref(i.args[0]);
+        if (aref == "undef") aref = "0";
         out_ += "  " + val_ref(i.result) + " = sub " + llvm_type(ty) + " 0, " +
-                val_ref(i.args[0]) + "\n";
+                aref + "\n";
         break;
       }
       case IKind::Not: {
-        // i1 not: xor with 1
         auto vt = value_ty_.find(i.args[0]);
         SType ty = vt != value_ty_.end() ? vt->second : st(SKind::Bool);
+        if (ty.k == SKind::Unit) ty = st(SKind::Bool);
         const char *mask = ty.k == SKind::Bool ? "1" : "-1";
+        std::string aref = val_ref(i.args[0]);
+        if (aref == "undef") aref = "0";
         out_ += "  " + val_ref(i.result) + " = xor " + llvm_type(ty) + " " +
-                val_ref(i.args[0]) + ", " + mask + "\n";
+                aref + ", " + mask + "\n";
         break;
       }
       case IKind::Call: {
@@ -471,7 +479,15 @@ private:
         if (i.args.empty()) {
           out_ += "  ret void\n";
         } else {
-          out_ += "  ret " + llvm_type(i.ty) + " " + val_ref(i.args[0]) + "\n";
+          // Widen/truncate the return value to match the function's
+          // declared return type.
+          SType ret_ty = i.ty;
+          if (ret_ty.k == SKind::Unit) ret_ty = st(SKind::FInt, 64);
+          uint32_t w = type_width(ret_ty);
+          if (w == 0) w = 64;
+          SType src_ty = value_ty_for_emit(i.args[0]);
+          std::string aref = widen_for_emit(i.args[0], src_ty, w);
+          out_ += "  ret " + llvm_type(ret_ty) + " " + aref + "\n";
         }
         break;
       }
@@ -553,27 +569,31 @@ private:
         break;
       }
       case IKind::MakeTuple: {
-        // Build the tuple by chaining insertvalue from undef. We allocate
-        // numbers strictly in source order; the result of the LAST
-        // insertvalue is the SIR ValueId for the tuple.
         std::string ttext = llvm_type(i.ty);
         std::string prev = "undef";
         uint32_t last_n = 0;
         for (uint32_t k = 0; k < i.args.size(); k++) {
+          // Determine the field's expected type from the tuple SType.
+          SType field_ty = (k < i.ty.n_elems) ? i.ty.elems[k]
+                                              : st(SKind::FInt, 64);
+          if (field_ty.k == SKind::Unit) field_ty = st(SKind::FInt, 64);
+          // Determine the source operand's type.
           auto vt = value_ty_.find(i.args[k]);
-          SType ety = vt != value_ty_.end() ? vt->second
-                                            : st(SKind::FInt, 64);
+          SType src_ty = vt != value_ty_.end() ? vt->second
+                                               : st(SKind::FInt, 64);
+          if (src_ty.k == SKind::Unit) src_ty = st(SKind::FInt, 64);
+          uint32_t fw = type_width(field_ty);
+          if (fw == 0) fw = 64;
+          // Widen/truncate the source to match the field width.
+          std::string src_ref = widen_for_emit(i.args[k], src_ty, fw);
+          if (src_ref == "undef") src_ref = "0";
           uint32_t n = next_llvm_num_++;
           last_n = n;
-          char b[16];
-          std::snprintf(b, sizeof(b), "%%%u", n);
-          std::string lhs = b;
-          out_ += "  " + lhs + " = insertvalue " + ttext + " " + prev +
-                  ", " + llvm_type(ety) + " " + val_ref(i.args[k]) + ", " +
-                  std::to_string(k) + "\n";
-          prev = lhs;
+          out_ += "  %" + std::to_string(n) + " = insertvalue " + ttext +
+                  " " + prev + ", " + llvm_type(field_ty) + " " + src_ref +
+                  ", " + std::to_string(k) + "\n";
+          prev = "%" + std::to_string(n);
         }
-        // Bind the SIR result ValueId to the last LLVM number.
         llvm_num_[i.result] = last_n;
         break;
       }

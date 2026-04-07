@@ -9,25 +9,26 @@ std::string llvm_type(SType t) {
     case SKind::Unit: return "void";
     case SKind::Bool: return "i1";
     case SKind::FInt: {
-      char buf[16];
-      std::snprintf(buf, sizeof(buf), "i%u", t.width ? t.width : 64);
-      return buf;
+      uint32_t w = t.width ? t.width : 64;
+      if (w > 65535) w = 64;
+      return "i" + std::to_string(w);
     }
     case SKind::FBits: {
-      // LLVM rejects i0; default unknown widths to i64.
       uint32_t w = t.width ? t.width : 64;
-      char buf[16];
-      std::snprintf(buf, sizeof(buf), "i%u", w);
-      return buf;
+      if (w > 65535) w = 64;
+      return "i" + std::to_string(w);
     }
     case SKind::Str: return "ptr";
     case SKind::Tuple: {
+      // Cap the element count to a sane upper bound to defend against
+      // an SType whose n_elems was corrupted by an upstream bug.
+      uint32_t n = t.n_elems;
+      if (n > 256) n = 0;
+      if (n == 0 || t.elems == nullptr) return "{}";
       std::string s = "{";
-      for (uint32_t i = 0; i < t.n_elems; i++) {
+      for (uint32_t i = 0; i < n; i++) {
         if (i) s += ", ";
         SType e = t.elems[i];
-        // Replace Unit elements with i64 placeholders so the struct
-        // is well-formed (LLVM forbids void in aggregates).
         if (e.k == SKind::Unit) e = st(SKind::FInt, 64);
         s += llvm_type(e);
       }
