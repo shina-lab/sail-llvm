@@ -246,6 +246,7 @@ private:
     static const char *const kNames[] = {
         // Constants and constructors
         "true", "false", "Some", "None", "Cons", "Nil", "Ok", "Err",
+        "bitone", "bitzero", "undefined",
         // I/O
         "print", "print_endline", "prerr", "prerr_endline", "print_int",
         "print_bits", "print_string", "print_bool", "concat_str",

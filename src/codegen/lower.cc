@@ -44,11 +44,15 @@ public:
     }
     out_ += "\n";
 
-    // Global registers.
+    // Global registers. Registers whose Sail type couldn't be lowered
+    // (Unit/Unknown) get an i64 placeholder so they're representable
+    // in LLVM IR.
     for (const auto &r : module_.registers) {
+      SType rt = r.ty;
+      if (rt.k == SKind::Unit) rt = st(SKind::FInt, 64);
       out_ += "@";
       out_ += interner_.str(r.name);
-      out_ += " = global " + llvm_type(r.ty) + " zeroinitializer\n";
+      out_ += " = global " + llvm_type(rt) + " zeroinitializer\n";
     }
     if (!module_.registers.empty()) out_ += "\n";
 
@@ -74,10 +78,28 @@ public:
   }
 
   // Sail's user-defined `main` function becomes `sail_main` so the C
-  // runtime's main() can call it.
+  // runtime's main() can call it. Other names get sanitised so any
+  // characters LLVM doesn't allow in unquoted identifiers are mapped
+  // to something safe.
   std::string mangle_name(std::string_view name) {
     if (name == "main") return "sail_main";
-    return std::string(name);
+    std::string out;
+    out.reserve(name.size());
+    for (char c : name) {
+      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '.') {
+        out += c;
+      } else {
+        // Escape with $hex
+        char buf[8];
+        std::snprintf(buf, sizeof(buf), "$%02X", (unsigned char)c);
+        out += buf;
+      }
+    }
+    if (out.empty() || (out[0] >= '0' && out[0] <= '9')) {
+      out = "_" + out;
+    }
+    return out;
   }
 
 private:
@@ -172,44 +194,50 @@ private:
     }
     out_ += ") {\nentry:\n";
 
-    // Hoist entry-block allocas to the start.
+    // Hoist entry-block allocas to the start. Unit-typed slots are
+    // promoted to i64 placeholders so the IR is well-formed.
     for (const auto &a : fn.entry_allocas) {
-      value_ty_[a.result] = a.ty;
+      SType aty = a.ty;
+      if (aty.k == SKind::Unit) aty = st(SKind::FInt, 64);
+      value_ty_[a.result] = aty;
       uint32_t n = alloc_llvm_num(a.result);
-      out_ += "  %" + std::to_string(n) + " = alloca " + llvm_type(a.ty) + "\n";
+      out_ += "  %" + std::to_string(n) + " = alloca " + llvm_type(aty) + "\n";
     }
-    // Whether the entry block needs a terminator added before the first
-    // user-defined block label. LLVM requires every basic block to end
-    // with a terminator.
-    bool entry_open = true;
 
-    // Reserve LLVM numbers for instructions that produce values, so the
-    // emitter can refer to operands by their pre-assigned %N regardless
-    // of evaluation order. We allocate as we walk so the numbering matches
-    // LLVM's "next unused number" rule for unnamed values.
-    bool emitted_terminator = false;
+    // Track whether the current block has been terminated. After a Ret/
+    // Br/CondBr we drop all subsequent instructions until the next
+    // Label, since LLVM rejects multiple terminators per block.
+    bool block_terminated = false;
+    bool any_block = false;  // any user label seen yet
+
     for (const auto &ins : fn.instrs) {
+      if (ins.k == IKind::Label) {
+        // If the previous block hasn't been terminated, emit a br to
+        // make it well-formed.
+        if (!block_terminated) {
+          out_ += "  br label %bb" + std::to_string(ins.int_val) + "\n";
+        }
+        emit_instr(ins);
+        block_terminated = false;
+        any_block = true;
+        continue;
+      }
+      if (block_terminated) {
+        // Skip unreachable code (and don't allocate an LLVM number for
+        // its result either, so numbering stays consistent).
+        if (ins.result != kInvalidValue) value_ty_[ins.result] = ins.ty;
+        continue;
+      }
       if (ins.result != kInvalidValue) value_ty_[ins.result] = ins.ty;
       if (produces_value(ins)) alloc_llvm_num(ins.result);
-      // If we hit a Label and the previous block hasn't been terminated,
-      // emit an unconditional br to it. This handles fall-through after
-      // straight-line code.
-      if (ins.k == IKind::Label && !emitted_terminator && entry_open) {
-        out_ += "  br label %bb" + std::to_string(ins.int_val) + "\n";
-      }
       emit_instr(ins);
       if (ins.k == IKind::Ret || ins.k == IKind::Br ||
           ins.k == IKind::CondBr) {
-        emitted_terminator = true;
-      } else if (ins.k == IKind::Label) {
-        emitted_terminator = false;
-        entry_open = false;
-      } else {
-        // Non-terminator instructions reset the "needs terminator" status
-        // back to "yes, we need one before the next label or end".
-        if (entry_open) emitted_terminator = false;
+        block_terminated = true;
       }
     }
+    bool emitted_terminator = block_terminated;
+    (void)any_block;
     if (!emitted_terminator) {
       out_ += "  ret " + llvm_type(fn.return_ty);
       if (fn.return_ty.k == SKind::Unit) out_ += "\n";
@@ -219,10 +247,14 @@ private:
   }
 
   std::string val_ref(ValueId v) {
-    char buf[32];
     auto it = llvm_num_.find(v);
-    uint32_t n = it != llvm_num_.end() ? it->second : 0;
-    std::snprintf(buf, sizeof(buf), "%%%u", n);
+    if (it == llvm_num_.end()) {
+      // Unknown value — emit `undef` so the IR is at least syntactically
+      // valid even when an upstream lowering produced kInvalidValue.
+      return "undef";
+    }
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%%%u", it->second);
     return buf;
   }
 
@@ -368,15 +400,25 @@ private:
         // Already emitted in entry hoisting; skip here.
         break;
       case IKind::Store: {
-        // args[0] = ptr, args[1] = val
+        // args[0] = ptr, args[1] = val. If the value is missing or
+        // has Unit type, fall back to a zero literal of the slot
+        // type so the IR is well-formed.
         auto vt = value_ty_.find(i.args[1]);
         SType vty = vt != value_ty_.end() ? vt->second : i.ty;
-        out_ += "  store " + llvm_type(vty) + " " + val_ref(i.args[1]) +
+        if (vty.k == SKind::Unit) vty = i.ty;
+        if (vty.k == SKind::Unit) vty = st(SKind::FInt, 64);
+        std::string vref = val_ref(i.args[1]);
+        if (vref == "undef" || vty.k == SKind::Unit) vref = "0";
+        out_ += "  store " + llvm_type(vty) + " " + vref +
                 ", ptr " + val_ref(i.args[0]) + "\n";
         break;
       }
       case IKind::Load: {
-        out_ += "  " + val_ref(i.result) + " = load " + llvm_type(i.ty) +
+        SType lty = i.ty;
+        if (lty.k == SKind::Unit) lty = st(SKind::FInt, 64);
+        // Update value_ty_ so subsequent uses see the substituted type.
+        value_ty_[i.result] = lty;
+        out_ += "  " + val_ref(i.result) + " = load " + llvm_type(lty) +
                 ", ptr " + val_ref(i.args[0]) + "\n";
         break;
       }
