@@ -31,6 +31,10 @@ int main(int argc, char **argv) {
       opts.emit_ll = true;
     } else if (a == "--emit-obj") {
       opts.emit_obj = true;
+    } else if (a == "--check") {
+      opts.check_only = true;
+    } else if (a == "--parse-only") {
+      opts.parse_only = true;
     } else if (a == "--rt" && i + 1 < argc) {
       opts.runtime_lib = argv[++i];
     } else if (a == "-v" || a == "--verbose") {

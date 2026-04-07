@@ -254,6 +254,9 @@ private:
         break;
       case ExprKind::Throw:
       case ExprKind::Match:
+      default:
+        // Phase 1 unsupported expression kind; treat as unit so we can
+        // still build hello.sail. Phase 2 elaborator handles the rest.
         t = make_simple(arena_, TypeKind::Unit);
         break;
     }

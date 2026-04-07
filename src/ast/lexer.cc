@@ -24,7 +24,9 @@ const char *tok_kind_name(TokKind k) {
     K(LParen) K(RParen) K(LBrace) K(RBrace) K(LBracket) K(RBracket) K(Comma)
     K(Semicolon) K(Colon) K(ColonColon) K(Dot) K(At) K(Arrow) K(FatArrow)
     K(BiArrow) K(Equal) K(EqualEqual) K(Bang) K(BangEqual) K(Lt) K(Le) K(Gt)
-    K(Ge) K(Plus) K(Minus) K(Star) K(Slash) K(Percent) K(Amp) K(AmpAmp)
+    K(Ge) K(ShiftL) K(ShiftR) K(AShiftR) K(LtSigned) K(LeSigned) K(GtSigned) K(GeSigned)
+    K(LtUnsigned) K(LeUnsigned) K(GtUnsigned) K(GeUnsigned)
+    K(Plus) K(Minus) K(Star) K(Slash) K(Percent) K(Amp) K(AmpAmp)
     K(Pipe) K(PipePipe) K(Caret) K(Tilde) K(Question) K(Hash) K(HashInclude)
     K(HashIfdef) K(HashEndif) K(HashElse) K(HashOption) K(Underscore)
     K(InfixOp)
@@ -40,6 +42,10 @@ struct KwEntry {
   TokKind kind;
 };
 
+// NOTE: type names (`bits`, `int`, `bool`, `string`, `unit`, `bit`, `nat`,
+// `real`) are NOT lexer keywords because Sail allows them as ordinary
+// identifiers (`let bits : word = ...`). They are recognized in
+// parse_type by name instead.
 const KwEntry kKeywords[] = {
     {"default", TokKind::Kw_default},
     {"Order", TokKind::Kw_Order},
@@ -54,11 +60,6 @@ const KwEntry kKeywords[] = {
     {"else", TokKind::Kw_else},
     {"match", TokKind::Kw_match},
     {"end", TokKind::Kw_end},
-    {"unit", TokKind::Kw_unit},
-    {"bool", TokKind::Kw_bool},
-    {"int", TokKind::Kw_int},
-    {"string", TokKind::Kw_string},
-    {"bits", TokKind::Kw_bits},
     {"true", TokKind::Kw_true},
     {"false", TokKind::Kw_false},
     {"pure", TokKind::Kw_pure},
@@ -347,18 +348,49 @@ private:
           emit(TokKind::Bang);
         return;
       case '<':
-        if (match('='))
-          emit(TokKind::Le);
-        else if (match('-') && match('>'))
+        if (match('=')) {
+          // <= or <=_s or <=_u
+          if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
+            char u = peek(1);
+            cur_ += 2;
+            emit(u == 's' ? TokKind::LeSigned : TokKind::LeUnsigned);
+          } else {
+            emit(TokKind::Le);
+          }
+        } else if (match('<')) {
+          emit(TokKind::ShiftL);
+        } else if (match('-') && match('>')) {
           emit(TokKind::BiArrow);
-        else
+        } else if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
+          char u = peek(1);
+          cur_ += 2;
+          emit(u == 's' ? TokKind::LtSigned : TokKind::LtUnsigned);
+        } else {
           emit(TokKind::Lt);
+        }
         return;
       case '>':
-        if (match('='))
-          emit(TokKind::Ge);
-        else
+        if (match('=')) {
+          if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
+            char u = peek(1);
+            cur_ += 2;
+            emit(u == 's' ? TokKind::GeSigned : TokKind::GeUnsigned);
+          } else {
+            emit(TokKind::Ge);
+          }
+        } else if (match('>')) {
+          if (match('>')) {
+            emit(TokKind::AShiftR);
+          } else {
+            emit(TokKind::ShiftR);
+          }
+        } else if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
+          char u = peek(1);
+          cur_ += 2;
+          emit(u == 's' ? TokKind::GtSigned : TokKind::GtUnsigned);
+        } else {
           emit(TokKind::Gt);
+        }
         return;
       case '+': emit(TokKind::Plus); return;
       case '*': emit(TokKind::Star); return;

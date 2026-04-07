@@ -12,3 +12,16 @@ add_test(
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/hello
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
 )
+
+# Phase 2 milestone: every .sail file in sail-x86's model/ must parse
+# without error under --parse-only. Locks in the parser coverage we've
+# achieved against regression.
+if(EXISTS /home/ruiu/sail-x86/model)
+  add_test(
+    NAME parse_sail_x86
+    COMMAND ${CMAKE_COMMAND}
+      -DSAILC=$<TARGET_FILE:sailc>
+      -DDIR=/home/ruiu/sail-x86/model
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_parse_dir.cmake
+  )
+endif()

@@ -100,12 +100,22 @@ int run_driver(const DriverOptions &opts) {
     return 1;
   }
 
+  if (opts.parse_only) {
+    diag.print_all();
+    return 0;
+  }
+
   // ---- Type check ----
   ElaboratedProgram prog;
   type_check(files, type_arena, interner, diag, &prog);
   if (diag.has_errors()) {
     diag.print_all();
     return 1;
+  }
+
+  if (opts.check_only) {
+    diag.print_all();  // print warnings
+    return 0;
   }
 
   // ---- Build SIR ----

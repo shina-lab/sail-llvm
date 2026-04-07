@@ -100,6 +100,17 @@ enum class TokKind : uint8_t {
   Le,
   Gt,
   Ge,
+  ShiftL,    // <<
+  ShiftR,    // >>
+  AShiftR,   // >>>
+  LtSigned,    // <_s
+  LeSigned,    // <=_s
+  GtSigned,    // >_s
+  GeSigned,    // >=_s
+  LtUnsigned,  // <_u
+  LeUnsigned,  // <=_u
+  GtUnsigned,  // >_u
+  GeUnsigned,  // >=_u
   Plus,
   Minus,
   Star,

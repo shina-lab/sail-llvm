@@ -98,12 +98,423 @@ private:
       case TokKind::Kw_function: return parse_function(start);
       case TokKind::Kw_val: return parse_val(start);
       case TokKind::Kw_let: return parse_let_decl(start);
+      case TokKind::Kw_type: return parse_type_alias(start);
+      case TokKind::Kw_enum: return parse_enum(start);
+      case TokKind::Kw_struct: return parse_struct(start);
+      case TokKind::Kw_union: return parse_union(start);
+      case TokKind::Kw_register: return parse_register(start);
+      case TokKind::Kw_overload: return parse_overload(start);
+      case TokKind::Kw_scattered: return parse_scattered(start);
+      case TokKind::Kw_clause: return parse_clause(start);
+      case TokKind::Kw_mapping: return parse_mapping(start);
+      case TokKind::Kw_bitfield: return parse_bitfield(start);
+      case TokKind::Kw_infix:
+      case TokKind::Kw_infixl:
+      case TokKind::Kw_infixr: return parse_fixity(start);
+      case TokKind::Kw_constraint: return parse_constraint_decl(start);
+      case TokKind::HashInclude: return parse_include(start);
+      case TokKind::HashOption: return parse_option(start);
+      case TokKind::Kw_pure:
+        // `pure val ...` style — skip pure and recurse.
+        advance();
+        return parse_decl();
+      case TokKind::Ident: {
+        // Some Sail decls start with a contextual keyword: `termination_measure`,
+        // `private`, etc. Skip the line until the next top-level decl.
+        std::string n(interner_.str(peek().value));
+        if (n == "termination_measure" || n == "private" || n == "public" ||
+            n == "outcome" || n == "instantiation" || n == "impl") {
+          advance();
+          int depth = 0;
+          while (!at(TokKind::Eof)) {
+            if (depth == 0 && at_top_level_decl_start()) break;
+            if (at(TokKind::LBrace) || at(TokKind::LParen) || at(TokKind::LBracket))
+              depth++;
+            else if (at(TokKind::RBrace) || at(TokKind::RParen) || at(TokKind::RBracket)) {
+              if (depth > 0) depth--;
+            }
+            advance();
+          }
+          Decl *d = arena_.make<Decl>();
+          d->kind = DeclKind::Pragma;
+          d->range = range_from(start);
+          return d;
+        }
+        diag_.error(peek().loc, std::string("expected top-level declaration, got ") +
+                                    tok_kind_name(peek().kind));
+        advance();
+        return nullptr;
+      }
       default:
         diag_.error(peek().loc, std::string("expected top-level declaration, got ") +
                                     tok_kind_name(peek().kind));
         advance();
         return nullptr;
     }
+  }
+
+  Decl *parse_type_alias(SourceLoc start) {
+    expect(TokKind::Kw_type, "'type'");
+    if (!at(TokKind::Ident)) {
+      diag_.error(peek().loc, "expected type name");
+      return nullptr;
+    }
+    Symbol name = peek().value;
+    advance();
+    // Optional type parameters: type T('n) or type T('n : Int) = ...
+    if (consume(TokKind::LParen)) {
+      while (!at(TokKind::RParen) && !at(TokKind::Eof)) {
+        // Skip until ')'
+        if (at(TokKind::Comma)) advance();
+        else advance();
+      }
+      expect(TokKind::RParen, "')'");
+    }
+    expect(TokKind::Equal, "'='");
+    TypeNode *t = parse_type();
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::TypeAlias;
+    d->name = name;
+    d->type = t;
+    d->range = range_from(start);
+    return d;
+  }
+
+  Decl *parse_enum(SourceLoc start) {
+    expect(TokKind::Kw_enum, "'enum'");
+    if (!at(TokKind::Ident)) {
+      diag_.error(peek().loc, "expected enum name");
+      return nullptr;
+    }
+    Symbol name = peek().value;
+    advance();
+    expect(TokKind::Equal, "'='");
+    expect(TokKind::LBrace, "'{'");
+    std::vector<EnumVariant> vars;
+    while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+      EnumVariant v;
+      if (at(TokKind::Ident)) {
+        v.name = peek().value;
+        advance();
+        // Optional `=> body` clause for enums with constructors? Skip.
+        if (consume(TokKind::FatArrow)) {
+          // Skip until comma or }
+          int depth = 0;
+          while (!at(TokKind::Eof)) {
+            if (depth == 0 && (at(TokKind::Comma) || at(TokKind::RBrace))) break;
+            if (at(TokKind::LParen) || at(TokKind::LBrace) || at(TokKind::LBracket)) depth++;
+            if (at(TokKind::RParen) || at(TokKind::RBrace) || at(TokKind::RBracket)) {
+              if (depth > 0) depth--;
+              else break;
+            }
+            advance();
+          }
+        }
+        vars.push_back(v);
+      } else {
+        diag_.error(peek().loc, "expected enum variant");
+        advance();
+      }
+      if (!consume(TokKind::Comma)) break;
+    }
+    expect(TokKind::RBrace, "'}'");
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::EnumDef;
+    d->name = name;
+    d->n_enum_vars = uint32_t(vars.size());
+    EnumVariant *arr = arena_.make_array<EnumVariant>(vars.size());
+    for (size_t i = 0; i < vars.size(); i++) arr[i] = vars[i];
+    d->enum_vars = arr;
+    d->range = range_from(start);
+    return d;
+  }
+
+  Decl *parse_struct(SourceLoc start) {
+    expect(TokKind::Kw_struct, "'struct'");
+    if (!at(TokKind::Ident)) {
+      diag_.error(peek().loc, "expected struct name");
+      return nullptr;
+    }
+    Symbol name = peek().value;
+    advance();
+    // Optional type parameters
+    if (consume(TokKind::LParen)) {
+      while (!at(TokKind::RParen) && !at(TokKind::Eof)) advance();
+      expect(TokKind::RParen, "')'");
+    }
+    // Optional constraint after parameters: struct T(...), 'n > 0 = {...}
+    if (consume(TokKind::Comma)) {
+      while (!at(TokKind::Eof) && !at(TokKind::Equal)) advance();
+    }
+    expect(TokKind::Equal, "'='");
+    expect(TokKind::LBrace, "'{'");
+    std::vector<StructField> fields;
+    while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+      if (!at(TokKind::Ident)) {
+        diag_.error(peek().loc, "expected field name");
+        advance();
+        continue;
+      }
+      StructField f;
+      f.name = peek().value;
+      advance();
+      expect(TokKind::Colon, "':'");
+      f.ty = parse_type();
+      fields.push_back(f);
+      if (!consume(TokKind::Comma)) break;
+    }
+    expect(TokKind::RBrace, "'}'");
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::StructDef;
+    d->name = name;
+    d->n_fields = uint32_t(fields.size());
+    StructField *arr = arena_.make_array<StructField>(fields.size());
+    for (size_t i = 0; i < fields.size(); i++) arr[i] = fields[i];
+    d->fields = arr;
+    d->range = range_from(start);
+    return d;
+  }
+
+  Decl *parse_union(SourceLoc start) {
+    expect(TokKind::Kw_union, "'union'");
+    if (!at(TokKind::Ident)) {
+      diag_.error(peek().loc, "expected union name");
+      return nullptr;
+    }
+    Symbol name = peek().value;
+    advance();
+    if (consume(TokKind::LParen)) {
+      while (!at(TokKind::RParen) && !at(TokKind::Eof)) advance();
+      expect(TokKind::RParen, "')'");
+    }
+    expect(TokKind::Equal, "'='");
+    expect(TokKind::LBrace, "'{'");
+    std::vector<UnionVariant> vars;
+    while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+      UnionVariant v;
+      if (at(TokKind::Ident)) {
+        v.name = peek().value;
+        advance();
+        if (consume(TokKind::Colon)) v.ty = parse_type();
+        vars.push_back(v);
+      } else {
+        diag_.error(peek().loc, "expected union variant");
+        advance();
+      }
+      if (!consume(TokKind::Comma)) break;
+    }
+    expect(TokKind::RBrace, "'}'");
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::UnionDef;
+    d->name = name;
+    d->n_union_vars = uint32_t(vars.size());
+    UnionVariant *arr = arena_.make_array<UnionVariant>(vars.size());
+    for (size_t i = 0; i < vars.size(); i++) arr[i] = vars[i];
+    d->union_vars = arr;
+    d->range = range_from(start);
+    return d;
+  }
+
+  Decl *parse_register(SourceLoc start) {
+    expect(TokKind::Kw_register, "'register'");
+    if (!at(TokKind::Ident)) {
+      diag_.error(peek().loc, "expected register name");
+      return nullptr;
+    }
+    Symbol name = peek().value;
+    advance();
+    expect(TokKind::Colon, "':'");
+    TypeNode *ty = parse_type();
+    // Optional initializer: register R : ty = e
+    Expr *init = nullptr;
+    if (consume(TokKind::Equal)) init = parse_expr();
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::RegisterDef;
+    d->name = name;
+    d->type = ty;
+    d->expr = init;
+    d->range = range_from(start);
+    return d;
+  }
+
+  Decl *parse_overload(SourceLoc start) {
+    expect(TokKind::Kw_overload, "'overload'");
+    // overload name = { id1, id2, ... }  OR  overload op = {a, b, c}
+    if (at(TokKind::Kw_operator)) advance();
+    // Skip the rest of the line up to a meaningful terminator.
+    int depth = 0;
+    while (!at(TokKind::Eof)) {
+      if (at(TokKind::LBrace)) depth++;
+      else if (at(TokKind::RBrace)) {
+        if (depth > 0) { depth--; advance(); if (depth == 0) break; continue; }
+        break;
+      } else if (depth == 0 && at_top_level_decl_start()) break;
+      advance();
+    }
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::Overload;
+    d->range = range_from(start);
+    return d;
+  }
+
+  bool at_top_level_decl_start() {
+    switch (peek().kind) {
+      case TokKind::Kw_function:
+      case TokKind::Kw_val:
+      case TokKind::Kw_let:
+      case TokKind::Kw_type:
+      case TokKind::Kw_enum:
+      case TokKind::Kw_struct:
+      case TokKind::Kw_union:
+      case TokKind::Kw_register:
+      case TokKind::Kw_overload:
+      case TokKind::Kw_scattered:
+      case TokKind::Kw_clause:
+      case TokKind::Kw_mapping:
+      case TokKind::Kw_bitfield:
+      case TokKind::Kw_infix:
+      case TokKind::Kw_infixl:
+      case TokKind::Kw_infixr:
+      case TokKind::Kw_default:
+      case TokKind::HashInclude:
+      case TokKind::HashOption:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  Decl *parse_scattered(SourceLoc start) {
+    expect(TokKind::Kw_scattered, "'scattered'");
+    // scattered enum/union/function ...
+    // Phase 2: parse the leading kind, treat as the corresponding decl, drop body.
+    if (at(TokKind::Kw_enum) || at(TokKind::Kw_union) ||
+        at(TokKind::Kw_function) || at(TokKind::Kw_mapping)) {
+      advance();
+    }
+    if (at(TokKind::Ident)) advance();
+    // Skip until next decl
+    while (!at(TokKind::Eof) && !at_top_level_decl_start()) advance();
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::Scattered;
+    d->range = range_from(start);
+    return d;
+  }
+
+  Decl *parse_clause(SourceLoc start) {
+    expect(TokKind::Kw_clause, "'clause'");
+    // clause foo = ...  /  clause foo(pat) = ...
+    if (at(TokKind::Ident)) advance();
+    // Skip the body — parse until a top-level keyword starts.
+    int depth = 0;
+    while (!at(TokKind::Eof)) {
+      if (depth == 0 && at_top_level_decl_start()) break;
+      if (at(TokKind::LBrace) || at(TokKind::LParen) || at(TokKind::LBracket))
+        depth++;
+      else if (at(TokKind::RBrace) || at(TokKind::RParen) || at(TokKind::RBracket)) {
+        if (depth > 0) depth--;
+      }
+      advance();
+    }
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::Clause;
+    d->range = range_from(start);
+    return d;
+  }
+
+  Decl *parse_mapping(SourceLoc start) {
+    expect(TokKind::Kw_mapping, "'mapping'");
+    if (at(TokKind::Ident)) advance();
+    // Skip until next top-level decl.
+    int depth = 0;
+    while (!at(TokKind::Eof)) {
+      if (depth == 0 && at_top_level_decl_start()) break;
+      if (at(TokKind::LBrace) || at(TokKind::LParen) || at(TokKind::LBracket))
+        depth++;
+      else if (at(TokKind::RBrace) || at(TokKind::RParen) || at(TokKind::RBracket)) {
+        if (depth > 0) depth--;
+      }
+      advance();
+    }
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::Mapping;
+    d->range = range_from(start);
+    return d;
+  }
+
+  Decl *parse_bitfield(SourceLoc start) {
+    expect(TokKind::Kw_bitfield, "'bitfield'");
+    if (at(TokKind::Ident)) advance();
+    // Skip until '}'
+    int depth = 0;
+    bool in_body = false;
+    while (!at(TokKind::Eof)) {
+      if (at(TokKind::LBrace)) { depth++; in_body = true; }
+      else if (at(TokKind::RBrace)) {
+        depth--;
+        if (depth == 0 && in_body) {
+          advance();
+          break;
+        }
+      }
+      advance();
+    }
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::Bitfield;
+    d->range = range_from(start);
+    return d;
+  }
+
+  Decl *parse_fixity(SourceLoc start) {
+    advance();  // infix/infixl/infixr
+    if (at(TokKind::IntLit)) advance();
+    // The operator can be an identifier (e.g., `mod`) OR a punctuation
+    // operator (which the lexer has already classified). Accept any
+    // single non-decl-keyword token.
+    if (!at(TokKind::Eof) && !at_top_level_decl_start()) advance();
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::Fixity;
+    d->range = range_from(start);
+    return d;
+  }
+
+  Decl *parse_constraint_decl(SourceLoc start) {
+    expect(TokKind::Kw_constraint, "'constraint'");
+    // constraint <constraint> ;  — skip until next top-level
+    while (!at(TokKind::Eof) && !at_top_level_decl_start()) advance();
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::Constraint;
+    d->range = range_from(start);
+    return d;
+  }
+
+  Decl *parse_include(SourceLoc start) {
+    expect(TokKind::HashInclude, "'$include'");
+    if (at(TokKind::StringLit) || at(TokKind::Lt)) {
+      // Skip the include target — Phase 2 handles project files separately.
+      if (at(TokKind::StringLit)) advance();
+      else {
+        // <name>
+        advance();
+        while (!at(TokKind::Eof) && !at(TokKind::Gt)) advance();
+        if (at(TokKind::Gt)) advance();
+      }
+    }
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::Include;
+    d->range = range_from(start);
+    return d;
+  }
+
+  Decl *parse_option(SourceLoc start) {
+    expect(TokKind::HashOption, "'$option'");
+    // Skip until newline-equivalent: Sail's $option is line-based; we
+    // approximate by skipping until the next top-level start.
+    while (!at(TokKind::Eof) && !at_top_level_decl_start()) advance();
+    Decl *d = arena_.make<Decl>();
+    d->kind = DeclKind::Pragma;
+    d->range = range_from(start);
+    return d;
   }
 
   Decl *parse_default(SourceLoc start) {
@@ -127,15 +538,33 @@ private:
 
   Decl *parse_function(SourceLoc start) {
     expect(TokKind::Kw_function, "'function'");
-    if (!at(TokKind::Ident)) {
+    // Optional `clause` keyword? Sail allows `function clause`.
+    if (consume(TokKind::Kw_clause)) {}
+    Symbol name;
+    if (consume(TokKind::Kw_operator)) {
+      // The operator name follows. Accept punctuation or identifier.
+      if (at(TokKind::Ident)) {
+        name = peek().value;
+        advance();
+      } else {
+        // Use the canonical infix name if known, else token kind name.
+        const char *op = infix_name(peek().kind);
+        if (op[0] != '?') name = interner_.intern(op);
+        else name = interner_.intern(tok_kind_name(peek().kind));
+        advance();
+      }
+    } else if (at(TokKind::Ident)) {
+      name = peek().value;
+      advance();
+    } else {
       diag_.error(peek().loc, "expected function name");
       return nullptr;
     }
-    Symbol name = peek().value;
-    advance();
 
-    // Optional parameter list
+    // Optional parameter list. The form `function f x = ...` (single
+    // identifier without parens) is also legal.
     std::vector<Param *> params;
+    Pattern *param_pat = nullptr;
     if (consume(TokKind::LParen)) {
       while (!at(TokKind::RParen) && !at(TokKind::Eof)) {
         Param *p = arena_.make<Param>();
@@ -146,8 +575,18 @@ private:
         } else if (at(TokKind::Underscore)) {
           advance();
         } else {
-          diag_.error(peek().loc, "expected parameter name");
-          break;
+          // Pattern position: skip until next comma or ')' for Phase 2.
+          int depth = 0;
+          while (!at(TokKind::Eof)) {
+            if (depth == 0 && (at(TokKind::Comma) || at(TokKind::RParen))) break;
+            if (at(TokKind::LParen) || at(TokKind::LBrace) || at(TokKind::LBracket))
+              depth++;
+            else if (at(TokKind::RParen) || at(TokKind::RBrace) || at(TokKind::RBracket)) {
+              if (depth > 0) depth--;
+              else break;
+            }
+            advance();
+          }
         }
         // Optional type annotation: x : ty
         if (consume(TokKind::Colon)) {
@@ -158,6 +597,12 @@ private:
         if (!consume(TokKind::Comma)) break;
       }
       expect(TokKind::RParen, "')'");
+    } else if (at(TokKind::Ident) || at(TokKind::Underscore)) {
+      // function f x = ...
+      Param *p = arena_.make<Param>();
+      if (at(TokKind::Ident)) p->name = peek().value;
+      advance();
+      params.push_back(p);
     }
 
     // Optional return type
@@ -175,6 +620,7 @@ private:
     fd->params = arena_.copy_array(params.data(), params.size());
     fd->return_ty = ret_ty;
     fd->body = body;
+    fd->param_pat = param_pat;
 
     Decl *d = arena_.make<Decl>();
     d->kind = DeclKind::FunDef;
@@ -184,78 +630,463 @@ private:
     return d;
   }
 
+  // Skip a brace-delimited block (extern annotation, etc.).
+  void skip_braced() {
+    if (!consume(TokKind::LBrace)) return;
+    int depth = 1;
+    while (!at(TokKind::Eof) && depth > 0) {
+      if (at(TokKind::LBrace)) depth++;
+      else if (at(TokKind::RBrace)) depth--;
+      if (depth == 0) break;
+      advance();
+    }
+    expect(TokKind::RBrace, "'}'");
+  }
+
   Decl *parse_val(SourceLoc start) {
     expect(TokKind::Kw_val, "'val'");
-    if (!at(TokKind::Ident)) {
+    // Forms accepted:
+    //   val name : type-scheme
+    //   val name = pure {ext} : type-scheme
+    //   val name = "extern" : type-scheme
+    //   val operator op : type-scheme
+    Symbol name;
+    if (at(TokKind::Kw_operator)) {
+      advance();
+      if (at(TokKind::Ident) || at(TokKind::InfixOp)) {
+        name = peek().value;
+        advance();
+      } else {
+        name = interner_.intern(tok_kind_name(peek().kind));
+        advance();
+      }
+    } else if (at(TokKind::Ident)) {
+      name = peek().value;
+      advance();
+    } else if (at(TokKind::StringLit)) {
+      // val "extern_name" : ty — extern declaration form.
+      name = peek().value;
+      advance();
+    } else {
       diag_.error(peek().loc, "expected val name");
       return nullptr;
     }
-    Symbol name = peek().value;
-    advance();
+
+    // Optional `= extern-annotation`.
+    if (consume(TokKind::Equal)) {
+      // Optional purity / implicit / "impure" keyword spelled as ident.
+      if (consume(TokKind::Kw_pure)) {}
+      if (consume(TokKind::Kw_implicit)) {}
+      if (at(TokKind::Ident)) {
+        std::string n(interner_.str(peek().value));
+        if (n == "impure" || n == "monadic" || n == "barrier") advance();
+      }
+      if (at(TokKind::LBrace)) {
+        skip_braced();
+      } else if (at(TokKind::StringLit)) {
+        advance();  // "extern_name"
+      }
+    }
+
     expect(TokKind::Colon, "':'");
+    TypeScheme *scheme = nullptr;
+    if (at(TokKind::Kw_forall)) {
+      scheme = parse_type_scheme();
+    }
     TypeNode *ty = parse_type();
+    if (scheme) scheme->body = ty;
     Decl *d = arena_.make<Decl>();
     d->kind = DeclKind::ValSpec;
     d->name = name;
     d->type = ty;
+    d->scheme = scheme;
     d->range = range_from(start);
     return d;
   }
 
+  TypeScheme *parse_type_scheme() {
+    expect(TokKind::Kw_forall, "'forall'");
+    TypeScheme *s = arena_.make<TypeScheme>();
+    std::vector<KindedVar> qs;
+    // Parse quantifier list until '.' or ','.
+    while (!at(TokKind::Eof) && !at(TokKind::Dot) && !at(TokKind::Comma)) {
+      KindedVar v;
+      bool got = false;
+      if (at(TokKind::TypeVar)) {
+        v.name = peek().value;
+        advance();
+        got = true;
+      } else if (consume(TokKind::LParen)) {
+        if (at(TokKind::TypeVar)) {
+          v.name = peek().value;
+          advance();
+        }
+        if (consume(TokKind::Colon)) {
+          if (at(TokKind::Ident)) {
+            std::string k(interner_.str(peek().value));
+            if (k == "Int") v.kind = 1;
+            else if (k == "Bool") v.kind = 2;
+            else if (k == "Order") v.kind = 3;
+            else v.kind = 0;
+            advance();
+          }
+        }
+        expect(TokKind::RParen, "')'");
+        got = true;
+      }
+      if (!got) break;
+      qs.push_back(v);
+    }
+    s->n_quants = uint32_t(qs.size());
+    KindedVar *arr = arena_.make_array<KindedVar>(qs.size());
+    for (size_t i = 0; i < qs.size(); i++) arr[i] = qs[i];
+    s->quants = arr;
+    if (consume(TokKind::Comma)) {
+      s->constr = parse_constraint();
+    }
+    expect(TokKind::Dot, "'.'");
+    return s;
+  }
+
+  // Phase 2 minimal: skip constraints. Parse them as nested tokens until '.'.
+  NConstraint *parse_constraint() {
+    NConstraint *c = arena_.make<NConstraint>();
+    c->kind = NCKind::True;
+    int depth = 0;
+    while (!at(TokKind::Eof)) {
+      if (depth == 0 && at(TokKind::Dot)) break;
+      if (at(TokKind::LParen) || at(TokKind::LBrace) || at(TokKind::LBracket))
+        depth++;
+      else if (at(TokKind::RParen) || at(TokKind::RBrace) || at(TokKind::RBracket)) {
+        if (depth > 0) depth--;
+        else break;
+      }
+      advance();
+    }
+    return c;
+  }
+
   Decl *parse_let_decl(SourceLoc start) {
     expect(TokKind::Kw_let, "'let'");
-    if (!at(TokKind::Ident)) {
-      diag_.error(peek().loc, "expected name");
-      return nullptr;
+    // Top-level let with optional pattern or single name and optional type.
+    // Forms:
+    //   let x = e
+    //   let x : T = e
+    //   let (x, y) = e
+    //   let (x : T, y) = e
+    Symbol name;
+    TypeNode *ty = nullptr;
+    if (consume(TokKind::LParen)) {
+      // Pattern form — for Phase 2 we skip until ')'.
+      int depth = 1;
+      while (!at(TokKind::Eof) && depth > 0) {
+        if (at(TokKind::LParen)) depth++;
+        else if (at(TokKind::RParen)) depth--;
+        if (depth == 0) break;
+        advance();
+      }
+      expect(TokKind::RParen, "')'");
+    } else {
+      if (!at(TokKind::Ident)) {
+        diag_.error(peek().loc, "expected name in let");
+        return nullptr;
+      }
+      name = peek().value;
+      advance();
+      if (consume(TokKind::Colon)) ty = parse_type();
     }
-    Symbol name = peek().value;
-    advance();
     expect(TokKind::Equal, "'='");
     Expr *e = parse_expr();
     Decl *d = arena_.make<Decl>();
     d->kind = DeclKind::Let;
     d->name = name;
+    d->type = ty;
     d->expr = e;
     d->range = range_from(start);
     return d;
   }
 
+  // ---- Numeric type expressions (NExp) ----
+  // Used inside type-level positions like bits('n + 'm), int(8), etc.
+  NExp *parse_nexp() { return parse_nexp_add(); }
+
+  NExp *parse_nexp_add() {
+    NExp *l = parse_nexp_mul();
+    while (at(TokKind::Plus) || at(TokKind::Minus)) {
+      bool plus = at(TokKind::Plus);
+      advance();
+      NExp *r = parse_nexp_mul();
+      NExp *e = arena_.make<NExp>();
+      e->kind = plus ? NExpKind::Add : NExpKind::Sub;
+      e->l = l;
+      e->r = r;
+      l = e;
+    }
+    return l;
+  }
+
+  NExp *parse_nexp_mul() {
+    NExp *l = parse_nexp_atom();
+    while (at(TokKind::Star)) {
+      advance();
+      NExp *r = parse_nexp_atom();
+      NExp *e = arena_.make<NExp>();
+      e->kind = NExpKind::Mul;
+      e->l = l;
+      e->r = r;
+      l = e;
+    }
+    return l;
+  }
+
+  NExp *parse_nexp_atom() {
+    NExp *e = arena_.make<NExp>();
+    if (at(TokKind::IntLit)) {
+      e->kind = NExpKind::Const;
+      e->int_val = std::strtoll(
+          std::string(interner_.str(peek().value)).c_str(), nullptr, 10);
+      advance();
+      return e;
+    }
+    if (at(TokKind::Minus)) {
+      advance();
+      NExp *inner = parse_nexp_atom();
+      e->kind = NExpKind::Neg;
+      e->l = inner;
+      return e;
+    }
+    if (at(TokKind::TypeVar)) {
+      e->kind = NExpKind::Var;
+      e->name = peek().value;
+      advance();
+      return e;
+    }
+    if (at(TokKind::Ident)) {
+      // Named function in nexp position: div('n,'m), mod, ...
+      Symbol name = peek().value;
+      advance();
+      if (consume(TokKind::LParen)) {
+        // Skip args; we record only the function name for Phase 2.
+        int depth = 1;
+        while (!at(TokKind::Eof) && depth > 0) {
+          if (at(TokKind::LParen)) depth++;
+          else if (at(TokKind::RParen)) depth--;
+          if (depth == 0) break;
+          advance();
+        }
+        expect(TokKind::RParen, "')'");
+      }
+      e->kind = NExpKind::App;
+      e->name = name;
+      return e;
+    }
+    if (consume(TokKind::LParen)) {
+      NExp *inner = parse_nexp();
+      expect(TokKind::RParen, "')'");
+      return inner;
+    }
+    diag_.error(peek().loc, std::string("expected numeric type expression, got ") +
+                                tok_kind_name(peek().kind));
+    e->kind = NExpKind::Const;
+    return e;
+  }
+
   // ---- Type expressions ----
   TypeNode *parse_type() {
+    return parse_type_arrow();
+  }
+
+  TypeNode *parse_type_arrow() {
+    TypeNode *t = parse_type_app();
+    if (consume(TokKind::Arrow)) {
+      // Optional effect set: -> ty effect { ... } — we ignore.
+      TypeNode *ret = parse_type_arrow();
+      TypeNode *fn = arena_.make<TypeNode>();
+      fn->kind = TypeNodeKind::Fn;
+      fn->n_children = 1;
+      TypeNode *params[1] = {t};
+      fn->children = arena_.copy_array<TypeNode *>(params, 1);
+      fn->result = ret;
+      fn->range = t->range;
+      return fn;
+    }
+    return t;
+  }
+
+  TypeNode *parse_type_app() {
     SourceLoc start = peek().loc;
     TypeNode *t = arena_.make<TypeNode>();
     t->range.begin = start;
     switch (peek().kind) {
-      case TokKind::Kw_unit: advance(); t->kind = TypeNodeKind::Unit; break;
-      case TokKind::Kw_bool: advance(); t->kind = TypeNodeKind::Bool; break;
-      case TokKind::Kw_int: advance(); t->kind = TypeNodeKind::Int; break;
-      case TokKind::Kw_string: advance(); t->kind = TypeNodeKind::String; break;
-      case TokKind::Kw_bits: {
+      case TokKind::Kw_implicit: {
         advance();
-        t->kind = TypeNodeKind::Bits;
+        // implicit('n)
         if (consume(TokKind::LParen)) {
-          if (at(TokKind::IntLit)) {
-            t->bits_width = std::strtoll(
-                std::string(interner_.str(peek().value)).c_str(), nullptr, 10);
-            advance();
-          }
+          t->width_nexp = parse_nexp();
           expect(TokKind::RParen, "')'");
         }
+        t->kind = TypeNodeKind::Implicit;
         break;
       }
-      case TokKind::Ident:
-        t->kind = TypeNodeKind::Named;
+      case TokKind::TypeVar: {
+        t->kind = TypeNodeKind::Var;
         t->name = peek().value;
         advance();
         break;
+      }
+      case TokKind::Ident: {
+        // Named type, possibly applied: list(T), vector(N, T), range(a,b),
+        // user-defined. Also: built-in type names that look like idents
+        // (`bits`, `int`, `bool`, `unit`, `string`, `bit`, `nat`, `real`).
+        Symbol name = peek().value;
+        std::string n(interner_.str(name));
+        advance();
+        if (n == "unit") { t->kind = TypeNodeKind::Unit; break; }
+        if (n == "bool") { t->kind = TypeNodeKind::Bool; break; }
+        if (n == "string") { t->kind = TypeNodeKind::String; break; }
+        if (n == "int") {
+          if (consume(TokKind::LParen)) {
+            t->kind = TypeNodeKind::IntLit;
+            t->width_nexp = parse_nexp();
+            expect(TokKind::RParen, "')'");
+          } else {
+            t->kind = TypeNodeKind::Int;
+          }
+          break;
+        }
+        if (n == "bits") {
+          t->kind = TypeNodeKind::Bits;
+          if (consume(TokKind::LParen)) {
+            NExp *w = parse_nexp();
+            t->width_nexp = w;
+            if (w && w->kind == NExpKind::Const) t->bits_width = w->int_val;
+            expect(TokKind::RParen, "')'");
+          }
+          break;
+        }
+        if (n == "range") {
+          expect(TokKind::LParen, "'('");
+          t->kind = TypeNodeKind::Range;
+          t->range_lo = parse_nexp();
+          expect(TokKind::Comma, "','");
+          t->range_hi = parse_nexp();
+          expect(TokKind::RParen, "')'");
+          break;
+        }
+        if (n == "atom") {
+          expect(TokKind::LParen, "'('");
+          t->kind = TypeNodeKind::Atom;
+          t->width_nexp = parse_nexp();
+          expect(TokKind::RParen, "')'");
+          break;
+        }
+        if (n == "vector") {
+          expect(TokKind::LParen, "'('");
+          t->kind = TypeNodeKind::Vector;
+          t->width_nexp = parse_nexp();
+          if (consume(TokKind::Comma)) {
+            // Sail's vector(N, dec, T) — drop the order if present.
+            if (at(TokKind::Kw_dec) || at(TokKind::Kw_inc)) {
+              advance();
+              if (consume(TokKind::Comma)) t->elem = parse_type();
+            } else {
+              t->elem = parse_type();
+            }
+          }
+          expect(TokKind::RParen, "')'");
+          break;
+        }
+        if (n == "bitvector") {
+          expect(TokKind::LParen, "'('");
+          t->kind = TypeNodeKind::Bits;
+          t->width_nexp = parse_nexp();
+          if (consume(TokKind::Comma)) {
+            if (at(TokKind::Kw_dec) || at(TokKind::Kw_inc)) advance();
+          }
+          expect(TokKind::RParen, "')'");
+          break;
+        }
+        if (n == "list") {
+          expect(TokKind::LParen, "'('");
+          t->kind = TypeNodeKind::List;
+          t->elem = parse_type();
+          expect(TokKind::RParen, "')'");
+          break;
+        }
+        if (n == "bit") {
+          // 'bit' is normally a keyword-like type alias for bits(1). It
+          // appears as a regular Ident here.
+          t->kind = TypeNodeKind::Bit;
+          break;
+        }
+        if (n == "real") {
+          t->kind = TypeNodeKind::Real;
+          break;
+        }
+        if (n == "nat") {
+          // nat = range(0, ∞) — represent as Int for Phase 2.
+          t->kind = TypeNodeKind::Int;
+          break;
+        }
+        // Generic type application or named type.
+        if (consume(TokKind::LParen)) {
+          std::vector<TypeNode *> args;
+          if (!at(TokKind::RParen)) {
+            args.push_back(parse_type_or_nexp_arg());
+            while (consume(TokKind::Comma))
+              args.push_back(parse_type_or_nexp_arg());
+          }
+          expect(TokKind::RParen, "')'");
+          t->kind = TypeNodeKind::App;
+          t->name = name;
+          t->n_children = uint32_t(args.size());
+          t->children = arena_.copy_array(args.data(), args.size());
+        } else {
+          t->kind = TypeNodeKind::Named;
+          t->name = name;
+        }
+        break;
+      }
+      case TokKind::LBrace: {
+        // Set type {8, 16, 32, 64} or existential {'n, C. T}
+        advance();
+        // Heuristic: if first token is IntLit, it's a set.
+        if (at(TokKind::IntLit)) {
+          std::vector<int64_t> vals;
+          while (at(TokKind::IntLit)) {
+            vals.push_back(std::strtoll(
+                std::string(interner_.str(peek().value)).c_str(), nullptr, 10));
+            advance();
+            if (!consume(TokKind::Comma)) break;
+          }
+          expect(TokKind::RBrace, "'}'");
+          t->kind = TypeNodeKind::Set;
+          t->n_set = uint32_t(vals.size());
+          t->set_vals = arena_.make_array<int64_t>(vals.size());
+          for (size_t i = 0; i < vals.size(); i++) t->set_vals[i] = vals[i];
+        } else {
+          // Existential — Phase 2 skip body.
+          int depth = 1;
+          while (!at(TokKind::Eof) && depth > 0) {
+            if (at(TokKind::LBrace)) depth++;
+            else if (at(TokKind::RBrace)) depth--;
+            if (depth == 0) break;
+            advance();
+          }
+          expect(TokKind::RBrace, "'}'");
+          t->kind = TypeNodeKind::Unit;  // placeholder
+        }
+        break;
+      }
       case TokKind::LParen: {
         advance();
-        // Tuple or grouped
-        std::vector<TypeNode *> elems;
-        if (!at(TokKind::RParen)) {
-          elems.push_back(parse_type());
-          while (consume(TokKind::Comma)) elems.push_back(parse_type());
+        if (consume(TokKind::RParen)) {
+          t->kind = TypeNodeKind::Unit;
+          break;
         }
+        std::vector<TypeNode *> elems;
+        elems.push_back(parse_type());
+        while (consume(TokKind::Comma)) elems.push_back(parse_type());
         expect(TokKind::RParen, "')'");
         if (elems.size() == 1) {
           *t = *elems[0];
@@ -274,47 +1105,71 @@ private:
         break;
     }
     t->range.end = peek().loc;
-    // Function arrow: ty -> ty
-    if (consume(TokKind::Arrow)) {
-      TypeNode *ret = parse_type();
-      TypeNode *fn = arena_.make<TypeNode>();
-      fn->kind = TypeNodeKind::Fn;
-      fn->n_children = 1;
-      TypeNode *params[1] = {t};
-      fn->children = arena_.copy_array<TypeNode *>(params, 1);
-      fn->result = ret;
-      fn->range.begin = start;
-      fn->range.end = peek().loc;
-      return fn;
-    }
     return t;
   }
 
+  // For type application arguments: a numeric expression or a type.
+  // We try numeric first if the next token is an IntLit, TypeVar, or
+  // arithmetic-leading.
+  TypeNode *parse_type_or_nexp_arg() {
+    if (at(TokKind::IntLit) || at(TokKind::TypeVar) || at(TokKind::Minus)) {
+      // Wrap as IntLit type holder for now.
+      TypeNode *t = arena_.make<TypeNode>();
+      t->kind = TypeNodeKind::IntLit;
+      t->width_nexp = parse_nexp();
+      return t;
+    }
+    return parse_type();
+  }
+
   // ---- Expressions ----
+  // Top-level expression accepts type ascription `e : ty` at the lowest
+  // precedence (after assignment), so things like `(zero_extend(x) : dword)`
+  // and `f(e : ty)` parse correctly.
   Expr *parse_expr() {
-    return parse_expr_assign();
+    Expr *e = parse_expr_assign();
+    if (at(TokKind::Colon)) {
+      advance();
+      TypeNode *ty = parse_type();
+      Expr *cast = arena_.make<Expr>();
+      cast->kind = ExprKind::Cast;
+      cast->value = e;
+      cast->ty = ty;
+      cast->range = e->range;
+      return cast;
+    }
+    return e;
+  }
+
+  // Inside [...] we don't want to consume `..` as field access.
+  Expr *parse_expr_inside_bracket() {
+    return parse_expr_binop(1);
   }
 
   Expr *parse_expr_assign() {
     Expr *lhs = parse_expr_or();
-    if (at(TokKind::Equal) && lhs && lhs->kind == ExprKind::Var) {
-      SourceLoc loc = peek().loc;
+    if (at(TokKind::Equal) && lhs &&
+        (lhs->kind == ExprKind::Var || lhs->kind == ExprKind::Field ||
+         lhs->kind == ExprKind::Index || lhs->kind == ExprKind::Tuple ||
+         lhs->kind == ExprKind::Call /* setter form */ ||
+         lhs->kind == ExprKind::Deref)) {
       advance();
       Expr *rhs = parse_expr_assign();
       Expr *e = arena_.make<Expr>();
       e->kind = ExprKind::Assign;
-      e->name = lhs->name;
       e->value = rhs;
+      e->body = lhs;
+      e->name = lhs->name;
       e->range.begin = lhs->range.begin;
       e->range.end = peek().loc;
-      (void)loc;
       return e;
     }
     return lhs;
   }
 
   // Tiny precedence-climbing for binary infix ops.
-  // Phase 1 only needs the built-in operators.
+  // Phase 2: built-ins from Sail. User-defined operators (added by `infix N`)
+  // get default precedence 7 unless we encounter a fixity decl beforehand.
   int infix_prec(TokKind k) {
     switch (k) {
       case TokKind::PipePipe: return 2;
@@ -324,15 +1179,27 @@ private:
       case TokKind::Lt:
       case TokKind::Le:
       case TokKind::Gt:
-      case TokKind::Ge: return 4;
-      case TokKind::Plus:
-      case TokKind::Minus: return 5;
-      case TokKind::Star:
-      case TokKind::Slash:
-      case TokKind::Percent: return 6;
+      case TokKind::Ge:
+      case TokKind::LtSigned:
+      case TokKind::LeSigned:
+      case TokKind::GtSigned:
+      case TokKind::GeSigned:
+      case TokKind::LtUnsigned:
+      case TokKind::LeUnsigned:
+      case TokKind::GtUnsigned:
+      case TokKind::GeUnsigned: return 4;
       case TokKind::Amp:
       case TokKind::Pipe:
       case TokKind::Caret: return 4;
+      case TokKind::At: return 5;          // Sail concat
+      case TokKind::ShiftL:
+      case TokKind::ShiftR:
+      case TokKind::AShiftR: return 5;
+      case TokKind::Plus:
+      case TokKind::Minus: return 6;
+      case TokKind::Star:
+      case TokKind::Slash:
+      case TokKind::Percent: return 7;
       default: return -1;
     }
   }
@@ -347,6 +1214,14 @@ private:
       case TokKind::Le: return "<=";
       case TokKind::Gt: return ">";
       case TokKind::Ge: return ">=";
+      case TokKind::LtSigned: return "<_s";
+      case TokKind::LeSigned: return "<=_s";
+      case TokKind::GtSigned: return ">_s";
+      case TokKind::GeSigned: return ">=_s";
+      case TokKind::LtUnsigned: return "<_u";
+      case TokKind::LeUnsigned: return "<=_u";
+      case TokKind::GtUnsigned: return ">_u";
+      case TokKind::GeUnsigned: return ">=_u";
       case TokKind::Plus: return "+";
       case TokKind::Minus: return "-";
       case TokKind::Star: return "*";
@@ -355,6 +1230,10 @@ private:
       case TokKind::Amp: return "&";
       case TokKind::Pipe: return "|";
       case TokKind::Caret: return "^";
+      case TokKind::At: return "@";
+      case TokKind::ShiftL: return "<<";
+      case TokKind::ShiftR: return ">>";
+      case TokKind::AShiftR: return ">>>";
       default: return "?";
     }
   }
@@ -426,6 +1305,33 @@ private:
         call->range.begin = start;
         call->range.end = peek().loc;
         e = call;
+      } else if (at(TokKind::Dot) && peek(1).kind == TokKind::Ident) {
+        advance();  // .
+        Expr *f = arena_.make<Expr>();
+        f->kind = ExprKind::Field;
+        f->value = e;
+        f->name = peek().value;
+        advance();
+        f->range.begin = e->range.begin;
+        f->range.end = peek().loc;
+        e = f;
+      } else if (consume(TokKind::LBracket)) {
+        // e[i] or e[hi..lo]
+        Expr *lo = parse_expr_inside_bracket();
+        Expr *hi = nullptr;
+        if (at(TokKind::Dot) && peek(1).kind == TokKind::Dot) {
+          advance(); advance();
+          hi = parse_expr_inside_bracket();
+        }
+        expect(TokKind::RBracket, "']'");
+        Expr *idx = arena_.make<Expr>();
+        idx->kind = ExprKind::Index;
+        idx->value = e;
+        idx->idx_lo = lo;
+        idx->idx_hi = hi;
+        idx->range.begin = e->range.begin;
+        idx->range.end = peek().loc;
+        e = idx;
       } else {
         break;
       }
@@ -482,6 +1388,16 @@ private:
       e->range = range_from(start);
       return e;
     }
+    if (at(TokKind::TypeVar)) {
+      // 'n in expression position refers to the numeric value of the
+      // type variable. Treat it as a Var lookup; sema will resolve.
+      Expr *e = arena_.make<Expr>();
+      e->kind = ExprKind::Var;
+      e->name = peek().value;
+      advance();
+      e->range = range_from(start);
+      return e;
+    }
     if (at(TokKind::LParen)) {
       advance();
       if (consume(TokKind::RParen)) {
@@ -491,6 +1407,17 @@ private:
         return e;
       }
       Expr *first = parse_expr();
+      // Type ascription: (e : ty)
+      if (consume(TokKind::Colon)) {
+        TypeNode *ty = parse_type();
+        expect(TokKind::RParen, "')'");
+        Expr *e = arena_.make<Expr>();
+        e->kind = ExprKind::Cast;
+        e->value = first;
+        e->ty = ty;
+        e->range = range_from(start);
+        return e;
+      }
       if (consume(TokKind::Comma)) {
         // Tuple
         std::vector<Expr *> elems = {first};
@@ -507,8 +1434,220 @@ private:
       expect(TokKind::RParen, "')'");
       return first;
     }
+    if (at(TokKind::LBracket)) {
+      // Vector literal [e, e, ...]
+      advance();
+      std::vector<Expr *> elems;
+      if (!at(TokKind::RBracket)) {
+        elems.push_back(parse_expr());
+        while (consume(TokKind::Comma)) elems.push_back(parse_expr());
+      }
+      expect(TokKind::RBracket, "']'");
+      Expr *e = arena_.make<Expr>();
+      e->kind = ExprKind::Vector;
+      e->n_children = uint32_t(elems.size());
+      e->children = arena_.copy_array(elems.data(), elems.size());
+      e->range = range_from(start);
+      return e;
+    }
     if (at(TokKind::LBrace)) {
+      // Could be a block or a struct-update expression `{ e with f = v }`.
+      // Lookahead: scan past the opening { for the keyword `with` at depth 1
+      // before any `;` or matching `}`.
+      size_t save = pos_;
+      advance();  // consume {
+      bool is_update = false;
+      int depth = 1;
+      while (!at(TokKind::Eof) && depth > 0) {
+        if (at(TokKind::LBrace) || at(TokKind::LParen) || at(TokKind::LBracket))
+          depth++;
+        else if (at(TokKind::RBrace) || at(TokKind::RParen) || at(TokKind::RBracket)) {
+          depth--;
+          if (depth == 0) break;
+        }
+        if (depth == 1 && at(TokKind::Semicolon)) break;
+        if (depth == 1 && peek().kind == TokKind::Ident) {
+          std::string n(interner_.str(peek().value));
+          if (n == "with") { is_update = true; break; }
+        }
+        advance();
+      }
+      pos_ = save;
+      if (is_update) {
+        advance();  // {
+        Expr *base = parse_expr();
+        // Expect 'with' identifier
+        if (at(TokKind::Ident) &&
+            std::string(interner_.str(peek().value)) == "with") {
+          advance();
+        }
+        std::vector<StructFieldInit> fields;
+        while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+          if (!at(TokKind::Ident)) { advance(); continue; }
+          StructFieldInit f;
+          f.name = peek().value;
+          advance();
+          expect(TokKind::Equal, "'='");
+          f.value = parse_expr();
+          fields.push_back(f);
+          if (!consume(TokKind::Comma)) break;
+        }
+        expect(TokKind::RBrace, "'}'");
+        Expr *e = arena_.make<Expr>();
+        e->kind = ExprKind::StructUpdate;
+        e->value = base;
+        e->n_fields = uint32_t(fields.size());
+        StructFieldInit *arr = arena_.make_array<StructFieldInit>(fields.size());
+        for (size_t i = 0; i < fields.size(); i++) arr[i] = fields[i];
+        e->fields = arr;
+        e->range = range_from(start);
+        return e;
+      }
       return parse_block();
+    }
+    if (consume(TokKind::Kw_struct)) {
+      // struct { f = e, ... }
+      expect(TokKind::LBrace, "'{'");
+      std::vector<StructFieldInit> fields;
+      while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+        if (!at(TokKind::Ident)) {
+          diag_.error(peek().loc, "expected field name");
+          advance();
+          continue;
+        }
+        StructFieldInit f;
+        f.name = peek().value;
+        advance();
+        expect(TokKind::Equal, "'='");
+        f.value = parse_expr();
+        fields.push_back(f);
+        if (!consume(TokKind::Comma)) break;
+      }
+      expect(TokKind::RBrace, "'}'");
+      Expr *e = arena_.make<Expr>();
+      e->kind = ExprKind::StructLit;
+      e->n_fields = uint32_t(fields.size());
+      StructFieldInit *arr = arena_.make_array<StructFieldInit>(fields.size());
+      for (size_t i = 0; i < fields.size(); i++) arr[i] = fields[i];
+      e->fields = arr;
+      e->range = range_from(start);
+      return e;
+    }
+    if (consume(TokKind::Kw_match)) {
+      Expr *scrut = parse_expr();
+      expect(TokKind::LBrace, "'{'");
+      std::vector<MatchArm> arms;
+      while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+        MatchArm a;
+        a.pat = parse_pattern();
+        if (consume(TokKind::Kw_if)) a.guard = parse_expr();
+        expect(TokKind::FatArrow, "'=>'");
+        a.body = parse_expr();
+        arms.push_back(a);
+        if (!consume(TokKind::Comma)) break;
+      }
+      expect(TokKind::RBrace, "'}'");
+      Expr *e = arena_.make<Expr>();
+      e->kind = ExprKind::Match;
+      e->body = scrut;
+      e->n_arms = uint32_t(arms.size());
+      MatchArm *arr = arena_.make_array<MatchArm>(arms.size());
+      for (size_t i = 0; i < arms.size(); i++) arr[i] = arms[i];
+      e->arms = arr;
+      e->range = range_from(start);
+      return e;
+    }
+    if (consume(TokKind::Kw_throw)) {
+      Expr *e = arena_.make<Expr>();
+      e->kind = ExprKind::Throw;
+      if (!at(TokKind::Semicolon) && !at(TokKind::RBrace))
+        e->value = parse_expr();
+      e->range = range_from(start);
+      return e;
+    }
+    if (consume(TokKind::Kw_try)) {
+      Expr *body = parse_expr();
+      expect(TokKind::Kw_catch, "'catch'");
+      expect(TokKind::LBrace, "'{'");
+      std::vector<MatchArm> arms;
+      while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+        MatchArm a;
+        a.pat = parse_pattern();
+        if (consume(TokKind::Kw_if)) a.guard = parse_expr();
+        expect(TokKind::FatArrow, "'=>'");
+        a.body = parse_expr();
+        arms.push_back(a);
+        if (!consume(TokKind::Comma)) break;
+      }
+      expect(TokKind::RBrace, "'}'");
+      Expr *e = arena_.make<Expr>();
+      e->kind = ExprKind::Try;
+      e->body = body;
+      e->n_arms = uint32_t(arms.size());
+      MatchArm *arr = arena_.make_array<MatchArm>(arms.size());
+      for (size_t i = 0; i < arms.size(); i++) arr[i] = arms[i];
+      e->arms = arr;
+      e->range = range_from(start);
+      return e;
+    }
+    if (consume(TokKind::Kw_assert)) {
+      // assert(e1[, e2])
+      expect(TokKind::LParen, "'('");
+      std::vector<Expr *> args;
+      if (!at(TokKind::RParen)) {
+        args.push_back(parse_expr());
+        while (consume(TokKind::Comma)) args.push_back(parse_expr());
+      }
+      expect(TokKind::RParen, "')'");
+      Expr *e = arena_.make<Expr>();
+      e->kind = ExprKind::Call;
+      e->name = interner_.intern("sail_assert");
+      e->n_children = uint32_t(args.size());
+      e->children = arena_.copy_array(args.data(), args.size());
+      e->range = range_from(start);
+      return e;
+    }
+    if (consume(TokKind::Kw_foreach)) {
+      // foreach (i from lo to hi by step) body
+      // For Phase 2 we just consume the structure.
+      if (consume(TokKind::LParen)) {
+        int depth = 1;
+        while (!at(TokKind::Eof) && depth > 0) {
+          if (at(TokKind::LParen)) depth++;
+          else if (at(TokKind::RParen)) depth--;
+          if (depth == 0) break;
+          advance();
+        }
+        expect(TokKind::RParen, "')'");
+      }
+      Expr *body = parse_expr();
+      Expr *e = arena_.make<Expr>();
+      e->kind = ExprKind::Foreach;
+      e->body = body;
+      e->range = range_from(start);
+      return e;
+    }
+    if (consume(TokKind::Kw_while)) {
+      Expr *cond = parse_expr();
+      expect(TokKind::Kw_do, "'do'");
+      Expr *body = parse_expr();
+      Expr *e = arena_.make<Expr>();
+      e->kind = ExprKind::While;
+      e->cond = cond;
+      e->body = body;
+      e->range = range_from(start);
+      return e;
+    }
+    if (consume(TokKind::Kw_repeat)) {
+      Expr *body = parse_expr();
+      expect(TokKind::Kw_until, "'until'");
+      Expr *cond = parse_expr();
+      Expr *e = arena_.make<Expr>();
+      e->kind = ExprKind::Repeat;
+      e->body = body;
+      e->cond = cond;
+      e->range = range_from(start);
+      return e;
     }
     if (consume(TokKind::Kw_if)) {
       Expr *cond = parse_expr();
@@ -558,12 +1697,58 @@ private:
     return e;
   }
 
+  // Parse one statement inside a block. Statements include:
+  //   let pat [: ty] = expr     (no `in`; binds in the rest of the block)
+  //   var pat [: ty] = expr     (mutable binding)
+  //   expr                      (expression statement)
+  // The Sail Sail-style `let ... in body` form is parsed by parse_expr_primary.
+  Expr *parse_stmt() {
+    SourceLoc start = peek().loc;
+    if (at(TokKind::Kw_let) || at(TokKind::Kw_var)) {
+      // We need to disambiguate `let ... in body` (an expression) from
+      // `let ... ;` (a statement). Look ahead: scan past the binding for
+      // the next `in` vs `;`/`}` at the same depth. Easier: try the
+      // statement form, then if we see `in` we'll have already parsed the
+      // value and can wrap as a Let with body parsed afterwards.
+      bool is_var = at(TokKind::Kw_var);
+      advance();
+      Pattern *pat = parse_pattern();
+      TypeNode *ty = nullptr;
+      if (consume(TokKind::Colon)) ty = parse_type();
+      expect(TokKind::Equal, "'='");
+      Expr *value = parse_expr();
+      // If we see `in`, this is the expression form: build a Let expr.
+      if (consume(TokKind::Kw_in)) {
+        Expr *body = parse_expr();
+        Expr *let = arena_.make<Expr>();
+        let->kind = ExprKind::Let;
+        let->pat = pat;
+        let->value = value;
+        let->body = body;
+        let->ty = ty;
+        let->range = range_from(start);
+        return let;
+      }
+      // Statement form: produce a Let with empty body; the block builds
+      // a chain of nested Lets so that scope works correctly.
+      Expr *let = arena_.make<Expr>();
+      let->kind = ExprKind::Let;
+      let->pat = pat;
+      let->value = value;
+      let->ty = ty;
+      let->bool_val = is_var;  // hijack to mark mutable
+      let->range = range_from(start);
+      return let;
+    }
+    return parse_expr();
+  }
+
   Expr *parse_block() {
     SourceLoc start = peek().loc;
     expect(TokKind::LBrace, "'{'");
     std::vector<Expr *> stmts;
     while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
-      Expr *e = parse_expr();
+      Expr *e = parse_stmt();
       if (e) stmts.push_back(e);
       if (!consume(TokKind::Semicolon)) break;
     }
@@ -578,27 +1763,109 @@ private:
 
   Pattern *parse_pattern() {
     SourceLoc start = peek().loc;
+    Pattern *p = parse_pattern_atom();
+    // pat as name
+    if (p && consume(TokKind::Kw_as)) {
+      if (at(TokKind::Ident)) {
+        Pattern *outer = arena_.make<Pattern>();
+        outer->kind = PatKind::As;
+        outer->name = peek().value;
+        outer->inner = p;
+        outer->range = SourceRange{start, peek().loc};
+        advance();
+        return outer;
+      }
+    }
+    return p;
+  }
+
+  Pattern *parse_pattern_atom() {
+    SourceLoc start = peek().loc;
     Pattern *p = arena_.make<Pattern>();
+    p->range.begin = start;
     if (consume(TokKind::Underscore)) {
       p->kind = PatKind::Wildcard;
-    } else if (at(TokKind::Ident)) {
+    } else if (at(TokKind::TypeVar)) {
+      // let 'n = expr — bind a numeric type variable to a runtime value.
       p->kind = PatKind::Var;
       p->name = peek().value;
       advance();
+    } else if (at(TokKind::Ident)) {
+      Symbol n = peek().value;
+      advance();
+      // Could be a constructor: Foo(args) or just a var.
+      if (consume(TokKind::LParen)) {
+        std::vector<Pattern *> args;
+        if (!at(TokKind::RParen)) {
+          args.push_back(parse_pattern());
+          while (consume(TokKind::Comma)) args.push_back(parse_pattern());
+        }
+        expect(TokKind::RParen, "')'");
+        p->kind = PatKind::Constructor;
+        p->name = n;
+        p->n_children = uint32_t(args.size());
+        p->children = arena_.copy_array(args.data(), args.size());
+      } else {
+        p->kind = PatKind::Var;
+        p->name = n;
+      }
     } else if (at(TokKind::IntLit)) {
       p->kind = PatKind::IntLit;
       p->int_val = std::strtoll(
           std::string(interner_.str(peek().value)).c_str(), nullptr, 10);
       advance();
-    } else if (at(TokKind::Kw_true)) {
-      advance(); p->kind = PatKind::BoolLit; p->bool_val = true;
-    } else if (at(TokKind::Kw_false)) {
-      advance(); p->kind = PatKind::BoolLit; p->bool_val = false;
+    } else if (at(TokKind::BitsLit)) {
+      p->kind = PatKind::BitsLit;
+      p->name = peek().value;
+      advance();
+    } else if (at(TokKind::StringLit)) {
+      p->kind = PatKind::StringLit;
+      p->name = peek().value;
+      advance();
+    } else if (consume(TokKind::Kw_true)) {
+      p->kind = PatKind::BoolLit;
+      p->bool_val = true;
+    } else if (consume(TokKind::Kw_false)) {
+      p->kind = PatKind::BoolLit;
+      p->bool_val = false;
+    } else if (consume(TokKind::LParen)) {
+      // Tuple pattern
+      std::vector<Pattern *> elems;
+      if (!at(TokKind::RParen)) {
+        elems.push_back(parse_pattern());
+        while (consume(TokKind::Comma)) elems.push_back(parse_pattern());
+      }
+      expect(TokKind::RParen, "')'");
+      if (elems.size() == 1) {
+        return elems[0];
+      }
+      p->kind = PatKind::Tuple;
+      p->n_children = uint32_t(elems.size());
+      p->children = arena_.copy_array(elems.data(), elems.size());
+    } else if (consume(TokKind::Kw_struct)) {
+      expect(TokKind::LBrace, "'{'");
+      std::vector<StructPatField> fs;
+      while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+        if (!at(TokKind::Ident)) { advance(); continue; }
+        StructPatField sf;
+        sf.name = peek().value;
+        advance();
+        if (consume(TokKind::Equal)) sf.pat = parse_pattern();
+        else sf.pat = nullptr;
+        fs.push_back(sf);
+        if (!consume(TokKind::Comma)) break;
+      }
+      expect(TokKind::RBrace, "'}'");
+      p->kind = PatKind::Struct;
+      p->n_fields = uint32_t(fs.size());
+      StructPatField *arr = arena_.make_array<StructPatField>(fs.size());
+      for (size_t i = 0; i < fs.size(); i++) arr[i] = fs[i];
+      p->fields = arr;
     } else {
       diag_.error(peek().loc, "expected pattern");
       p->kind = PatKind::Wildcard;
     }
-    p->range = SourceRange{start, peek().loc};
+    p->range.end = peek().loc;
     return p;
   }
 };
