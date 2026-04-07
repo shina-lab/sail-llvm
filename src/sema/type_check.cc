@@ -95,7 +95,8 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     case TypeNodeKind::Named: {
       // Look up the named type in the struct registry. If it's a known
       // struct, build a Tuple Type with the field types in declaration
-      // order — codegen will treat structs as tuples internally.
+      // order — codegen treats structs as tuples internally — and stamp
+      // the struct's name id so Field access can find it later.
       if (prog && tn->name.valid()) {
         auto it = prog->structs.find(tn->name.id);
         if (it != prog->structs.end()) {
@@ -106,6 +107,7 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
           for (size_t i = 0; i < si.field_types.size(); i++)
             kids[i] = si.field_types[i];
           t->children = kids;
+          t->struct_name_id = tn->name.id;
           return t;
         }
       }
@@ -145,10 +147,31 @@ public:
 
   void run(const std::vector<File> &files) {
     install_builtins();
-    // Pass 1: register all top-level signatures, types, and values.
+    // Pass 1a: register all type declarations first, so that subsequent
+    // function signatures can resolve named types (struct fields, params)
+    // even when they're declared later in the same file.
     for (const File &f : files) {
       for (uint32_t i = 0; i < f.n_decls; i++) {
-        register_decl(f.decls[i]);
+        const Decl *d = f.decls[i];
+        if (d->kind == DeclKind::StructDef ||
+            d->kind == DeclKind::UnionDef ||
+            d->kind == DeclKind::EnumDef ||
+            d->kind == DeclKind::TypeAlias) {
+          register_decl(d);
+        }
+      }
+    }
+    // Pass 1b: register everything else (function signatures, vals, lets,
+    // registers). lower_type_node now sees the full struct registry.
+    for (const File &f : files) {
+      for (uint32_t i = 0; i < f.n_decls; i++) {
+        const Decl *d = f.decls[i];
+        if (d->kind != DeclKind::StructDef &&
+            d->kind != DeclKind::UnionDef &&
+            d->kind != DeclKind::EnumDef &&
+            d->kind != DeclKind::TypeAlias) {
+          register_decl(d);
+        }
       }
     }
     // Pass 2: check function bodies (permissively).
@@ -257,7 +280,7 @@ private:
   void register_decl(const Decl *d) {
     switch (d->kind) {
       case DeclKind::ValSpec: {
-        Type *ty = d->type ? lower_type_node(d->type, arena_) : unknown();
+        Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
         out_->globals[d->name.id] = ty;
         break;
       }
@@ -266,9 +289,9 @@ private:
         std::vector<Type *> params;
         for (uint32_t i = 0; i < fd->n_params; i++)
           params.push_back(fd->params[i]->ty
-                               ? lower_type_node(fd->params[i]->ty, arena_)
+                               ? lower_type_node(fd->params[i]->ty, arena_, out_)
                                : unknown());
-        Type *ret = fd->return_ty ? lower_type_node(fd->return_ty, arena_)
+        Type *ret = fd->return_ty ? lower_type_node(fd->return_ty, arena_, out_)
                                   : unknown();
         Type *fn = make_fn(arena_, params, ret);
         // User definitions always shadow builtin placeholders. If a val
@@ -288,7 +311,7 @@ private:
         break;
       }
       case DeclKind::Let: {
-        Type *ty = d->type ? lower_type_node(d->type, arena_) : unknown();
+        Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
         out_->globals[d->name.id] = ty;
         break;
       }
@@ -307,7 +330,7 @@ private:
           const StructField &f = d->fields[i];
           info.field_names.push_back(f.name);
           info.field_types.push_back(
-              f.ty ? lower_type_node(f.ty, arena_) : unknown());
+              f.ty ? lower_type_node(f.ty, arena_, out_) : unknown());
           info.field_index[f.name.id] = i;
         }
         out_->structs[d->name.id] = std::move(info);
@@ -325,7 +348,7 @@ private:
         break;
       case DeclKind::RegisterDef:
         out_->globals[d->name.id] =
-            d->type ? lower_type_node(d->type, arena_) : unknown();
+            d->type ? lower_type_node(d->type, arena_, out_) : unknown();
         break;
       default:
         break;
@@ -495,7 +518,7 @@ private:
         break;
       case ExprKind::Cast:
         if (e->value) check_expr(e->value);
-        t = e->ty ? lower_type_node(e->ty, arena_) : unknown();
+        t = e->ty ? lower_type_node(e->ty, arena_, out_) : unknown();
         break;
       case ExprKind::Foreach:
       case ExprKind::While:

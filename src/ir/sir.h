@@ -25,6 +25,10 @@ struct SType {
   // owned by the SModule. n_elems is the count.
   const SType *elems = nullptr;
   uint32_t n_elems = 0;
+  // For Tuple: optional name of the originating Sail struct (Symbol id),
+  // 0 if it's an anonymous tuple. Used by Field access to find the
+  // field index via the sema StructInfo registry.
+  uint32_t struct_name_id = 0;
 };
 
 inline SType st(SKind k, uint32_t w = 0) {

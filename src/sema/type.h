@@ -30,6 +30,9 @@ struct Type {
   uint32_t n_children = 0;
   // Fn return.
   Type *result = nullptr;
+  // For Tuple types that originated from a struct definition: the
+  // struct's interned name id (0 = anonymous tuple).
+  uint32_t struct_name_id = 0;
 };
 
 inline bool type_eq(const Type *a, const Type *b) {

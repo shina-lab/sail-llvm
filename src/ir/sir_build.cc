@@ -30,7 +30,9 @@ SType lower_type_into(SModule *out, const Type *t) {
       std::vector<SType> elems;
       for (uint32_t i = 0; i < t->n_children; i++)
         elems.push_back(lower_type_into(out, t->children[i]));
-      return out->make_tuple_ty(std::move(elems));
+      SType st_t = out->make_tuple_ty(std::move(elems));
+      st_t.struct_name_id = t->struct_name_id;
+      return st_t;
     }
     default: return st(SKind::Unit);
   }
@@ -597,6 +599,87 @@ private:
         i.ty = tt;
         i.args = vals;
         return emit(std::move(i));
+      }
+      case ExprKind::StructLit: {
+        // Use the surrounding expected type to find the struct, so the
+        // field order matches the declaration regardless of source order.
+        uint32_t struct_id = 0;
+        if (!expected_ty_stack_.empty() &&
+            expected_ty_stack_.back().k == SKind::Tuple) {
+          struct_id = expected_ty_stack_.back().struct_name_id;
+        }
+        const StructInfo *si = nullptr;
+        if (struct_id != 0) {
+          auto it = prog_.structs.find(struct_id);
+          if (it != prog_.structs.end()) si = &it->second;
+        }
+        if (!si) {
+          // Fall back: build an anonymous tuple in source order.
+          std::vector<ValueId> vals;
+          std::vector<SType> elem_tys;
+          for (uint32_t i = 0; i < e->n_fields; i++) {
+            ValueId v = lower_expr(e->fields[i].value);
+            vals.push_back(v);
+            elem_tys.push_back(value_ty_for(v));
+          }
+          SType tt = out_->make_tuple_ty(elem_tys);
+          SInstr i;
+          i.k = IKind::MakeTuple;
+          i.ty = tt;
+          i.args = vals;
+          return emit(std::move(i));
+        }
+        // Reorder source fields by struct declaration index.
+        std::vector<ValueId> vals(si->field_names.size(), kInvalidValue);
+        for (uint32_t i = 0; i < e->n_fields; i++) {
+          auto it = si->field_index.find(e->fields[i].name.id);
+          if (it == si->field_index.end()) continue;
+          vals[it->second] = lower_expr(e->fields[i].value);
+        }
+        // Fill any missing fields with a zero of the right LLVM type.
+        std::vector<SType> elem_tys;
+        for (size_t i = 0; i < si->field_types.size(); i++) {
+          SType etyp = lower_type_into(out_, si->field_types[i]);
+          elem_tys.push_back(etyp);
+          if (vals[i] == kInvalidValue) {
+            // Default-initialize: zero of etyp width.
+            uint32_t w = etyp.width ? etyp.width : 64;
+            vals[i] = emit_const_int(0, w);
+          }
+        }
+        SType tt = out_->make_tuple_ty(elem_tys);
+        tt.struct_name_id = struct_id;
+        SInstr i;
+        i.k = IKind::MakeTuple;
+        i.ty = tt;
+        i.args = vals;
+        return emit(std::move(i));
+      }
+      case ExprKind::Field: {
+        // e.f — look up f in the struct registry by the value's struct id.
+        ValueId v = lower_expr(e->value);
+        SType vt = value_ty_for(v);
+        if (vt.k != SKind::Tuple || vt.struct_name_id == 0) {
+          diag_.error(e->range.begin, "field access on non-struct value");
+          return kInvalidValue;
+        }
+        auto it = prog_.structs.find(vt.struct_name_id);
+        if (it == prog_.structs.end()) return kInvalidValue;
+        const StructInfo &si = it->second;
+        auto fit = si.field_index.find(e->name.id);
+        if (fit == si.field_index.end()) {
+          diag_.error(e->range.begin,
+                      std::string("unknown field: ") +
+                          std::string(interner_.str(e->name)));
+          return kInvalidValue;
+        }
+        uint32_t idx = fit->second;
+        SInstr ext;
+        ext.k = IKind::TupleField;
+        ext.args = {v};
+        ext.int_val = int64_t(idx);
+        ext.ty = (idx < vt.n_elems) ? vt.elems[idx] : st(SKind::FInt, 64);
+        return emit(std::move(ext));
       }
       case ExprKind::Index: {
         // bv[hi..lo] -> trunc((bv >> lo), hi - lo + 1)
