@@ -183,6 +183,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_stack_machine
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/stack_machine.sail
+    -DEXPECT=60\n150
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/stack_machine
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_tiny_isa
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
