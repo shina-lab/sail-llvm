@@ -420,8 +420,24 @@ private:
     if (!p) return emit_const_int(1, 1);
     switch (p->kind) {
       case PatKind::Wildcard:
-      case PatKind::Var:
         return emit_const_int(1, 1);
+      case PatKind::Var: {
+        // The parser produces Var for any uppercase identifier, but
+        // some of those are actually nullary enum variants. Check the
+        // enum registry: if the name matches a variant, treat it as a
+        // constructor pattern (compare scrut to the variant's tag).
+        auto eit = prog_.enum_variant_value.find(p->name.id);
+        if (eit != prog_.enum_variant_value.end()) {
+          uint32_t w = scrut_ty.width ? scrut_ty.width : 64;
+          ValueId k = emit_const_int(eit->second, w);
+          SInstr cmp;
+          cmp.k = IKind::ICmpEq;
+          cmp.ty = st(SKind::Bool);
+          cmp.args = {scrut, k};
+          return emit(std::move(cmp));
+        }
+        return emit_const_int(1, 1);
+      }
       case PatKind::IntLit: {
         uint32_t w = scrut_ty.width ? scrut_ty.width : 64;
         ValueId k = emit_const_int(p->int_val, w);
@@ -449,6 +465,21 @@ private:
         cmp.ty = st(SKind::Bool);
         cmp.args = {scrut, k};
         return emit(std::move(cmp));
+      }
+      case PatKind::Constructor: {
+        // Enum variant pattern: compare scrutinee against the variant tag.
+        auto eit = prog_.enum_variant_value.find(p->name.id);
+        if (eit != prog_.enum_variant_value.end() && p->n_children == 0) {
+          uint32_t w = scrut_ty.width ? scrut_ty.width : 64;
+          ValueId k = emit_const_int(eit->second, w);
+          SInstr cmp;
+          cmp.k = IKind::ICmpEq;
+          cmp.ty = st(SKind::Bool);
+          cmp.args = {scrut, k};
+          return emit(std::move(cmp));
+        }
+        // Other constructors (union variants with payloads) — not yet.
+        return emit_const_int(0, 1);
       }
       case PatKind::Tuple: {
         // AND together the per-element matches.
@@ -482,7 +513,11 @@ private:
   void bind_pattern_locals(Pattern *p, ValueId scrut, SType scrut_ty) {
     if (!p) return;
     if (p->kind == PatKind::Var && p->name.valid()) {
-      locals_[p->name.id] = scrut;
+      // Don't bind enum variants — those are constants, not bindings.
+      if (prog_.enum_variant_value.find(p->name.id) ==
+          prog_.enum_variant_value.end()) {
+        locals_[p->name.id] = scrut;
+      }
       return;
     }
     if (p->kind == PatKind::Tuple) {
@@ -570,6 +605,11 @@ private:
           return emit_load(mit->second.slot, mit->second.ty);
         auto it = locals_.find(e->name.id);
         if (it != locals_.end()) return it->second;
+        // Enum variant in expression position: emit its tag value.
+        auto eit = prog_.enum_variant_value.find(e->name.id);
+        if (eit != prog_.enum_variant_value.end()) {
+          return emit_const_int(eit->second);
+        }
         diag_.error(e->range.begin,
                     std::string("unresolved variable: ") +
                         std::string(interner_.str(e->name)));

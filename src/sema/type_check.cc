@@ -341,11 +341,20 @@ private:
         for (uint32_t i = 0; i < d->n_union_vars; i++)
           out_->globals[d->union_vars[i].name.id] = unknown();
         break;
-      case DeclKind::EnumDef:
+      case DeclKind::EnumDef: {
         type_names_.insert(d->name.id);
-        for (uint32_t i = 0; i < d->n_enum_vars; i++)
-          out_->globals[d->enum_vars[i].name.id] = unknown();
+        EnumInfo info;
+        info.name = d->name;
+        for (uint32_t i = 0; i < d->n_enum_vars; i++) {
+          Symbol vn = d->enum_vars[i].name;
+          info.variants.push_back(vn);
+          info.variant_tag[vn.id] = int64_t(i);
+          out_->globals[vn.id] = make_simple(arena_, TypeKind::Int);
+          out_->enum_variant_value[vn.id] = int64_t(i);
+        }
+        out_->enums[d->name.id] = std::move(info);
         break;
+      }
       case DeclKind::RegisterDef:
         out_->globals[d->name.id] =
             d->type ? lower_type_node(d->type, arena_, out_) : unknown();

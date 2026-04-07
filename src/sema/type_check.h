@@ -22,6 +22,14 @@ struct StructInfo {
   std::unordered_map<uint32_t, uint32_t> field_index;
 };
 
+// Enum information: variant name -> integer tag value.
+struct EnumInfo {
+  Symbol name;
+  std::vector<Symbol> variants;
+  // variant name id -> tag value (0..N-1)
+  std::unordered_map<uint32_t, int64_t> variant_tag;
+};
+
 struct ElaboratedProgram {
   // function name -> Type* (Fn type)
   std::unordered_map<uint32_t, Type *> globals;
@@ -29,6 +37,12 @@ struct ElaboratedProgram {
   std::vector<FunDef *> functions;
   // Registered struct definitions, keyed by struct name id.
   std::unordered_map<uint32_t, StructInfo> structs;
+  // Registered enum definitions, keyed by enum name id.
+  std::unordered_map<uint32_t, EnumInfo> enums;
+  // For each enum variant name, the value to substitute when it
+  // appears in expression position. Lets the SIR builder lower
+  // `Red` (enum variant) as a ConstInt of the right tag.
+  std::unordered_map<uint32_t, int64_t> enum_variant_value;
 };
 
 void type_check(const std::vector<File> &files, Arena &type_arena,
