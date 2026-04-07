@@ -3,5 +3,8 @@ default Order dec
 function main() = {
   print_bits(0xff);
   print_bits(0xdeadbeef);
-  print_bits(0b1010)
+  print_bits(0b1010);
+  print_bits(0xff & 0x0f);
+  print_bits(0xa0 | 0x05);
+  print_bits(0xff ^ 0xaa)
 }

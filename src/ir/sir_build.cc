@@ -118,6 +118,21 @@ private:
 
   std::vector<SType> expected_ty_stack_;
 
+  // Look up the SIR type of a previously-emitted ValueId. We walk the
+  // current function's instruction list backward — fine because most
+  // operands are recently produced. Phase 4 will track this in a map.
+  SType value_ty_for(ValueId v) {
+    if (v == kInvalidValue) return st(SKind::Unit);
+    // Parameters are 0..n_params-1 and have known types.
+    if (v < uint32_t(cur_->param_tys.size())) return cur_->param_tys[v];
+    for (auto it = cur_->instrs.rbegin(); it != cur_->instrs.rend(); ++it) {
+      if (it->result == v) return it->ty;
+    }
+    for (const auto &a : cur_->entry_allocas)
+      if (a.result == v) return st(SKind::FInt, 64);  // pointer slot — type elided
+    return st(SKind::Unit);
+  }
+
   ValueId emit(SInstr instr) {
     if (instr.k != IKind::Ret && instr.k != IKind::Store &&
         instr.k != IKind::Br && instr.k != IKind::CondBr &&
@@ -272,8 +287,17 @@ private:
         if (is_known_arith_op(name) && e->n_children == 2) {
           ValueId a = lower_expr(e->children[0]);
           ValueId b = lower_expr(e->children[1]);
+          // Infer result type from operands: if either is FBits(N) we
+          // produce FBits(N); otherwise default to FInt(64).
+          SType ta = value_ty_for(a);
+          SType tb = value_ty_for(b);
+          SType rty = st(SKind::FInt, 64);
+          if (ta.k == SKind::FBits || tb.k == SKind::FBits) {
+            uint32_t w = ta.k == SKind::FBits ? ta.width : tb.width;
+            rty = st(SKind::FBits, w);
+          }
           SInstr i;
-          i.ty = st(SKind::FInt, 64);
+          i.ty = rty;
           if (name == "+") i.k = IKind::Add;
           else if (name == "-") i.k = IKind::Sub;
           else if (name == "*") i.k = IKind::Mul;
