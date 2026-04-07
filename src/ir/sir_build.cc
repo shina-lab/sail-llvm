@@ -155,37 +155,71 @@ private:
   };
   std::vector<PendingSpec> spec_worklist_;
 
+  // Recursively encode an SType so two structurally distinct types
+  // never share a key (and so two identical types always do).
+  void append_type_key(std::string &s, const SType &p) {
+    s += std::to_string(int(p.k));
+    s += ":";
+    s += std::to_string(p.width);
+    if (p.k == SKind::Tuple) {
+      s += ":";
+      s += std::to_string(p.struct_name_id);
+      s += "[";
+      for (uint32_t i = 0; i < p.n_elems; i++) {
+        if (i) s += ",";
+        append_type_key(s, p.elems[i]);
+      }
+      s += "]";
+    }
+  }
+
   // Compute a stable string key from a function name + parameter types.
   // Same key => same specialization.
   std::string spec_key(uint32_t name_id, const std::vector<SType> &params) {
     std::string s = std::to_string(name_id);
     for (const SType &p : params) {
       s += "|";
-      s += std::to_string(int(p.k));
-      s += ":";
-      s += std::to_string(p.width);
+      append_type_key(s, p);
     }
     return s;
   }
 
-  // Build a mangled name for a specialization. Uses the original Sail
-  // name plus a suffix derived from the parameter shapes.
+  void append_mangle(std::string &s, const SType &p) {
+    switch (p.k) {
+      case SKind::Unit: s += "u"; break;
+      case SKind::Bool: s += "b"; break;
+      case SKind::FInt: s += "i" + std::to_string(p.width); break;
+      case SKind::FBits: s += "B" + std::to_string(p.width); break;
+      case SKind::Str: s += "s"; break;
+      case SKind::Tuple:
+        s += "T";
+        if (p.struct_name_id) {
+          s += "n" + std::to_string(p.struct_name_id);
+        }
+        s += std::to_string(p.n_elems);
+        // Recursively encode element types so two structurally distinct
+        // anonymous tuples with the same arity don't collide.
+        if (p.n_elems > 0 && p.n_elems <= 4) {
+          // For small tuples include each element; for larger structs
+          // the struct_name_id already disambiguates.
+          s += "$";
+          for (uint32_t i = 0; i < p.n_elems; i++) {
+            append_mangle(s, p.elems[i]);
+            s += "_";
+          }
+          if (s.back() == '_') s.pop_back();
+        }
+        break;
+    }
+  }
+
   std::string mangle_spec(std::string_view base,
                           const std::vector<SType> &params) {
     std::string s(base);
     if (params.empty()) return s;
-    // Skip the suffix for the default (single) specialization to keep
-    // call sites readable. The default is added at signature time.
     s += "$";
     for (const SType &p : params) {
-      switch (p.k) {
-        case SKind::Unit: s += "u"; break;
-        case SKind::Bool: s += "b"; break;
-        case SKind::FInt: s += "i" + std::to_string(p.width); break;
-        case SKind::FBits: s += "B" + std::to_string(p.width); break;
-        case SKind::Str: s += "s"; break;
-        case SKind::Tuple: s += "T" + std::to_string(p.n_elems); break;
-      }
+      append_mangle(s, p);
       s += "_";
     }
     if (!s.empty() && s.back() == '_') s.pop_back();
