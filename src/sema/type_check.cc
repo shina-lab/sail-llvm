@@ -93,11 +93,14 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     case TypeNodeKind::List:
       return make_simple(a, TypeKind::Unknown);
     case TypeNodeKind::Named: {
-      // Look up the named type in the struct/union registry. If it's a
-      // known aggregate, build a Tuple Type — codegen treats structs and
-      // unions as tuples internally — and stamp the originating name id
-      // so field/constructor access can find it later.
+      // Look up the named type in the registries. Order: type aliases
+      // first (so `type qword = bits(64)` expands), then structs/unions/
+      // enums. If nothing matches, fall through to Unknown.
       if (prog && tn->name.valid()) {
+        auto ait = prog->type_aliases.find(tn->name.id);
+        if (ait != prog->type_aliases.end()) {
+          return lower_type_node(ait->second, a, prog);
+        }
         auto it = prog->structs.find(tn->name.id);
         if (it != prog->structs.end()) {
           const StructInfo &si = it->second;
@@ -334,9 +337,9 @@ private:
       }
       case DeclKind::TypeAlias:
         type_names_.insert(d->name.id);
-        // Some aliases (`type byte = bits(8)`) are also used as constructors
-        // in expression position, so register a value with the alias name.
         out_->globals[d->name.id] = unknown();
+        // Register the alias so lower_type_node can expand it.
+        if (d->type) out_->type_aliases[d->name.id] = d->type;
         break;
       case DeclKind::StructDef: {
         type_names_.insert(d->name.id);

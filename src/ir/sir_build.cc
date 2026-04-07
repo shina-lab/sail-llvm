@@ -100,6 +100,10 @@ public:
   // parameters (`forall 'n. bits('n) -> ...`) won't qualify and so
   // only get built when called with specific arg types from a
   // monomorphic root.
+  //
+  // Sail's `unit -> X` and `() -> X` are equivalent: the val spec lists
+  // unit as a param while the function definition uses an empty
+  // parameter list. We tolerate that mismatch.
   bool signature_is_concrete(FunDef *fd) {
     auto it = prog_.globals.find(fd->name.id);
     if (it == prog_.globals.end() || !it->second ||
@@ -107,11 +111,13 @@ public:
       return false;
     }
     const Type *fnt = it->second;
-    if (fnt->n_children != fd->n_params) return false;
     for (uint32_t i = 0; i < fnt->n_children; i++) {
       if (!fnt->children[i] || fnt->children[i]->kind == TypeKind::Unknown)
         return false;
     }
+    // Return type may be Unknown — we can default it to Unit and let
+    // body inference fix it later. Only the parameters need to be
+    // concrete to consider this a monomorphic root.
     return true;
   }
 
@@ -185,12 +191,16 @@ private:
     if (it != prog_.globals.end() && it->second &&
         it->second->kind == TypeKind::Fn) {
       const Type *fnt = it->second;
-      for (uint32_t i = 0; i < fnt->n_children; i++)
-        params.push_back(lower_type_into(out_, fnt->children[i]));
+      for (uint32_t i = 0; i < fnt->n_children; i++) {
+        SType pty = lower_type_into(out_, fnt->children[i]);
+        // Sail's `unit -> X` is equivalent to `() -> X` — drop unit
+        // parameters from the lowered LLVM signature so the function
+        // doesn't have a `void` argument (which LLVM rejects).
+        if (pty.k == SKind::Unit) continue;
+        params.push_back(pty);
+      }
       ret = lower_type_into(out_, fnt->result);
     }
-    // For default specs (and `main`), use the unmangled name so the
-    // runtime entry point and any handwritten test names still resolve.
     std::string base(interner_.str(fd->name));
     std::string mangled = base;
     enqueue_spec(fd, params, ret, mangled);

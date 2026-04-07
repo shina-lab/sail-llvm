@@ -69,6 +69,11 @@ struct ElaboratedProgram {
     uint32_t arity;
   };
   std::unordered_map<uint32_t, UnionVariantRef> union_variant_ref;
+  // Type aliases: alias name id -> the AST TypeNode it expands to. We
+  // store the TypeNode rather than the lowered Type so the resolution
+  // happens lazily through lower_type_node, which has access to the
+  // full registry by the time it's called from a use site.
+  std::unordered_map<uint32_t, TypeNode *> type_aliases;
 };
 
 void type_check(const std::vector<File> &files, Arena &type_arena,
