@@ -183,6 +183,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_crc
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/crc.sail
+    -DEXPECT=3984772369\n3632233996\n558161692
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/crc
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_checksum
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
