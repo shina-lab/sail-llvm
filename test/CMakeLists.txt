@@ -161,6 +161,17 @@ add_test(
 # binary produces the right output. Demonstrates the runtime-extern
 # path for user-supplied platform functions.
 add_test(
+  NAME e2e_tiny_isa
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/tiny_isa.sail
+    -DEXPECT=30\n130\n120
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/tiny_isa
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_extern
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
