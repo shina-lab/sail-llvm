@@ -1130,12 +1130,17 @@ private:
         }
         // option / list constructors and other zero-impl builtins:
         // lower as a constant 0 placeholder so the IR doesn't reference
-        // an undefined function symbol.
-        if (name == "None" || name == "Some" || name == "Nil" ||
-            name == "Cons" || name == "Ok" || name == "Err" ||
-            name == "head" || name == "tail" || name == "list_length" ||
-            name == "vector_init" || name == "internal_error" ||
-            name == "sail_assert" || name == "assert") {
+        // an undefined function symbol. BUT: if the name is also a
+        // user-defined union variant, fall through to the variant
+        // constructor path below — the user's definition takes
+        // precedence over the stdlib stub.
+        if ((name == "None" || name == "Some" || name == "Nil" ||
+             name == "Cons" || name == "Ok" || name == "Err" ||
+             name == "head" || name == "tail" || name == "list_length" ||
+             name == "vector_init" || name == "internal_error" ||
+             name == "sail_assert" || name == "assert") &&
+            prog_.union_variant_ref.find(e->name.id) ==
+                prog_.union_variant_ref.end()) {
           for (uint32_t i = 0; i < e->n_children; i++)
             lower_expr(e->children[i]);
           return emit_const_int(0);
