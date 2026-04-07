@@ -81,9 +81,38 @@ public:
     add_extern("sail_exn_check_and_clear", st(SKind::FInt, 32), {});
     add_extern("sail_exn_get_tag", st(SKind::FInt, 64), {});
 
+    // Build a name -> FunDef map so Call lowering can find callees
+    // without iterating prog_.functions linearly.
+    for (FunDef *fd : prog_.functions) funcs_by_name_[fd->name.id] = fd;
+
+    // Find every monomorphic root: any function whose declared
+    // signature has fully concrete parameter types. These are the
+    // entry points; everything else is reached on-demand from their
+    // bodies via Call lowering's specialization cache.
     for (FunDef *fd : prog_.functions) {
-      build_function(fd);
+      if (signature_is_concrete(fd)) enqueue_spec_from_signature(fd);
     }
+    drain_worklist();
+  }
+
+  // A signature is "concrete" if every parameter and the return type
+  // lower to non-Unknown SIR types. Functions with type-variable
+  // parameters (`forall 'n. bits('n) -> ...`) won't qualify and so
+  // only get built when called with specific arg types from a
+  // monomorphic root.
+  bool signature_is_concrete(FunDef *fd) {
+    auto it = prog_.globals.find(fd->name.id);
+    if (it == prog_.globals.end() || !it->second ||
+        it->second->kind != TypeKind::Fn) {
+      return false;
+    }
+    const Type *fnt = it->second;
+    if (fnt->n_children != fd->n_params) return false;
+    for (uint32_t i = 0; i < fnt->n_children; i++) {
+      if (!fnt->children[i] || fnt->children[i]->kind == TypeKind::Unknown)
+        return false;
+    }
+    return true;
   }
 
 private:
@@ -96,53 +125,197 @@ private:
   // Local name -> ValueId. Updated as the function body is walked.
   std::unordered_map<uint32_t, ValueId> locals_;
 
+  // Monomorphisation: name id -> FunDef* (for callee lookup).
+  std::unordered_map<uint32_t, FunDef *> funcs_by_name_;
+  // Specialization cache: spec key -> mangled callee name.
+  std::unordered_map<std::string, std::string> spec_cache_;
+  // Worklist of (FunDef*, param types, mangled name) waiting to build.
+  struct PendingSpec {
+    FunDef *fd;
+    std::vector<SType> params;
+    SType ret;
+    std::string mangled;
+  };
+  std::vector<PendingSpec> spec_worklist_;
+
+  // Compute a stable string key from a function name + parameter types.
+  // Same key => same specialization.
+  std::string spec_key(uint32_t name_id, const std::vector<SType> &params) {
+    std::string s = std::to_string(name_id);
+    for (const SType &p : params) {
+      s += "|";
+      s += std::to_string(int(p.k));
+      s += ":";
+      s += std::to_string(p.width);
+    }
+    return s;
+  }
+
+  // Build a mangled name for a specialization. Uses the original Sail
+  // name plus a suffix derived from the parameter shapes.
+  std::string mangle_spec(std::string_view base,
+                          const std::vector<SType> &params) {
+    std::string s(base);
+    if (params.empty()) return s;
+    // Skip the suffix for the default (single) specialization to keep
+    // call sites readable. The default is added at signature time.
+    s += "$";
+    for (const SType &p : params) {
+      switch (p.k) {
+        case SKind::Unit: s += "u"; break;
+        case SKind::Bool: s += "b"; break;
+        case SKind::FInt: s += "i" + std::to_string(p.width); break;
+        case SKind::FBits: s += "B" + std::to_string(p.width); break;
+        case SKind::Str: s += "s"; break;
+        case SKind::Tuple: s += "T" + std::to_string(p.n_elems); break;
+      }
+      s += "_";
+    }
+    if (!s.empty() && s.back() == '_') s.pop_back();
+    return s;
+  }
+
+  // Schedule a specialization for the given function with the
+  // declared-signature parameter types. Used for the initial pass over
+  // prog_.functions and for any function that's a "natural" entry point.
+  void enqueue_spec_from_signature(FunDef *fd) {
+    std::vector<SType> params;
+    SType ret = st(SKind::Unit);
+    auto it = prog_.globals.find(fd->name.id);
+    if (it != prog_.globals.end() && it->second &&
+        it->second->kind == TypeKind::Fn) {
+      const Type *fnt = it->second;
+      for (uint32_t i = 0; i < fnt->n_children; i++)
+        params.push_back(lower_type_into(out_, fnt->children[i]));
+      ret = lower_type_into(out_, fnt->result);
+    }
+    // For default specs (and `main`), use the unmangled name so the
+    // runtime entry point and any handwritten test names still resolve.
+    std::string base(interner_.str(fd->name));
+    std::string mangled = base;
+    enqueue_spec(fd, params, ret, mangled);
+  }
+
+  // Schedule (or look up) a specialization. Returns the mangled name.
+  std::string enqueue_spec(FunDef *fd, std::vector<SType> params, SType ret,
+                           std::string mangled) {
+    std::string key = spec_key(fd->name.id, params);
+    auto it = spec_cache_.find(key);
+    if (it != spec_cache_.end()) return it->second;
+    spec_cache_[key] = mangled;
+    // Cache the inferred return type so Call lowering can use it.
+    spec_return_ty_[mangled] = ret;
+    spec_worklist_.push_back({fd, std::move(params), ret, mangled});
+    return mangled;
+  }
+
+  std::unordered_map<std::string, SType> spec_return_ty_;
+
+  // Walk a function body and try to determine its result type without
+  // actually lowering anything. Used so the Call instruction at the
+  // caller can carry the right return type even when the callee has
+  // a declared signature of Unknown.
+  SType infer_body_return_type(Expr *body, const std::vector<SType> &params,
+                               FunDef *fd, int depth = 0) {
+    if (!body || depth > 6) return st(SKind::Unit);
+    switch (body->kind) {
+      case ExprKind::IntLit: return st(SKind::FInt, 64);
+      case ExprKind::BoolLit: return st(SKind::Bool);
+      case ExprKind::StringLit: return st(SKind::Str);
+      case ExprKind::UnitLit: return st(SKind::Unit);
+      case ExprKind::BitsLit: return st(SKind::FBits, 0);
+      case ExprKind::Var: {
+        // Look up the parameter index by name.
+        for (uint32_t i = 0; i < fd->n_params && i < params.size(); i++) {
+          if (fd->params[i]->name == body->name) return params[i];
+        }
+        return st(SKind::Unit);
+      }
+      case ExprKind::Block: {
+        if (body->n_children == 0) return st(SKind::Unit);
+        return infer_body_return_type(body->children[body->n_children - 1],
+                                      params, fd, depth + 1);
+      }
+      case ExprKind::If: {
+        SType t = infer_body_return_type(body->then_e, params, fd, depth + 1);
+        if (t.k != SKind::Unit) return t;
+        return infer_body_return_type(body->else_e, params, fd, depth + 1);
+      }
+      case ExprKind::Let:
+        return infer_body_return_type(body->body, params, fd, depth + 1);
+      case ExprKind::Call: {
+        // Built-in arithmetic or comparison: result type matches the
+        // first arg's type (which may itself be a parameter).
+        std::string n(interner_.str(body->name));
+        if (is_known_arith_op(n) && body->n_children == 2) {
+          SType ta = infer_body_return_type(body->children[0], params, fd,
+                                            depth + 1);
+          if (ta.k != SKind::Unit) return ta;
+        }
+        if (is_known_cmp_op(n)) return st(SKind::Bool);
+        // Look up declared return type.
+        auto git = prog_.globals.find(body->name.id);
+        if (git != prog_.globals.end() && git->second &&
+            git->second->kind == TypeKind::Fn) {
+          return lower_type_into(out_, git->second->result);
+        }
+        return st(SKind::Unit);
+      }
+      default:
+        return st(SKind::Unit);
+    }
+  }
+
+  void drain_worklist() {
+    while (!spec_worklist_.empty()) {
+      PendingSpec ps = std::move(spec_worklist_.back());
+      spec_worklist_.pop_back();
+      build_specialization(ps.fd, ps.params, ps.ret, ps.mangled);
+    }
+  }
+
+  void build_specialization(FunDef *fd, const std::vector<SType> &params,
+                            SType ret, const std::string &mangled) {
+    SFunction f;
+    f.name = interner_.intern(mangled);
+    f.param_tys = params;
+    f.return_ty = ret;
+    out_->functions.push_back(f);
+    cur_ = &out_->functions.back();
+    locals_.clear();
+    mutables_.clear();
+    for (uint32_t i = 0; i < fd->n_params && i < params.size(); i++) {
+      ValueId v = cur_->fresh();
+      if (fd->params[i]->name.valid())
+        locals_[fd->params[i]->name.id] = v;
+    }
+    expected_ty_stack_.push_back(cur_->return_ty);
+    ValueId result = lower_expr(fd->body);
+    expected_ty_stack_.pop_back();
+    // Infer the actual return type from the body's result if the
+    // declared return type was Unit/Unknown. This matters for
+    // polymorphic functions whose signature has no explicit return.
+    if (cur_->return_ty.k == SKind::Unit && result != kInvalidValue) {
+      SType actual = value_ty_for(result);
+      if (actual.k != SKind::Unit) {
+        cur_->return_ty = actual;
+      }
+    }
+    SInstr retI;
+    retI.k = IKind::Ret;
+    retI.ty = cur_->return_ty;
+    if (cur_->return_ty.k != SKind::Unit && result != kInvalidValue) {
+      retI.args.push_back(result);
+    }
+    cur_->instrs.push_back(std::move(retI));
+  }
+
   void add_extern(const char *name, SType ret, std::vector<SType> params) {
     SModule::Extern e;
     e.name = interner_.intern(name);
     e.ret = ret;
     e.params = std::move(params);
     out_->externs.push_back(e);
-  }
-
-  void build_function(FunDef *fd) {
-    SFunction f;
-    f.name = fd->name;
-    auto it = prog_.globals.find(fd->name.id);
-    if (it != prog_.globals.end()) {
-      const Type *fnt = it->second;
-      if (fnt && fnt->kind == TypeKind::Fn) {
-        for (uint32_t i = 0; i < fnt->n_children; i++)
-          f.param_tys.push_back(lower_type_into(out_, fnt->children[i]));
-        f.return_ty = lower_type_into(out_, fnt->result);
-      }
-    }
-    // Default if no signature found.
-    if (f.param_tys.empty() && fd->n_params > 0) {
-      for (uint32_t i = 0; i < fd->n_params; i++) f.param_tys.push_back(st(SKind::FInt, 64));
-    }
-    if (f.return_ty.k == SKind::Unit && fd->return_ty == nullptr) {
-      // leave as Unit
-    }
-    out_->functions.push_back(f);
-    cur_ = &out_->functions.back();
-    locals_.clear();
-    for (uint32_t i = 0; i < fd->n_params; i++) {
-      ValueId v = cur_->fresh();
-      if (fd->params[i]->name.valid())
-        locals_[fd->params[i]->name.id] = v;
-    }
-    // Hint the body's expected type so that constructs like If can
-    // allocate a result slot even when sema couldn't infer the type.
-    expected_ty_stack_.push_back(cur_->return_ty);
-    ValueId result = lower_expr(fd->body);
-    expected_ty_stack_.pop_back();
-    SInstr ret;
-    ret.k = IKind::Ret;
-    ret.ty = cur_->return_ty;
-    if (cur_->return_ty.k != SKind::Unit && result != kInvalidValue) {
-      ret.args.push_back(result);
-    }
-    cur_->instrs.push_back(std::move(ret));
   }
 
   std::vector<SType> expected_ty_stack_;
@@ -499,6 +672,56 @@ private:
             return emit(std::move(t));
           }
           return v;
+        }
+        // User-defined function: specialize on the call-site arg types.
+        // Lower the args, gather their concrete SIR types, look up or
+        // build a specialization with that signature.
+        auto user_it = funcs_by_name_.find(e->name.id);
+        if (user_it != funcs_by_name_.end()) {
+          FunDef *callee_fd = user_it->second;
+          std::vector<ValueId> args;
+          std::vector<SType> arg_tys;
+          for (uint32_t i = 0; i < e->n_children; i++) {
+            ValueId v = lower_expr(e->children[i]);
+            args.push_back(v);
+            arg_tys.push_back(value_ty_for(v));
+          }
+          // Compute the spec key, look up or queue the spec.
+          std::string key = spec_key(callee_fd->name.id, arg_tys);
+          auto cit = spec_cache_.find(key);
+          std::string mangled;
+          SType ret_ty = st(SKind::Unit);
+          if (cit != spec_cache_.end()) {
+            mangled = cit->second;
+            auto rit = spec_return_ty_.find(mangled);
+            if (rit != spec_return_ty_.end()) ret_ty = rit->second;
+          } else {
+            // Determine the return type. Try, in order:
+            //   1. Declared concrete return type from the signature
+            //   2. Sema-inferred type on the call expression
+            //   3. Body-shape inference from the function body
+            auto git = prog_.globals.find(callee_fd->name.id);
+            if (git != prog_.globals.end() && git->second &&
+                git->second->kind == TypeKind::Fn &&
+                git->second->result &&
+                git->second->result->kind != TypeKind::Unknown) {
+              ret_ty = lower_type_into(out_, git->second->result);
+            } else if (e->type &&
+                       static_cast<Type *>(e->type)->kind != TypeKind::Unknown) {
+              ret_ty = lower_type_into(out_, static_cast<Type *>(e->type));
+            } else {
+              ret_ty = infer_body_return_type(callee_fd->body, arg_tys, callee_fd);
+            }
+            std::string base(interner_.str(callee_fd->name));
+            mangled = mangle_spec(base, arg_tys);
+            enqueue_spec(callee_fd, arg_tys, ret_ty, mangled);
+          }
+          SInstr c;
+          c.k = IKind::Call;
+          c.callee = interner_.intern(mangled);
+          c.ty = ret_ty;
+          c.args = std::move(args);
+          return emit(std::move(c));
         }
         // Map Sail names to runtime names for builtins.
         Symbol callee;
