@@ -1455,6 +1455,30 @@ private:
         i.args = vals;
         return emit(std::move(i));
       }
+      case ExprKind::Vector: {
+        // [e1, e2, ...] vector literal — produces a fixed-size vector.
+        std::vector<ValueId> vals;
+        SType ety = st(SKind::FInt, 64);
+        for (uint32_t i = 0; i < e->n_children; i++) {
+          ValueId v = lower_expr(e->children[i]);
+          vals.push_back(v);
+          if (i == 0) ety = value_ty_for(v);
+        }
+        // Build an SType::Vector of the right element type.
+        std::vector<SType> elems_for_pool;
+        elems_for_pool.push_back(ety);
+        SType helper = out_->make_tuple_ty(std::move(elems_for_pool));
+        SType vt;
+        vt.k = SKind::Vector;
+        vt.width = e->n_children;
+        vt.elems = helper.elems;
+        vt.n_elems = 1;
+        SInstr ins;
+        ins.k = IKind::VecLit;
+        ins.ty = vt;
+        ins.args = vals;
+        return emit(std::move(ins));
+      }
       case ExprKind::StructLit: {
         // Use the surrounding expected type to find the struct, so the
         // field order matches the declaration regardless of source order.

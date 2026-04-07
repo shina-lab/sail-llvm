@@ -75,6 +75,9 @@ enum class IKind : uint8_t {
   RegStore,        // store <ty> args[0], ptr @<reg>
   // Vector dynamic access via stack temp + GEP.
   VecAccess,       // result := load(GEP(alloca(args[0]), 0, args[1]))
+  // Vector literal: i.args = element values, i.ty = vector SType.
+  // Lowered as a chain of insertvalue from undef.
+  VecLit,
 };
 
 struct SInstr {

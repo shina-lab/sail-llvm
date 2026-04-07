@@ -272,6 +272,7 @@ private:
       case IKind::CondBr:
       case IKind::Label:
       case IKind::MakeTuple:
+      case IKind::VecLit:
         return false;
       case IKind::Call:
         return i.ty.k != SKind::Unit;
@@ -672,6 +673,32 @@ private:
       case IKind::RegStore: {
         out_ += "  store " + llvm_type(i.ty) + " " + val_ref(i.args[0]) +
                 ", ptr @" + std::string(interner_.str(i.str_val)) + "\n";
+        break;
+      }
+      case IKind::VecLit: {
+        // [e1, e2, ...] -> chain of insertvalue from undef.
+        defer_result_realloc(i.result);
+        std::string ttext = llvm_type(i.ty);
+        SType ety = (i.ty.n_elems > 0 && i.ty.elems)
+                        ? i.ty.elems[0]
+                        : st(SKind::FInt, 64);
+        if (ety.k == SKind::Unit) ety = st(SKind::FInt, 64);
+        uint32_t ew = type_width(ety);
+        if (ew == 0) ew = 64;
+        std::string prev = "undef";
+        uint32_t last_n = 0;
+        for (uint32_t k = 0; k < i.args.size(); k++) {
+          SType src_ty = value_ty_for_emit(i.args[k]);
+          std::string src_ref = widen_for_emit(i.args[k], src_ty, ew);
+          if (src_ref == "undef") src_ref = "0";
+          uint32_t n = next_llvm_num_++;
+          last_n = n;
+          out_ += "  %" + std::to_string(n) + " = insertvalue " + ttext +
+                  " " + prev + ", " + llvm_type(ety) + " " + src_ref +
+                  ", " + std::to_string(k) + "\n";
+          prev = "%" + std::to_string(n);
+        }
+        llvm_num_[i.result] = last_n;
         break;
       }
       case IKind::VecAccess: {
