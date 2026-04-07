@@ -172,26 +172,11 @@ private:
         cur_->instrs.push_back(std::move(ret));
         return kInvalidValue;
       }
-      case ExprKind::Throw:
-      case ExprKind::Try:
-      case ExprKind::Match:
-      case ExprKind::StructLit:
-      case ExprKind::StructUpdate:
-      case ExprKind::Field:
-      case ExprKind::Index:
-      case ExprKind::Cast:
-      case ExprKind::Foreach:
-      case ExprKind::While:
-      case ExprKind::Repeat:
-      case ExprKind::Vector:
-      case ExprKind::List:
-      case ExprKind::Cons:
-      case ExprKind::Ref:
-      case ExprKind::Deref:
-      case ExprKind::Sizeof:
+      default:
         diag_.error(e->range.begin, "unsupported expression in Phase 1 SIR");
         return kInvalidValue;
     }
+    return kInvalidValue;
   }
 };
 

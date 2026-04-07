@@ -1,16 +1,20 @@
 #include "driver/driver.h"
 
+#include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/parallel_for_each.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <memory>
 #include <mutex>
 
 #include "ast/lexer.h"
 #include "ast/parser.h"
 #include "codegen/lower.h"
 #include "driver/diag.h"
+#include "driver/project_file.h"
 #include "ir/sir_build.h"
 #include "sema/type_check.h"
 #include "support/arena.h"
@@ -52,9 +56,25 @@ int run_driver(const DriverOptions &opts) {
   Arena type_arena;
   DiagEngine diag(&sm);
 
+  // Resolve input files: expand .sail_project files into their member list.
+  std::vector<std::string> resolved_inputs;
+  for (const auto &p : opts.input_files) {
+    bool is_project = p.size() >= 13 &&
+                      p.compare(p.size() - 13, 13, ".sail_project") == 0;
+    if (is_project) {
+      std::string err;
+      if (!parse_project_file(p, &resolved_inputs, &err)) {
+        std::fprintf(stderr, "sailc: %s\n", err.c_str());
+        return 1;
+      }
+    } else {
+      resolved_inputs.push_back(p);
+    }
+  }
+
   // Load files.
   std::vector<uint32_t> file_ids;
-  for (const auto &p : opts.input_files) {
+  for (const auto &p : resolved_inputs) {
     uint32_t id = sm.load_file(p);
     if (!id) {
       std::fprintf(stderr, "sailc: cannot read '%s'\n", p.c_str());
@@ -86,15 +106,24 @@ int run_driver(const DriverOptions &opts) {
   }
 
   // ---- Parallel parse ----
-  Arena ast_arena;  // Phase 1: single arena (parser is single-threaded for AST nodes).
-  // Note: parsing in parallel into one Arena would race; for Phase 1 we
-  // serialize parsing so we can share an arena. Parallel parsing with
-  // per-thread arenas comes in Phase 2.
-  std::vector<File> files;
-  files.reserve(file_ids.size());
-  for (uint32_t fid : file_ids) {
-    files.push_back(parse_file(token_streams[fid - 1], fid, ast_arena, interner, diag));
-  }
+  // Each file gets its own arena so threads don't fight over allocations.
+  // The Files vector is sized once, so writes by index are race-free.
+  std::vector<std::unique_ptr<Arena>> ast_arenas(file_ids.size());
+  for (auto &p : ast_arenas) p = std::make_unique<Arena>();
+  std::vector<File> files(file_ids.size());
+  oneapi::tbb::parallel_for(
+      size_t(0), file_ids.size(), [&](size_t i) {
+        DiagEngine local(&sm);
+        uint32_t fid = file_ids[i];
+        files[i] = parse_file(token_streams[fid - 1], fid, *ast_arenas[i],
+                              interner, local);
+        std::lock_guard<std::mutex> lk(diag_mtx);
+        for (const auto &d : local.diags()) {
+          if (d.level == DiagLevel::Error) diag.error(d.loc, d.message);
+          else if (d.level == DiagLevel::Warning) diag.warning(d.loc, d.message);
+          else diag.note(d.loc, d.message);
+        }
+      });
   if (diag.has_errors()) {
     diag.print_all();
     return 1;

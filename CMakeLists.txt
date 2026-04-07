@@ -25,6 +25,7 @@ add_executable(sailc
   src/main.cc
   src/driver/driver.cc
   src/driver/diag.cc
+  src/driver/project_file.cc
   src/support/source_manager.cc
   src/support/intern.cc
   src/ast/lexer.cc
