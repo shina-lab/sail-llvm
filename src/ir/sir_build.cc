@@ -375,6 +375,34 @@ private:
     cur_ = &out_->functions.back();
     locals_.clear();
     mutables_.clear();
+    typevar_bindings_.clear();
+    // Bind type variables that appear in parameter type annotations.
+    // For each fd source param, walk its type annotation and bind any
+    // referenced 'n / 'm / etc. to the corresponding width from the
+    // SIR-level param type.
+    for (uint32_t i = 0; i < fd->n_params; i++) {
+      if (fd->params[i]->ty) {
+        SType pty;
+        // Find the matching spec parameter, accounting for the
+        // tuple-unwrap and implicit-pad cases below.
+        if (params.size() == 1 && params[0].k == SKind::Tuple &&
+            fd->n_params == params[0].n_elems &&
+            i < params[0].n_elems) {
+          pty = params[0].elems[i];
+        } else if (fd->n_params > params.size()) {
+          uint32_t implicit_n = uint32_t(fd->n_params - params.size());
+          if (i >= implicit_n && (i - implicit_n) < params.size())
+            pty = params[i - implicit_n];
+          else
+            pty = st(SKind::FInt, 64);
+        } else if (i < params.size()) {
+          pty = params[i];
+        } else {
+          pty = st(SKind::FInt, 64);
+        }
+        bind_typevars(fd->params[i]->ty, pty);
+      }
+    }
     // First, allocate spec-parameter ValueIds (0..n_params-1). These
     // become the LLVM function parameters.
     std::vector<ValueId> param_vals(params.size());
@@ -447,6 +475,40 @@ private:
   }
 
   std::vector<SType> expected_ty_stack_;
+
+  // Type variable bindings for the current specialization. When a
+  // function's parameter is `bits('n)` and the spec is built with
+  // FBits(8), 'n is bound to 8 here. References to 'n in expression
+  // position lower to that constant.
+  std::unordered_map<uint32_t, int64_t> typevar_bindings_;
+
+  // Walk a TypeNode and extract type variable references that
+  // correspond to the given SIR parameter type. For `bits('n)` with
+  // sir param FBits(W), bind 'n -> W. Recursive for tuples.
+  void bind_typevars(const TypeNode *tn, const SType &sty) {
+    if (!tn) return;
+    if (tn->kind == TypeNodeKind::Bits || tn->kind == TypeNodeKind::IntLit) {
+      if (tn->width_nexp && tn->width_nexp->kind == NExpKind::Var &&
+          tn->width_nexp->name.valid()) {
+        if (sty.k == SKind::FBits || sty.k == SKind::FInt) {
+          typevar_bindings_[tn->width_nexp->name.id] = int64_t(sty.width);
+        }
+      }
+    }
+    if (tn->kind == TypeNodeKind::Tuple && sty.k == SKind::Tuple) {
+      for (uint32_t i = 0;
+           i < tn->n_children && i < sty.n_elems; i++) {
+        bind_typevars(tn->children[i], sty.elems[i]);
+      }
+    }
+    if (tn->kind == TypeNodeKind::Vector && sty.k == SKind::Vector) {
+      // The vector's length nexp could itself be a typevar.
+      if (tn->width_nexp && tn->width_nexp->kind == NExpKind::Var &&
+          tn->width_nexp->name.valid()) {
+        typevar_bindings_[tn->width_nexp->name.id] = int64_t(sty.width);
+      }
+    }
+  }
 
   // Mutable bindings (introduced by `var`): name -> (alloca slot, type).
   // Var reads load from the slot; Assign writes store to it.
@@ -889,14 +951,15 @@ private:
             return emit(std::move(mk));
           }
         }
-        // Permissive Phase 3 fallback: type variables (`'n`, `'eb`,
-        // ...) and unresolved names degrade to a zero constant rather
-        // than erroring. The plan's monomorphisation work will lift
-        // these properly via the spec key. For now we just want the
-        // SIR builder to keep going so more sail-x86 functions reach
-        // codegen.
+        // Type variable in expression position (`'n`, `'eb`, ...).
+        // If the current spec bound this typevar to a width, return
+        // that constant; otherwise fall back to zero.
         std::string nm(interner_.str(e->name));
         if (!nm.empty() && nm[0] == '\'') {
+          auto tit = typevar_bindings_.find(e->name.id);
+          if (tit != typevar_bindings_.end()) {
+            return emit_const_int(tit->second);
+          }
           return emit_const_int(0);
         }
         return emit_const_int(0);
