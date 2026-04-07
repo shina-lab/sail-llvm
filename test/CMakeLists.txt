@@ -35,6 +35,17 @@ add_test(
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
 )
 
+add_test(
+  NAME e2e_recursion
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/recursion.sail
+    -DEXPECT=3628800\n6765
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/recursion
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
 # Phase 2 milestone: every .sail file in sail-x86's model/ must parse
 # without error under --parse-only. Locks in the parser coverage we've
 # achieved against regression.
