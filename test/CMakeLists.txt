@@ -52,7 +52,7 @@ add_test(
     -DSAILC=$<TARGET_FILE:sailc>
     -DRT=$<TARGET_FILE:sail_llvm_rt>
     -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/bits.sail
-    -DEXPECT=0xFF\n0xDEADBEEF\n0xA\n0x0F\n0xA5\n0x55\n255\n0xBEEF\n0xDEAD
+    -DEXPECT=0xFF\n0xDEADBEEF\n0xA\n0x0F\n0xA5\n0x55\n255\n0xBEEF\n0xDEAD\n0xABCD\n0xDEADBEEF
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/bits
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
 )

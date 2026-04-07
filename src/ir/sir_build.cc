@@ -321,6 +321,39 @@ private:
       }
       case ExprKind::Call: {
         std::string name(interner_.str(e->name));
+        // Bitvector concat: a @ b. Result width = width(a) + width(b).
+        if (name == "@" && e->n_children == 2) {
+          ValueId a = lower_expr(e->children[0]);
+          ValueId b = lower_expr(e->children[1]);
+          SType ta = value_ty_for(a);
+          SType tb = value_ty_for(b);
+          uint32_t wa = ta.k == SKind::FBits ? ta.width : 64;
+          uint32_t wb = tb.k == SKind::FBits ? tb.width : 64;
+          uint32_t wr = wa + wb;
+          // Zero-extend each operand to the result width.
+          SInstr za;
+          za.k = IKind::ZExt;
+          za.ty = st(SKind::FBits, wr);
+          za.args = {a};
+          ValueId za_v = emit(std::move(za));
+          SInstr zb;
+          zb.k = IKind::ZExt;
+          zb.ty = st(SKind::FBits, wr);
+          zb.args = {b};
+          ValueId zb_v = emit(std::move(zb));
+          // shamt = wb
+          ValueId shamt = emit_const_int(int64_t(wb), wr);
+          SInstr sh;
+          sh.k = IKind::Shl;
+          sh.ty = st(SKind::FBits, wr);
+          sh.args = {za_v, shamt};
+          ValueId shifted = emit(std::move(sh));
+          SInstr orit;
+          orit.k = IKind::Or;
+          orit.ty = st(SKind::FBits, wr);
+          orit.args = {shifted, zb_v};
+          return emit(std::move(orit));
+        }
         // Built-in arithmetic / comparison operators.
         if (is_known_arith_op(name) && e->n_children == 2) {
           ValueId a = lower_expr(e->children[0]);
