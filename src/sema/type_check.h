@@ -76,6 +76,10 @@ struct ElaboratedProgram {
   std::unordered_map<uint32_t, TypeNode *> type_aliases;
   // Registers: name id -> declared type. Become LLVM globals.
   std::unordered_map<uint32_t, Type *> registers;
+  // Top-level `let` constants whose initializer is a simple integer
+  // literal: name id -> value. Used by Var lowering to inline the
+  // constant rather than emitting a load.
+  std::unordered_map<uint32_t, int64_t> let_const_value;
 };
 
 void type_check(const std::vector<File> &files, Arena &type_arena,

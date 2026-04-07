@@ -305,10 +305,28 @@ private:
     cur_ = &out_->functions.back();
     locals_.clear();
     mutables_.clear();
-    for (uint32_t i = 0; i < fd->n_params && i < params.size(); i++) {
-      ValueId v = cur_->fresh();
+    // First, allocate spec-parameter ValueIds (0..n_params-1). These
+    // become the LLVM function parameters.
+    std::vector<ValueId> param_vals(params.size());
+    for (uint32_t i = 0; i < params.size(); i++)
+      param_vals[i] = cur_->fresh();
+    // Bind source-level parameters. When fd has more params than the
+    // spec — e.g. Sail's `implicit('n)` first parameter that the caller
+    // omits — the implicit params live at the FRONT of fd's list. We
+    // bind them to a constant 0 (emitted in the entry block AFTER param
+    // allocation so SSA numbering stays correct).
+    uint32_t implicit_n =
+        (fd->n_params > params.size()) ? uint32_t(fd->n_params - params.size())
+                                       : 0;
+    for (uint32_t i = 0; i < implicit_n; i++) {
+      ValueId v = emit_const_int(0);
       if (fd->params[i]->name.valid())
         locals_[fd->params[i]->name.id] = v;
+    }
+    for (uint32_t i = 0; i < params.size(); i++) {
+      uint32_t fd_idx = implicit_n + i;
+      if (fd_idx < fd->n_params && fd->params[fd_idx]->name.valid())
+        locals_[fd->params[fd_idx]->name.id] = param_vals[i];
     }
     expected_ty_stack_.push_back(cur_->return_ty);
     ValueId result = lower_expr(fd->body);
@@ -573,7 +591,8 @@ private:
     if (p->kind == PatKind::Constructor) {
       // Union pattern: payload fields start at scrut[1] (field 0 = tag).
       auto uvr = prog_.union_variant_ref.find(p->name.id);
-      if (uvr != prog_.union_variant_ref.end()) {
+      if (uvr != prog_.union_variant_ref.end() &&
+          scrut_ty.k == SKind::Tuple) {
         for (uint32_t i = 0; i < p->n_children; i++) {
           uint32_t field_idx = i + 1;
           if (field_idx >= scrut_ty.n_elems) break;
@@ -586,6 +605,20 @@ private:
           ValueId child = emit(std::move(ext));
           bind_pattern_locals(p->children[i], child, ety);
         }
+      } else {
+        // Extraction isn't possible (scrut is not a proper tuple).
+        // Bind each sub-pattern to a fresh zero so the body can lower.
+        for (uint32_t i = 0; i < p->n_children; i++) {
+          ValueId zero = emit_const_int(0);
+          bind_pattern_locals(p->children[i], zero, st(SKind::FInt, 64));
+        }
+      }
+    }
+    if (p->kind == PatKind::Tuple && scrut_ty.k != SKind::Tuple) {
+      // Same fallback for tuple patterns where the scrut isn't a tuple.
+      for (uint32_t i = 0; i < p->n_children; i++) {
+        ValueId zero = emit_const_int(0);
+        bind_pattern_locals(p->children[i], zero, st(SKind::FInt, 64));
       }
     }
   }
@@ -668,6 +701,11 @@ private:
           i.ty = lower_type_into(out_, rit->second);
           i.str_val = Symbol{e->name.id};
           return emit(std::move(i));
+        }
+        // Top-level let constant: inline the value.
+        auto lit = prog_.let_const_value.find(e->name.id);
+        if (lit != prog_.let_const_value.end()) {
+          return emit_const_int(lit->second);
         }
         // Enum variant in expression position: emit its tag value.
         auto eit = prog_.enum_variant_value.find(e->name.id);
@@ -1198,10 +1236,11 @@ private:
         return kInvalidValue;
       }
       case ExprKind::Try: {
-        // Phase 3: lower try { body } catch { ... arms } as:
-        //   <body>
-        //   if (sail_exn_check_and_clear()) { <first-arm-body> }
-        // Real pattern dispatch on exception tag is deferred.
+        // Phase 3 placeholder: lower the try body, then if the runtime
+        // pending flag is set, dispatch to the catch arms. Catch
+        // patterns bind any constructor sub-pattern variables to zero
+        // (we don't yet propagate the actual exception payload through
+        // the runtime).
         ValueId bv = lower_expr(e->body);
         SInstr chk;
         chk.k = IKind::Call;
@@ -1218,6 +1257,18 @@ private:
         uint32_t bb_join = cur_->fresh_block();
         emit_cond_br(c, bb_handler, bb_join);
         emit_label(bb_handler);
+        // Bind any catch arm pattern variables to zero so the body
+        // bodies type-check. Iterate every arm so multi-arm catches
+        // also bind their pattern names.
+        for (uint32_t i = 0; i < e->n_arms; i++) {
+          MatchArm *a = &e->arms[i];
+          if (a->pat) {
+            // Bind constructor sub-patterns and var patterns to a
+            // dummy zero value of the right shape.
+            ValueId dummy = emit_const_int(0);
+            bind_pattern_locals(a->pat, dummy, st(SKind::FInt, 64));
+          }
+        }
         if (e->n_arms > 0 && e->arms[0].body) lower_expr(e->arms[0].body);
         emit_br(bb_join);
         emit_label(bb_join);

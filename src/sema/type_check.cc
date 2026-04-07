@@ -336,6 +336,45 @@ private:
       case DeclKind::Let: {
         Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
         out_->globals[d->name.id] = ty;
+        // If the initializer is a simple int / bits literal, record
+        // its value so the SIR builder can inline it as a constant.
+        if (d->expr && d->name.valid()) {
+          if (d->expr->kind == ExprKind::IntLit) {
+            out_->let_const_value[d->name.id] = d->expr->int_val;
+          } else if (d->expr->kind == ExprKind::BitsLit) {
+            // Parse the literal text into an integer.
+            std::string text(interner_.str(d->expr->name));
+            int64_t v = 0;
+            if (text.size() >= 2 && text[0] == '0' &&
+                (text[1] == 'x' || text[1] == 'X')) {
+              for (size_t i = 2; i < text.size(); i++) {
+                char c = text[i];
+                if (c == '_') continue;
+                int dgt;
+                if (c >= '0' && c <= '9') dgt = c - '0';
+                else if (c >= 'a' && c <= 'f') dgt = 10 + c - 'a';
+                else if (c >= 'A' && c <= 'F') dgt = 10 + c - 'A';
+                else continue;
+                v = (v << 4) | int64_t(dgt);
+              }
+            } else if (text.size() >= 2 && text[0] == '0' &&
+                       (text[1] == 'b' || text[1] == 'B')) {
+              for (size_t i = 2; i < text.size(); i++) {
+                char c = text[i];
+                if (c == '_') continue;
+                if (c != '0' && c != '1') continue;
+                v = (v << 1) | int64_t(c - '0');
+              }
+            }
+            out_->let_const_value[d->name.id] = v;
+          } else if (d->expr->kind == ExprKind::Var) {
+            // `let X : T = Y` where Y is itself another let constant —
+            // chain the lookup so we get the right value.
+            auto it = out_->let_const_value.find(d->expr->name.id);
+            if (it != out_->let_const_value.end())
+              out_->let_const_value[d->name.id] = it->second;
+          }
+        }
         break;
       }
       case DeclKind::TypeAlias:
