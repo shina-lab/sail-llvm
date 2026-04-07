@@ -183,4 +183,14 @@ if(EXISTS /home/ruiu/sail-x86/model)
       -DOUT=${CMAKE_CURRENT_BINARY_DIR}/core_types.ll
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_codegen_check.cmake
   )
+  # Phase 3 milestone: end-to-end LLVM IR generation for the entire
+  # 25k-line sail-x86 spec, validated by llc.
+  add_test(
+    NAME codegen_sail_x86_project
+    COMMAND ${CMAKE_COMMAND}
+      -DSAILC=$<TARGET_FILE:sailc>
+      -DSRC=/home/ruiu/sail-x86/model/x86.sail_project
+      -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sail_x86_full.ll
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_codegen_check.cmake
+  )
 endif()
