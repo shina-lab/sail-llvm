@@ -1631,8 +1631,23 @@ private:
       case ExprKind::Index: {
         // bv[hi..lo] -> trunc((bv >> lo), hi - lo + 1)
         // bv[i]      -> trunc((bv >> i), 1)
+        // vector[i]  -> alloca + store + GEP + load
         ValueId v = lower_expr(e->value);
         SType vt = value_ty_for(v);
+        if (vt.k == SKind::Vector && e->idx_lo) {
+          // Vector access. Element type is vt.elems[0].
+          ValueId idx = lower_expr(e->idx_lo);
+          SType ety = (vt.n_elems > 0 && vt.elems)
+                          ? vt.elems[0]
+                          : st(SKind::FInt, 64);
+          SInstr va;
+          va.k = IKind::VecAccess;
+          va.ty = ety;
+          va.args = {v, idx};
+          // The original vector value's type is also needed at emit
+          // time; the LLVM emitter looks it up via value_ty_[args[0]].
+          return emit(std::move(va));
+        }
         // Phase 3 only handles literal indices for correctness.
         int64_t lo = 0, hi = 0;
         bool ok = false;

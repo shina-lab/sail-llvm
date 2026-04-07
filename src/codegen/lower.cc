@@ -674,6 +674,37 @@ private:
                 ", ptr @" + std::string(interner_.str(i.str_val)) + "\n";
         break;
       }
+      case IKind::VecAccess: {
+        // Lower as: %slot = alloca [N x T]
+        //           store [N x T] %vec, ptr %slot
+        //           %ep = getelementptr [N x T], ptr %slot, i64 0, i64 %idx
+        //           %res = load T, ptr %ep
+        defer_result_realloc(i.result);
+        SType vec_ty = value_ty_for_emit(i.args[0]);
+        SType elem_ty = i.ty;
+        if (elem_ty.k == SKind::Unit) elem_ty = st(SKind::FInt, 64);
+        // Coerce index to i64.
+        SType idx_ty = value_ty_for_emit(i.args[1]);
+        std::string idx_ref = widen_for_emit(i.args[1], idx_ty, 64);
+        std::string vec_text = llvm_type(vec_ty);
+        // alloca
+        uint32_t n_slot = next_llvm_num_++;
+        out_ += "  %" + std::to_string(n_slot) + " = alloca " + vec_text +
+                "\n";
+        // store
+        out_ += "  store " + vec_text + " " + val_ref(i.args[0]) +
+                ", ptr %" + std::to_string(n_slot) + "\n";
+        // GEP
+        uint32_t n_ep = next_llvm_num_++;
+        out_ += "  %" + std::to_string(n_ep) + " = getelementptr " +
+                vec_text + ", ptr %" + std::to_string(n_slot) +
+                ", i64 0, i64 " + idx_ref + "\n";
+        // load
+        finalize_deferred_result();
+        out_ += "  " + val_ref(i.result) + " = load " + llvm_type(elem_ty) +
+                ", ptr %" + std::to_string(n_ep) + "\n";
+        break;
+      }
       case IKind::TupleField: {
         auto vt = value_ty_.find(i.args[0]);
         SType src_ty = vt != value_ty_.end() ? vt->second : st(SKind::Unit);

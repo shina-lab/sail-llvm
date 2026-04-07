@@ -73,6 +73,8 @@ enum class IKind : uint8_t {
   // Register access (str_val carries the register name as a Symbol).
   RegLoad,         // result := load <ty>, ptr @<reg>
   RegStore,        // store <ty> args[0], ptr @<reg>
+  // Vector dynamic access via stack temp + GEP.
+  VecAccess,       // result := load(GEP(alloca(args[0]), 0, args[1]))
 };
 
 struct SInstr {
