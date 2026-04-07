@@ -1585,8 +1585,6 @@ private:
         return shifted;
       }
       case ExprKind::Match: {
-        // Phase 3: match on literals, variables, wildcards, and tuple
-        // patterns. Constructor patterns are not yet supported.
         Type *eat = static_cast<Type *>(e->type);
         SType result_ty = lower_type_into(out_, eat);
         if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
@@ -1598,10 +1596,16 @@ private:
         ValueId slot = kInvalidValue;
         if (result_ty.k != SKind::Unit) slot = emit_alloca(result_ty);
         uint32_t bb_join = cur_->fresh_block();
+        // Save locals_ so each arm starts with the same scope and
+        // bindings introduced inside one arm don't leak into the
+        // next — that would create cross-block SSA references that
+        // violate dominance.
+        auto saved_locals = locals_;
         for (uint32_t i = 0; i < e->n_arms; i++) {
           MatchArm *a = &e->arms[i];
           Pattern *p = a->pat;
           if (!p) continue;
+          locals_ = saved_locals;
           uint32_t bb_arm = cur_->fresh_block();
           uint32_t bb_next = cur_->fresh_block();
           ValueId match_cond = test_pattern(p, scrut, scrut_ty);
@@ -1620,6 +1624,7 @@ private:
           emit_br(bb_join);
           emit_label(bb_next);
         }
+        locals_ = saved_locals;
         emit_br(bb_join);
         emit_label(bb_join);
         if (slot != kInvalidValue) return emit_load(slot, result_ty);
@@ -1725,6 +1730,7 @@ private:
         ValueId slot = kInvalidValue;
         if (result_ty.k != SKind::Unit) slot = emit_alloca(result_ty);
         emit_cond_br(cond, bb_then, bb_else);
+        auto saved_locals = locals_;
         // Then block
         emit_label(bb_then);
         ValueId tv = lower_expr(e->then_e);
@@ -1733,7 +1739,9 @@ private:
           emit_store(slot, tv, result_ty);
         }
         emit_br(bb_join);
-        // Else block
+        // Else block — restore the pre-then locals so bindings from
+        // then don't leak into else (would violate SSA dominance).
+        locals_ = saved_locals;
         emit_label(bb_else);
         if (e->else_e) {
           ValueId ev = lower_expr(e->else_e);
@@ -1742,14 +1750,15 @@ private:
             emit_store(slot, ev, result_ty);
           }
         } else if (slot != kInvalidValue) {
-          // No else: store a default zero so the join load is valid.
           ValueId zero = emit_const_int(0, result_ty.width ? result_ty.width
                                                             : 64);
           zero = coerce(zero, result_ty);
           emit_store(slot, zero, result_ty);
         }
         emit_br(bb_join);
-        // Join block
+        // Restore for the join — neither branch's locals are visible
+        // outside the if.
+        locals_ = saved_locals;
         emit_label(bb_join);
         if (slot != kInvalidValue) return emit_load(slot, result_ty);
         return kInvalidValue;
