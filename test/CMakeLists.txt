@@ -161,4 +161,15 @@ if(EXISTS /home/ruiu/sail-x86/model)
     NAME check_sail_x86_project
     COMMAND $<TARGET_FILE:sailc> --check /home/ruiu/sail-x86/model/x86.sail_project
   )
+  # Codegen at least one real sail-x86 file to LLVM IR and verify
+  # that llc accepts the result. Locks in the bridge between the
+  # type system, monomorphisation, and the LLVM emitter.
+  add_test(
+    NAME codegen_core_types
+    COMMAND ${CMAKE_COMMAND}
+      -DSAILC=$<TARGET_FILE:sailc>
+      -DSRC=/home/ruiu/sail-x86/model/core_types.sail
+      -DOUT=${CMAKE_CURRENT_BINARY_DIR}/core_types.ll
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_codegen_check.cmake
+  )
 endif()
