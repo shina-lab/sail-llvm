@@ -100,7 +100,11 @@ private:
       if (fd->params[i]->name.valid())
         locals_[fd->params[i]->name.id] = v;
     }
+    // Hint the body's expected type so that constructs like If can
+    // allocate a result slot even when sema couldn't infer the type.
+    expected_ty_stack_.push_back(cur_->return_ty);
     ValueId result = lower_expr(fd->body);
+    expected_ty_stack_.pop_back();
     SInstr ret;
     ret.k = IKind::Ret;
     ret.ty = cur_->return_ty;
@@ -109,6 +113,8 @@ private:
     }
     cur_->instrs.push_back(std::move(ret));
   }
+
+  std::vector<SType> expected_ty_stack_;
 
   ValueId emit(SInstr instr) {
     if (instr.k != IKind::Ret && instr.k != IKind::Store &&
@@ -127,6 +133,57 @@ private:
     i.ty = st(SKind::FInt, width);
     i.int_val = v;
     return emit(std::move(i));
+  }
+
+  // Emit an entry-block alloca for a value of type `ty`. Returns the
+  // ValueId that holds the resulting pointer. The instruction lives in
+  // entry_allocas so the LLVM emitter can hoist it to the function entry.
+  ValueId emit_alloca(SType ty) {
+    SInstr i;
+    i.k = IKind::Alloca;
+    i.ty = ty;  // ty is the *pointed-to* type; LLVM emitter prints accordingly
+    i.result = cur_->fresh();
+    cur_->entry_allocas.push_back(i);
+    return i.result;
+  }
+
+  void emit_store(ValueId ptr, ValueId val, SType ty) {
+    SInstr i;
+    i.k = IKind::Store;
+    i.ty = ty;
+    i.args = {ptr, val};
+    cur_->instrs.push_back(std::move(i));
+  }
+
+  ValueId emit_load(ValueId ptr, SType ty) {
+    SInstr i;
+    i.k = IKind::Load;
+    i.ty = ty;
+    i.args = {ptr};
+    return emit(std::move(i));
+  }
+
+  void emit_br(uint32_t target) {
+    SInstr i;
+    i.k = IKind::Br;
+    i.int_val = int64_t(target);
+    cur_->instrs.push_back(std::move(i));
+  }
+
+  void emit_cond_br(ValueId cond, uint32_t bb_then, uint32_t bb_else) {
+    SInstr i;
+    i.k = IKind::CondBr;
+    i.args = {cond};
+    i.int_val = int64_t(bb_then);
+    i.int_val2 = int64_t(bb_else);
+    cur_->instrs.push_back(std::move(i));
+  }
+
+  void emit_label(uint32_t bb) {
+    SInstr i;
+    i.k = IKind::Label;
+    i.int_val = int64_t(bb);
+    cur_->instrs.push_back(std::move(i));
   }
 
   ValueId lower_expr(Expr *e) {
@@ -245,9 +302,18 @@ private:
         i.k = IKind::Call;
         i.callee = callee;
         i.args = std::move(args);
-        // Determine result type from elaborated AST or, failing that, from
-        // the global signature for the callee.
-        i.ty = lower_type(static_cast<Type *>(e->type));
+        // Prefer the callee's declared signature for the result type;
+        // fall back to sema's inferred expression type. The signature is
+        // authoritative because sema's permissive elaborator may not have
+        // resolved every operator/builtin.
+        i.ty = st(SKind::Unit);
+        auto git = prog_.globals.find(e->name.id);
+        if (git != prog_.globals.end() && git->second &&
+            git->second->kind == TypeKind::Fn) {
+          i.ty = lower_type(git->second->result);
+        } else if (e->type) {
+          i.ty = lower_type(static_cast<Type *>(e->type));
+        }
         return emit(std::move(i));
       }
       case ExprKind::Let: {
@@ -267,6 +333,43 @@ private:
         if (v != kInvalidValue && cur_->return_ty.k != SKind::Unit)
           ret.args.push_back(v);
         cur_->instrs.push_back(std::move(ret));
+        return kInvalidValue;
+      }
+      case ExprKind::If: {
+        // Determine result type. If the elaborated AST has a non-unit
+        // type, we allocate a slot to merge the two branches. When
+        // sema's type is Unknown/Unit but the surrounding context expects
+        // a value (e.g. function return), use the expected type.
+        Type *eat = static_cast<Type *>(e->type);
+        SType result_ty = lower_type(eat);
+        if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
+            expected_ty_stack_.back().k != SKind::Unit) {
+          result_ty = expected_ty_stack_.back();
+        }
+        ValueId cond = lower_expr(e->cond);
+        uint32_t bb_then = cur_->fresh_block();
+        uint32_t bb_else = cur_->fresh_block();
+        uint32_t bb_join = cur_->fresh_block();
+        ValueId slot = kInvalidValue;
+        if (result_ty.k != SKind::Unit) slot = emit_alloca(result_ty);
+        emit_cond_br(cond, bb_then, bb_else);
+        // Then block
+        emit_label(bb_then);
+        ValueId tv = lower_expr(e->then_e);
+        if (slot != kInvalidValue && tv != kInvalidValue)
+          emit_store(slot, tv, result_ty);
+        emit_br(bb_join);
+        // Else block
+        emit_label(bb_else);
+        if (e->else_e) {
+          ValueId ev = lower_expr(e->else_e);
+          if (slot != kInvalidValue && ev != kInvalidValue)
+            emit_store(slot, ev, result_ty);
+        }
+        emit_br(bb_join);
+        // Join block
+        emit_label(bb_join);
+        if (slot != kInvalidValue) return emit_load(slot, result_ty);
         return kInvalidValue;
       }
       default:

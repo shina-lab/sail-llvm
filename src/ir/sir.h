@@ -79,10 +79,15 @@ struct SFunction {
   Symbol name;
   std::vector<SType> param_tys;
   SType return_ty;
+  // Entry-block allocas (kept separate so the LLVM emitter can hoist them
+  // to the function's entry block where mem2reg expects them).
+  std::vector<SInstr> entry_allocas;
   std::vector<SInstr> instrs;
   uint32_t next_value = 0;
+  uint32_t next_block = 0;  // basic block id counter
 
   ValueId fresh() { return next_value++; }
+  uint32_t fresh_block() { return next_block++; }
 };
 
 struct SModule {

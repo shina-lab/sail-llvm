@@ -161,6 +161,17 @@ private:
     }
     out_ += ") {\nentry:\n";
 
+    // Hoist entry-block allocas to the start.
+    for (const auto &a : fn.entry_allocas) {
+      value_ty_[a.result] = a.ty;
+      uint32_t n = alloc_llvm_num(a.result);
+      out_ += "  %" + std::to_string(n) + " = alloca " + llvm_type(a.ty) + "\n";
+    }
+    // Whether the entry block needs a terminator added before the first
+    // user-defined block label. LLVM requires every basic block to end
+    // with a terminator.
+    bool entry_open = true;
+
     // Reserve LLVM numbers for instructions that produce values, so the
     // emitter can refer to operands by their pre-assigned %N regardless
     // of evaluation order. We allocate as we walk so the numbering matches
@@ -169,9 +180,23 @@ private:
     for (const auto &ins : fn.instrs) {
       if (ins.result != kInvalidValue) value_ty_[ins.result] = ins.ty;
       if (produces_value(ins)) alloc_llvm_num(ins.result);
+      // If we hit a Label and the previous block hasn't been terminated,
+      // emit an unconditional br to it. This handles fall-through after
+      // straight-line code.
+      if (ins.k == IKind::Label && !emitted_terminator && entry_open) {
+        out_ += "  br label %bb" + std::to_string(ins.int_val) + "\n";
+      }
       emit_instr(ins);
-      if (ins.k == IKind::Ret) {
+      if (ins.k == IKind::Ret || ins.k == IKind::Br ||
+          ins.k == IKind::CondBr) {
         emitted_terminator = true;
+      } else if (ins.k == IKind::Label) {
+        emitted_terminator = false;
+        entry_open = false;
+      } else {
+        // Non-terminator instructions reset the "needs terminator" status
+        // back to "yes, we need one before the next label or end".
+        if (entry_open) emitted_terminator = false;
       }
     }
     if (!emitted_terminator) {
@@ -316,8 +341,37 @@ private:
         }
         break;
       }
+      case IKind::Alloca:
+        // Already emitted in entry hoisting; skip here.
+        break;
+      case IKind::Store: {
+        // args[0] = ptr, args[1] = val
+        auto vt = value_ty_.find(i.args[1]);
+        SType vty = vt != value_ty_.end() ? vt->second : i.ty;
+        out_ += "  store " + llvm_type(vty) + " " + val_ref(i.args[1]) +
+                ", ptr " + val_ref(i.args[0]) + "\n";
+        break;
+      }
+      case IKind::Load: {
+        out_ += "  " + val_ref(i.result) + " = load " + llvm_type(i.ty) +
+                ", ptr " + val_ref(i.args[0]) + "\n";
+        break;
+      }
+      case IKind::Br: {
+        out_ += "  br label %bb" + std::to_string(i.int_val) + "\n";
+        break;
+      }
+      case IKind::CondBr: {
+        out_ += "  br i1 " + val_ref(i.args[0]) + ", label %bb" +
+                std::to_string(i.int_val) + ", label %bb" +
+                std::to_string(i.int_val2) + "\n";
+        break;
+      }
+      case IKind::Label: {
+        out_ += "bb" + std::to_string(i.int_val) + ":\n";
+        break;
+      }
       default:
-        // Unimplemented in Phase 3a; emitter is silent for now.
         break;
     }
   }
