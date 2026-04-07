@@ -39,6 +39,24 @@ enum class IKind : uint8_t {
   ConstUnit,
   Call,            // result := call <fn>(args...)
   Ret,             // ret <val> (or ret void if value is invalid)
+  // Phase 3: arithmetic and control flow
+  Add, Sub, Mul, SDiv, SRem, Shl, LShr, AShr,
+  And, Or, Xor,
+  ICmpEq, ICmpNe, ICmpSLt, ICmpSLe, ICmpSGt, ICmpSGe,
+  ICmpULt, ICmpULe, ICmpUGt, ICmpUGe,
+  Neg,             // 0 - x
+  Not,             // ~x or !x
+  // Conversions
+  ZExt, SExt, Trunc,
+  // Local mutable storage (for Sail `var`).
+  Alloca,          // result := alloca <ty>
+  Store,           // store <val> -> args[0] (ptr)
+  Load,            // result := load <ty> from args[0] (ptr)
+  // Control flow
+  Br,              // br label %bb<int_val>
+  CondBr,          // cond_br args[0], %bb<int_val>, %bb<int_val2>
+  Phi,             // phi (val,bb) pairs in args + phi_blocks
+  Label,           // basic block label, int_val is block id
 };
 
 struct SInstr {
@@ -49,9 +67,12 @@ struct SInstr {
   std::vector<ValueId> args;
   // Payload
   int64_t int_val = 0;
+  int64_t int_val2 = 0;
   bool bool_val = false;
   Symbol str_val;        // ConstStr (interned)
   Symbol callee;         // Call
+  // Phi predecessor block ids paired with args
+  std::vector<int64_t> phi_blocks;
 };
 
 struct SFunction {

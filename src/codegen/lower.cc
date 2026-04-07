@@ -25,7 +25,7 @@ public:
   Lowerer(const SModule &m, Interner &i) : module_(m), interner_(i) {}
 
   std::string run() {
-    out_ = "; sail-llvm Phase 1 output\n";
+    out_ = "; sail-llvm output\n";
     out_ += "target triple = \"x86_64-unknown-linux-gnu\"\n\n";
 
     // String literal pool — each unique ConstStr becomes a global @.str.N.
@@ -55,11 +55,21 @@ public:
       }
       out_ += ")\n";
     }
+    // No forward declarations for user-defined functions: LLVM IR allows
+    // calls to functions defined later in the module, and emitting
+    // explicit declarations would conflict with the subsequent define.
     out_ += "\n";
 
     // Function definitions.
     for (const auto &fn : module_.functions) emit_function(fn);
     return out_;
+  }
+
+  // Sail's user-defined `main` function becomes `sail_main` so the C
+  // runtime's main() can call it.
+  std::string mangle_name(std::string_view name) {
+    if (name == "main") return "sail_main";
+    return std::string(name);
   }
 
 private:
@@ -95,50 +105,122 @@ private:
   // ValueId -> SType for the current function. Populated as instructions
   // are emitted, used to print correct call-argument types.
   std::unordered_map<ValueId, SType> value_ty_;
+  // ValueId -> LLVM SSA number ("%N"). Allocated only for instructions
+  // that actually produce an LLVM value, so we never leave gaps in the
+  // unnamed-value sequence.
+  std::unordered_map<ValueId, uint32_t> llvm_num_;
+  uint32_t next_llvm_num_ = 0;
+
+  uint32_t llvm_num_for(ValueId v) {
+    auto it = llvm_num_.find(v);
+    if (it != llvm_num_.end()) return it->second;
+    uint32_t n = next_llvm_num_++;
+    llvm_num_[v] = n;
+    return n;
+  }
+  // Pre-bind a value to a specific LLVM number (used for parameters and
+  // for instructions that emit a result).
+  uint32_t alloc_llvm_num(ValueId v) {
+    uint32_t n = next_llvm_num_++;
+    llvm_num_[v] = n;
+    return n;
+  }
+
+  // Returns true if the instruction emits an SSA value (gets %N).
+  static bool produces_value(const SInstr &i) {
+    switch (i.k) {
+      case IKind::ConstUnit:
+      case IKind::Ret:
+      case IKind::Store:
+      case IKind::Br:
+      case IKind::CondBr:
+      case IKind::Label:
+        return false;
+      case IKind::Call:
+        // Void calls don't produce a value.
+        return i.ty.k != SKind::Unit;
+      default:
+        return i.result != kInvalidValue;
+    }
+  }
 
   void emit_function(const SFunction &fn) {
-    // Choose Sail-callable name. The user-defined `main` becomes
-    // `sail_main` so that the C runtime can call it from its own main().
-    std::string name(interner_.str(fn.name));
-    if (name == "main") name = "sail_main";
-
+    std::string name = mangle_name(interner_.str(fn.name));
     out_ += "define " + llvm_type(fn.return_ty) + " @" + name + "(";
     value_ty_.clear();
+    llvm_num_.clear();
+    next_llvm_num_ = 0;
     for (size_t i = 0; i < fn.param_tys.size(); i++) {
       if (i) out_ += ", ";
+      ValueId vid = ValueId(i);
+      uint32_t n = alloc_llvm_num(vid);
       char buf[32];
-      std::snprintf(buf, sizeof(buf), "%s %%%zu", llvm_type(fn.param_tys[i]).c_str(), i);
+      std::snprintf(buf, sizeof(buf), "%s %%%u", llvm_type(fn.param_tys[i]).c_str(), n);
       out_ += buf;
-      value_ty_[ValueId(i)] = fn.param_tys[i];
+      value_ty_[vid] = fn.param_tys[i];
     }
     out_ += ") {\nentry:\n";
 
+    // Reserve LLVM numbers for instructions that produce values, so the
+    // emitter can refer to operands by their pre-assigned %N regardless
+    // of evaluation order. We allocate as we walk so the numbering matches
+    // LLVM's "next unused number" rule for unnamed values.
     bool emitted_terminator = false;
     for (const auto &ins : fn.instrs) {
       if (ins.result != kInvalidValue) value_ty_[ins.result] = ins.ty;
+      if (produces_value(ins)) alloc_llvm_num(ins.result);
       emit_instr(ins);
       if (ins.k == IKind::Ret) {
         emitted_terminator = true;
       }
     }
     if (!emitted_terminator) {
-      // Default void return.
       out_ += "  ret " + llvm_type(fn.return_ty);
-      if (fn.return_ty.k == SKind::Unit) {
-        out_ += "\n";
-      } else if (fn.return_ty.k == SKind::Bool) {
-        out_ += " 0\n";
-      } else {
-        out_ += " 0\n";
-      }
+      if (fn.return_ty.k == SKind::Unit) out_ += "\n";
+      else out_ += " 0\n";
     }
     out_ += "}\n\n";
   }
 
   std::string val_ref(ValueId v) {
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "%%%u", v);
+    auto it = llvm_num_.find(v);
+    uint32_t n = it != llvm_num_.end() ? it->second : 0;
+    std::snprintf(buf, sizeof(buf), "%%%u", n);
     return buf;
+  }
+
+  const char *binop_mnemonic(IKind k) {
+    switch (k) {
+      case IKind::Add: return "add";
+      case IKind::Sub: return "sub";
+      case IKind::Mul: return "mul";
+      case IKind::SDiv: return "sdiv";
+      case IKind::SRem: return "srem";
+      case IKind::Shl: return "shl";
+      case IKind::LShr: return "lshr";
+      case IKind::AShr: return "ashr";
+      case IKind::And: return "and";
+      case IKind::Or: return "or";
+      case IKind::Xor: return "xor";
+      default: return "?";
+    }
+  }
+
+  const char *icmp_pred(IKind k) {
+    switch (k) {
+      case IKind::ICmpEq: return "eq";
+      case IKind::ICmpNe: return "ne";
+      case IKind::ICmpSLt: return "slt";
+      case IKind::ICmpSLe: return "sle";
+      case IKind::ICmpSGt: return "sgt";
+      case IKind::ICmpSGe: return "sge";
+      case IKind::ICmpULt: return "ult";
+      case IKind::ICmpULe: return "ule";
+      case IKind::ICmpUGt: return "ugt";
+      case IKind::ICmpUGe: return "uge";
+      default: return "?";
+    }
   }
 
   void emit_instr(const SInstr &i) {
@@ -159,19 +241,58 @@ private:
         break;
       }
       case IKind::ConstUnit:
-        // Unit is void; no value to emit. Future references skip this.
         break;
       case IKind::ConstStr: {
         auto it = str_pool_.find(i.str_val.id);
         if (it == str_pool_.end()) break;
         char buf[128];
-        std::snprintf(buf, sizeof(buf), "  %s = getelementptr inbounds i8, ptr @%s, i64 0\n",
-                      val_ref(i.result).c_str(), it->second.global_name.c_str());
+        std::snprintf(buf, sizeof(buf),
+                      "  %s = getelementptr inbounds i8, ptr @%s, i64 0\n",
+                      val_ref(i.result).c_str(),
+                      it->second.global_name.c_str());
         out_ += buf;
         break;
       }
+      case IKind::Add: case IKind::Sub: case IKind::Mul:
+      case IKind::SDiv: case IKind::SRem: case IKind::Shl:
+      case IKind::LShr: case IKind::AShr: case IKind::And:
+      case IKind::Or: case IKind::Xor: {
+        out_ += "  " + val_ref(i.result) + " = " + binop_mnemonic(i.k) + " " +
+                llvm_type(i.ty) + " " + val_ref(i.args[0]) + ", " +
+                val_ref(i.args[1]) + "\n";
+        break;
+      }
+      case IKind::ICmpEq: case IKind::ICmpNe:
+      case IKind::ICmpSLt: case IKind::ICmpSLe:
+      case IKind::ICmpSGt: case IKind::ICmpSGe:
+      case IKind::ICmpULt: case IKind::ICmpULe:
+      case IKind::ICmpUGt: case IKind::ICmpUGe: {
+        // Operand type comes from the args, not from the result type (which is i1).
+        auto vt = value_ty_.find(i.args[0]);
+        SType arg_ty = vt != value_ty_.end() ? vt->second : st(SKind::FInt, 64);
+        out_ += "  " + val_ref(i.result) + " = icmp " + icmp_pred(i.k) + " " +
+                llvm_type(arg_ty) + " " + val_ref(i.args[0]) + ", " +
+                val_ref(i.args[1]) + "\n";
+        break;
+      }
+      case IKind::Neg: {
+        auto vt = value_ty_.find(i.args[0]);
+        SType ty = vt != value_ty_.end() ? vt->second : st(SKind::FInt, 64);
+        out_ += "  " + val_ref(i.result) + " = sub " + llvm_type(ty) + " 0, " +
+                val_ref(i.args[0]) + "\n";
+        break;
+      }
+      case IKind::Not: {
+        // i1 not: xor with 1
+        auto vt = value_ty_.find(i.args[0]);
+        SType ty = vt != value_ty_.end() ? vt->second : st(SKind::Bool);
+        const char *mask = ty.k == SKind::Bool ? "1" : "-1";
+        out_ += "  " + val_ref(i.result) + " = xor " + llvm_type(ty) + " " +
+                val_ref(i.args[0]) + ", " + mask + "\n";
+        break;
+      }
       case IKind::Call: {
-        std::string callee(interner_.str(i.callee));
+        std::string callee = mangle_name(interner_.str(i.callee));
         if (i.ty.k == SKind::Unit) {
           out_ += "  call void @" + callee + "(";
         } else {
@@ -195,6 +316,9 @@ private:
         }
         break;
       }
+      default:
+        // Unimplemented in Phase 3a; emitter is silent for now.
+        break;
     }
   }
 };

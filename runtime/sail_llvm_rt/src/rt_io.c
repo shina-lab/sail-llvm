@@ -12,6 +12,10 @@ void sail_prerr_endline(const char *s) {
   fputc('\n', stderr);
 }
 
+void sail_print_int(long long n) {
+  printf("%lld\n", n);
+}
+
 void sail_exit(int code) {
   exit(code);
 }
