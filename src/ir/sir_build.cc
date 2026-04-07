@@ -15,7 +15,31 @@ namespace sail {
 
 namespace {
 
+// Convert a sema Type to an SType. Tuple types need access to the
+// SModule's pool to allocate stable element-array storage.
+SType lower_type_into(SModule *out, const Type *t) {
+  if (!t) return st(SKind::Unit);
+  switch (t->kind) {
+    case TypeKind::Unit: return st(SKind::Unit);
+    case TypeKind::Bool: return st(SKind::Bool);
+    case TypeKind::Int: return st(SKind::FInt, 64);
+    case TypeKind::String: return st(SKind::Str);
+    case TypeKind::Bits:
+      return st(SKind::FBits, uint32_t(t->width ? t->width : 64));
+    case TypeKind::Tuple: {
+      std::vector<SType> elems;
+      for (uint32_t i = 0; i < t->n_children; i++)
+        elems.push_back(lower_type_into(out, t->children[i]));
+      return out->make_tuple_ty(std::move(elems));
+    }
+    default: return st(SKind::Unit);
+  }
+}
+
 SType lower_type(const Type *t) {
+  // Compatibility shim for places that don't have an SModule handy:
+  // tuples still degrade to unit. The Builder uses lower_type_into
+  // when the SModule is in scope.
   if (!t) return st(SKind::Unit);
   switch (t->kind) {
     case TypeKind::Unit: return st(SKind::Unit);
@@ -83,8 +107,8 @@ private:
       const Type *fnt = it->second;
       if (fnt && fnt->kind == TypeKind::Fn) {
         for (uint32_t i = 0; i < fnt->n_children; i++)
-          f.param_tys.push_back(lower_type(fnt->children[i]));
-        f.return_ty = lower_type(fnt->result);
+          f.param_tys.push_back(lower_type_into(out_, fnt->children[i]));
+        f.return_ty = lower_type_into(out_, fnt->result);
       }
     }
     // Default if no signature found.
@@ -391,7 +415,7 @@ private:
           SType vt = value_ty_for(v);
           uint32_t target_w = 64;
           if (e->type) {
-            SType tt = lower_type(static_cast<Type *>(e->type));
+            SType tt = lower_type_into(out_, static_cast<Type *>(e->type));
             if (tt.k == SKind::FBits) target_w = tt.width;
           }
           if (vt.k == SKind::FBits && target_w > vt.width) {
@@ -409,7 +433,7 @@ private:
           SType vt = value_ty_for(v);
           uint32_t target_w = 64;
           if (e->type) {
-            SType tt = lower_type(static_cast<Type *>(e->type));
+            SType tt = lower_type_into(out_, static_cast<Type *>(e->type));
             if (tt.k == SKind::FBits) target_w = tt.width;
           }
           if (vt.k == SKind::FBits && target_w > vt.width) {
@@ -486,14 +510,15 @@ private:
         // Prefer the callee's declared signature for the result type;
         // fall back to sema's inferred expression type. The signature is
         // authoritative because sema's permissive elaborator may not have
-        // resolved every operator/builtin.
+        // resolved every operator/builtin. Use lower_type_into so tuple
+        // returns get a proper SType::Tuple instead of degrading to Unit.
         i.ty = st(SKind::Unit);
         auto git = prog_.globals.find(e->name.id);
         if (git != prog_.globals.end() && git->second &&
             git->second->kind == TypeKind::Fn) {
-          i.ty = lower_type(git->second->result);
+          i.ty = lower_type_into(out_, git->second->result);
         } else if (e->type) {
-          i.ty = lower_type(static_cast<Type *>(e->type));
+          i.ty = lower_type_into(out_, static_cast<Type *>(e->type));
         }
         return emit(std::move(i));
       }
@@ -503,17 +528,29 @@ private:
         ValueId v = lower_expr(e->value);
         if (e->pat && e->pat->kind == PatKind::Var && e->pat->name.valid()) {
           if (is_var) {
-            // Allocate a stack slot, store initial value, remember the slot.
             SType vty = value_ty_for(v);
             ValueId slot = emit_alloca(vty);
             emit_store(slot, v, vty);
-            // Mark the local as mutable: we record the slot id in mutables_,
-            // and the locals_ map carries the slot too (loads happen on
-            // every Var read).
             mutables_[e->pat->name.id] = {slot, vty};
             locals_[e->pat->name.id] = slot;
           } else {
             locals_[e->pat->name.id] = v;
+          }
+        } else if (e->pat && e->pat->kind == PatKind::Tuple) {
+          // let (a, b, ...) = e — extract each element by index.
+          SType vty = value_ty_for(v);
+          for (uint32_t i = 0; i < e->pat->n_children; i++) {
+            Pattern *cp = e->pat->children[i];
+            if (!cp || !cp->name.valid()) continue;
+            SInstr ext;
+            ext.k = IKind::TupleField;
+            ext.args = {v};
+            ext.int_val = int64_t(i);
+            ext.ty = (vty.k == SKind::Tuple && i < vty.n_elems)
+                         ? vty.elems[i]
+                         : st(SKind::FInt, 64);
+            ValueId fv = emit(std::move(ext));
+            locals_[cp->name.id] = fv;
           }
         }
         if (e->body) return lower_expr(e->body);
@@ -545,6 +582,21 @@ private:
         }
         // Other LHS forms (Field/Index/Call setter) deferred.
         return kInvalidValue;
+      }
+      case ExprKind::Tuple: {
+        std::vector<ValueId> vals;
+        std::vector<SType> elem_tys;
+        for (uint32_t i = 0; i < e->n_children; i++) {
+          ValueId v = lower_expr(e->children[i]);
+          vals.push_back(v);
+          elem_tys.push_back(value_ty_for(v));
+        }
+        SType tt = out_->make_tuple_ty(elem_tys);
+        SInstr i;
+        i.k = IKind::MakeTuple;
+        i.ty = tt;
+        i.args = vals;
+        return emit(std::move(i));
       }
       case ExprKind::Index: {
         // bv[hi..lo] -> trunc((bv >> lo), hi - lo + 1)
@@ -593,7 +645,7 @@ private:
         // icmp-eq + cond_br chain ending in either the wildcard arm or
         // a fall-through to the join block.
         Type *eat = static_cast<Type *>(e->type);
-        SType result_ty = lower_type(eat);
+        SType result_ty = lower_type_into(out_, eat);
         if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
             expected_ty_stack_.back().k != SKind::Unit) {
           result_ty = expected_ty_stack_.back();
@@ -741,7 +793,7 @@ private:
         // sema's type is Unknown/Unit but the surrounding context expects
         // a value (e.g. function return), use the expected type.
         Type *eat = static_cast<Type *>(e->type);
-        SType result_ty = lower_type(eat);
+        SType result_ty = lower_type_into(out_, eat);
         if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
             expected_ty_stack_.back().k != SKind::Unit) {
           result_ty = expected_ty_stack_.back();

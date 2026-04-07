@@ -2,6 +2,7 @@
 #define SAIL_IR_SIR_H
 
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -14,12 +15,16 @@ namespace sail {
 // we only need straight-line statements.
 
 enum class SKind : uint8_t {
-  Unit, Bool, FBits, FInt, Str,
+  Unit, Bool, FBits, FInt, Str, Tuple,
 };
 
 struct SType {
   SKind k = SKind::Unit;
   uint32_t width = 0;  // FBits/FInt width in bits
+  // For Tuple: pointer to a heap-allocated array of element types,
+  // owned by the SModule. n_elems is the count.
+  const SType *elems = nullptr;
+  uint32_t n_elems = 0;
 };
 
 inline SType st(SKind k, uint32_t w = 0) {
@@ -57,6 +62,9 @@ enum class IKind : uint8_t {
   CondBr,          // cond_br args[0], %bb<int_val>, %bb<int_val2>
   Phi,             // phi (val,bb) pairs in args + phi_blocks
   Label,           // basic block label, int_val is block id
+  // Tuples (lowered to LLVM literal struct types)
+  MakeTuple,       // result := { args[0], args[1], ... }
+  TupleField,      // result := extractvalue args[0], int_val
 };
 
 struct SInstr {
@@ -100,6 +108,19 @@ struct SModule {
     std::vector<SType> params;
   };
   std::vector<Extern> externs;
+
+  // Storage for tuple element type arrays referenced by SType::elems.
+  // deque so push_back doesn't invalidate previously-handed-out pointers.
+  std::deque<std::vector<SType>> tuple_element_pool;
+
+  SType make_tuple_ty(std::vector<SType> elems) {
+    tuple_element_pool.push_back(std::move(elems));
+    SType t;
+    t.k = SKind::Tuple;
+    t.elems = tuple_element_pool.back().data();
+    t.n_elems = uint32_t(tuple_element_pool.back().size());
+    return t;
+  }
 };
 
 }  // namespace sail

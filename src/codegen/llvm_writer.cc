@@ -19,6 +19,15 @@ std::string llvm_type(SType t) {
       return buf;
     }
     case SKind::Str: return "ptr";
+    case SKind::Tuple: {
+      std::string s = "{";
+      for (uint32_t i = 0; i < t.n_elems; i++) {
+        if (i) s += ", ";
+        s += llvm_type(t.elems[i]);
+      }
+      s += "}";
+      return s;
+    }
   }
   return "void";
 }

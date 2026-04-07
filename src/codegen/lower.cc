@@ -126,7 +126,9 @@ private:
     return n;
   }
 
-  // Returns true if the instruction emits an SSA value (gets %N).
+  // Returns true if the instruction emits an SSA value with a single
+  // pre-allocatable %N. Multi-step instructions like MakeTuple manage
+  // their own numbering.
   static bool produces_value(const SInstr &i) {
     switch (i.k) {
       case IKind::ConstUnit:
@@ -135,9 +137,9 @@ private:
       case IKind::Br:
       case IKind::CondBr:
       case IKind::Label:
+      case IKind::MakeTuple:
         return false;
       case IKind::Call:
-        // Void calls don't produce a value.
         return i.ty.k != SKind::Unit;
       default:
         return i.result != kInvalidValue;
@@ -381,6 +383,39 @@ private:
       }
       case IKind::Label: {
         out_ += "bb" + std::to_string(i.int_val) + ":\n";
+        break;
+      }
+      case IKind::MakeTuple: {
+        // Build the tuple by chaining insertvalue from undef. We allocate
+        // numbers strictly in source order; the result of the LAST
+        // insertvalue is the SIR ValueId for the tuple.
+        std::string ttext = llvm_type(i.ty);
+        std::string prev = "undef";
+        uint32_t last_n = 0;
+        for (uint32_t k = 0; k < i.args.size(); k++) {
+          auto vt = value_ty_.find(i.args[k]);
+          SType ety = vt != value_ty_.end() ? vt->second
+                                            : st(SKind::FInt, 64);
+          uint32_t n = next_llvm_num_++;
+          last_n = n;
+          char b[16];
+          std::snprintf(b, sizeof(b), "%%%u", n);
+          std::string lhs = b;
+          out_ += "  " + lhs + " = insertvalue " + ttext + " " + prev +
+                  ", " + llvm_type(ety) + " " + val_ref(i.args[k]) + ", " +
+                  std::to_string(k) + "\n";
+          prev = lhs;
+        }
+        // Bind the SIR result ValueId to the last LLVM number.
+        llvm_num_[i.result] = last_n;
+        break;
+      }
+      case IKind::TupleField: {
+        auto vt = value_ty_.find(i.args[0]);
+        SType src_ty = vt != value_ty_.end() ? vt->second : st(SKind::Unit);
+        out_ += "  " + val_ref(i.result) + " = extractvalue " +
+                llvm_type(src_ty) + " " + val_ref(i.args[0]) + ", " +
+                std::to_string(i.int_val) + "\n";
         break;
       }
       default:
