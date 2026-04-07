@@ -413,6 +413,93 @@ private:
     cur_->instrs.push_back(std::move(i));
   }
 
+  // Returns an i1 ValueId that's true iff the scrutinee matches the
+  // given pattern. Wildcards / vars always match. Sub-patterns of a
+  // tuple are tested element-by-element and ANDed.
+  ValueId test_pattern(Pattern *p, ValueId scrut, SType scrut_ty) {
+    if (!p) return emit_const_int(1, 1);
+    switch (p->kind) {
+      case PatKind::Wildcard:
+      case PatKind::Var:
+        return emit_const_int(1, 1);
+      case PatKind::IntLit: {
+        uint32_t w = scrut_ty.width ? scrut_ty.width : 64;
+        ValueId k = emit_const_int(p->int_val, w);
+        SInstr cmp;
+        cmp.k = IKind::ICmpEq;
+        cmp.ty = st(SKind::Bool);
+        cmp.args = {scrut, k};
+        return emit(std::move(cmp));
+      }
+      case PatKind::BitsLit: {
+        Expr tmp{};
+        tmp.kind = ExprKind::BitsLit;
+        tmp.name = p->name;
+        ValueId k = lower_expr(&tmp);
+        SInstr cmp;
+        cmp.k = IKind::ICmpEq;
+        cmp.ty = st(SKind::Bool);
+        cmp.args = {scrut, k};
+        return emit(std::move(cmp));
+      }
+      case PatKind::BoolLit: {
+        ValueId k = emit_const_int(p->bool_val ? 1 : 0, 1);
+        SInstr cmp;
+        cmp.k = IKind::ICmpEq;
+        cmp.ty = st(SKind::Bool);
+        cmp.args = {scrut, k};
+        return emit(std::move(cmp));
+      }
+      case PatKind::Tuple: {
+        // AND together the per-element matches.
+        ValueId acc = emit_const_int(1, 1);
+        for (uint32_t i = 0; i < p->n_children; i++) {
+          if (i >= scrut_ty.n_elems) break;
+          // Extract scrut[i].
+          SType ety = scrut_ty.elems[i];
+          SInstr ext;
+          ext.k = IKind::TupleField;
+          ext.args = {scrut};
+          ext.int_val = int64_t(i);
+          ext.ty = ety;
+          ValueId child = emit(std::move(ext));
+          ValueId child_cond = test_pattern(p->children[i], child, ety);
+          SInstr andit;
+          andit.k = IKind::And;
+          andit.ty = st(SKind::Bool);
+          andit.args = {acc, child_cond};
+          acc = emit(std::move(andit));
+        }
+        return acc;
+      }
+      default:
+        return emit_const_int(0, 1);
+    }
+  }
+
+  // Bind any Var sub-patterns inside p to the corresponding pieces of
+  // scrut. Called after a successful pattern test.
+  void bind_pattern_locals(Pattern *p, ValueId scrut, SType scrut_ty) {
+    if (!p) return;
+    if (p->kind == PatKind::Var && p->name.valid()) {
+      locals_[p->name.id] = scrut;
+      return;
+    }
+    if (p->kind == PatKind::Tuple) {
+      for (uint32_t i = 0; i < p->n_children; i++) {
+        if (i >= scrut_ty.n_elems) break;
+        SType ety = scrut_ty.elems[i];
+        SInstr ext;
+        ext.k = IKind::TupleField;
+        ext.args = {scrut};
+        ext.int_val = int64_t(i);
+        ext.ty = ety;
+        ValueId child = emit(std::move(ext));
+        bind_pattern_locals(p->children[i], child, ety);
+      }
+    }
+  }
+
   ValueId lower_expr(Expr *e) {
     if (!e) return kInvalidValue;
     switch (e->kind) {
@@ -534,14 +621,16 @@ private:
         if (is_known_arith_op(name) && e->n_children == 2) {
           ValueId a = lower_expr(e->children[0]);
           ValueId b = lower_expr(e->children[1]);
-          // Infer result type from operands: if either is FBits(N) we
-          // produce FBits(N); otherwise default to FInt(64).
+          // Infer result type from operands: FBits(N) if either is a
+          // bitvector; Bool if both are Bool; FInt(64) otherwise.
           SType ta = value_ty_for(a);
           SType tb = value_ty_for(b);
           SType rty = st(SKind::FInt, 64);
           if (ta.k == SKind::FBits || tb.k == SKind::FBits) {
             uint32_t w = ta.k == SKind::FBits ? ta.width : tb.width;
             rty = st(SKind::FBits, w);
+          } else if (ta.k == SKind::Bool && tb.k == SKind::Bool) {
+            rty = st(SKind::Bool);
           }
           SInstr i;
           i.ty = rty;
@@ -1058,10 +1147,8 @@ private:
         return shifted;
       }
       case ExprKind::Match: {
-        // Phase 3 minimal: match on int / bits literals with optional
-        // wildcard or var binding. Each non-wildcard arm becomes an
-        // icmp-eq + cond_br chain ending in either the wildcard arm or
-        // a fall-through to the join block.
+        // Phase 3: match on literals, variables, wildcards, and tuple
+        // patterns. Constructor patterns are not yet supported.
         Type *eat = static_cast<Type *>(e->type);
         SType result_ty = lower_type_into(out_, eat);
         if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
@@ -1079,34 +1166,10 @@ private:
           if (!p) continue;
           uint32_t bb_arm = cur_->fresh_block();
           uint32_t bb_next = cur_->fresh_block();
-          ValueId match_cond = kInvalidValue;
-          if (p->kind == PatKind::Wildcard || p->kind == PatKind::Var) {
-            match_cond = emit_const_int(1, 1);
-          } else if (p->kind == PatKind::IntLit) {
-            uint32_t w = scrut_ty.width ? scrut_ty.width : 64;
-            ValueId k = emit_const_int(p->int_val, w);
-            SInstr cmp;
-            cmp.k = IKind::ICmpEq;
-            cmp.ty = st(SKind::Bool);
-            cmp.args = {scrut, k};
-            match_cond = emit(std::move(cmp));
-          } else if (p->kind == PatKind::BitsLit) {
-            Expr tmp{};
-            tmp.kind = ExprKind::BitsLit;
-            tmp.name = p->name;
-            ValueId k = lower_expr(&tmp);
-            SInstr cmp;
-            cmp.k = IKind::ICmpEq;
-            cmp.ty = st(SKind::Bool);
-            cmp.args = {scrut, k};
-            match_cond = emit(std::move(cmp));
-          } else {
-            match_cond = emit_const_int(0, 1);
-          }
+          ValueId match_cond = test_pattern(p, scrut, scrut_ty);
           emit_cond_br(match_cond, bb_arm, bb_next);
           emit_label(bb_arm);
-          if (p->kind == PatKind::Var && p->name.valid())
-            locals_[p->name.id] = scrut;
+          bind_pattern_locals(p, scrut, scrut_ty);
           if (a->guard) {
             ValueId g = lower_expr(a->guard);
             uint32_t bb_armbody = cur_->fresh_block();

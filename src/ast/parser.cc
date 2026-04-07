@@ -1167,15 +1167,20 @@ private:
     return lhs;
   }
 
-  // Tiny precedence-climbing for binary infix ops.
-  // Phase 2: built-ins from Sail. User-defined operators (added by `infix N`)
-  // get default precedence 7 unless we encounter a fixity decl beforehand.
+  // Tiny precedence-climbing for binary infix ops. Roughly C-like:
+  //   ||  <  &&  <  |  <  ^  <  &  <  ==/!=  <  <,<=,>,>=  <  <<,>>  <  +,-
+  //   <  *,/,%
+  // Bitwise ops are below comparisons so `x > 0 & y > 0` parses as
+  // `(x > 0) & (y > 0)` rather than `((x > 0) & y) > 0`.
   int infix_prec(TokKind k) {
     switch (k) {
-      case TokKind::PipePipe: return 2;
-      case TokKind::AmpAmp: return 3;
+      case TokKind::PipePipe: return 1;
+      case TokKind::AmpAmp: return 2;
+      case TokKind::Pipe: return 3;
+      case TokKind::Caret: return 4;
+      case TokKind::Amp: return 5;
       case TokKind::EqualEqual:
-      case TokKind::BangEqual:
+      case TokKind::BangEqual: return 6;
       case TokKind::Lt:
       case TokKind::Le:
       case TokKind::Gt:
@@ -1187,19 +1192,16 @@ private:
       case TokKind::LtUnsigned:
       case TokKind::LeUnsigned:
       case TokKind::GtUnsigned:
-      case TokKind::GeUnsigned: return 4;
-      case TokKind::Amp:
-      case TokKind::Pipe:
-      case TokKind::Caret: return 4;
-      case TokKind::At: return 5;          // Sail concat
+      case TokKind::GeUnsigned: return 7;
+      case TokKind::At: return 8;          // Sail concat
       case TokKind::ShiftL:
       case TokKind::ShiftR:
-      case TokKind::AShiftR: return 5;
+      case TokKind::AShiftR: return 9;
       case TokKind::Plus:
-      case TokKind::Minus: return 6;
+      case TokKind::Minus: return 10;
       case TokKind::Star:
       case TokKind::Slash:
-      case TokKind::Percent: return 7;
+      case TokKind::Percent: return 11;
       default: return -1;
     }
   }
