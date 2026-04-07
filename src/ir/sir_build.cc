@@ -77,6 +77,9 @@ public:
     add_extern("sail_print_int", st(SKind::Unit), {st(SKind::FInt, 64)});
     add_extern("sail_print_bits", st(SKind::Unit),
                {st(SKind::FInt, 64), st(SKind::FInt, 32)});
+    add_extern("sail_throw", st(SKind::Unit), {st(SKind::FInt, 64)});
+    add_extern("sail_exn_check_and_clear", st(SKind::FInt, 32), {});
+    add_extern("sail_exn_get_tag", st(SKind::FInt, 64), {});
 
     for (FunDef *fd : prog_.functions) {
       build_function(fd);
@@ -687,6 +690,46 @@ private:
         i.ty = tt;
         i.args = vals;
         return emit(std::move(i));
+      }
+      case ExprKind::Throw: {
+        // Phase 3: lower throw to a runtime call that sets the TLS
+        // pending flag. We pass tag=0 since we don't yet track exception
+        // values; that's deferred to the explicit-error-return rewrite.
+        if (e->value) lower_expr(e->value);  // evaluate for side-effects
+        ValueId zero = emit_const_int(0);
+        SInstr c;
+        c.k = IKind::Call;
+        c.callee = interner_.intern("sail_throw");
+        c.ty = st(SKind::Unit);
+        c.args = {zero};
+        emit(std::move(c));
+        return kInvalidValue;
+      }
+      case ExprKind::Try: {
+        // Phase 3: lower try { body } catch { ... arms } as:
+        //   <body>
+        //   if (sail_exn_check_and_clear()) { <first-arm-body> }
+        // Real pattern dispatch on exception tag is deferred.
+        ValueId bv = lower_expr(e->body);
+        SInstr chk;
+        chk.k = IKind::Call;
+        chk.callee = interner_.intern("sail_exn_check_and_clear");
+        chk.ty = st(SKind::FInt, 32);
+        ValueId pending = emit(std::move(chk));
+        ValueId zero = emit_const_int(0, 32);
+        SInstr cmp;
+        cmp.k = IKind::ICmpNe;
+        cmp.ty = st(SKind::Bool);
+        cmp.args = {pending, zero};
+        ValueId c = emit(std::move(cmp));
+        uint32_t bb_handler = cur_->fresh_block();
+        uint32_t bb_join = cur_->fresh_block();
+        emit_cond_br(c, bb_handler, bb_join);
+        emit_label(bb_handler);
+        if (e->n_arms > 0 && e->arms[0].body) lower_expr(e->arms[0].body);
+        emit_br(bb_join);
+        emit_label(bb_join);
+        return bv;
       }
       case ExprKind::StructUpdate: {
         // { base with f = v, ... } — copy base, override the named fields.
