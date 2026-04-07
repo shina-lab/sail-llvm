@@ -341,6 +341,18 @@ private:
         }
         break;
       }
+      case IKind::ZExt:
+      case IKind::SExt:
+      case IKind::Trunc: {
+        auto vt = value_ty_.find(i.args[0]);
+        SType src_ty = vt != value_ty_.end() ? vt->second : st(SKind::FInt, 64);
+        const char *op = i.k == IKind::ZExt ? "zext"
+                       : i.k == IKind::SExt ? "sext"
+                                            : "trunc";
+        out_ += "  " + val_ref(i.result) + " = " + op + " " + llvm_type(src_ty) +
+                " " + val_ref(i.args[0]) + " to " + llvm_type(i.ty) + "\n";
+        break;
+      }
       case IKind::Alloca:
         // Already emitted in entry hoisting; skip here.
         break;

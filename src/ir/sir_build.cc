@@ -49,6 +49,8 @@ public:
     add_extern("sail_print_endline", st(SKind::Unit), {st(SKind::Str)});
     add_extern("sail_prerr_endline", st(SKind::Unit), {st(SKind::Str)});
     add_extern("sail_print_int", st(SKind::Unit), {st(SKind::FInt, 64)});
+    add_extern("sail_print_bits", st(SKind::Unit),
+               {st(SKind::FInt, 64), st(SKind::FInt, 32)});
 
     for (FunDef *fd : prog_.functions) {
       build_function(fd);
@@ -216,6 +218,39 @@ private:
         i.ty = st(SKind::Unit);
         return emit(std::move(i));
       }
+      case ExprKind::BitsLit: {
+        // The parser stored the literal text in e->name (e.g., "0xff", "0b1010").
+        std::string text(interner_.str(e->name));
+        uint32_t width = 0;
+        uint64_t value = 0;
+        if (text.size() >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
+          for (size_t i = 2; i < text.size(); i++) {
+            char c = text[i];
+            if (c == '_') continue;
+            int d = 0;
+            if (c >= '0' && c <= '9') d = c - '0';
+            else if (c >= 'a' && c <= 'f') d = 10 + c - 'a';
+            else if (c >= 'A' && c <= 'F') d = 10 + c - 'A';
+            else continue;
+            value = (value << 4) | uint64_t(d);
+            width += 4;
+          }
+        } else if (text.size() >= 2 && text[0] == '0' && (text[1] == 'b' || text[1] == 'B')) {
+          for (size_t i = 2; i < text.size(); i++) {
+            char c = text[i];
+            if (c == '_') continue;
+            if (c != '0' && c != '1') continue;
+            value = (value << 1) | uint64_t(c - '0');
+            width += 1;
+          }
+        }
+        if (width == 0) width = 1;
+        SInstr i;
+        i.k = IKind::ConstInt;
+        i.ty = st(SKind::FBits, width);
+        i.int_val = int64_t(value);
+        return emit(std::move(i));
+      }
       case ExprKind::Var: {
         auto it = locals_.find(e->name.id);
         if (it != locals_.end()) return it->second;
@@ -292,6 +327,33 @@ private:
           callee = interner_.intern("sail_prerr_endline");
         else if (name == "print_int")
           callee = interner_.intern("sail_print_int");
+        else if (name == "print_bits" && e->n_children == 1) {
+          // sail_print_bits(zext_to_i64(val), width)
+          ValueId arg = lower_expr(e->children[0]);
+          // We need to know the width. Look at the argument's SInstr type
+          // by inspecting the last instruction emitted (best-effort).
+          uint32_t width = 64;
+          if (!cur_->instrs.empty()) {
+            const SInstr &last = cur_->instrs.back();
+            if (last.ty.k == SKind::FBits) width = last.ty.width;
+          }
+          // ZExt to i64.
+          ValueId zarg = arg;
+          if (width < 64) {
+            SInstr z;
+            z.k = IKind::ZExt;
+            z.ty = st(SKind::FInt, 64);
+            z.args = {arg};
+            zarg = emit(std::move(z));
+          }
+          ValueId wval = emit_const_int(int64_t(width), 32);
+          SInstr c;
+          c.k = IKind::Call;
+          c.callee = interner_.intern("sail_print_bits");
+          c.ty = st(SKind::Unit);
+          c.args = {zarg, wval};
+          return emit(std::move(c));
+        }
         else
           callee = e->name;
 
