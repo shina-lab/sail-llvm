@@ -299,6 +299,19 @@ if(EXISTS /home/ruiu/sail-x86/model)
       -DOUT=${CMAKE_CURRENT_BINARY_DIR}/core_types.ll
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_codegen_check.cmake
   )
+  # Call a sail-defined function (with struct construction + getters)
+  # from a C harness that just reads an int. Demonstrates calling
+  # sailc-compiled code from external C without having to match LLVM
+  # struct layout on the C side.
+  add_test(
+    NAME e2e_struct_call
+    COMMAND ${CMAKE_COMMAND}
+      -DSAILC=$<TARGET_FILE:sailc>
+      -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/struct_call.sail
+      -DEXTRA_C=${CMAKE_CURRENT_SOURCE_DIR}/e2e/struct_call.c
+      -DOUT=${CMAKE_CURRENT_BINARY_DIR}/struct_call
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_x86_call.cmake
+  )
   # Phase 3 milestone: end-to-end LLVM IR generation for the entire
   # 25k-line sail-x86 spec, validated by llc.
   add_test(
