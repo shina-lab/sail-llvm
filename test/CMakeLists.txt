@@ -36,6 +36,28 @@ add_test(
 )
 
 add_test(
+  NAME e2e_fizzbuzz
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/fizzbuzz.sail
+    -DEXPECT=1\n2\n-1\n4\n-2\n-1\n7\n8\n-1\n-2\n11\n-1\n13\n14\n-3
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/fizzbuzz
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
+  NAME e2e_fib_match
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/fib_match.sail
+    -DEXPECT=0\n1\n5\n55\n610
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/fib_match
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_recursion
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>

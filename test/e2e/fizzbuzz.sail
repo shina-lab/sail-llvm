@@ -1,0 +1,18 @@
+// FizzBuzz from 1 to 15. Tests nested if and division.
+
+default Order dec
+
+function fizzbuzz_one(n : int) -> int = {
+  if n % 15 == 0 then -3       // -3 = FizzBuzz
+  else if n % 3 == 0 then -1   // -1 = Fizz
+  else if n % 5 == 0 then -2   // -2 = Buzz
+  else n
+}
+
+function main() = {
+  var i : int = 1;
+  while i <= 15 do {
+    print_int(fizzbuzz_one(i));
+    i = i + 1
+  }
+}
