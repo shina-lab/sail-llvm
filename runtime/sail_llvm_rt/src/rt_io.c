@@ -3,6 +3,28 @@
 #include <stdlib.h>
 #include <string.h>
 
+const char *sail_dec_str(long long n) {
+  char buf[32];
+  int len = snprintf(buf, sizeof(buf), "%lld", n);
+  char *out = (char *)malloc(len + 1);
+  memcpy(out, buf, len + 1);
+  return out;
+}
+
+const char *sail_hex_str(long long n) {
+  char buf[32];
+  /* Sail's hex_str prints "0x" prefix and lowercase hex with no padding. */
+  int len;
+  if (n < 0) {
+    len = snprintf(buf, sizeof(buf), "-0x%llx", -n);
+  } else {
+    len = snprintf(buf, sizeof(buf), "0x%llx", n);
+  }
+  char *out = (char *)malloc(len + 1);
+  memcpy(out, buf, len + 1);
+  return out;
+}
+
 const char *sail_string_concat(const char *a, const char *b) {
   size_t la = strlen(a), lb = strlen(b);
   char *out = (char *)malloc(la + lb + 1);

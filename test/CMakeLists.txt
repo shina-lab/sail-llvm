@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_string_int
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/string_int.sail
+    -DEXPECT=d42:42\ndn7:-7\nh255:0xff\nh0:0x0
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/string_int
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_string_concat
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
