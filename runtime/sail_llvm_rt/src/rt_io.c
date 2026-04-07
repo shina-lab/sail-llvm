@@ -1,6 +1,16 @@
 #include "sail_rt.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+
+const char *sail_string_concat(const char *a, const char *b) {
+  size_t la = strlen(a), lb = strlen(b);
+  char *out = (char *)malloc(la + lb + 1);
+  memcpy(out, a, la);
+  memcpy(out + la, b, lb);
+  out[la + lb] = '\0';
+  return out;
+}
 
 void sail_print_endline(const char *s) {
   fputs(s, stdout);

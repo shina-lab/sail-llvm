@@ -522,6 +522,12 @@ private:
           // the body's MakeTuple. The strings emitted are different,
           // so we emit `undef` of the declared type to keep the IR
           // well-formed (semantically wrong but type-correct).
+          if (ret_ty.k == SKind::Str || src_ty.k == SKind::Str) {
+            // Strings are opaque pointers; pass through unchanged.
+            out_ += "  ret " + llvm_type(ret_ty) + " " +
+                    val_ref(i.args[0]) + "\n";
+            break;
+          }
           if (ret_ty.k == SKind::Tuple || src_ty.k == SKind::Tuple) {
             if (llvm_type(ret_ty) != llvm_type(src_ty)) {
               out_ += "  ret " + llvm_type(ret_ty) + " undef\n";

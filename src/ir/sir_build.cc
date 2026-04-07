@@ -93,6 +93,8 @@ public:
     add_extern("sail_throw", st(SKind::Unit), {st(SKind::FInt, 64)});
     add_extern("sail_exn_check_and_clear", st(SKind::FInt, 32), {});
     add_extern("sail_exn_get_tag", st(SKind::FInt, 64), {});
+    add_extern("sail_string_concat", st(SKind::Str),
+               {st(SKind::Str), st(SKind::Str)});
 
     // Build a name -> FunDef map so Call lowering can find callees
     // without iterating prog_.functions linearly.
@@ -1010,6 +1012,18 @@ private:
         if (is_known_arith_op(name) && e->n_children == 2) {
           ValueId a = lower_expr(e->children[0]);
           ValueId b = lower_expr(e->children[1]);
+          // String concatenation: `^` on string operands lowers to a
+          // runtime call rather than a bitwise xor.
+          if (name == "^" &&
+              (value_ty_for(a).k == SKind::Str ||
+               value_ty_for(b).k == SKind::Str)) {
+            SInstr c;
+            c.k = IKind::Call;
+            c.ty = st(SKind::Str);
+            c.callee = interner_.intern("sail_string_concat");
+            c.args = {a, b};
+            return emit(std::move(c));
+          }
           // Infer result type from operands. Pick the wider one so
           // we don't lose high bits when an int operand is wider than
           // a bitvector operand.

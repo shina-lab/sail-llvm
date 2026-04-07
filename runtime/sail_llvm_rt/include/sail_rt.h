@@ -11,6 +11,7 @@ void sail_prerr_endline(const char *s);
 void sail_print_int(long long n);
 void sail_print_bits(unsigned long long val, int width);
 void sail_exit(int code);
+const char *sail_string_concat(const char *a, const char *b);
 
 /* Exception handling. Phase 3: thread-local pending flag set by `throw`
  * and checked at try boundaries. The full plan calls for an explicit
