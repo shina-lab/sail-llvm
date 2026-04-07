@@ -193,4 +193,17 @@ if(EXISTS /home/ruiu/sail-x86/model)
       -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sail_x86_full.ll
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_codegen_check.cmake
   )
+  # Final pipeline check: sailc + llc + clang link (with auto-stubs
+  # for the ~200 undefined platform/builtin symbols sail-x86 expects
+  # from its emu-shared/ harness) and then runs the binary. Proves
+  # the generated IR makes it through every step of the toolchain.
+  add_test(
+    NAME link_sail_x86_project
+    COMMAND ${CMAKE_COMMAND}
+      -DSAILC=$<TARGET_FILE:sailc>
+      -DRT=$<TARGET_FILE:sail_llvm_rt>
+      -DSRC=/home/ruiu/sail-x86/model/x86.sail_project
+      -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sail_x86_bin
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_link_check.cmake
+  )
 endif()
