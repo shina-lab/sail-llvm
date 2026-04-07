@@ -1010,13 +1010,18 @@ private:
         if (is_known_arith_op(name) && e->n_children == 2) {
           ValueId a = lower_expr(e->children[0]);
           ValueId b = lower_expr(e->children[1]);
-          // Infer result type from operands: FBits(N) if either is a
-          // bitvector; Bool if both are Bool; FInt(64) otherwise.
+          // Infer result type from operands. Pick the wider one so
+          // we don't lose high bits when an int operand is wider than
+          // a bitvector operand.
           SType ta = value_ty_for(a);
           SType tb = value_ty_for(b);
-          SType rty = st(SKind::FInt, 64);
+          uint32_t wa = ta.width ? ta.width
+                                 : (ta.k == SKind::Bool ? 1 : 64);
+          uint32_t wb = tb.width ? tb.width
+                                 : (tb.k == SKind::Bool ? 1 : 64);
+          uint32_t w = wa > wb ? wa : wb;
+          SType rty = st(SKind::FInt, w);
           if (ta.k == SKind::FBits || tb.k == SKind::FBits) {
-            uint32_t w = ta.k == SKind::FBits ? ta.width : tb.width;
             rty = st(SKind::FBits, w);
           } else if (ta.k == SKind::Bool && tb.k == SKind::Bool) {
             rty = st(SKind::Bool);
