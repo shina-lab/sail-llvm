@@ -161,6 +161,17 @@ add_test(
 # binary produces the right output. Demonstrates the runtime-extern
 # path for user-supplied platform functions.
 add_test(
+  NAME e2e_checksum
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/checksum.sail
+    -DEXPECT=47819\n21023\n0
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/checksum
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_tiny_isa
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
