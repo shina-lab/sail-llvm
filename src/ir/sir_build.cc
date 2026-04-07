@@ -1514,7 +1514,94 @@ private:
             locals_[lhs->name.id] = rhs;
           }
         }
-        // Other LHS forms (Field/Index/Call setter) deferred.
+        // Field assignment: x.f = rhs. Currently only supports a Var
+        // base that is either a register, a mutable local, or an
+        // immutable local rebound to the updated value. Lowers to
+        // load + insertvalue + store.
+        if (lhs && lhs->kind == ExprKind::Field && lhs->value &&
+            lhs->value->kind == ExprKind::Var) {
+          uint32_t base_id = lhs->value->name.id;
+          uint32_t field_name_id = lhs->name.id;
+          // Resolve the base value and its tuple type, plus a writeback
+          // closure that stores an updated tuple value back to wherever
+          // the base lives.
+          ValueId base_val = kInvalidValue;
+          SType base_ty;
+          enum { kReg, kMut, kImm } sink_kind = kImm;
+          ValueId mut_slot = kInvalidValue;
+          if (prog_.registers.find(base_id) != prog_.registers.end()) {
+            base_ty = lower_type_into(out_, prog_.registers.at(base_id));
+            SInstr ld;
+            ld.k = IKind::RegLoad;
+            ld.ty = base_ty;
+            ld.str_val = Symbol{base_id};
+            base_val = emit(std::move(ld));
+            sink_kind = kReg;
+          } else {
+            auto mit = mutables_.find(base_id);
+            if (mit != mutables_.end()) {
+              base_ty = mit->second.ty;
+              base_val = emit_load(mit->second.slot, base_ty);
+              mut_slot = mit->second.slot;
+              sink_kind = kMut;
+            } else {
+              auto lit = locals_.find(base_id);
+              if (lit == locals_.end()) return kInvalidValue;
+              base_val = lit->second;
+              base_ty = value_ty_for(base_val);
+              sink_kind = kImm;
+            }
+          }
+          if (base_ty.k != SKind::Tuple || base_ty.struct_name_id == 0) {
+            return kInvalidValue;
+          }
+          auto si_it = prog_.structs.find(base_ty.struct_name_id);
+          if (si_it == prog_.structs.end()) return kInvalidValue;
+          const StructInfo &si = si_it->second;
+          auto fi = si.field_index.find(field_name_id);
+          if (fi == si.field_index.end()) return kInvalidValue;
+          uint32_t fidx = fi->second;
+          // Extract every field, override the one being assigned.
+          std::vector<ValueId> vals(si.field_names.size(), kInvalidValue);
+          std::vector<SType> elem_tys;
+          for (uint32_t i = 0; i < si.field_names.size(); i++) {
+            SInstr ext;
+            ext.k = IKind::TupleField;
+            ext.args = {base_val};
+            ext.int_val = int64_t(i);
+            ext.ty = (i < base_ty.n_elems) ? base_ty.elems[i]
+                                           : st(SKind::FInt, 64);
+            vals[i] = emit(std::move(ext));
+            elem_tys.push_back(ext.ty);
+          }
+          SType field_ty = elem_tys[fidx];
+          ValueId new_val = coerce(rhs, field_ty);
+          vals[fidx] = new_val;
+          SType tt = out_->make_tuple_ty(elem_tys);
+          tt.struct_name_id = base_ty.struct_name_id;
+          SInstr mk;
+          mk.k = IKind::MakeTuple;
+          mk.ty = tt;
+          mk.args = vals;
+          ValueId updated = emit(std::move(mk));
+          // Write back.
+          if (sink_kind == kReg) {
+            SInstr st_;
+            st_.k = IKind::RegStore;
+            st_.ty = tt;
+            st_.args = {updated};
+            st_.str_val = Symbol{base_id};
+            cur_->instrs.push_back(std::move(st_));
+          } else if (sink_kind == kMut) {
+            emit_store(mut_slot, updated, tt);
+          } else {
+            // Rebind the immutable local to the updated value. This
+            // matches Sail's let-bound semantics for in-place updates.
+            locals_[base_id] = updated;
+          }
+          return kInvalidValue;
+        }
+        // Other LHS forms (Index, Call setter) deferred.
         return kInvalidValue;
       }
       case ExprKind::Tuple: {

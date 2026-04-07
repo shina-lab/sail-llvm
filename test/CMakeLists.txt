@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_reg_field_update
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/reg_field_update.sail
+    -DEXPECT=0\n100\n4\n108\n99\n2
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/reg_field_update
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_result_union
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
