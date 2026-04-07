@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "codegen/llvm_writer.h"
 
@@ -28,8 +29,8 @@ public:
     out_ = "; sail-llvm output\n";
     out_ += "target triple = \"x86_64-unknown-linux-gnu\"\n\n";
 
-    // String literal pool — each unique ConstStr becomes a global @.str.N.
     collect_strings();
+    collect_referenced_callees();
     for (auto &kv : str_pool_) {
       out_ += "@" + kv.second.global_name + " = private unnamed_addr constant [";
       char buf[16];
@@ -57,15 +58,28 @@ public:
     if (!module_.registers.empty()) out_ += "\n";
 
     // Extern declarations.
+    std::unordered_set<std::string> declared;
     for (const auto &e : module_.externs) {
-      out_ += "declare " + llvm_type(e.ret) + " @";
-      out_ += interner_.str(e.name);
-      out_ += "(";
+      std::string en(interner_.str(e.name));
+      if (!declared.insert(en).second) continue;
+      out_ += "declare " + llvm_type(e.ret) + " @" + en + "(";
       for (size_t i = 0; i < e.params.size(); i++) {
         if (i) out_ += ", ";
         out_ += llvm_type(e.params[i]);
       }
       out_ += ")\n";
+    }
+    // Auto-declare any callee that the module references but doesn't
+    // define (Sail builtins like __aesdec, __read_mem, etc. that the
+    // SIR builder emits as opaque calls). Use a polymorphic
+    // `declare void @name(...)` so any signature is accepted at link
+    // time.
+    std::unordered_set<std::string> defined;
+    for (const auto &fn : module_.functions)
+      defined.insert(mangle_name(interner_.str(fn.name)));
+    for (const auto &cn : referenced_callees_) {
+      if (declared.count(cn) || defined.count(cn)) continue;
+      out_ += "declare void @" + cn + "(...)\n";
     }
     // No forward declarations for user-defined functions: LLVM IR allows
     // calls to functions defined later in the module, and emitting
@@ -114,6 +128,18 @@ private:
   // key: interned symbol id
   std::unordered_map<uint32_t, StrEntry> str_pool_;
   uint32_t next_str_ = 0;
+
+  std::unordered_set<std::string> referenced_callees_;
+  void collect_referenced_callees() {
+    for (const auto &fn : module_.functions) {
+      for (const auto &i : fn.instrs) {
+        if (i.k == IKind::Call && i.callee.valid()) {
+          referenced_callees_.insert(
+              mangle_name(interner_.str(i.callee)));
+        }
+      }
+    }
+  }
 
   void collect_strings() {
     for (const auto &fn : module_.functions) {

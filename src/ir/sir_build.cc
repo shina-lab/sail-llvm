@@ -238,13 +238,27 @@ private:
       const Type *fnt = it->second;
       for (uint32_t i = 0; i < fnt->n_children; i++) {
         SType pty = lower_type_into(out_, fnt->children[i]);
-        // Sail's `unit -> X` is equivalent to `() -> X` — drop unit
-        // parameters from the lowered LLVM signature so the function
-        // doesn't have a `void` argument (which LLVM rejects).
         if (pty.k == SKind::Unit) continue;
         params.push_back(pty);
       }
       ret = lower_type_into(out_, fnt->result);
+    }
+    // Sail represents `(A, B) -> C` as `Fn{Tuple{A,B}}` — i.e. one
+    // tuple parameter — but the function definition has two source
+    // params. Unwrap the tuple to match the call-site shape so the
+    // generated default spec has the same number of LLVM parameters
+    // as call-driven specs (and so call-site specs hit the cache).
+    if (params.size() == 1 && params[0].k == SKind::Tuple &&
+        params[0].n_elems == fd->n_params) {
+      SType outer = params[0];
+      params.clear();
+      for (uint32_t i = 0; i < outer.n_elems; i++) {
+        SType e = outer.elems[i];
+        // Promote Unit elements to i64 placeholders so the LLVM
+        // function signature has no `void` parameters.
+        if (e.k == SKind::Unit) e = st(SKind::FInt, 64);
+        params.push_back(e);
+      }
     }
     std::string base(interner_.str(fd->name));
     std::string mangled = base;
@@ -344,23 +358,42 @@ private:
     std::vector<ValueId> param_vals(params.size());
     for (uint32_t i = 0; i < params.size(); i++)
       param_vals[i] = cur_->fresh();
-    // Bind source-level parameters. When fd has more params than the
-    // spec — e.g. Sail's `implicit('n)` first parameter that the caller
-    // omits — the implicit params live at the FRONT of fd's list. We
-    // bind them to a constant 0 (emitted in the entry block AFTER param
-    // allocation so SSA numbering stays correct).
-    uint32_t implicit_n =
-        (fd->n_params > params.size()) ? uint32_t(fd->n_params - params.size())
-                                       : 0;
-    for (uint32_t i = 0; i < implicit_n; i++) {
-      ValueId v = emit_const_int(0);
-      if (fd->params[i]->name.valid())
-        locals_[fd->params[i]->name.id] = v;
-    }
-    for (uint32_t i = 0; i < params.size(); i++) {
-      uint32_t fd_idx = implicit_n + i;
-      if (fd_idx < fd->n_params && fd->params[fd_idx]->name.valid())
-        locals_[fd->params[fd_idx]->name.id] = param_vals[i];
+    // Sail function signatures `(A, B) -> C` are represented in our
+    // type system as a single Tuple{A, B} parameter, but the function
+    // definition has two source-level params (a, b). When we see this
+    // shape, destructure the tuple via TupleField extraction so each
+    // source param binds to the right element.
+    if (params.size() == 1 && params[0].k == SKind::Tuple &&
+        fd->n_params == params[0].n_elems) {
+      const SType &outer = params[0];
+      for (uint32_t i = 0; i < fd->n_params; i++) {
+        SInstr ext;
+        ext.k = IKind::TupleField;
+        ext.args = {param_vals[0]};
+        ext.int_val = int64_t(i);
+        ext.ty = (i < outer.n_elems) ? outer.elems[i] : st(SKind::FInt, 64);
+        ValueId v = emit(std::move(ext));
+        if (fd->params[i]->name.valid())
+          locals_[fd->params[i]->name.id] = v;
+      }
+    } else {
+      // Bind source-level parameters. When fd has more params than the
+      // spec — e.g. Sail's `implicit('n)` first parameter — bind the
+      // leading implicit ones to constant 0 first.
+      uint32_t implicit_n =
+          (fd->n_params > params.size())
+              ? uint32_t(fd->n_params - params.size())
+              : 0;
+      for (uint32_t i = 0; i < implicit_n; i++) {
+        ValueId v = emit_const_int(0);
+        if (fd->params[i]->name.valid())
+          locals_[fd->params[i]->name.id] = v;
+      }
+      for (uint32_t i = 0; i < params.size(); i++) {
+        uint32_t fd_idx = implicit_n + i;
+        if (fd_idx < fd->n_params && fd->params[fd_idx]->name.valid())
+          locals_[fd->params[fd_idx]->name.id] = param_vals[i];
+      }
     }
     expected_ty_stack_.push_back(cur_->return_ty);
     ValueId result = lower_expr(fd->body);
@@ -556,15 +589,26 @@ private:
         return emit_const_int(1, 1);
       }
       case PatKind::IntLit: {
-        uint32_t w = scrut_ty.width ? scrut_ty.width : 64;
+        // Can only compare against numeric scrutinees.
+        if (scrut_ty.k != SKind::FInt && scrut_ty.k != SKind::FBits &&
+            scrut_ty.k != SKind::Bool) {
+          return emit_const_int(0, 1);
+        }
+        uint32_t w = scrut_ty.width ? scrut_ty.width
+                                    : (scrut_ty.k == SKind::Bool ? 1 : 64);
         ValueId k = emit_const_int(p->int_val, w);
+        ValueId s = coerce(scrut, scrut_ty);
         SInstr cmp;
         cmp.k = IKind::ICmpEq;
         cmp.ty = st(SKind::Bool);
-        cmp.args = {scrut, k};
+        cmp.args = {s, k};
         return emit(std::move(cmp));
       }
       case PatKind::BitsLit: {
+        if (scrut_ty.k != SKind::FInt && scrut_ty.k != SKind::FBits &&
+            scrut_ty.k != SKind::Bool) {
+          return emit_const_int(0, 1);
+        }
         Expr tmp{};
         tmp.kind = ExprKind::BitsLit;
         tmp.name = p->name;
@@ -576,6 +620,10 @@ private:
         return emit(std::move(cmp));
       }
       case PatKind::BoolLit: {
+        if (scrut_ty.k != SKind::FInt && scrut_ty.k != SKind::FBits &&
+            scrut_ty.k != SKind::Bool) {
+          return emit_const_int(0, 1);
+        }
         ValueId k = emit_const_int(p->bool_val ? 1 : 0, 1);
         SInstr cmp;
         cmp.k = IKind::ICmpEq;
@@ -966,6 +1014,18 @@ private:
           i.ty = rty;
           i.args = {coerce(x, rty), coerce(mask, rty)};
           return emit(std::move(i));
+        }
+        // option / list constructors and other zero-impl builtins:
+        // lower as a constant 0 placeholder so the IR doesn't reference
+        // an undefined function symbol.
+        if (name == "None" || name == "Some" || name == "Nil" ||
+            name == "Cons" || name == "Ok" || name == "Err" ||
+            name == "head" || name == "tail" || name == "list_length" ||
+            name == "vector_init" || name == "internal_error" ||
+            name == "sail_assert" || name == "assert") {
+          for (uint32_t i = 0; i < e->n_children; i++)
+            lower_expr(e->children[i]);
+          return emit_const_int(0);
         }
         // Bitvector built-ins lowered inline.
         if ((name == "unsigned" || name == "sail_unsigned") &&
