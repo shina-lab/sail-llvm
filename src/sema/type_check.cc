@@ -803,7 +803,6 @@ private:
       none_v.name = none_n;
       info.variants.push_back(none_v);
       info.variant_tag[none_n.id] = 1;
-      info.max_payload = 1;
       out_->unions[opt_name.id] = std::move(info);
       out_->union_variant_ref[some_n.id] = {opt_name.id, 0, 1};
       out_->union_variant_ref[none_n.id] = {opt_name.id, 1, 0};
@@ -914,8 +913,6 @@ private:
         u32 tag = base + i;
         info.variants.push_back(vi);
         info.variant_tag[vi.name.id] = i64(tag);
-        if (vi.payload_types.size() > info.max_payload)
-          info.max_payload = u32(vi.payload_types.size());
         out_->globals[vi.name.id] = unknown();
         out_->union_variant_ref[vi.name.id] = {d->name.id, i64(tag),
                                                u32(vi.payload_types.size())};

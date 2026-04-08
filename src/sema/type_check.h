@@ -42,9 +42,6 @@ struct UnionInfo {
   Symbol name;
   std::vector<UnionVariantInfo> variants;
   std::unordered_map<u32, i64> variant_tag; // variant id -> tag
-  // Maximum payload arity across all variants — used to size the
-  // common runtime layout.
-  u32 max_payload = 0;
 };
 
 struct ElaboratedProgram {
