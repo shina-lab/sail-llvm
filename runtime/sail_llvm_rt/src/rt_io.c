@@ -41,6 +41,16 @@ int sail_string_eq(const char *a, const char *b) {
   return strcmp(a, b) == 0;
 }
 
+/* sail_zeros / sail_ones: produce an i64 of all-zero or all-one
+ * bits. Used by Sail's bit-vector helpers when the width is a
+ * runtime quantity. We treat them as i64 since the SIR builder
+ * doesn't track wide bit-vectors yet. */
+long long sail_zeros(int width) { (void)width; return 0; }
+long long sail_ones(int width) {
+  if (width >= 64) return -1LL;
+  return (1LL << width) - 1;
+}
+
 const char *sail_string_concat(const char *a, const char *b) {
   size_t la = strlen(a), lb = strlen(b);
   char *out = (char *)malloc(la + lb + 1);
