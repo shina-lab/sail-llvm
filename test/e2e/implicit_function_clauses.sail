@@ -49,6 +49,14 @@ function cmp(0, _) = -1
 function cmp(_, 0) = 1
 function cmp(a, b) = if a < b then -1 else if a > b then 1 else 0
 
+// `function f(n) if guard = body` without the explicit `clause`
+// keyword. The presence of an `if` after the parameter list also
+// promotes to a clause.
+val sgn : int -> int
+function sgn(0)             = 0
+function sgn(n) if n < 0    = -1
+function sgn(n)             = 1
+
 function main() = {
   print_int(classify_int(0));                    // 100
   print_int(classify_int(1));                    // 200
@@ -64,7 +72,10 @@ function main() = {
   print_int(cmp(5, 0));                          // 1
   print_int(cmp(3, 7));                          // -1
   print_int(cmp(7, 3));                          // 1
-  print_int(cmp(4, 4))                           // 0
+  print_int(cmp(4, 4));                          // 0
+  print_int(sgn(0));                             // 0
+  print_int(sgn(-5));                            // -1
+  print_int(sgn(5))                              // 1
 }
 
 // EXPECT:
@@ -83,3 +94,6 @@ function main() = {
 // -1
 // 1
 // 0
+// 0
+// -1
+// 1

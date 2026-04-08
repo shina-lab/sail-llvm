@@ -1285,16 +1285,37 @@ private:
       ret_ty = parse_type();
     }
 
-    // Optional clause guard: `function clause f(pat) if guard = body`.
-    // Only allowed in clause position; the guard becomes the match
-    // arm's guard in sema's merge pass. We parse the guard with the
-    // non-assignment entry point so that the trailing `= body` isn't
-    // mistaken for an assignment expression (parse_expr's assign
-    // path whitelists Call lhs for the setter-form syntax, which
-    // would otherwise eat `cmp(x, 0) = body` as one expression).
+    // Optional clause guard: `function f(pat) if guard = body`.
+    // The guard becomes the match arm's guard in sema's merge pass.
+    // The presence of an `if` here promotes the function to a
+    // clause regardless of its parameter shapes — real Sail accepts
+    //   function f(n) if n < 0 = -1
+    //   function f(n)          = 1
+    // without the explicit `clause` keyword.
+    // Parse with the non-assignment entry point so the trailing
+    // `= body` isn't mistaken for an assignment.
     Expr *clause_guard = nullptr;
-    if (is_clause && consume(TokKind::Kw_if)) {
+    if (consume(TokKind::Kw_if)) {
       clause_guard = parse_expr_or();
+      if (!is_clause) {
+        // Implicit-clause promotion. If the parameter list was
+        // pure-Var we cleared clause_arg_pats above; rebuild it
+        // from the Param names so the sema merge pass sees one
+        // pattern per parameter.
+        is_clause = true;
+        if (clause_arg_pats.empty()) {
+          for (Param *p : params) {
+            Pattern *pat = nullptr;
+            if (p->name.valid()) {
+              pat = make_pattern(PatKind::Var);
+              pat->name = p->name;
+            } else {
+              pat = make_pattern(PatKind::Wildcard);
+            }
+            clause_arg_pats.push_back(pat);
+          }
+        }
+      }
     }
 
     expect(TokKind::Equal);
