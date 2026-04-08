@@ -113,6 +113,25 @@ public:
     add_extern("sail_list_is_empty", st(SKind::Bool), {st(SKind::List)});
     add_extern("sail_list_length", st(SKind::FInt, 64), {st(SKind::List)});
 
+    // Numeric helpers provided by the runtime. They have plain int
+    // ABIs but Sail's val specs declare them with polymorphic
+    // shapes (e.g. `to_bits_truncate` has `bits('l)` return). Pre-
+    // declare them with the runtime ABI so call sites whose own
+    // body inference can't see through the polymorphism don't
+    // default the call's return type to Unit and end up emitting
+    // `call void` for what should be a value-returning helper.
+    add_extern("get_slice_int", st(SKind::FInt, 64),
+               {st(SKind::FInt, 64), st(SKind::FInt, 64),
+                st(SKind::FInt, 64)});
+    add_extern("negate", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
+    add_extern("pow2", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
+    add_extern("quot_round_zero", st(SKind::FInt, 64),
+               {st(SKind::FInt, 64), st(SKind::FInt, 64)});
+    add_extern("rem_round_zero", st(SKind::FInt, 64),
+               {st(SKind::FInt, 64), st(SKind::FInt, 64)});
+    add_extern("sail_zeros", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
+    add_extern("sail_ones", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
+
     // Pre-populate the per-variant payload registry for every declared
     // union. Done here so that any downstream lowering (parameter
     // types, register types, codegen) can look up variant payload
@@ -2807,27 +2826,29 @@ private:
               std::unordered_map<uint32_t, int64_t> saved = typevar_bindings_;
               typevar_bindings_.clear();
               bool any_bound = false;
+              // Count source params (including implicits) so we can
+              // tell whether the call site is passing the implicits
+              // explicitly (`to_bits_truncate(3, x)`) or letting
+              // them be derived from a typed arg (`to_bits_truncate(x)`
+              // where x : bits(3)).
+              uint32_t source_n = 0;
+              for (uint32_t k = 0; sig_pi(k); k++) source_n++;
               uint32_t implicit_off = 0;
-              // Count leading implicit params so we can skip them
-              // when matching call args to source params (call args
-              // exclude implicits, source params include them).
-              for (uint32_t k = 0;; k++) {
-                const TypeNode *pk = sig_pi(k);
-                if (!pk || pk->kind != TypeNodeKind::Implicit) break;
-                if (pk->width_nexp &&
-                    pk->width_nexp->kind == NExpKind::Var &&
-                    pk->width_nexp->name.valid()) {
-                  // The implicit param's typevar will get bound by
-                  // a later non-implicit param (e.g. bits('n)
-                  // arg) — skip for now.
+              if (e->n_children < source_n) {
+                // Implicits are stripped from the call args; skip
+                // them when matching args to source params.
+                while (implicit_off < source_n) {
+                  const TypeNode *pk = sig_pi(implicit_off);
+                  if (!pk || pk->kind != TypeNodeKind::Implicit) break;
+                  implicit_off++;
                 }
-                implicit_off++;
               }
               for (uint32_t i = 0; i < e->n_children; i++) {
                 const TypeNode *pt = sig_pi(i + implicit_off);
                 Expr *arg_e = e->children[i];
                 if (!pt) continue;
-                // Source 1: int literal arg paired with `int('n)` etc.
+                // Source 1: int literal arg paired with `int('n)`
+                // (or `atom('n)` / `range('n)`).
                 if (arg_e && arg_e->kind == ExprKind::IntLit &&
                     (pt->kind == TypeNodeKind::IntLit ||
                      pt->kind == TypeNodeKind::Atom ||
@@ -2838,7 +2859,17 @@ private:
                   typevar_bindings_[pt->width_nexp->name.id] = arg_e->int_val;
                   any_bound = true;
                 }
-                // Source 2: bits('n) param with FBits-typed arg.
+                // Source 2: explicit value supplied for an implicit('n)
+                // parameter — `to_bits_truncate(3, x)`.
+                if (arg_e && arg_e->kind == ExprKind::IntLit &&
+                    pt->kind == TypeNodeKind::Implicit &&
+                    pt->width_nexp &&
+                    pt->width_nexp->kind == NExpKind::Var &&
+                    pt->width_nexp->name.valid()) {
+                  typevar_bindings_[pt->width_nexp->name.id] = arg_e->int_val;
+                  any_bound = true;
+                }
+                // Source 3: bits('n) param with FBits-typed arg.
                 if (pt->kind == TypeNodeKind::Bits && pt->width_nexp &&
                     pt->width_nexp->kind == NExpKind::Var &&
                     pt->width_nexp->name.valid() &&
