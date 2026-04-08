@@ -384,6 +384,20 @@ private:
     locals_.clear();
     mutables_.clear();
     typevar_bindings_.clear();
+    // If this function is an alternative of any overload set, record
+    // the set's name id so the binop dispatch keeps the built-in
+    // lowering for the operator (otherwise the body would recurse
+    // back through the overload).
+    cur_in_overload_id_ = 0;
+    for (const auto &kv : prog_.overloads) {
+      for (uint32_t alt : kv.second) {
+        if (alt == fd->name.id) {
+          cur_in_overload_id_ = kv.first;
+          break;
+        }
+      }
+      if (cur_in_overload_id_) break;
+    }
     // Bind type variables that appear in parameter type annotations.
     // For each fd source param, walk its type annotation and bind any
     // referenced 'n / 'm / etc. to the corresponding width from the
@@ -490,6 +504,15 @@ private:
   }
 
   std::vector<SType> expected_ty_stack_;
+  // If the function currently being lowered is the body of one of
+  // an operator overload's alternatives, this stores the overload
+  // name id so the binop dispatch knows to keep the built-in
+  // lowering instead of recursing through the overload set.
+  uint32_t cur_in_overload_id_ = 0;
+  // Cache: operator name id -> whether at least one of its overload
+  // alternatives is a user-defined function (not a val-only stub).
+  // Avoids re-walking prog_.overloads on every binop.
+  std::unordered_map<uint32_t, bool> overload_has_user_alt_;
 
   // Type variable bindings for the current specialization. When a
   // function's parameter is `bits('n)` and the spec is built with
@@ -1118,7 +1141,33 @@ private:
           return emit(std::move(orit));
         }
         // Built-in arithmetic / comparison operators.
-        if (is_known_arith_op(name) && e->n_children == 2) {
+        // Operator overload dispatch: if the operator is shadowed by
+        // a user `overload` declaration AND at least one alternative
+        // is a user-defined function (not a val-only stub), AND we
+        // aren't currently inside one of the alternatives' bodies,
+        // route the call through the overload set. The
+        // overload_has_user_alt_ map is populated lazily.
+        bool dispatch_via_overload = false;
+        if (e->n_children == 2 && cur_in_overload_id_ != e->name.id) {
+          auto cit = overload_has_user_alt_.find(e->name.id);
+          if (cit == overload_has_user_alt_.end()) {
+            bool any_user = false;
+            auto oit = prog_.overloads.find(e->name.id);
+            if (oit != prog_.overloads.end()) {
+              for (uint32_t alt : oit->second) {
+                if (funcs_by_name_.find(alt) != funcs_by_name_.end()) {
+                  any_user = true;
+                  break;
+                }
+              }
+            }
+            overload_has_user_alt_[e->name.id] = any_user;
+            dispatch_via_overload = any_user;
+          } else {
+            dispatch_via_overload = cit->second;
+          }
+        }
+        if (is_known_arith_op(name) && e->n_children == 2 && !dispatch_via_overload) {
           ValueId a = lower_expr(e->children[0]);
           ValueId b = lower_expr(e->children[1]);
           // String concatenation: `^` on string operands lowers to a

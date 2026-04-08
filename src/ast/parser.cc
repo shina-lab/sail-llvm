@@ -367,10 +367,11 @@ private:
       overload_name = peek().value;
       advance();
     } else if (!at(TokKind::Equal)) {
-      // Operator overload: any non-`=` token (single or two-char) is
-      // accepted as the operator name. We use its source spelling so
-      // that distinct operators don't collide.
-      overload_name = interner_.intern(tok_kind_name(peek().kind));
+      // Operator overload: any non-`=` token is accepted. Use the
+      // operator's source spelling (e.g. "&", "|", "<<") so the
+      // overload set keys match how the parser names the operator
+      // call expression at every use site.
+      overload_name = interner_.intern(infix_name(peek().kind));
       advance();
     }
     expect(TokKind::Equal, "'='");
