@@ -653,6 +653,15 @@ private:
           if (field_ty.k == SKind::Str && src_ty.k == SKind::Str) {
             // String pointer flows through unchanged.
             src_ref = val_ref(i.args[k]);
+          } else if (field_ty.k == SKind::Tuple && src_ty.k == SKind::Tuple &&
+                     llvm_type(field_ty) == llvm_type(src_ty)) {
+            // Nested struct/tuple field — preserve the value if the
+            // LLVM types match exactly.
+            src_ref = val_ref(i.args[k]);
+          } else if (field_ty.k == SKind::Vector && src_ty.k == SKind::Vector &&
+                     llvm_type(field_ty) == llvm_type(src_ty)) {
+            // Vector-typed field — same passthrough.
+            src_ref = val_ref(i.args[k]);
           } else if (src_ty.k != SKind::FInt && src_ty.k != SKind::FBits &&
               src_ty.k != SKind::Bool) {
             src_ref = placeholder;

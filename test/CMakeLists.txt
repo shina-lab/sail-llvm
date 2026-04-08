@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_nested_struct
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/nested_struct.sail
+    -DEXPECT=99\n1\n2\n7\n100\n200
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/nested_struct
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_vec_assign
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
