@@ -3301,10 +3301,25 @@ private:
       const TypeNode *let_ty = e->ty;
       if (let_ty) {
         switch (let_ty->kind) {
-        case TypeNodeKind::Bits:
-          annotated_ty = st(SKind::FBits,
-                            u32(let_ty->bits_width ? let_ty->bits_width : 64));
+        case TypeNodeKind::Bits: {
+          u32 w = let_ty->bits_width;
+          if (w == 0 && let_ty->width_nexp) {
+            // Width is a nexp like `'n + 1`. Evaluate using the
+            // current spec's typevar bindings — the inner Var
+            // (e.g. 'n) was bound by build_specialization to the
+            // concrete value, so `'n + 1` becomes a concrete int.
+            // Without this, `let dec : bits('n + 1) = ...` falls
+            // back to bits(64) and the borrow-bit ZF idiom in
+            // sail-x86's update_SF_ZF_PF loses bit 'n+1, so ZF
+            // is never set and every CMP-then-Jcc pattern in
+            // sail-x86 silently spins.
+            int64_t v = 0;
+            if (eval_nexp(let_ty->width_nexp, &v) && v > 0 && v <= 4096)
+              w = u32(v);
+          }
+          annotated_ty = st(SKind::FBits, u32(w ? w : 64));
           break;
+        }
         case TypeNodeKind::Int:
           annotated_ty = st(SKind::FInt, 64);
           break;
