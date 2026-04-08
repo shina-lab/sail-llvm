@@ -1,0 +1,302 @@
+// Monomorphisation cache for the SIR builder. See sir_specialize.h for
+// the interface and the rationale for splitting it out from sir_build.cc.
+
+#include "ir/sir_specialize.h"
+
+#include <format>
+#include <utility>
+
+#include "ast/ast.h"
+
+namespace sail {
+
+// ---------------------------------------------------------------------------
+// lower_type_into — sema `Type *` → SIR `SType`
+//
+// Shared between `sir_build.cc` and this file. The bridge collapses sema's
+// `TypeKind::Unknown` into `SKind::Unit`, which is the load-bearing
+// distinction the SIR builder recovers on demand by walking the source
+// `TypeNode` via `prog_.fn_signature_node`. See the curried-hatching-origami
+// plan for the full backstory of why we don't collapse `Type` and `SType`.
+// ---------------------------------------------------------------------------
+
+SType lower_type_into(SModule *out, const Type *t) {
+  if (!t)
+    return st(SKind::Unit);
+  switch (t->kind) {
+  case TypeKind::Unit:
+    return st(SKind::Unit);
+  case TypeKind::Bool:
+    return st(SKind::Bool);
+  case TypeKind::Int:
+    return st(SKind::FInt, 64);
+  case TypeKind::String:
+    return st(SKind::Str);
+  case TypeKind::Bits:
+    return st(SKind::FBits, u32(t->width ? t->width : 64));
+  case TypeKind::Tuple: {
+    std::vector<SType> elems;
+    for (u32 i = 0; i < t->n_children; i++)
+      elems.push_back(lower_type_into(out, t->children[i]));
+    SType st_t = out->make_tuple_ty(std::move(elems));
+    st_t.struct_name_id = t->struct_name_id;
+    return st_t;
+  }
+  case TypeKind::Vector: {
+    SType s;
+    s.k = SKind::Vector;
+    s.width = u32(t->width);
+    if (t->n_children > 0 && t->children[0]) {
+      std::vector<SType> elems;
+      elems.push_back(lower_type_into(out, t->children[0]));
+      SType helper = out->make_tuple_ty(std::move(elems));
+      s.elems = helper.elems;
+      s.n_elems = 1;
+    }
+    return s;
+  }
+  case TypeKind::Union:
+    // Builder owns the variant-info registration; here we just stamp the
+    // union name id and let value_ty_for sites pick it up.
+    return out->make_union_ty(t->struct_name_id);
+  case TypeKind::List: {
+    // The element type isn't tracked in SIR — every list is an opaque
+    // pointer to a runtime cons-cell chain whose head is i64.
+    SType s;
+    s.k = SKind::List;
+    return s;
+  }
+  default:
+    return st(SKind::Unit);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// SpecializationCache
+// ---------------------------------------------------------------------------
+
+SpecializationCache::SpecializationCache(
+    const ElaboratedProgram &prog, Interner &interner, SModule *out_module,
+    const std::unordered_set<u32> &may_throw_funcs)
+    : prog_(prog), interner_(interner), out_module_(out_module),
+      may_throw_funcs_(may_throw_funcs) {}
+
+bool SpecializationCache::signature_is_concrete(FunDef *fd) const {
+  auto it = prog_.globals.find(fd->name.id);
+  if (it == prog_.globals.end() || !it->second ||
+      it->second->kind != TypeKind::Fn) {
+    return false;
+  }
+  const Type *fnt = it->second;
+  for (u32 i = 0; i < fnt->n_children; i++) {
+    if (!fnt->children[i] || fnt->children[i]->kind == TypeKind::Unknown)
+      return false;
+  }
+  // Return type may be Unknown — we can default it to Unit and let body
+  // inference fix it later. Only the parameters need to be concrete to
+  // consider this a monomorphic root.
+  return true;
+}
+
+void SpecializationCache::enqueue_from_signature(FunDef *fd) {
+  std::vector<SType> params;
+  SType ret = st(SKind::Unit);
+  auto it = prog_.globals.find(fd->name.id);
+  if (it != prog_.globals.end() && it->second &&
+      it->second->kind == TypeKind::Fn) {
+    const Type *fnt = it->second;
+    for (u32 i = 0; i < fnt->n_children; i++) {
+      SType pty = lower_type_into(out_module_, fnt->children[i]);
+      if (pty.k == SKind::Unit)
+        continue;
+      params.push_back(pty);
+    }
+    ret = lower_type_into(out_module_, fnt->result);
+  }
+  // Sail represents `(A, B) -> C` as `Fn{Tuple{A,B}}` — i.e. one tuple
+  // parameter — but the function definition has two source params. Unwrap
+  // the tuple to match the call-site shape so the generated default spec
+  // has the same number of LLVM parameters as call-driven specs (and so
+  // call-site specs hit the cache). Skip the unwrap when params[0] is a
+  // *named struct* (has struct_name_id) — that's a real one-arg function
+  // whose single param happens to be a struct, not the Sail tuple wrapper.
+  if (params.size() == 1 && params[0].k == SKind::Tuple &&
+      params[0].struct_name_id == 0 && params[0].n_elems == fd->n_params) {
+    SType outer = params[0];
+    params.clear();
+    for (u32 i = 0; i < outer.n_elems; i++) {
+      SType e = outer.elems[i];
+      // Promote Unit elements to i64 placeholders so the LLVM function
+      // signature has no `void` parameters.
+      if (e.k == SKind::Unit)
+        e = st(SKind::FInt, 64);
+      params.push_back(e);
+    }
+  }
+  std::string base(interner_.str(fd->name));
+  std::string mangled = base;
+  std::string key = spec_key(fd->name.id, params);
+  add(fd, std::move(params), ret, mangled, key);
+}
+
+void SpecializationCache::append_type_key(std::string &s,
+                                          const SType &p) const {
+  s += std::format("{}:{}", int(p.k), p.width);
+  if (p.k == SKind::Tuple) {
+    s += std::format(":{}[", p.struct_name_id);
+    for (u32 i = 0; i < p.n_elems; i++) {
+      if (i)
+        s += ",";
+      append_type_key(s, p.elems[i]);
+    }
+    s += "]";
+  } else if (p.k == SKind::Vector) {
+    s += "<";
+    if (p.n_elems > 0 && p.elems)
+      append_type_key(s, p.elems[0]);
+    s += ">";
+  } else if (p.k == SKind::Union) {
+    // The union name id is the only structural disambiguator we need:
+    // variants and their payloads come from the SModule registry, and a
+    // single union name maps to exactly one layout.
+    s += std::format("U{}", p.struct_name_id);
+  }
+}
+
+std::string SpecializationCache::spec_key(u32 name_id,
+                                          const std::vector<SType> &params,
+                                          std::string_view suffix) const {
+  std::string s = std::to_string(name_id);
+  for (const SType &p : params) {
+    s += "|";
+    append_type_key(s, p);
+  }
+  if (!suffix.empty()) {
+    s += "|";
+    s += suffix;
+  }
+  return s;
+}
+
+void SpecializationCache::append_mangle(std::string &s, const SType &p) const {
+  switch (p.k) {
+  case SKind::Unit:
+    s += "u";
+    break;
+  case SKind::Bool:
+    s += "b";
+    break;
+  case SKind::FInt:
+    s += std::format("i{}", p.width);
+    break;
+  case SKind::FBits:
+    s += std::format("B{}", p.width);
+    break;
+  case SKind::Str:
+    s += "s";
+    break;
+  case SKind::Vector:
+    s += std::format("V{}x", p.width);
+    if (p.n_elems > 0 && p.elems)
+      append_mangle(s, p.elems[0]);
+    else
+      s += "u";
+    break;
+  case SKind::Tuple:
+    s += "T";
+    if (p.struct_name_id)
+      s += std::format("n{}", p.struct_name_id);
+    s += std::to_string(p.n_elems);
+    // Recursively encode element types so two structurally distinct
+    // anonymous tuples with the same arity don't collide.
+    if (p.n_elems > 0 && p.n_elems <= 4) {
+      // For small tuples include each element; for larger structs the
+      // struct_name_id already disambiguates.
+      s += "$";
+      for (u32 i = 0; i < p.n_elems; i++) {
+        append_mangle(s, p.elems[i]);
+        s += "_";
+      }
+      if (s.back() == '_')
+        s.pop_back();
+    }
+    break;
+  case SKind::Union:
+    s += std::format("U{}", p.struct_name_id);
+    break;
+  case SKind::List:
+    s += "L";
+    break;
+  }
+}
+
+std::string
+SpecializationCache::mangle(std::string_view base,
+                            const std::vector<SType> &params) const {
+  std::string s(base);
+  if (params.empty())
+    return s;
+  s += "$";
+  for (const SType &p : params) {
+    append_mangle(s, p);
+    s += "_";
+  }
+  if (!s.empty() && s.back() == '_')
+    s.pop_back();
+  return s;
+}
+
+bool SpecializationCache::find(const std::string &key, std::string *out_mangled,
+                               SType *out_ret_ty) const {
+  auto it = spec_cache_.find(key);
+  if (it == spec_cache_.end())
+    return false;
+  *out_mangled = it->second;
+  auto rit = spec_return_ty_.find(it->second);
+  if (rit != spec_return_ty_.end())
+    *out_ret_ty = rit->second;
+  return true;
+}
+
+SType SpecializationCache::add(FunDef *fd, std::vector<SType> params, SType ret,
+                               std::string mangled, const std::string &key) {
+  // For may-throw functions the declared return type T is wrapped to
+  // {T, payload, status} so the optimizer sees the entire exception path
+  // in pure SIR. status: 0=ok / 1=threw; payload: i64 carrying the value
+  // passed to `throw` (i64 because the only payload type we currently
+  // support in source is `int`).
+  if (may_throw_funcs_.count(fd->name.id)) {
+    SType value_ty = ret;
+    if (value_ty.k == SKind::Unit)
+      value_ty = st(SKind::FInt, 64);
+    ret = out_module_->make_tuple_ty({value_ty, st(SKind::FInt, 64), // payload
+                                      st(SKind::FInt, 64)});         // status
+  }
+  // The cache key has to include the mangled name when callers
+  // pre-suffix it (e.g. with `$RN` for literal-arg-derived return widths)
+  // — otherwise the first caller's spec wins and later callers reference
+  // an undefined symbol at link time.
+  std::string full_key = key + "|" + mangled;
+  auto it = spec_cache_.find(full_key);
+  if (it != spec_cache_.end())
+    return spec_return_ty_[it->second];
+  spec_cache_[full_key] = mangled;
+  spec_return_ty_[mangled] = ret;
+  spec_worklist_.push_back({fd, std::move(params), ret, std::move(mangled)});
+  return ret;
+}
+
+void SpecializationCache::drain(BodyBuilder build_one) {
+  while (!spec_worklist_.empty()) {
+    PendingSpec ps = std::move(spec_worklist_.back());
+    spec_worklist_.pop_back();
+    build_one(ps.fd, ps.params, ps.ret, ps.mangled);
+  }
+}
+
+void SpecializationCache::set_return_ty(const std::string &mangled,
+                                        SType ret_ty) {
+  spec_return_ty_[mangled] = ret_ty;
+}
+
+} // namespace sail

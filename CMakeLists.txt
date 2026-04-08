@@ -34,6 +34,7 @@ add_executable(sailc
   src/sema/sema_dump.cc
   src/ir/sir_build.cc
   src/ir/sir_dump.cc
+  src/ir/sir_specialize.cc
   src/codegen/lower.cc
 )
 target_include_directories(sailc PRIVATE src)

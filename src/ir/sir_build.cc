@@ -9,71 +9,22 @@
 
 #include <cstring>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 
+#include "ir/sir_specialize.h"
 #include "support/bits_lit.h"
 
 namespace sail {
 
 namespace {
 
-// Convert a sema Type to an SType. Tuple types need access to the
-// SModule's pool to allocate stable element-array storage.
-SType lower_type_into(SModule *out, const Type *t) {
-  if (!t)
-    return st(SKind::Unit);
-  switch (t->kind) {
-  case TypeKind::Unit:
-    return st(SKind::Unit);
-  case TypeKind::Bool:
-    return st(SKind::Bool);
-  case TypeKind::Int:
-    return st(SKind::FInt, 64);
-  case TypeKind::String:
-    return st(SKind::Str);
-  case TypeKind::Bits:
-    return st(SKind::FBits, u32(t->width ? t->width : 64));
-  case TypeKind::Tuple: {
-    std::vector<SType> elems;
-    for (u32 i = 0; i < t->n_children; i++)
-      elems.push_back(lower_type_into(out, t->children[i]));
-    SType st_t = out->make_tuple_ty(std::move(elems));
-    st_t.struct_name_id = t->struct_name_id;
-    return st_t;
-  }
-  case TypeKind::Vector: {
-    SType s;
-    s.k = SKind::Vector;
-    s.width = u32(t->width);
-    if (t->n_children > 0 && t->children[0]) {
-      std::vector<SType> elems;
-      elems.push_back(lower_type_into(out, t->children[0]));
-      SType helper = out->make_tuple_ty(std::move(elems));
-      s.elems = helper.elems;
-      s.n_elems = 1;
-    }
-    return s;
-  }
-  case TypeKind::Union: {
-    // Builder owns the variant-info registration; here we just stamp
-    // the union name id and let value_ty_for sites pick it up. The
-    // registry is populated lazily by Builder::ensure_union_info().
-    return out->make_union_ty(t->struct_name_id);
-  }
-  case TypeKind::List: {
-    // The element type isn't tracked in SIR — every list is an
-    // opaque pointer to a runtime cons-cell chain whose head is i64.
-    SType s;
-    s.k = SKind::List;
-    return s;
-  }
-  default:
-    return st(SKind::Unit);
-  }
-}
+// `lower_type_into` lives in `sir_specialize.cc` and is declared in
+// `sir_specialize.h` so both files can call it. Keeping it in one place
+// avoids duplicating the sema-Type → SIR-SType bridge.
 
 // Operator-name → SIR opcode lookup table. Used both as the
 // is_known_<arith|cmp>_op predicate and as the dispatch table at the
@@ -118,7 +69,9 @@ class Builder {
 public:
   Builder(const ElaboratedProgram &prog, Interner &interner, DiagEngine &diag,
           SModule *out)
-      : prog_(prog), interner_(interner), diag_(diag), out_(out) {}
+      : prog_(prog), interner_(interner), diag_(diag), out_(out),
+        cache_(std::make_unique<SpecializationCache>(prog, interner, out,
+                                                     may_throw_funcs_)) {}
 
   void build() {
     // Externs the runtime always provides.
@@ -213,10 +166,13 @@ public:
     // entry points; everything else is reached on-demand from their
     // bodies via Call lowering's specialization cache.
     for (FunDef *fd : prog_.functions) {
-      if (signature_is_concrete(fd))
-        enqueue_spec_from_signature(fd);
+      if (cache_->signature_is_concrete(fd))
+        cache_->enqueue_from_signature(fd);
     }
-    drain_worklist();
+    cache_->drain([this](FunDef *fd, const std::vector<SType> &params,
+                         SType ret, const std::string &mangled) {
+      build_specialization(fd, params, ret, mangled);
+    });
     // If any register declared an initializer, emit a
     // `sail_register_init` function that performs the stores. The
     // C runtime calls this before sail_main(), and a weak no-op
@@ -256,35 +212,30 @@ public:
 
   // A signature is "concrete" if every parameter and the return type
   // lower to non-Unknown SIR types. Functions with type-variable
-  // parameters (`forall 'n. bits('n) -> ...`) won't qualify and so
-  // only get built when called with specific arg types from a
-  // monomorphic root.
-  //
-  // Sail's `unit -> X` and `() -> X` are equivalent: the val spec lists
-  // unit as a param while the function definition uses an empty
-  // parameter list. We tolerate that mismatch.
-  bool signature_is_concrete(FunDef *fd) {
-    auto it = prog_.globals.find(fd->name.id);
-    if (it == prog_.globals.end() || !it->second ||
-        it->second->kind != TypeKind::Fn) {
-      return false;
-    }
-    const Type *fnt = it->second;
-    for (u32 i = 0; i < fnt->n_children; i++) {
-      if (!fnt->children[i] || fnt->children[i]->kind == TypeKind::Unknown)
-        return false;
-    }
-    // Return type may be Unknown — we can default it to Unit and let
-    // body inference fix it later. Only the parameters need to be
-    // concrete to consider this a monomorphic root.
-    return true;
-  }
+  // (`signature_is_concrete`, `enqueue_spec_from_signature`,
+  // `enqueue_spec`, `drain_worklist`, the spec cache, the worklist, and
+  // the mangling helpers all live in `SpecializationCache`. The Builder
+  // talks to them via `cache_`.)
 
 private:
   const ElaboratedProgram &prog_;
   Interner &interner_;
   DiagEngine &diag_;
   SModule *out_;
+
+  // Set of FunDef name ids whose body can let an exception escape.
+  // Computed by `compute_may_throw()` before any specialization is queued.
+  // Declared early so the SpecializationCache (below) can hold a const
+  // reference to it — C++ initialises members in declaration order, and
+  // the cache needs `may_throw_funcs_` to exist when its constructor runs.
+  std::unordered_set<u32> may_throw_funcs_;
+
+  // Monomorphisation engine. Owns the spec cache, the worklist, the
+  // mangling helpers, and `signature_is_concrete`. Held by unique_ptr
+  // so the constructor body can pass `may_throw_funcs_` by reference
+  // without forward-declaring the class in this file. Constructed in
+  // the Builder constructor (initialiser list).
+  std::unique_ptr<SpecializationCache> cache_;
 
   SFunction *cur_ = nullptr;
   // Local name -> ValueId. Updated as the function body is walked.
@@ -323,14 +274,8 @@ private:
 
   // Monomorphisation: name id -> FunDef* (for callee lookup).
   std::unordered_map<u32, FunDef *> funcs_by_name_;
-  // Set of FunDef name ids whose body can let an exception escape.
-  // Computed by compute_may_throw() before we lower any specialization.
-  // Functions in this set get their return type rewritten from `T` to
-  // `{T, payload, status}` (status: 0=ok, 1=threw; payload is the
-  // value passed to `throw`); each call site to such a function gets
-  // an inline status check + branch that either propagates the error
-  // tuple back or hands the payload to the nearest enclosing catch.
-  std::unordered_set<u32> may_throw_funcs_;
+  // (`may_throw_funcs_` is declared earlier so the SpecializationCache
+  // constructor can take it by reference.)
   // The original (user-declared) return type of the function being
   // lowered. While inside a may-throw function this is the unwrapped
   // T, not the wrapped {T, payload, status} tuple — used by `throw`
@@ -350,119 +295,6 @@ private:
   };
   std::vector<ExnLanding> exn_landing_stack_;
   // Specialization cache: spec key -> mangled callee name.
-  std::unordered_map<std::string, std::string> spec_cache_;
-  // Worklist of (FunDef*, param types, mangled name) waiting to build.
-  struct PendingSpec {
-    FunDef *fd;
-    std::vector<SType> params;
-    SType ret;
-    std::string mangled;
-  };
-  std::vector<PendingSpec> spec_worklist_;
-
-  // Recursively encode an SType so two structurally distinct types
-  // never share a key (and so two identical types always do).
-  void append_type_key(std::string &s, const SType &p) {
-    s += std::format("{}:{}", int(p.k), p.width);
-    if (p.k == SKind::Tuple) {
-      s += std::format(":{}[", p.struct_name_id);
-      for (u32 i = 0; i < p.n_elems; i++) {
-        if (i)
-          s += ",";
-        append_type_key(s, p.elems[i]);
-      }
-      s += "]";
-    } else if (p.k == SKind::Vector) {
-      s += "<";
-      if (p.n_elems > 0 && p.elems)
-        append_type_key(s, p.elems[0]);
-      s += ">";
-    } else if (p.k == SKind::Union) {
-      // The union name id is the only structural disambiguator we
-      // need: variants and their payloads come from the SModule
-      // registry, and a single union name maps to exactly one layout.
-      s += std::format("U{}", p.struct_name_id);
-    }
-  }
-
-  // Compute a stable string key from a function name + parameter types.
-  // Same key => same specialization.
-  std::string spec_key(u32 name_id, const std::vector<SType> &params) {
-    std::string s = std::to_string(name_id);
-    for (const SType &p : params) {
-      s += "|";
-      append_type_key(s, p);
-    }
-    return s;
-  }
-
-  void append_mangle(std::string &s, const SType &p) {
-    switch (p.k) {
-    case SKind::Unit:
-      s += "u";
-      break;
-    case SKind::Bool:
-      s += "b";
-      break;
-    case SKind::FInt:
-      s += std::format("i{}", p.width);
-      break;
-    case SKind::FBits:
-      s += std::format("B{}", p.width);
-      break;
-    case SKind::Str:
-      s += "s";
-      break;
-    case SKind::Vector:
-      s += std::format("V{}x", p.width);
-      if (p.n_elems > 0 && p.elems)
-        append_mangle(s, p.elems[0]);
-      else
-        s += "u";
-      break;
-    case SKind::Tuple:
-      s += "T";
-      if (p.struct_name_id)
-        s += std::format("n{}", p.struct_name_id);
-      s += std::to_string(p.n_elems);
-      // Recursively encode element types so two structurally distinct
-      // anonymous tuples with the same arity don't collide.
-      if (p.n_elems > 0 && p.n_elems <= 4) {
-        // For small tuples include each element; for larger structs
-        // the struct_name_id already disambiguates.
-        s += "$";
-        for (u32 i = 0; i < p.n_elems; i++) {
-          append_mangle(s, p.elems[i]);
-          s += "_";
-        }
-        if (s.back() == '_')
-          s.pop_back();
-      }
-      break;
-    case SKind::Union:
-      s += std::format("U{}", p.struct_name_id);
-      break;
-    case SKind::List:
-      s += "L";
-      break;
-    }
-  }
-
-  std::string mangle_spec(std::string_view base,
-                          const std::vector<SType> &params) {
-    std::string s(base);
-    if (params.empty())
-      return s;
-    s += "$";
-    for (const SType &p : params) {
-      append_mangle(s, p);
-      s += "_";
-    }
-    if (!s.empty() && s.back() == '_')
-      s.pop_back();
-    return s;
-  }
-
   // ---------- may-throw inference (AST level) ----------
   //
   // Walk every FunDef body and decide whether the function can let an
@@ -558,83 +390,9 @@ private:
     }
   }
 
-  // Schedule a specialization for the given function with the
-  // declared-signature parameter types. Used for the initial pass over
-  // prog_.functions and for any function that's a "natural" entry point.
-  void enqueue_spec_from_signature(FunDef *fd) {
-    std::vector<SType> params;
-    SType ret = st(SKind::Unit);
-    auto it = prog_.globals.find(fd->name.id);
-    if (it != prog_.globals.end() && it->second &&
-        it->second->kind == TypeKind::Fn) {
-      const Type *fnt = it->second;
-      for (u32 i = 0; i < fnt->n_children; i++) {
-        SType pty = lower_type_into(out_, fnt->children[i]);
-        if (pty.k == SKind::Unit)
-          continue;
-        params.push_back(pty);
-      }
-      ret = lower_type_into(out_, fnt->result);
-    }
-    // Sail represents `(A, B) -> C` as `Fn{Tuple{A,B}}` — i.e. one
-    // tuple parameter — but the function definition has two source
-    // params. Unwrap the tuple to match the call-site shape so the
-    // generated default spec has the same number of LLVM parameters
-    // as call-driven specs (and so call-site specs hit the cache).
-    // Skip the unwrap when params[0] is a *named struct* (has
-    // struct_name_id) — that's a real one-arg function whose single
-    // param happens to be a struct, not the Sail tuple wrapper.
-    if (params.size() == 1 && params[0].k == SKind::Tuple &&
-        params[0].struct_name_id == 0 && params[0].n_elems == fd->n_params) {
-      SType outer = params[0];
-      params.clear();
-      for (u32 i = 0; i < outer.n_elems; i++) {
-        SType e = outer.elems[i];
-        // Promote Unit elements to i64 placeholders so the LLVM
-        // function signature has no `void` parameters.
-        if (e.k == SKind::Unit)
-          e = st(SKind::FInt, 64);
-        params.push_back(e);
-      }
-    }
-    std::string base(interner_.str(fd->name));
-    std::string mangled = base;
-    enqueue_spec(fd, params, ret, mangled);
-  }
-
-  // Schedule (or look up) a specialization. Returns the mangled name.
-  // For may-throw functions the declared return type T is wrapped to
-  // {T, payload, status} so the optimizer sees the entire exception
-  // path in pure SIR. status: 0=ok / 1=threw; payload: i64 carrying
-  // the value passed to `throw` (i64 because the only payload type
-  // we currently support in source is `int`; once exception unions
-  // are declared this will become the union's SType).
-  std::string enqueue_spec(FunDef *fd, std::vector<SType> params, SType ret,
-                           std::string mangled) {
-    if (may_throw_funcs_.count(fd->name.id)) {
-      SType value_ty = ret;
-      if (value_ty.k == SKind::Unit)
-        value_ty = st(SKind::FInt, 64);
-      ret = out_->make_tuple_ty({value_ty, st(SKind::FInt, 64), // payload
-                                 st(SKind::FInt, 64)});         // status
-    }
-    // The cache key has to include the mangled name, so callers
-    // that pre-suffix the mangled name (e.g. with `$RN` for
-    // literal-arg-derived return widths) get distinct cache slots
-    // and each gets its body actually built. Without this the
-    // first caller's spec wins and later callers reference an
-    // undefined symbol at link time.
-    std::string key = spec_key(fd->name.id, params) + "|" + mangled;
-    auto it = spec_cache_.find(key);
-    if (it != spec_cache_.end())
-      return it->second;
-    spec_cache_[key] = mangled;
-    spec_return_ty_[mangled] = ret;
-    spec_worklist_.push_back({fd, std::move(params), ret, mangled});
-    return mangled;
-  }
-
-  std::unordered_map<std::string, SType> spec_return_ty_;
+  // (Spec cache, mangling helpers, `enqueue_spec`, `signature_is_concrete`,
+  // and `drain_worklist` live in `SpecializationCache` (`sir_specialize.cc`).
+  // The Builder talks to them via `cache_->...`.)
 
   // Walk a function body and try to determine its result type without
   // actually lowering anything. Used so the Call instruction at the
@@ -884,13 +642,9 @@ private:
     }
   }
 
-  void drain_worklist() {
-    while (!spec_worklist_.empty()) {
-      PendingSpec ps = std::move(spec_worklist_.back());
-      spec_worklist_.pop_back();
-      build_specialization(ps.fd, ps.params, ps.ret, ps.mangled);
-    }
-  }
+  // (`drain_worklist` lives in `SpecializationCache`. The Builder asks
+  // the cache to drain via a callback that runs `build_specialization`
+  // for each pending spec.)
 
   void build_specialization(FunDef *fd, const std::vector<SType> &params,
                             SType ret, const std::string &mangled) {
@@ -1210,7 +964,8 @@ private:
     }
     // Push the (possibly updated) return type back into the spec
     // cache so future call sites pick up the body-inferred type.
-    spec_return_ty_[std::string(interner_.str(cur_->name))] = cur_->return_ty;
+    cache_->set_return_ty(std::string(interner_.str(cur_->name)),
+                          cur_->return_ty);
   }
 
   void add_extern(const char *name, SType ret, std::vector<SType> params) {
@@ -3504,7 +3259,7 @@ private:
                   has_lit_ret = true;
                   ret_suffix = "$RT";
                   for (const SType &e : elems) {
-                    append_mangle(ret_suffix, e);
+                    cache_->append_mangle(ret_suffix, e);
                     ret_suffix += "_";
                   }
                   if (!ret_suffix.empty() && ret_suffix.back() == '_')
@@ -3516,19 +3271,12 @@ private:
           }
         }
         // Compute the spec key, look up or queue the spec.
-        std::string key = spec_key(callee_fd->name.id, arg_tys);
-        if (has_lit_ret) {
-          key += "|" + ret_suffix;
-        }
-        auto cit = spec_cache_.find(key);
+        std::string key = cache_->spec_key(
+            callee_fd->name.id, arg_tys,
+            has_lit_ret ? std::string_view(ret_suffix) : std::string_view{});
         std::string mangled;
         SType ret_ty = st(SKind::Unit);
-        if (cit != spec_cache_.end()) {
-          mangled = cit->second;
-          auto rit = spec_return_ty_.find(mangled);
-          if (rit != spec_return_ty_.end())
-            ret_ty = rit->second;
-        } else {
+        if (!cache_->find(key, &mangled, &ret_ty)) {
           // Determine the return type. Try, in order:
           //   1. Declared concrete return type from the signature
           //   2. Sema-inferred type on the call expression
@@ -3574,7 +3322,7 @@ private:
             ret_ty = lit_ret_ty;
           }
           std::string base(interner_.str(callee_fd->name));
-          mangled = mangle_spec(base, arg_tys);
+          mangled = cache_->mangle(base, arg_tys);
           // Append the evaluated literal return type so distinct
           // call-site return shapes get distinct mangled names.
           // Without this, fetch(1)'s spec (return bits(8)) and
@@ -3583,13 +3331,10 @@ private:
           if (has_lit_ret) {
             mangled += ret_suffix;
           }
-          enqueue_spec(callee_fd, arg_tys, ret_ty, mangled);
-          // enqueue_spec wraps may-throw return types to
-          // {T, payload, status}. Re-read so the local matches
-          // what the eventual specialization actually returns.
-          auto rit2 = spec_return_ty_.find(mangled);
-          if (rit2 != spec_return_ty_.end())
-            ret_ty = rit2->second;
+          // `cache_->add` wraps may-throw return types to
+          // {T, payload, status}. Use its returned value so the local
+          // matches what the eventual specialization actually returns.
+          ret_ty = cache_->add(callee_fd, arg_tys, ret_ty, mangled, key);
         }
         ValueId call_result = emit_call(mangled, ret_ty, std::move(args));
         // If the callee may throw, ret_ty is the wrapped

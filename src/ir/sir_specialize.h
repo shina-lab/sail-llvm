@@ -1,0 +1,121 @@
+#ifndef SAIL_IR_SIR_SPECIALIZE_H
+#define SAIL_IR_SIR_SPECIALIZE_H
+
+#include <functional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "ir/sir.h"
+#include "sema/type_check.h"
+#include "support/intern.h"
+#include "support/types.h"
+
+namespace sail {
+
+struct FunDef;
+
+// Monomorphisation cache for the SIR builder.
+//
+// Sail functions can be polymorphic (`forall 'n. bits('n) -> ...`) and the
+// SIR builder produces one specialisation per concrete arg-type tuple. The
+// cache de-duplicates specs by a structural key over (function name, param
+// types, optional return suffix), tracks the wrapped return type for
+// may-throw functions, and queues new specs to be lowered later.
+//
+// The cache deliberately does NOT know how to lower a function body —
+// `drain()` calls back into a body builder supplied by the SIR builder.
+// That keeps `lower_expr` and the call-graph walk responsible for SSA
+// construction while the cache handles bookkeeping.
+class SpecializationCache {
+public:
+  SpecializationCache(const ElaboratedProgram &prog, Interner &interner,
+                      SModule *out_module,
+                      const std::unordered_set<u32> &may_throw_funcs);
+
+  // True iff `fd`'s declared signature has no typevars or unresolved bits
+  // widths. Used by the SIR builder's initial pass to seed monomorphic
+  // roots from `prog_.functions`.
+  bool signature_is_concrete(FunDef *fd) const;
+
+  // Initial-pass enqueue: schedule the default spec for a monomorphic-root
+  // function (one for which `signature_is_concrete` returned true). The
+  // params come from the declared signature, lowered through
+  // `lower_type_into`; Unit params are skipped to keep the LLVM ABI free
+  // of `void` parameters.
+  void enqueue_from_signature(FunDef *fd);
+
+  // Compute the structural key used for deduplication. Same key => same
+  // specialisation. The optional `suffix` is appended verbatim, used by
+  // call sites that pre-suffix the mangled name with `$RN` / `$RT...` so
+  // distinct literal-return shapes get distinct cache slots.
+  std::string spec_key(u32 name_id, const std::vector<SType> &params,
+                       std::string_view suffix = {}) const;
+
+  // Compute the mangled symbol name for a (base, param-types) pair.
+  std::string mangle(std::string_view base,
+                     const std::vector<SType> &params) const;
+
+  // Append a single SType's mangle to `s`. Used by call sites that build
+  // a `$RT...` literal-tuple-return suffix on the fly.
+  void append_mangle(std::string &s, const SType &p) const;
+
+  // Look up a previously-cached spec by key. Returns false on miss.
+  // On hit, writes the mangled name to *out_mangled and the (possibly
+  // may-throw-wrapped) return type to *out_ret_ty.
+  bool find(const std::string &key, std::string *out_mangled,
+            SType *out_ret_ty) const;
+
+  // Insert a new spec into the cache and worklist. The supplied `ret`
+  // is the unwrapped return type; for may-throw functions the cache
+  // wraps it to `{T, payload, status}` and returns the wrapped form.
+  // The caller should use the returned SType for the Call instruction.
+  SType add(FunDef *fd, std::vector<SType> params, SType ret,
+            std::string mangled, const std::string &key);
+
+  // Drain the worklist by calling `build_one(fd, params, ret, mangled)`
+  // for each pending spec. The body builder is responsible for the
+  // actual SIR lowering of the function body.
+  using BodyBuilder = std::function<void(FunDef *, const std::vector<SType> &,
+                                         SType, const std::string &)>;
+  void drain(BodyBuilder build_one);
+
+  // Update the recorded return type for a mangled spec. Used by
+  // build_specialization after body inference improves the return type
+  // beyond the initial guess.
+  void set_return_ty(const std::string &mangled, SType ret_ty);
+
+private:
+  const ElaboratedProgram &prog_;
+  Interner &interner_;
+  SModule *out_module_;
+  const std::unordered_set<u32> &may_throw_funcs_;
+
+  // Spec key (`spec_key()` output) -> mangled callee name.
+  std::unordered_map<std::string, std::string> spec_cache_;
+
+  // Mangled name -> spec's (possibly may-throw-wrapped) return type.
+  std::unordered_map<std::string, SType> spec_return_ty_;
+
+  // Worklist of specs that have been enqueued but not yet built.
+  struct PendingSpec {
+    FunDef *fd;
+    std::vector<SType> params;
+    SType ret;
+    std::string mangled;
+  };
+  std::vector<PendingSpec> spec_worklist_;
+
+  void append_type_key(std::string &s, const SType &p) const;
+};
+
+// Convert a sema `Type *` into the SIR's `SType`. Defined in
+// `sir_specialize.cc` so both `sir_build.cc` and `sir_specialize.cc` can
+// share it.
+SType lower_type_into(SModule *out, const Type *t);
+
+} // namespace sail
+
+#endif
