@@ -1275,6 +1275,19 @@ private:
     return emit(std::move(ext));
   }
 
+  // Emit a runtime / user Call instruction. The callee is interned
+  // from the supplied name. Wraps the standard SInstr-construction
+  // pattern used for every direct Call site.
+  ValueId emit_call(std::string_view callee, SType ret_ty,
+                    std::vector<ValueId> args) {
+    SInstr c;
+    c.k = IKind::Call;
+    c.callee = interner_.intern(callee);
+    c.ty = ret_ty;
+    c.args = std::move(args);
+    return emit(std::move(c));
+  }
+
   // Emit a UnionGetField extraction at (tag, field_idx) with the
   // declared element type. Used by both pattern testing and binding
   // sites — keeps the int_val/int_val2 encoding in one place.
@@ -1814,12 +1827,8 @@ private:
       tmp.kind = ExprKind::StringLit;
       tmp.name = p->name;
       ValueId k = lower_expr(&tmp);
-      SInstr c;
-      c.k = IKind::Call;
-      c.callee = interner_.intern("sail_string_eq");
-      c.ty = st(SKind::FInt, 32);
-      c.args = {scrut, k};
-      ValueId raw = emit(std::move(c));
+      ValueId raw =
+          emit_call("sail_string_eq", st(SKind::FInt, 32), {scrut, k});
       ValueId zero = emit_const_int(0, 32);
       return emit_op(IKind::ICmpNe, st(SKind::Bool), {raw, zero});
     }
@@ -1837,33 +1846,14 @@ private:
       if (scrut_ty.k == SKind::List) {
         std::string nm(interner_.str(p->name));
         if ((nm == "Nil" || nm == "nil") && p->n_children == 0) {
-          SInstr ie;
-          ie.k = IKind::Call;
-          ie.ty = st(SKind::Bool);
-          ie.callee = interner_.intern("sail_list_is_empty");
-          ie.args = {scrut};
-          return emit(std::move(ie));
+          return emit_call("sail_list_is_empty", st(SKind::Bool), {scrut});
         }
         if (nm == "Cons" && p->n_children == 2) {
-          SInstr ie;
-          ie.k = IKind::Call;
-          ie.ty = st(SKind::Bool);
-          ie.callee = interner_.intern("sail_list_is_empty");
-          ie.args = {scrut};
-          ValueId empty = emit(std::move(ie));
+          ValueId empty =
+              emit_call("sail_list_is_empty", st(SKind::Bool), {scrut});
           ValueId notempty = emit_op(IKind::Not, st(SKind::Bool), {empty});
-          SInstr hi;
-          hi.k = IKind::Call;
-          hi.ty = st(SKind::FInt, 64);
-          hi.callee = interner_.intern("sail_list_head");
-          hi.args = {scrut};
-          ValueId h = emit(std::move(hi));
-          SInstr ti;
-          ti.k = IKind::Call;
-          ti.ty = st(SKind::List);
-          ti.callee = interner_.intern("sail_list_tail");
-          ti.args = {scrut};
-          ValueId t_ = emit(std::move(ti));
+          ValueId h = emit_call("sail_list_head", st(SKind::FInt, 64), {scrut});
+          ValueId t_ = emit_call("sail_list_tail", st(SKind::List), {scrut});
           ValueId hc = test_pattern(p->children[0], h, st(SKind::FInt, 64));
           ValueId tc = test_pattern(p->children[1], t_, st(SKind::List));
           ValueId acc = emit_op(IKind::And, st(SKind::Bool), {notempty, hc});
@@ -2033,18 +2023,8 @@ private:
       if (scrut_ty.k == SKind::List) {
         std::string nm(interner_.str(p->name));
         if (nm == "Cons" && p->n_children == 2) {
-          SInstr hi;
-          hi.k = IKind::Call;
-          hi.ty = st(SKind::FInt, 64);
-          hi.callee = interner_.intern("sail_list_head");
-          hi.args = {scrut};
-          ValueId h = emit(std::move(hi));
-          SInstr ti;
-          ti.k = IKind::Call;
-          ti.ty = st(SKind::List);
-          ti.callee = interner_.intern("sail_list_tail");
-          ti.args = {scrut};
-          ValueId t_ = emit(std::move(ti));
+          ValueId h = emit_call("sail_list_head", st(SKind::FInt, 64), {scrut});
+          ValueId t_ = emit_call("sail_list_tail", st(SKind::List), {scrut});
           bind_pattern_locals(p->children[0], h, st(SKind::FInt, 64));
           bind_pattern_locals(p->children[1], t_, st(SKind::List));
           return;
@@ -2303,62 +2283,33 @@ private:
       // isn't tracked — non-int element types ride through the
       // same i64 head slot via implicit zext/trunc at use sites.
       if ((name == "Nil" || name == "nil") && e->n_children == 0) {
-        SInstr c;
-        c.k = IKind::Call;
-        c.ty = st(SKind::List);
-        c.callee = interner_.intern("sail_list_nil");
-        return emit(std::move(c));
+        return emit_call("sail_list_nil", st(SKind::List), {});
       }
       if (name == "Cons" && e->n_children == 2) {
         ValueId h = lower_expr(e->children[0]);
         ValueId t_ = lower_expr(e->children[1]);
         h = coerce(h, st(SKind::FInt, 64));
-        SInstr c;
-        c.k = IKind::Call;
-        c.ty = st(SKind::List);
-        c.callee = interner_.intern("sail_list_cons");
-        c.args = {h, t_};
-        return emit(std::move(c));
+        return emit_call("sail_list_cons", st(SKind::List), {h, t_});
       }
       if ((name == "head" || name == "list_head") && e->n_children == 1) {
         ValueId l = lower_expr(e->children[0]);
-        SInstr c;
-        c.k = IKind::Call;
-        c.ty = st(SKind::FInt, 64);
-        c.callee = interner_.intern("sail_list_head");
-        c.args = {l};
-        return emit(std::move(c));
+        return emit_call("sail_list_head", st(SKind::FInt, 64), {l});
       }
       if ((name == "tail" || name == "list_tail") && e->n_children == 1) {
         ValueId l = lower_expr(e->children[0]);
-        SInstr c;
-        c.k = IKind::Call;
-        c.ty = st(SKind::List);
-        c.callee = interner_.intern("sail_list_tail");
-        c.args = {l};
-        return emit(std::move(c));
+        return emit_call("sail_list_tail", st(SKind::List), {l});
       }
       if ((name == "is_empty" || name == "list_is_empty") &&
           e->n_children == 1) {
         ValueId l = lower_expr(e->children[0]);
-        SInstr c;
-        c.k = IKind::Call;
-        c.ty = st(SKind::Bool);
-        c.callee = interner_.intern("sail_list_is_empty");
-        c.args = {l};
-        return emit(std::move(c));
+        return emit_call("sail_list_is_empty", st(SKind::Bool), {l});
       }
       if ((name == "list_length" || name == "length_list") &&
           e->n_children == 1) {
         // Disambiguate from `length` of a bitvector — only route to
         // sail_list_length when the arg actually has list type.
         ValueId l = lower_expr(e->children[0]);
-        SInstr c;
-        c.k = IKind::Call;
-        c.ty = st(SKind::FInt, 64);
-        c.callee = interner_.intern("sail_list_length");
-        c.args = {l};
-        return emit(std::move(c));
+        return emit_call("sail_list_length", st(SKind::FInt, 64), {l});
       }
       // Bitvector concat: a @ b. Result width = width(a) + width(b).
       if (name == "@" && e->n_children == 2) {
@@ -2440,12 +2391,7 @@ private:
         // runtime call rather than a bitwise xor.
         if (name == "^" && (value_ty_for(a).k == SKind::Str ||
                             value_ty_for(b).k == SKind::Str)) {
-          SInstr c;
-          c.k = IKind::Call;
-          c.ty = st(SKind::Str);
-          c.callee = interner_.intern("sail_string_concat");
-          c.args = {a, b};
-          return emit(std::move(c));
+          return emit_call("sail_string_concat", st(SKind::Str), {a, b});
         }
         // Infer result type from operands.
         //   - Shifts (<<, >>, >>>): result type = LHS type so the
@@ -2526,12 +2472,8 @@ private:
         if ((name == "==" || name == "!=") &&
             (value_ty_for(a).k == SKind::Str ||
              value_ty_for(b).k == SKind::Str)) {
-          SInstr c;
-          c.k = IKind::Call;
-          c.callee = interner_.intern("sail_string_eq");
-          c.ty = st(SKind::FInt, 32);
-          c.args = {a, b};
-          ValueId raw = emit(std::move(c));
+          ValueId raw =
+              emit_call("sail_string_eq", st(SKind::FInt, 32), {a, b});
           // Compare the i32 result against 0 to get an i1.
           ValueId zero = emit_const_int(0, 32);
           SInstr cmp;
@@ -3137,12 +3079,7 @@ private:
           if (rit2 != spec_return_ty_.end())
             ret_ty = rit2->second;
         }
-        SInstr c;
-        c.k = IKind::Call;
-        c.callee = interner_.intern(mangled);
-        c.ty = ret_ty;
-        c.args = std::move(args);
-        ValueId call_result = emit(std::move(c));
+        ValueId call_result = emit_call(mangled, ret_ty, std::move(args));
         // If the callee may throw, ret_ty is the wrapped
         // {T, payload, status} tuple. Extract the user value, test
         // the status field, and on a non-zero status either:
@@ -3209,12 +3146,7 @@ private:
           zarg = emit_op(IKind::ZExt, st(SKind::FInt, 64), {arg});
         }
         ValueId wval = emit_const_int(i64(width), 32);
-        SInstr c;
-        c.k = IKind::Call;
-        c.callee = interner_.intern("sail_print_bits");
-        c.ty = st(SKind::Unit);
-        c.args = {zarg, wval};
-        return emit(std::move(c));
+        return emit_call("sail_print_bits", st(SKind::Unit), {zarg, wval});
       } else if ((name == "string_of_bits" || name == "BitStr" ||
                   name == "bits_str") &&
                  e->n_children == 1) {
@@ -3226,42 +3158,22 @@ private:
           zarg = emit_op(IKind::ZExt, st(SKind::FInt, 64), {arg});
         }
         ValueId wval = emit_const_int(i64(width), 32);
-        SInstr c;
-        c.k = IKind::Call;
-        c.callee = interner_.intern("sail_string_of_bits");
-        c.ty = st(SKind::Str);
-        c.args = {zarg, wval};
-        return emit(std::move(c));
+        return emit_call("sail_string_of_bits", st(SKind::Str), {zarg, wval});
       } else if (name == "dec_str" && e->n_children == 1) {
         ValueId arg = lower_expr(e->children[0]);
         arg = coerce(arg, st(SKind::FInt, 64));
-        SInstr c;
-        c.k = IKind::Call;
-        c.callee = interner_.intern("sail_dec_str");
-        c.ty = st(SKind::Str);
-        c.args = {arg};
-        return emit(std::move(c));
+        return emit_call("sail_dec_str", st(SKind::Str), {arg});
       } else if (name == "hex_str" && e->n_children == 1) {
         ValueId arg = lower_expr(e->children[0]);
         arg = coerce(arg, st(SKind::FInt, 64));
-        SInstr c;
-        c.k = IKind::Call;
-        c.callee = interner_.intern("sail_hex_str");
-        c.ty = st(SKind::Str);
-        c.args = {arg};
-        return emit(std::move(c));
+        return emit_call("sail_hex_str", st(SKind::Str), {arg});
       } else if ((name == "concat_str" || name == "string_append") &&
                  e->n_children == 2) {
         // Both Sail prelude aliases for string concatenation
         // route through the runtime sail_string_concat helper.
         ValueId a = lower_expr(e->children[0]);
         ValueId b = lower_expr(e->children[1]);
-        SInstr c;
-        c.k = IKind::Call;
-        c.callee = interner_.intern("sail_string_concat");
-        c.ty = st(SKind::Str);
-        c.args = {a, b};
-        return emit(std::move(c));
+        return emit_call("sail_string_concat", st(SKind::Str), {a, b});
       } else
         callee = e->name;
 
