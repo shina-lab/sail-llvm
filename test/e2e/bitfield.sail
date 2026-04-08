@@ -20,8 +20,12 @@ function main() = {
   print_bits(r.lo);
   print_bits(r.byte0);
   print_bits(r.byte1);
-  // Construct via the implicit cast.
   let r2 = Mk_Reg(0x12345678);
   print_bits(r2.hi);
-  print_bits(r2.byte0)
+  print_bits(r2.byte0);
+  // Field assignment on a mutable bitfield.
+  var r3 = Mk_Reg(0xDEADBEEF);
+  r3.hi = 0xCAFE;
+  print_bits(r3.hi);
+  print_bits(r3.lo)
 }

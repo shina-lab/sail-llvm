@@ -1602,6 +1602,89 @@ private:
             locals_[lhs->name.id] = rhs;
           }
         }
+        // Bitfield field assignment: r.fname = rhs where fname is a
+        // declared bitfield field. Lowers as a slice write on the
+        // underlying bits(N) value (the bitfield IS its bits).
+        if (lhs && lhs->kind == ExprKind::Field && lhs->value &&
+            lhs->value->kind == ExprKind::Var) {
+          auto bf_it = prog_.bitfield_field.find(lhs->name.id);
+          if (bf_it != prog_.bitfield_field.end()) {
+            uint32_t base_id = lhs->value->name.id;
+            ValueId base_val = kInvalidValue;
+            SType base_ty;
+            enum { kReg, kMut, kImm } sink_kind = kImm;
+            ValueId mut_slot = kInvalidValue;
+            if (prog_.registers.find(base_id) != prog_.registers.end()) {
+              base_ty = lower_type_into(out_, prog_.registers.at(base_id));
+              SInstr ld;
+              ld.k = IKind::RegLoad;
+              ld.ty = base_ty;
+              ld.str_val = Symbol{base_id};
+              base_val = emit(std::move(ld));
+              sink_kind = kReg;
+            } else {
+              auto mit = mutables_.find(base_id);
+              if (mit != mutables_.end()) {
+                base_ty = mit->second.ty;
+                base_val = emit_load(mit->second.slot, base_ty);
+                mut_slot = mit->second.slot;
+                sink_kind = kMut;
+              } else {
+                auto lit = locals_.find(base_id);
+                if (lit == locals_.end()) return kInvalidValue;
+                base_val = lit->second;
+                base_ty = value_ty_for(base_val);
+                sink_kind = kImm;
+              }
+            }
+            if (base_ty.k != SKind::FBits) return kInvalidValue;
+            int32_t hi, lo;
+            uint32_t total_w;
+            std::tie(hi, lo, total_w) = bf_it->second;
+            uint32_t slice_w = uint32_t(hi - lo + 1);
+            uint64_t mask = (slice_w >= 64) ? ~uint64_t(0)
+                                            : ((uint64_t(1) << slice_w) - 1);
+            uint64_t shifted_mask = mask << lo;
+            uint64_t cleared_mask = ~shifted_mask;
+            ValueId cm = emit_const_int(int64_t(cleared_mask), base_ty.width);
+            SInstr a1;
+            a1.k = IKind::And;
+            a1.ty = base_ty;
+            a1.args = {base_val, cm};
+            ValueId cleared = emit(std::move(a1));
+            ValueId rhs_w = coerce(rhs, base_ty);
+            ValueId mc = emit_const_int(int64_t(mask), base_ty.width);
+            SInstr a2;
+            a2.k = IKind::And;
+            a2.ty = base_ty;
+            a2.args = {rhs_w, mc};
+            ValueId masked = emit(std::move(a2));
+            ValueId shamt = emit_const_int(lo, base_ty.width);
+            SInstr s1;
+            s1.k = IKind::Shl;
+            s1.ty = base_ty;
+            s1.args = {masked, shamt};
+            ValueId shifted = emit(std::move(s1));
+            SInstr o1;
+            o1.k = IKind::Or;
+            o1.ty = base_ty;
+            o1.args = {cleared, shifted};
+            ValueId merged = emit(std::move(o1));
+            if (sink_kind == kReg) {
+              SInstr st_;
+              st_.k = IKind::RegStore;
+              st_.ty = base_ty;
+              st_.args = {merged};
+              st_.str_val = Symbol{base_id};
+              cur_->instrs.push_back(std::move(st_));
+            } else if (sink_kind == kMut) {
+              emit_store(mut_slot, merged, base_ty);
+            } else {
+              locals_[base_id] = merged;
+            }
+            return kInvalidValue;
+          }
+        }
         // Field assignment: x.f = rhs. Currently only supports a Var
         // base that is either a register, a mutable local, or an
         // immutable local rebound to the updated value. Lowers to
