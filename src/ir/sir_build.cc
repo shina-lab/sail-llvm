@@ -1255,6 +1255,18 @@ private:
     return emit(std::move(i));
   }
 
+  // Look up a union variant's payload field types in the SModule's
+  // union_info registry. Returns nullptr if the union isn't registered
+  // yet or the tag is out of range — callers fall back to i64 slots.
+  const std::vector<SType> *union_variant_payload(u32 union_id, i64 tag) {
+    auto it = out_->union_info.find(union_id);
+    if (it == out_->union_info.end())
+      return nullptr;
+    if (tag < 0 || size_t(tag) >= it->second.size())
+      return nullptr;
+    return &it->second[size_t(tag)];
+  }
+
   // Emit a TupleField extraction. Convenience wrapper that fills the
   // standard fields (kind / args / int_val / ty) — used wherever the
   // builder needs to project an element out of a tuple value.
@@ -1771,11 +1783,7 @@ private:
       if (uvr != prog_.union_variant_ref.end() && uvr->second.arity == 0 &&
           scrut_ty.k == SKind::Union) {
         // Nullary union variant: just compare the tag.
-        SInstr ext;
-        ext.k = IKind::UnionTag;
-        ext.args = {scrut};
-        ext.ty = st(SKind::FInt, 64);
-        ValueId tag = emit(std::move(ext));
+        ValueId tag = emit_op(IKind::UnionTag, st(SKind::FInt, 64), {scrut});
         ValueId k = emit_const_int(uvr->second.tag);
         return emit_op(IKind::ICmpEq, st(SKind::Bool), {tag, k});
       }
@@ -1855,26 +1863,14 @@ private:
       // Union variant pattern: tag check AND each payload sub-pattern.
       auto uvr = prog_.union_variant_ref.find(p->name.id);
       if (uvr != prog_.union_variant_ref.end() && scrut_ty.k == SKind::Union) {
-        SInstr tagi;
-        tagi.k = IKind::UnionTag;
-        tagi.ty = st(SKind::FInt, 64);
-        tagi.args = {scrut};
-        ValueId tag = emit(std::move(tagi));
+        ValueId tag = emit_op(IKind::UnionTag, st(SKind::FInt, 64), {scrut});
         ValueId k = emit_const_int(uvr->second.tag);
-        SInstr cmp;
-        cmp.k = IKind::ICmpEq;
-        cmp.ty = st(SKind::Bool);
-        cmp.args = {tag, k};
-        ValueId acc = emit(std::move(cmp));
+        ValueId acc = emit_op(IKind::ICmpEq, st(SKind::Bool), {tag, k});
         // Look up the variant's payload field types so each sub-pattern
         // is tested against the value at its real declared type rather
         // than a flat i64 slot.
-        const std::vector<SType> *payload = nullptr;
-        auto uinfo_it = out_->union_info.find(uvr->second.union_id);
-        if (uinfo_it != out_->union_info.end() &&
-            size_t(uvr->second.tag) < uinfo_it->second.size()) {
-          payload = &uinfo_it->second[size_t(uvr->second.tag)];
-        }
+        const std::vector<SType> *payload =
+            union_variant_payload(uvr->second.union_id, uvr->second.tag);
         for (u32 i = 0; i < p->n_children; i++) {
           SType ety = (payload && i < payload->size()) ? (*payload)[i]
                                                        : st(SKind::FInt, 64);
@@ -2021,12 +2017,8 @@ private:
       // declared SIR type via UnionGetField.
       auto uvr = prog_.union_variant_ref.find(p->name.id);
       if (uvr != prog_.union_variant_ref.end() && scrut_ty.k == SKind::Union) {
-        const std::vector<SType> *payload = nullptr;
-        auto uinfo_it = out_->union_info.find(uvr->second.union_id);
-        if (uinfo_it != out_->union_info.end() &&
-            size_t(uvr->second.tag) < uinfo_it->second.size()) {
-          payload = &uinfo_it->second[size_t(uvr->second.tag)];
-        }
+        const std::vector<SType> *payload =
+            union_variant_payload(uvr->second.union_id, uvr->second.tag);
         for (u32 i = 0; i < p->n_children; i++) {
           SType ety = (payload && i < payload->size()) ? (*payload)[i]
                                                        : st(SKind::FInt, 64);
@@ -2652,12 +2644,8 @@ private:
       auto uvr = prog_.union_variant_ref.find(e->name.id);
       if (uvr != prog_.union_variant_ref.end()) {
         const auto &uref = uvr->second;
-        auto uinfo_it = out_->union_info.find(uref.union_id);
-        const std::vector<SType> *expected_tys = nullptr;
-        if (uinfo_it != out_->union_info.end() &&
-            size_t(uref.tag) < uinfo_it->second.size()) {
-          expected_tys = &uinfo_it->second[size_t(uref.tag)];
-        }
+        const std::vector<SType> *expected_tys =
+            union_variant_payload(uref.union_id, uref.tag);
         std::vector<ValueId> vals;
         vals.reserve(e->n_children);
         for (u32 i = 0; i < e->n_children; i++) {
