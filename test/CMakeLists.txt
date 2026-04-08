@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_disasm
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/disasm.sail
+    -DEXPECT=ADD\ r3,\ r5\nSUB\ r10,\ r11\nMUL\ r0,\ r15\n?\ r0,\ r1
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/disasm
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_logic_ops
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
