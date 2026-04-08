@@ -569,6 +569,22 @@ private:
     return false;
   }
 
+  // The i-th source-level parameter type from a function-signature
+  // TypeNode, accounting for the parser's `(A, B) -> C` representation
+  // (`Fn{children=[Tuple{A,B}], result=C}` — exactly one Fn child that
+  // is itself a Tuple). Returns nullptr if `fn_tn` is null, isn't a
+  // Fn, or `i` is out of range.
+  static const TypeNode *sig_param_node(const TypeNode *fn_tn, u32 i) {
+    if (!fn_tn || fn_tn->kind != TypeNodeKind::Fn)
+      return nullptr;
+    if (fn_tn->n_children == 1 && fn_tn->children[0] &&
+        fn_tn->children[0]->kind == TypeNodeKind::Tuple) {
+      const TypeNode *t = fn_tn->children[0];
+      return i < t->n_children ? t->children[i] : nullptr;
+    }
+    return i < fn_tn->n_children ? fn_tn->children[i] : nullptr;
+  }
+
   // Lightweight type inference for an expression, used by Match
   // result-type determination so we can pre-allocate the merge slot
   // without committing to a specific arm body. Doesn't emit IR.
@@ -749,21 +765,7 @@ private:
       if (sit != prog_.fn_signature_node.end())
         sig = sit->second;
     }
-    auto sig_param = [&](u32 i) -> const TypeNode * {
-      if (sig && sig->kind == TypeNodeKind::Fn) {
-        // The parser stores `(A, B) -> C` as Fn{children=[Tuple{A,B}],
-        // result=C}, i.e. always exactly one child holding a Tuple.
-        // Unwrap that Tuple before indexing.
-        if (sig->n_children == 1 && sig->children[0] &&
-            sig->children[0]->kind == TypeNodeKind::Tuple &&
-            i < sig->children[0]->n_children) {
-          return sig->children[0]->children[i];
-        }
-        if (i < sig->n_children)
-          return sig->children[i];
-      }
-      return nullptr;
-    };
+    auto sig_param = [&](u32 i) { return sig_param_node(sig, i); };
     // Bind type variables that appear in parameter type annotations.
     // For each fd source param, walk its type annotation and bind any
     // referenced 'n / 'm / etc. to the corresponding width from the
@@ -3322,14 +3324,7 @@ private:
           const TypeNode *fn_tn =
               (sit != prog_.fn_signature_node.end()) ? sit->second : nullptr;
           if (fn_tn && fn_tn->kind == TypeNodeKind::Fn && fn_tn->result) {
-            auto sig_pi = [&](u32 i) -> const TypeNode * {
-              if (fn_tn->n_children == 1 && fn_tn->children[0] &&
-                  fn_tn->children[0]->kind == TypeNodeKind::Tuple) {
-                const TypeNode *t = fn_tn->children[0];
-                return i < t->n_children ? t->children[i] : nullptr;
-              }
-              return i < fn_tn->n_children ? fn_tn->children[i] : nullptr;
-            };
+            auto sig_pi = [&](u32 i) { return sig_param_node(fn_tn, i); };
             std::unordered_map<u32, i64> saved = typevar_bindings_;
             typevar_bindings_.clear();
             bool any_bound = false;
