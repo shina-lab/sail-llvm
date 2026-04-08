@@ -1274,10 +1274,15 @@ private:
       if (e->kind == ExprKind::Try && body_t &&
           body_t->kind != TypeKind::Unknown)
         widest = body_t;
+      // Match patterns get the scrutinee type so destructuring binds
+      // names to real element types. Try uses Unknown — its body is
+      // already typed and arm patterns are exception payloads, not
+      // sub-shapes of the body's type.
+      Type *scrut_t = e->kind == ExprKind::Match ? body_t : nullptr;
       for (u32 i = 0; i < e->n_arms; i++) {
         MatchArm *a = &e->arms[i];
         if (a->pat)
-          bind_pattern(a->pat, unknown());
+          bind_pattern(a->pat, scrut_t);
         if (a->guard)
           check_expr(a->guard);
         Type *arm_t = a->body ? check_expr(a->body) : nullptr;
