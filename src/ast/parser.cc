@@ -149,6 +149,17 @@ private:
     return d;
   }
 
+  // Parse the current IntLit token's lexeme as a signed 64-bit value
+  // (in the given base) and advance past it. Caller must already have
+  // verified at(TokKind::IntLit) — every site that wants the integer
+  // value of an IntLit token used to inline std::strtoll on a freshly
+  // materialised std::string copy of the interned lexeme.
+  i64 consume_int_lit_value(int base = 10) {
+    std::string text(interner_.str(peek().value));
+    advance();
+    return std::strtoll(text.c_str(), nullptr, base);
+  }
+
   // Expect an Ident token at the current position, consume it, and
   // return its Symbol. On mismatch, emit a "expected <what> name"
   // diagnostic and return an invalid Symbol so the caller can bail.
@@ -926,10 +937,7 @@ private:
     auto parse_int_lit = [&](i32 *out) -> bool {
       if (!at(TokKind::IntLit))
         return false;
-      i64 v = std::strtoll(std::string(interner_.str(peek().value)).c_str(),
-                           nullptr, 0);
-      *out = i32(v);
-      advance();
+      *out = i32(consume_int_lit_value(0));
       return true;
     };
     // Each field: ident : hi .. lo  (or ident : i for single bit).
@@ -1390,9 +1398,7 @@ private:
     NExp *e = arena_.make<NExp>();
     if (at(TokKind::IntLit)) {
       e->kind = NExpKind::Const;
-      e->int_val = std::strtoll(
-          std::string(interner_.str(peek().value)).c_str(), nullptr, 10);
-      advance();
+      e->int_val = consume_int_lit_value();
       return e;
     }
     if (at(TokKind::Minus)) {
@@ -1592,9 +1598,7 @@ private:
       if (at(TokKind::IntLit)) {
         std::vector<i64> vals;
         while (at(TokKind::IntLit)) {
-          vals.push_back(std::strtoll(
-              std::string(interner_.str(peek().value)).c_str(), nullptr, 10));
-          advance();
+          vals.push_back(consume_int_lit_value());
           if (!consume(TokKind::Comma))
             break;
         }
@@ -1897,9 +1901,7 @@ private:
     SourceLoc start = peek().loc;
     if (at(TokKind::IntLit)) {
       Expr *e = make_expr(ExprKind::IntLit);
-      e->int_val = std::strtoll(
-          std::string(interner_.str(peek().value)).c_str(), nullptr, 10);
-      advance();
+      e->int_val = consume_int_lit_value();
       e->range = range_from(start);
       return e;
     }
@@ -2421,16 +2423,12 @@ private:
       }
     } else if (at(TokKind::IntLit)) {
       p->kind = PatKind::IntLit;
-      p->int_val = std::strtoll(
-          std::string(interner_.str(peek().value)).c_str(), nullptr, 10);
-      advance();
+      p->int_val = consume_int_lit_value();
     } else if (at(TokKind::Minus) && peek(1).kind == TokKind::IntLit) {
       // Negative integer literal: -<int>
       advance(); // consume '-'
       p->kind = PatKind::IntLit;
-      p->int_val = -std::strtoll(
-          std::string(interner_.str(peek().value)).c_str(), nullptr, 10);
-      advance();
+      p->int_val = -consume_int_lit_value();
     } else if (at(TokKind::BitsLit)) {
       p->kind = PatKind::BitsLit;
       p->name = peek().value;
