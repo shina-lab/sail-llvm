@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_mini_isa
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/mini_isa.sail
+    -DEXPECT=49\n5\n7
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/mini_isa
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_let_neg_lit
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
