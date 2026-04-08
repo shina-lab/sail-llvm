@@ -3784,7 +3784,7 @@ private:
       Symbol callee;
       if (name == "print_endline" || name == "prerr_endline" ||
           name == "print" || name == "prerr" || name == "print_int") {
-        callee = interner_.intern(std::string("sail_") + std::string(name));
+        callee = interner_.intern(std::format("sail_{}", name));
       } else if (name == "print_bits" && e->n_children == 1) {
         // sail_print_bits(zext_to_i64(val), width)
         auto [zarg, wval] = lower_bits_arg_zext_i64(e->children[0]);

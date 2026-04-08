@@ -130,8 +130,7 @@ void SpecializationCache::enqueue_from_signature(FunDef *fd) {
       params.push_back(e);
     }
   }
-  std::string base(interner_.str(fd->name));
-  std::string mangled = base;
+  std::string mangled(interner_.str(fd->name));
   std::string key = spec_key(fd->name.id, params);
   add(fd, std::move(params), ret, mangled, key);
 }
