@@ -3468,27 +3468,21 @@ private:
               Expr *arg_e = e->children[i];
               if (!pt)
                 continue;
-              // Source 1: int literal arg paired with `int('n)`
-              // (or `atom('n)` / `range('n)`).
+              // Source 1: int literal arg paired with a numeric-typevar
+              // param shape — `int('n)` / `atom('n)` / `range('n)`, or
+              // an `implicit('n)` whose value is being supplied
+              // explicitly (`to_bits_truncate(3, x)`).
               if (arg_e && arg_e->kind == ExprKind::IntLit &&
                   (pt->kind == TypeNodeKind::IntLit ||
                    pt->kind == TypeNodeKind::Atom ||
-                   pt->kind == TypeNodeKind::Range) &&
+                   pt->kind == TypeNodeKind::Range ||
+                   pt->kind == TypeNodeKind::Implicit) &&
                   pt->width_nexp && pt->width_nexp->kind == NExpKind::Var &&
                   pt->width_nexp->name.valid()) {
                 typevar_bindings_[pt->width_nexp->name.id] = arg_e->int_val;
                 any_bound = true;
               }
-              // Source 2: explicit value supplied for an implicit('n)
-              // parameter — `to_bits_truncate(3, x)`.
-              if (arg_e && arg_e->kind == ExprKind::IntLit &&
-                  pt->kind == TypeNodeKind::Implicit && pt->width_nexp &&
-                  pt->width_nexp->kind == NExpKind::Var &&
-                  pt->width_nexp->name.valid()) {
-                typevar_bindings_[pt->width_nexp->name.id] = arg_e->int_val;
-                any_bound = true;
-              }
-              // Source 3: bits('n) param with FBits-typed arg.
+              // Source 2: bits('n) param with FBits-typed arg.
               if (pt->kind == TypeNodeKind::Bits && pt->width_nexp &&
                   pt->width_nexp->kind == NExpKind::Var &&
                   pt->width_nexp->name.valid() && i < arg_tys.size() &&
@@ -3497,7 +3491,7 @@ private:
                 any_bound = true;
               }
             }
-            // Source 4: bind a still-unbound return-typevar from the
+            // Source 3: bind a still-unbound return-typevar from the
             // surrounding expected type. Used when an implicit('n)
             // param is elided and only the let-annotation tells us
             // the expected width — e.g.
