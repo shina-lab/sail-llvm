@@ -52,6 +52,47 @@ long long string_length(const char *s) {
   return (long long)strlen(s);
 }
 
+/* Returns 1 if `s` begins with `prefix`, 0 otherwise. */
+int string_startswith(const char *s, const char *prefix) {
+  if (!s || !prefix) return 0;
+  size_t pn = strlen(prefix);
+  if (strlen(s) < pn) return 0;
+  return strncmp(s, prefix, pn) == 0 ? 1 : 0;
+}
+
+/* Returns a heap copy of `s` with the first `n` bytes removed. n is
+ * clamped to [0, len(s)] so the result is always a valid C string. */
+const char *string_drop(const char *s, long long n) {
+  if (!s) return "";
+  size_t len = strlen(s);
+  if (n < 0) n = 0;
+  if ((size_t)n > len) n = (long long)len;
+  size_t out_len = len - (size_t)n;
+  char *out = (char *)malloc(out_len + 1);
+  memcpy(out, s + (size_t)n, out_len);
+  out[out_len] = '\0';
+  return out;
+}
+
+/* Returns a heap copy of the first `n` bytes of `s`. n is clamped
+ * to [0, len(s)] so the result is always a valid C string. */
+const char *string_take(const char *s, long long n) {
+  if (!s) return "";
+  size_t len = strlen(s);
+  if (n < 0) n = 0;
+  if ((size_t)n > len) n = (long long)len;
+  char *out = (char *)malloc((size_t)n + 1);
+  memcpy(out, s, (size_t)n);
+  out[n] = '\0';
+  return out;
+}
+
+/* "true" / "false". Returns a static string — callers must not free. */
+const char *string_of_bool(int b) { return b ? "true" : "false"; }
+
+/* Decimal rendering, alias for sail_dec_str under the bare prelude name. */
+const char *string_of_int(long long n) { return sail_dec_str(n); }
+
 /* sail_zeros / sail_ones: produce an i64 of all-zero or all-one
  * bits. Used by Sail's bit-vector helpers when the width is a
  * runtime quantity. We treat them as i64 since the SIR builder

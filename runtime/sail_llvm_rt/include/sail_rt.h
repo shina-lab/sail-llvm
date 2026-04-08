@@ -32,6 +32,11 @@ const char *sail_string_of_bits(unsigned long long val, int width);
  * time without needing a per-name routing entry in sir_build's
  * dispatch block. */
 long long string_length(const char *s);
+int string_startswith(const char *s, const char *prefix);
+const char *string_drop(const char *s, long long n);
+const char *string_take(const char *s, long long n);
+const char *string_of_bool(int b);
+const char *string_of_int(long long n);
 
 /* Sail `list(int)` support. The runtime represents a list as a
  * NULL-terminated singly-linked chain of cons cells. Cells are

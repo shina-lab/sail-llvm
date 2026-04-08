@@ -769,6 +769,12 @@ private:
     // collapsing to Unit. Add typed entries for the common runtime
     // string helpers; they shadow the Unknown placeholders above.
     declare("string_length", make_fn(arena_, {string_t()}, int_t()));
+    declare("string_startswith",
+            make_fn(arena_, {string_t(), string_t()}, bool_t()));
+    declare("string_drop", make_fn(arena_, {string_t(), int_t()}, string_t()));
+    declare("string_take", make_fn(arena_, {string_t(), int_t()}, string_t()));
+    declare("string_of_bool", make_fn(arena_, {bool_t()}, string_t()));
+    declare("string_of_int", make_fn(arena_, {int_t()}, string_t()));
     // Common builtin operators bound to symbol-name form (already
     // covered above for functional names; the lexer-emitted infix names
     // also need entries to keep the resolver happy).
