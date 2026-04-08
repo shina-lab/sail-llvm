@@ -48,16 +48,6 @@ const char *tok_kind_str(TokKind k) {
     return "match";
   case TokKind::Kw_end:
     return "end";
-  case TokKind::Kw_unit:
-    return "unit";
-  case TokKind::Kw_bool:
-    return "bool";
-  case TokKind::Kw_int:
-    return "int";
-  case TokKind::Kw_string:
-    return "string";
-  case TokKind::Kw_bits:
-    return "bits";
   case TokKind::Kw_true:
     return "true";
   case TokKind::Kw_false:
