@@ -383,10 +383,6 @@ private:
     }
   }
 
-  // (Spec cache, mangling helpers, `enqueue_spec`, `signature_is_concrete`,
-  // and `drain_worklist` live in `SpecializationCache` (`sir_specialize.cc`).
-  // The Builder talks to them via `cache_->...`.)
-
   // Walk a function body and try to determine its result type without
   // actually lowering anything. Used so the Call instruction at the
   // caller can carry the right return type even when the callee has
@@ -694,10 +690,6 @@ private:
       return st(SKind::Unit);
     }
   }
-
-  // (`drain_worklist` lives in `SpecializationCache`. The Builder asks
-  // the cache to drain via a callback that runs `build_specialization`
-  // for each pending spec.)
 
   void build_specialization(FunDef *fd, const std::vector<SType> &params,
                             SType ret, const std::string &mangled) {
@@ -3052,14 +3044,11 @@ private:
                   p->width_nexp && p->width_nexp->kind == NExpKind::Var)
                 callee_has_poly_param = true;
             };
-            if (fn_tn0->n_children == 1 && fn_tn0->children[0] &&
-                fn_tn0->children[0]->kind == TypeNodeKind::Tuple) {
-              const TypeNode *tup = fn_tn0->children[0];
-              for (u32 ci = 0; ci < tup->n_children; ci++)
-                walk_param(tup->children[ci]);
-            } else {
-              for (u32 ci = 0; ci < fn_tn0->n_children; ci++)
-                walk_param(fn_tn0->children[ci]);
+            for (u32 ci = 0;; ci++) {
+              const TypeNode *p = sig_param_node(fn_tn0, ci);
+              if (!p)
+                break;
+              walk_param(p);
             }
           }
         }
