@@ -3901,10 +3901,8 @@ private:
         const TypeNode *sig_tn = fn_sig_node(e->value->name.id);
         if (sig_tn && sig_tn->kind == TypeNodeKind::Fn && sig_tn->result) {
           const TypeNode *rt = sig_tn->result;
-          if (rt->kind == TypeNodeKind::Set && rt->set_vals) {
-            for (u32 si = 0; si < rt->n_set; si++)
-              bind_set.push_back(rt->set_vals[si]);
-          }
+          if (rt->kind == TypeNodeKind::Set && rt->set_vals)
+            bind_set.assign(rt->set_vals, rt->set_vals + rt->n_set);
         }
       }
       if (pat && pat->kind == PatKind::Var && pat->name.valid()) {
