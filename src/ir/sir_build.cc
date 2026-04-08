@@ -2120,13 +2120,13 @@ private:
         // pattern whose only child is a Tuple of N elements maps
         // onto the same flat payload list. Walk the inner tuple's
         // children rather than the wrapper.
+        const std::vector<SType> *payload =
+            union_variant_payload(uvr->union_id, uvr->tag);
         Pattern *const *children = p->children;
         u32 n_children = p->n_children;
-        const std::vector<SType> *payload_check =
-            union_variant_payload(uvr->union_id, uvr->tag);
         if (n_children == 1 && p->children[0] &&
-            p->children[0]->kind == PatKind::Tuple && payload_check &&
-            p->children[0]->n_children == payload_check->size()) {
+            p->children[0]->kind == PatKind::Tuple && payload &&
+            p->children[0]->n_children == payload->size()) {
           children = p->children[0]->children;
           n_children = p->children[0]->n_children;
         }
@@ -2149,8 +2149,6 @@ private:
         u32 bb_join = cur_->fresh_block();
         emit_cond_br(tag_match, bb_check, bb_fail);
         emit_label(bb_check);
-        const std::vector<SType> *payload =
-            union_variant_payload(uvr->union_id, uvr->tag);
         ValueId sub_acc = emit_const_int(1, 1);
         for (u32 i = 0; i < n_children; i++) {
           SType ety = (payload && i < payload->size()) ? (*payload)[i]
