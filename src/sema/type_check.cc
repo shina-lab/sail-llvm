@@ -1014,15 +1014,8 @@ private:
       out_->bitfield_mk[mk_sym.id] = d->name.id;
       // Also expose Mk_<name> as a global "function" so name lookups
       // resolve. The type is bits(N) -> bits(N).
-      Type *bits_t = make_simple(arena_, TypeKind::Bits);
-      bits_t->width = i64(d->bf_width);
-      Type *fn = make_simple(arena_, TypeKind::Fn);
-      Type **kids = arena_.make_array<Type *>(1);
-      kids[0] = bits_t;
-      fn->children = kids;
-      fn->n_children = 1;
-      fn->result = bits_t;
-      out_->globals[mk_sym.id] = fn;
+      Type *bt = bits_t(i64(d->bf_width));
+      out_->globals[mk_sym.id] = make_fn(arena_, {bt}, bt);
       break;
     }
     default:
