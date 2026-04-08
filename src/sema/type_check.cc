@@ -1036,10 +1036,25 @@ private:
     auto it = out_->globals.find(fd->name.id);
     if (it != out_->globals.end())
       fn = it->second;
+    // Sail represents `(A, B) -> C` as `Fn{Tuple{A,B}}` — i.e. one
+    // tuple child — but the source FunDef has two separate params.
+    // When that's the case, unwrap the tuple so each param binds to
+    // its element type rather than the whole tuple.
+    Type *const *pt_list = nullptr;
+    u32 n_pt = 0;
+    if (fn && fn->kind == TypeKind::Fn) {
+      if (fn->n_children == 1 && fn->children[0] &&
+          fn->children[0]->kind == TypeKind::Tuple &&
+          fn->children[0]->n_children == fd->n_params) {
+        pt_list = fn->children[0]->children;
+        n_pt = fn->children[0]->n_children;
+      } else {
+        pt_list = fn->children;
+        n_pt = fn->n_children;
+      }
+    }
     for (u32 i = 0; i < fd->n_params; i++) {
-      Type *pt = unknown();
-      if (fn && fn->kind == TypeKind::Fn && i < fn->n_children)
-        pt = fn->children[i];
+      Type *pt = (i < n_pt && pt_list) ? pt_list[i] : unknown();
       if (fd->params[i]->name.valid())
         locals_[fd->params[i]->name.id] = pt;
     }

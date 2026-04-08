@@ -587,6 +587,14 @@ private:
   SType infer_expr_type(Expr *e) {
     if (!e)
       return st(SKind::Unit);
+    if (e->type) {
+      const Type *st_t = static_cast<const Type *>(e->type);
+      if (st_t->kind != TypeKind::Unknown) {
+        SType s = lower_type_into(out_, st_t);
+        if (s.k != SKind::Unit)
+          return s;
+      }
+    }
     switch (e->kind) {
     case ExprKind::IntLit:
       return st(SKind::FInt, 64);
