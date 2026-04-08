@@ -1227,7 +1227,6 @@ private:
     if (consume(TokKind::LParen)) {
       while (!at(TokKind::RParen) && !at(TokKind::Eof)) {
         Param *p = arena_.make<Param>();
-        p->range.begin = peek().loc;
         if (is_clause) {
           // Clause position: parse the full pattern so literal /
           // constructor / tuple patterns drive the eventual match.
@@ -1254,7 +1253,6 @@ private:
         if (consume(TokKind::Colon)) {
           p->ty = parse_type();
         }
-        p->range.end = peek().loc;
         params.push_back(p);
         if (!consume(TokKind::Comma))
           break;
@@ -1347,7 +1345,6 @@ private:
     if (consume(TokKind::LParen)) {
       while (!at(TokKind::RParen) && !at(TokKind::Eof)) {
         Param *p = arena_.make<Param>();
-        p->range.begin = peek().loc;
         if (at(TokKind::Ident)) {
           p->name = peek().value;
           advance();
@@ -1356,7 +1353,6 @@ private:
         }
         if (consume(TokKind::Colon))
           p->ty = parse_type();
-        p->range.end = peek().loc;
         params.push_back(p);
         if (!consume(TokKind::Comma))
           break;
@@ -2639,7 +2635,6 @@ private:
       diag_.error(peek().loc, "expected pattern");
       p->kind = PatKind::Wildcard;
     }
-    p->range.end = peek().loc;
     return p;
   }
 };

@@ -232,7 +232,6 @@ enum class DeclKind : u8 {
 struct Param {
   Symbol name;
   TypeNode *ty = nullptr;
-  SourceRange range;
 };
 
 struct StructField {
