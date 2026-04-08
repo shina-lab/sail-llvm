@@ -72,27 +72,23 @@ SType lower_type_into(SModule *out, const Type *t) {
   }
 }
 
-// Arithmetic operator → SIR opcode lookup. Used both as the
-// is_known_arith_op predicate and as the dispatch table at the binop
-// emission site so the spelling lives in one place.
-struct ArithEntry {
+// Operator-name → SIR opcode lookup table. Used both as the
+// is_known_<arith|cmp>_op predicate and as the dispatch table at the
+// binop emission site so the spelling lives in one place.
+struct OpEntry {
   std::string_view name;
   IKind k;
 };
-constexpr ArithEntry kArithOps[] = {
+constexpr OpEntry kArithOps[] = {
     {"+", IKind::Add},   {"-", IKind::Sub},    {"*", IKind::Mul},
     {"/", IKind::SDiv},  {"%", IKind::SRem},   {"&", IKind::And},
     {"|", IKind::Or},    {"^", IKind::Xor},    {"<<", IKind::Shl},
     {">>", IKind::LShr}, {">>>", IKind::AShr},
 };
 
-// Comparison operator → SIR opcode lookup. Several Sail spellings can
-// share an LLVM predicate (e.g. "<" / "<_s" both lower to ICmpSLt).
-struct CmpEntry {
-  std::string_view name;
-  IKind k;
-};
-constexpr CmpEntry kCmpOps[] = {
+// Several Sail spellings can share an LLVM predicate
+// (e.g. "<" / "<_s" both lower to ICmpSLt).
+constexpr OpEntry kCmpOps[] = {
     {"==", IKind::ICmpEq},   {"!=", IKind::ICmpNe},
     {"<", IKind::ICmpSLt},   {"<=", IKind::ICmpSLe},
     {">", IKind::ICmpSGt},   {">=", IKind::ICmpSGe},
