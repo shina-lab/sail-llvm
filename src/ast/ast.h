@@ -92,7 +92,6 @@ enum class PatKind : u8 {
   BoolLit,
   BitsLit,
   Tuple,
-  Cons,
   Constructor, // Foo(args) or Foo
   Struct,      // struct { f = pat, ... }
   As,          // pat as name

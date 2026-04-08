@@ -79,8 +79,6 @@ const char *pat_kind_str(PatKind k) {
     return "BitsLit";
   case PatKind::Tuple:
     return "Tuple";
-  case PatKind::Cons:
-    return "Cons";
   case PatKind::Constructor:
     return "Constructor";
   case PatKind::Struct:
