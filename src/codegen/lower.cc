@@ -342,6 +342,13 @@ private:
     return v;
   }
 
+  // Build an LLVM IntegerType for the given width, defaulting to 64
+  // when the width is zero (which it is for sentinel SIR types like
+  // an unspecified-width FInt). Used by every integer-binop site.
+  llvm::IntegerType *int_ty(u32 width) {
+    return llvm::IntegerType::get(*ctx_, width ? width : 64);
+  }
+
   // Pass v through unchanged if its type already matches `expected`,
   // otherwise return an UndefValue of `expected`. Used by sites that
   // want to extract fields out of a tuple/union value but can't do so
@@ -588,9 +595,8 @@ private:
     case IKind::ConstInt: {
       llvm::Type *ty = value_llvm_type(i.ty);
       unsigned w = ty->isIntegerTy() ? ty->getIntegerBitWidth() : 64;
-      value_map_[i.result] = llvm::ConstantInt::get(
-          llvm::IntegerType::get(*ctx_, w), (u64)i.int_val,
-          /*IsSigned=*/true);
+      value_map_[i.result] = llvm::ConstantInt::get(int_ty(w), (u64)i.int_val,
+                                                    /*IsSigned=*/true);
       break;
     }
     case IKind::ConstBool: {
@@ -625,10 +631,7 @@ private:
     case IKind::And:
     case IKind::Or:
     case IKind::Xor: {
-      u32 w = type_width(i.ty);
-      if (w == 0)
-        w = 64;
-      llvm::Type *ity = llvm::IntegerType::get(*ctx_, w);
+      llvm::Type *ity = int_ty(type_width(i.ty));
       llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
       llvm::Value *c = coerce_to(b, val_for(i.args[1], ity), ity);
       using BO = llvm::Instruction::BinaryOps;
@@ -662,14 +665,9 @@ private:
     case IKind::ICmpULe:
     case IKind::ICmpUGt:
     case IKind::ICmpUGe: {
-      SType ta = sty_for(i.args[0]);
-      SType tb = sty_for(i.args[1]);
-      u32 wa = type_width(ta);
-      u32 wb = type_width(tb);
-      u32 w = wa > wb ? wa : wb;
-      if (w == 0)
-        w = 64;
-      llvm::Type *ity = llvm::IntegerType::get(*ctx_, w);
+      u32 wa = type_width(sty_for(i.args[0]));
+      u32 wb = type_width(sty_for(i.args[1]));
+      llvm::Type *ity = int_ty(wa > wb ? wa : wb);
       llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
       llvm::Value *c = coerce_to(b, val_for(i.args[1], ity), ity);
       using P = llvm::CmpInst::Predicate;
