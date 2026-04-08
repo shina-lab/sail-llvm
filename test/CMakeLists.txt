@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_neg_pattern
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/neg_pattern.sail
+    -DEXPECT=minus\ one\nminus\ hundred\nzero\none\nother
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/neg_pattern
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_string_match
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>

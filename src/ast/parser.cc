@@ -1933,6 +1933,13 @@ private:
       p->int_val = std::strtoll(
           std::string(interner_.str(peek().value)).c_str(), nullptr, 10);
       advance();
+    } else if (at(TokKind::Minus) && peek(1).kind == TokKind::IntLit) {
+      // Negative integer literal: -<int>
+      advance();  // consume '-'
+      p->kind = PatKind::IntLit;
+      p->int_val = -std::strtoll(
+          std::string(interner_.str(peek().value)).c_str(), nullptr, 10);
+      advance();
     } else if (at(TokKind::BitsLit)) {
       p->kind = PatKind::BitsLit;
       p->name = peek().value;
