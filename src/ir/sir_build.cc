@@ -1295,9 +1295,21 @@ private:
           }
         }
         if (width == 0) width = 1;
+        // If the surrounding context expects a wider FBits, widen the
+        // literal up to that width. The literal value is the same;
+        // only the SIR width changes. Avoids the trap where
+        // \`scaled(0x4, 4)\` builds a bits(4) spec because the natural
+        // width of \`0x4\` is 4 bits and no expected type was honoured.
+        uint32_t target_w = width;
+        if (!expected_ty_stack_.empty()) {
+          const SType &exp = expected_ty_stack_.back();
+          if (exp.k == SKind::FBits && exp.width >= width) {
+            target_w = exp.width;
+          }
+        }
         SInstr i;
         i.k = IKind::ConstInt;
-        i.ty = st(SKind::FBits, width);
+        i.ty = st(SKind::FBits, target_w);
         i.int_val = int64_t(value);
         return emit(std::move(i));
       }
@@ -1855,8 +1867,18 @@ private:
                 git->second->kind == TypeKind::Fn) {
               const Type *fnt = git->second;
               for (uint32_t i = 0; i < fnt->n_children; i++) {
-                expected_param_tys.push_back(
-                    lower_type_into(out_, fnt->children[i]));
+                const Type *cty = fnt->children[i];
+                SType pty = lower_type_into(out_, cty);
+                // For polymorphic-width Bits (\`bits('n)\` with no
+                // concrete width on the source TypeNode), don't push
+                // the i64-default-widened version as the expected
+                // type — it would force every BitsLit arg up to
+                // bits(64) and break specialization on the natural
+                // literal width.
+                if (cty && cty->kind == TypeKind::Bits && cty->width == 0) {
+                  pty = st(SKind::Unit);  // sentinel: no expected
+                }
+                expected_param_tys.push_back(pty);
               }
             }
           }
