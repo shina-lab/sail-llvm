@@ -48,6 +48,16 @@ public:
     return arr;
   }
 
+  // Allocate an arena array and copy-assign each element from `src`.
+  // Unlike copy_array, this works for trivially-destructible types
+  // that aren't trivially-copyable (e.g. AST nodes holding non-POD
+  // members) by going through their assignment operator.
+  template <class T> T *copy_vec(const std::vector<T> &src) {
+    T *arr = make_array<T>(src.size());
+    for (size_t i = 0; i < src.size(); i++) arr[i] = src[i];
+    return arr;
+  }
+
   // Copy a span of trivially-copyable T into the arena.
   template <class T> T *copy_array(const T *src, size_t n) {
     static_assert(std::is_trivially_copyable_v<T>);

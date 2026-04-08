@@ -234,9 +234,7 @@ private:
       d->kind = DeclKind::EnumDef;
       d->name = name;
       d->n_enum_vars = u32(vars.size());
-      EnumVariant *arr = arena_.make_array<EnumVariant>(vars.size());
-      for (size_t i = 0; i < vars.size(); i++) arr[i] = vars[i];
-      d->enum_vars = arr;
+      d->enum_vars = arena_.copy_vec(vars);
       d->range = range_from(start);
       return d;
     }
@@ -264,9 +262,7 @@ private:
     d->kind = DeclKind::EnumDef;
     d->name = name;
     d->n_enum_vars = u32(vars.size());
-    EnumVariant *arr = arena_.make_array<EnumVariant>(vars.size());
-    for (size_t i = 0; i < vars.size(); i++) arr[i] = vars[i];
-    d->enum_vars = arr;
+    d->enum_vars = arena_.copy_vec(vars);
     d->range = range_from(start);
     return d;
   }
@@ -310,9 +306,7 @@ private:
     d->kind = DeclKind::StructDef;
     d->name = name;
     d->n_fields = u32(fields.size());
-    StructField *arr = arena_.make_array<StructField>(fields.size());
-    for (size_t i = 0; i < fields.size(); i++) arr[i] = fields[i];
-    d->fields = arr;
+    d->fields = arena_.copy_vec(fields);
     d->range = range_from(start);
     return d;
   }
@@ -374,9 +368,7 @@ private:
     d->kind = DeclKind::UnionDef;
     d->name = name;
     d->n_union_vars = u32(vars.size());
-    UnionVariant *arr = arena_.make_array<UnionVariant>(vars.size());
-    for (size_t i = 0; i < vars.size(); i++) arr[i] = vars[i];
-    d->union_vars = arr;
+    d->union_vars = arena_.copy_vec(vars);
     d->range = range_from(start);
     return d;
   }
@@ -438,9 +430,7 @@ private:
     d->name = overload_name;
     d->bf_n_fields = u32(alts.size());
     if (!alts.empty()) {
-      Symbol *na = arena_.make_array<Symbol>(alts.size());
-      for (size_t i = 0; i < alts.size(); i++) na[i] = alts[i];
-      d->bf_field_names = na;  // reuse field for alt list
+      d->bf_field_names = arena_.copy_vec(alts);  // reuse field for alt list
     }
     d->range = range_from(start);
     return d;
@@ -609,9 +599,7 @@ private:
     m->kind = ExprKind::Match;
     m->body = scrut;
     m->n_arms = u32(arms.size());
-    MatchArm *arr = arena_.make_array<MatchArm>(arms.size());
-    for (size_t i = 0; i < arms.size(); i++) arr[i] = arms[i];
-    m->arms = arr;
+    m->arms = arena_.copy_vec(arms);
     FunDef *fd = arena_.make<FunDef>();
     fd->name = name;
     fd->n_params = 1;
@@ -1030,9 +1018,7 @@ private:
       qs.push_back(v);
     }
     s->n_quants = u32(qs.size());
-    KindedVar *arr = arena_.make_array<KindedVar>(qs.size());
-    for (size_t i = 0; i < qs.size(); i++) arr[i] = qs[i];
-    s->quants = arr;
+    s->quants = arena_.copy_vec(qs);
     if (consume(TokKind::Comma)) {
       s->constr = parse_constraint();
     }
@@ -1345,8 +1331,7 @@ private:
           expect(TokKind::RBrace);
           t->kind = TypeNodeKind::Set;
           t->n_set = u32(vals.size());
-          t->set_vals = arena_.make_array<i64>(vals.size());
-          for (size_t i = 0; i < vals.size(); i++) t->set_vals[i] = vals[i];
+          t->set_vals = arena_.copy_vec(vals);
         } else {
           // Existential — Phase 2 skip body.
           int depth = 1;
@@ -1846,9 +1831,7 @@ private:
         e->kind = ExprKind::StructUpdate;
         e->value = base;
         e->n_fields = u32(fields.size());
-        StructFieldInit *arr = arena_.make_array<StructFieldInit>(fields.size());
-        for (size_t i = 0; i < fields.size(); i++) arr[i] = fields[i];
-        e->fields = arr;
+        e->fields = arena_.copy_vec(fields);
         e->range = range_from(start);
         return e;
       }
@@ -1876,9 +1859,7 @@ private:
       Expr *e = arena_.make<Expr>();
       e->kind = ExprKind::StructLit;
       e->n_fields = u32(fields.size());
-      StructFieldInit *arr = arena_.make_array<StructFieldInit>(fields.size());
-      for (size_t i = 0; i < fields.size(); i++) arr[i] = fields[i];
-      e->fields = arr;
+      e->fields = arena_.copy_vec(fields);
       e->range = range_from(start);
       return e;
     }
@@ -1900,9 +1881,7 @@ private:
       e->kind = ExprKind::Match;
       e->body = scrut;
       e->n_arms = u32(arms.size());
-      MatchArm *arr = arena_.make_array<MatchArm>(arms.size());
-      for (size_t i = 0; i < arms.size(); i++) arr[i] = arms[i];
-      e->arms = arr;
+      e->arms = arena_.copy_vec(arms);
       e->range = range_from(start);
       return e;
     }
@@ -1933,9 +1912,7 @@ private:
       e->kind = ExprKind::Try;
       e->body = body;
       e->n_arms = u32(arms.size());
-      MatchArm *arr = arena_.make_array<MatchArm>(arms.size());
-      for (size_t i = 0; i < arms.size(); i++) arr[i] = arms[i];
-      e->arms = arr;
+      e->arms = arena_.copy_vec(arms);
       e->range = range_from(start);
       return e;
     }
@@ -2357,9 +2334,7 @@ private:
       expect(TokKind::RBrace);
       p->kind = PatKind::Struct;
       p->n_fields = u32(fs.size());
-      StructPatField *arr = arena_.make_array<StructPatField>(fs.size());
-      for (size_t i = 0; i < fs.size(); i++) arr[i] = fs[i];
-      p->fields = arr;
+      p->fields = arena_.copy_vec(fs);
     } else {
       diag_.error(peek().loc, "expected pattern");
       p->kind = PatKind::Wildcard;
