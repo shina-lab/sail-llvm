@@ -624,45 +624,25 @@ private:
       llvm::Type *ity = llvm::IntegerType::get(*ctx_, w);
       llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
       llvm::Value *c = coerce_to(b, val_for(i.args[1], ity), ity);
-      llvm::Value *r = nullptr;
+      using BO = llvm::Instruction::BinaryOps;
+      BO opc = BO::Add;
       switch (i.k) {
-      case IKind::Add:
-        r = b.CreateAdd(a, c);
-        break;
-      case IKind::Sub:
-        r = b.CreateSub(a, c);
-        break;
-      case IKind::Mul:
-        r = b.CreateMul(a, c);
-        break;
-      case IKind::SDiv:
-        r = b.CreateSDiv(a, c);
-        break;
-      case IKind::SRem:
-        r = b.CreateSRem(a, c);
-        break;
-      case IKind::Shl:
-        r = b.CreateShl(a, c);
-        break;
-      case IKind::LShr:
-        r = b.CreateLShr(a, c);
-        break;
-      case IKind::AShr:
-        r = b.CreateAShr(a, c);
-        break;
-      case IKind::And:
-        r = b.CreateAnd(a, c);
-        break;
-      case IKind::Or:
-        r = b.CreateOr(a, c);
-        break;
-      case IKind::Xor:
-        r = b.CreateXor(a, c);
-        break;
-      default:
-        break;
+        // clang-format off
+        case IKind::Add:  opc = BO::Add;  break;
+        case IKind::Sub:  opc = BO::Sub;  break;
+        case IKind::Mul:  opc = BO::Mul;  break;
+        case IKind::SDiv: opc = BO::SDiv; break;
+        case IKind::SRem: opc = BO::SRem; break;
+        case IKind::Shl:  opc = BO::Shl;  break;
+        case IKind::LShr: opc = BO::LShr; break;
+        case IKind::AShr: opc = BO::AShr; break;
+        case IKind::And:  opc = BO::And;  break;
+        case IKind::Or:   opc = BO::Or;   break;
+        case IKind::Xor:  opc = BO::Xor;  break;
+        default: break;
+        // clang-format on
       }
-      value_map_[i.result] = r;
+      value_map_[i.result] = b.CreateBinOp(opc, a, c);
       break;
     }
     case IKind::ICmpEq:
@@ -685,42 +665,24 @@ private:
       llvm::Type *ity = llvm::IntegerType::get(*ctx_, w);
       llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
       llvm::Value *c = coerce_to(b, val_for(i.args[1], ity), ity);
-      llvm::Value *r = nullptr;
+      using P = llvm::CmpInst::Predicate;
+      P pred = P::ICMP_EQ;
       switch (i.k) {
-      case IKind::ICmpEq:
-        r = b.CreateICmpEQ(a, c);
-        break;
-      case IKind::ICmpNe:
-        r = b.CreateICmpNE(a, c);
-        break;
-      case IKind::ICmpSLt:
-        r = b.CreateICmpSLT(a, c);
-        break;
-      case IKind::ICmpSLe:
-        r = b.CreateICmpSLE(a, c);
-        break;
-      case IKind::ICmpSGt:
-        r = b.CreateICmpSGT(a, c);
-        break;
-      case IKind::ICmpSGe:
-        r = b.CreateICmpSGE(a, c);
-        break;
-      case IKind::ICmpULt:
-        r = b.CreateICmpULT(a, c);
-        break;
-      case IKind::ICmpULe:
-        r = b.CreateICmpULE(a, c);
-        break;
-      case IKind::ICmpUGt:
-        r = b.CreateICmpUGT(a, c);
-        break;
-      case IKind::ICmpUGe:
-        r = b.CreateICmpUGE(a, c);
-        break;
-      default:
-        break;
+        // clang-format off
+        case IKind::ICmpEq:  pred = P::ICMP_EQ;  break;
+        case IKind::ICmpNe:  pred = P::ICMP_NE;  break;
+        case IKind::ICmpSLt: pred = P::ICMP_SLT; break;
+        case IKind::ICmpSLe: pred = P::ICMP_SLE; break;
+        case IKind::ICmpSGt: pred = P::ICMP_SGT; break;
+        case IKind::ICmpSGe: pred = P::ICMP_SGE; break;
+        case IKind::ICmpULt: pred = P::ICMP_ULT; break;
+        case IKind::ICmpULe: pred = P::ICMP_ULE; break;
+        case IKind::ICmpUGt: pred = P::ICMP_UGT; break;
+        case IKind::ICmpUGe: pred = P::ICMP_UGE; break;
+        default: break;
+        // clang-format on
       }
-      value_map_[i.result] = r;
+      value_map_[i.result] = b.CreateICmp(pred, a, c);
       break;
     }
     case IKind::Neg: {
