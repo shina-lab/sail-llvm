@@ -482,7 +482,7 @@ private:
     case TokKind::Ident: {
       // Some Sail decls start with a contextual keyword: `termination_measure`,
       // `private`, etc. Skip the line until the next top-level decl.
-      std::string n(interner_.str(peek().value));
+      std::string_view n = interner_.str(peek().value);
       if (n == "termination_measure" || n == "private" || n == "public" ||
           n == "outcome" || n == "instantiation" || n == "impl") {
         advance();
@@ -1417,7 +1417,7 @@ private:
       consume(TokKind::Kw_pure);
       consume(TokKind::Kw_implicit);
       if (at(TokKind::Ident)) {
-        std::string n(interner_.str(peek().value));
+        std::string_view n = interner_.str(peek().value);
         if (n == "impure" || n == "monadic" || n == "barrier")
           advance();
       }
@@ -1613,7 +1613,7 @@ private:
       // user-defined. Also: built-in type names that look like idents
       // (`bits`, `int`, `bool`, `unit`, `string`, `bit`, `nat`, `real`).
       Symbol name = peek().value;
-      std::string n(interner_.str(name));
+      std::string_view n = interner_.str(name);
       advance();
       if (n == "unit") {
         t->kind = TypeNodeKind::Unit;
@@ -2196,7 +2196,7 @@ private:
         if (depth == 1 && at(TokKind::Semicolon))
           break;
         if (depth == 1 && peek().kind == TokKind::Ident) {
-          std::string n(interner_.str(peek().value));
+          std::string_view n = interner_.str(peek().value);
           if (n == "with") {
             is_update = true;
             break;
@@ -2209,8 +2209,7 @@ private:
         advance(); // {
         Expr *base = parse_expr();
         // Expect 'with' identifier
-        if (at(TokKind::Ident) &&
-            std::string(interner_.str(peek().value)) == "with") {
+        if (at(TokKind::Ident) && interner_.str(peek().value) == "with") {
           advance();
         }
         auto fields = parse_struct_field_inits();

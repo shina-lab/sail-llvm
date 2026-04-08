@@ -262,7 +262,7 @@ public:
       return eval_const_expr(e->value, out_val);
     }
     if (e->kind == ExprKind::Call) {
-      std::string n(interner_.str(e->name));
+      std::string_view n = interner_.str(e->name);
       if (e->n_children == 1 && (n == "neg" || n == "-")) {
         i64 a;
         if (!eval_const_expr(e->children[0], &a))

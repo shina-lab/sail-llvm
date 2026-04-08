@@ -1859,7 +1859,7 @@ private:
       // list(int) constructor patterns: Nil() / Cons(h, t) over an
       // SKind::List scrutinee. Routes through the runtime helpers.
       if (scrut_ty.k == SKind::List) {
-        std::string nm(interner_.str(p->name));
+        std::string_view nm = interner_.str(p->name);
         if ((nm == "Nil" || nm == "nil") && p->n_children == 0) {
           return emit_call("sail_list_is_empty", st(SKind::Bool), {scrut});
         }
@@ -2073,7 +2073,7 @@ private:
       // scrutinee. Extract head/tail via the runtime helpers and
       // recursively bind into the sub-patterns. Nil() binds nothing.
       if (scrut_ty.k == SKind::List) {
-        std::string nm(interner_.str(p->name));
+        std::string_view nm = interner_.str(p->name);
         if (nm == "Cons" && p->n_children == 2) {
           ValueId h = emit_call("sail_list_head", st(SKind::FInt, 64), {scrut});
           ValueId t_ = emit_call("sail_list_tail", st(SKind::List), {scrut});
@@ -2272,7 +2272,7 @@ private:
       // Type variable in expression position (`'n`, `'eb`, ...).
       // If the current spec bound this typevar to a width, return
       // that constant; otherwise fall back to zero.
-      std::string nm(interner_.str(e->name));
+      std::string_view nm = interner_.str(e->name);
       if (!nm.empty() && nm[0] == '\'') {
         auto tit = typevar_bindings_.find(e->name.id);
         if (tit != typevar_bindings_.end()) {
@@ -2290,7 +2290,7 @@ private:
       return last;
     }
     case ExprKind::Call: {
-      std::string name(interner_.str(e->name));
+      std::string_view name = interner_.str(e->name);
       // list(int) builtins. Routed to runtime helpers; the SIR
       // sees lists as opaque pointers (SKind::List). Element type
       // isn't tracked — non-int element types ride through the
@@ -3376,7 +3376,7 @@ private:
       Symbol callee;
       if (name == "print_endline" || name == "prerr_endline" ||
           name == "print" || name == "prerr" || name == "print_int") {
-        callee = interner_.intern("sail_" + name);
+        callee = interner_.intern(std::string("sail_") + std::string(name));
       } else if (name == "print_bits" && e->n_children == 1) {
         // sail_print_bits(zext_to_i64(val), width)
         auto [zarg, wval] = lower_bits_arg_zext_i64(e->children[0]);
@@ -4343,7 +4343,7 @@ private:
           return false;
         }
         if (idx->kind == ExprKind::Call && idx->n_children == 2) {
-          std::string opn(interner_.str(idx->name));
+          std::string_view opn = interner_.str(idx->name);
           if (opn != "+" && opn != "-" && opn != "*" && opn != "/")
             return false;
           i64 l = 0, r = 0;
@@ -4365,7 +4365,7 @@ private:
               return false;
             }
             if (x->kind == ExprKind::Call && x->n_children == 2) {
-              std::string opn2(interner_.str(x->name));
+              std::string_view opn2 = interner_.str(x->name);
               if (opn2 != "+" && opn2 != "-" && opn2 != "*" && opn2 != "/")
                 return false;
               i64 ll = 0, rr = 0;
