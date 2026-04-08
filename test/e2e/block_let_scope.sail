@@ -35,9 +35,22 @@ function shadow_after_let() -> int = {
   x                     // 1
 }
 
+// `var` shadowing follows the same rule: the inner var lives only
+// inside its block; the outer var must survive unmodified once we
+// leave the inner scope.
+function shadow_var_in_subblock() -> int = {
+  var outer : int = 5;
+  {
+    var outer : int = 100;
+    outer = outer + 1
+  };
+  outer                  // 5
+}
+
 function main() = {
-  print_int(shadow_in_subblock());   // 1
-  print_int(shadow_after_let())      // 1
+  print_int(shadow_in_subblock());     // 1
+  print_int(shadow_after_let());       // 1
+  print_int(shadow_var_in_subblock())  // 5
 }
 
 // EXPECT:
@@ -45,3 +58,4 @@ function main() = {
 // 1
 // 110
 // 1
+// 5
