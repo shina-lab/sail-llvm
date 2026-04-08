@@ -522,6 +522,53 @@ private:
     }
   }
 
+  // Try to evaluate an integer-typed expression at compile time.
+  // Recognises:
+  //   - IntLit literals,
+  //   - Var references whose `int_var_set_` entry is a single value
+  //     (e.g. an Implicit('os) param bound to a concrete width by
+  //     `build_specialization`),
+  //   - the four arith operators `+`, `-`, `*`, `/` over the above
+  //     applied recursively.
+  // This is what folds slice bounds like `result[(os * 2 - 1) .. os]`
+  // inside sail-x86's exec_mul body into literal SIR slice indices.
+  bool eval_const_int_expr(Expr *e, i64 *out) {
+    if (!e)
+      return false;
+    if (e->kind == ExprKind::IntLit) {
+      *out = e->int_val;
+      return true;
+    }
+    if (e->kind == ExprKind::Var) {
+      auto vit = int_var_set_.find(e->name.id);
+      if (vit != int_var_set_.end() && vit->second.size() == 1) {
+        *out = vit->second[0];
+        return true;
+      }
+      return false;
+    }
+    if (e->kind == ExprKind::Call && e->n_children == 2) {
+      std::string_view op = interner_.str(e->name);
+      if (op != "+" && op != "-" && op != "*" && op != "/")
+        return false;
+      i64 l = 0, r = 0;
+      if (!eval_const_int_expr(e->children[0], &l))
+        return false;
+      if (!eval_const_int_expr(e->children[1], &r))
+        return false;
+      if (op == "+")
+        *out = l + r;
+      else if (op == "-")
+        *out = l - r;
+      else if (op == "*")
+        *out = l * r;
+      else if (op == "/")
+        *out = (r != 0) ? l / r : 0;
+      return true;
+    }
+    return false;
+  }
+
   // Lightweight type inference for an expression, used by Match
   // result-type determination so we can pre-allocate the merge slot
   // without committing to a specific arm body. Doesn't emit IR.
@@ -4494,95 +4541,16 @@ private:
         }
         return masked;
       }
-      // Try to evaluate an index expression at compile time. Handles
-      // literal IntLits and a small set of patterns over Vars whose
-      // int_var_set_ entry is a single value (Implicit('os) params
-      // bound by build_specialization). This is what makes
-      // `result[(os - 1) .. 0]` and `result[(os * 2 - 1) .. os]`
-      // inside sail-x86's exec_mul body fold into literal slice
-      // bounds at SIR build time.
-      auto eval_const_idx = [&](Expr *idx, i64 *out) -> bool {
-        if (!idx)
-          return false;
-        if (idx->kind == ExprKind::IntLit) {
-          *out = idx->int_val;
-          return true;
-        }
-        if (idx->kind == ExprKind::Var) {
-          auto vit = int_var_set_.find(idx->name.id);
-          if (vit != int_var_set_.end() && vit->second.size() == 1) {
-            *out = vit->second[0];
-            return true;
-          }
-          return false;
-        }
-        if (idx->kind == ExprKind::Call && idx->n_children == 2) {
-          std::string_view opn = interner_.str(idx->name);
-          if (opn != "+" && opn != "-" && opn != "*" && opn != "/")
-            return false;
-          i64 l = 0, r = 0;
-          // Recurse — supports (os * 2 - 1).
-          // Self-call via std::function lambda.
-          auto self = [&](auto &self_ref, Expr *x, i64 *o) -> bool {
-            if (!x)
-              return false;
-            if (x->kind == ExprKind::IntLit) {
-              *o = x->int_val;
-              return true;
-            }
-            if (x->kind == ExprKind::Var) {
-              auto vit2 = int_var_set_.find(x->name.id);
-              if (vit2 != int_var_set_.end() && vit2->second.size() == 1) {
-                *o = vit2->second[0];
-                return true;
-              }
-              return false;
-            }
-            if (x->kind == ExprKind::Call && x->n_children == 2) {
-              std::string_view opn2 = interner_.str(x->name);
-              if (opn2 != "+" && opn2 != "-" && opn2 != "*" && opn2 != "/")
-                return false;
-              i64 ll = 0, rr = 0;
-              if (!self_ref(self_ref, x->children[0], &ll))
-                return false;
-              if (!self_ref(self_ref, x->children[1], &rr))
-                return false;
-              if (opn2 == "+")
-                *o = ll + rr;
-              else if (opn2 == "-")
-                *o = ll - rr;
-              else if (opn2 == "*")
-                *o = ll * rr;
-              else if (opn2 == "/")
-                *o = (rr != 0) ? ll / rr : 0;
-              return true;
-            }
-            return false;
-          };
-          if (!self(self, idx->children[0], &l))
-            return false;
-          if (!self(self, idx->children[1], &r))
-            return false;
-          if (opn == "+")
-            *out = l + r;
-          else if (opn == "-")
-            *out = l - r;
-          else if (opn == "*")
-            *out = l * r;
-          else if (opn == "/")
-            *out = (r != 0) ? l / r : 0;
-          return true;
-        }
-        return false;
-      };
+      // Fold a slice index expression at compile time. See
+      // eval_const_int_expr below for the supported shapes.
       i64 lo = 0, hi = 0;
       bool ok = false;
       if (e->idx_lo) {
         i64 hi_v = 0;
-        if (eval_const_idx(e->idx_lo, &hi_v)) {
+        if (eval_const_int_expr(e->idx_lo, &hi_v)) {
           if (e->idx_hi) {
             i64 lo_v = 0;
-            if (eval_const_idx(e->idx_hi, &lo_v)) {
+            if (eval_const_int_expr(e->idx_hi, &lo_v)) {
               hi = hi_v;
               lo = lo_v;
               ok = true;
