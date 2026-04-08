@@ -374,7 +374,6 @@ private:
     Token t;
     t.kind = k;
     t.loc = SourceLoc::make(file_, tok_start_);
-    t.length = u32(cur_ - tok_start_);
     t.value = val;
     out_.push_back(t);
   }

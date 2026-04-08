@@ -132,7 +132,6 @@ enum class TokKind : u8 {
 struct Token {
   TokKind kind = TokKind::Eof;
   SourceLoc loc;
-  u32 length = 0;
   // Payload: for Ident/TypeVar/InfixOp/StringLit, the interned name.
   // For IntLit/BitsLit, the literal as text (interned).
   Symbol value;
