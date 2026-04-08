@@ -655,6 +655,14 @@ private:
     return d;
   }
 
+  // Skip every token up to (but not consuming) the next top-level decl
+  // start. Used by every "Phase 2: ignore the body of this stanza"
+  // path — constraints, fixity, options, scattered ends, mapping bail.
+  void skip_to_next_decl() {
+    while (!at(TokKind::Eof) && !at_top_level_decl_start())
+      advance();
+  }
+
   bool at_top_level_decl_start() {
     switch (peek().kind) {
     case TokKind::Kw_function:
@@ -701,8 +709,7 @@ private:
         ty = parse_type();
       // Skip a trailing effect annotation or other noise up to the
       // next top-level decl keyword.
-      while (!at(TokKind::Eof) && !at_top_level_decl_start())
-        advance();
+      skip_to_next_decl();
       Decl *d = make_decl(DeclKind::ValSpec);
       d->name = fname;
       d->type = ty;
@@ -735,8 +742,7 @@ private:
     if (at(TokKind::Ident))
       advance();
     // Skip until next decl
-    while (!at(TokKind::Eof) && !at_top_level_decl_start())
-      advance();
+    skip_to_next_decl();
     Decl *d = make_decl(DeclKind::Scattered);
     d->range = range_from(start);
     return d;
@@ -847,8 +853,7 @@ private:
     }
     if (!consume(TokKind::Equal)) {
       // Couldn't find `=`. Bail out as a no-op decl.
-      while (!at(TokKind::Eof) && !at_top_level_decl_start())
-        advance();
+      skip_to_next_decl();
       Decl *d = make_decl(DeclKind::Mapping);
       d->range = range_from(start);
       return d;
@@ -1024,8 +1029,7 @@ private:
   Decl *parse_constraint_decl(SourceLoc start) {
     expect(TokKind::Kw_constraint);
     // constraint <constraint> ;  — skip until next top-level
-    while (!at(TokKind::Eof) && !at_top_level_decl_start())
-      advance();
+    skip_to_next_decl();
     Decl *d = make_decl(DeclKind::Constraint);
     d->range = range_from(start);
     return d;
@@ -1055,8 +1059,7 @@ private:
     expect(TokKind::HashOption);
     // Skip until newline-equivalent: Sail's $option is line-based; we
     // approximate by skipping until the next top-level start.
-    while (!at(TokKind::Eof) && !at_top_level_decl_start())
-      advance();
+    skip_to_next_decl();
     Decl *d = make_decl(DeclKind::Pragma);
     d->range = range_from(start);
     return d;
