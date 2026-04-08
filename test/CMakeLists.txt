@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_if_chain_string
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/if_chain_string.sail
+    -DEXPECT=small\nmedium\nlarge\nhuge\nsmall
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/if_chain_string
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_overload
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>

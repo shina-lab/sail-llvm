@@ -2588,28 +2588,38 @@ private:
         return kInvalidValue;
       }
       case ExprKind::If: {
-        // Determine result type. If the elaborated AST has a non-unit
-        // type, we allocate a slot to merge the two branches. When
-        // sema's type is Unknown/Unit but the surrounding context expects
-        // a value (e.g. function return), use the expected type.
+        // Determine result type. We try, in order:
+        //   1. sema's elaborated e->type (best when sema has it)
+        //   2. body inference: lower the then-arm first and ask
+        //      value_ty_for. We then allocate the slot and store the
+        //      already-lowered then value.
+        //   3. surrounding expected type (only as a last-resort fallback,
+        //      because the function-level expected type can leak into
+        //      unrelated nested ifs and force the wrong slot type).
         Type *eat = static_cast<Type *>(e->type);
         SType result_ty = lower_type_into(out_, eat);
-        if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
-            expected_ty_stack_.back().k != SKind::Unit) {
-          result_ty = expected_ty_stack_.back();
-        }
         ValueId cond = lower_expr(e->cond);
         cond = coerce(cond, st(SKind::Bool));
         uint32_t bb_then = cur_->fresh_block();
         uint32_t bb_else = cur_->fresh_block();
         uint32_t bb_join = cur_->fresh_block();
-        ValueId slot = kInvalidValue;
-        if (result_ty.k != SKind::Unit) slot = emit_alloca(result_ty);
         emit_cond_br(cond, bb_then, bb_else);
         auto saved_locals = locals_;
-        // Then block
+        // Then block — lower the then-arm BEFORE deciding the slot
+        // type, so an Unknown sema-type can be improved by what the
+        // body actually produces.
         emit_label(bb_then);
         ValueId tv = lower_expr(e->then_e);
+        if (result_ty.k == SKind::Unit && tv != kInvalidValue) {
+          SType ttv = value_ty_for(tv);
+          if (ttv.k != SKind::Unit) result_ty = ttv;
+        }
+        if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
+            expected_ty_stack_.back().k != SKind::Unit) {
+          result_ty = expected_ty_stack_.back();
+        }
+        ValueId slot = kInvalidValue;
+        if (result_ty.k != SKind::Unit) slot = emit_alloca(result_ty);
         if (slot != kInvalidValue) {
           tv = coerce(tv, result_ty);
           emit_store(slot, tv, result_ty);
