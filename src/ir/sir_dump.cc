@@ -237,10 +237,7 @@ void format_instr(std::string &out, const SInstr &i, const Interner &interner,
       i.loc.file() <= sm->file_count()) {
     u32 line = 0, col = 0;
     sm->loc_to_line_col(i.loc, &line, &col);
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), " ; %s:%u:%u",
-                  sm->path(i.loc.file()).c_str(), line, col);
-    out += buf;
+    out += std::format(" ; {}:{}:{}", sm->path(i.loc.file()), line, col);
   }
   out += "\n";
 }
