@@ -99,7 +99,20 @@ Type *resolve_struct_or_union(u32 name_id, Arena &a,
 }
 
 Type *lower_type_node(const TypeNode *tn, Arena &a,
-                      const ElaboratedProgram *prog = nullptr) {
+                      const ElaboratedProgram *prog = nullptr);
+
+// Allocate an arena array of Type* and lower each child TypeNode into
+// it. Shared by the Tuple and Fn cases of lower_type_node.
+Type **lower_children(TypeNode *const *src, u32 n, Arena &a,
+                      const ElaboratedProgram *prog) {
+  Type **kids = a.make_array<Type *>(n);
+  for (u32 i = 0; i < n; i++)
+    kids[i] = lower_type_node(src[i], a, prog);
+  return kids;
+}
+
+Type *lower_type_node(const TypeNode *tn, Arena &a,
+                      const ElaboratedProgram *prog) {
   if (!tn)
     return make_simple(a, TypeKind::Unknown);
   switch (tn->kind) {
@@ -127,19 +140,13 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
   case TypeNodeKind::Tuple: {
     Type *t = make_simple(a, TypeKind::Tuple);
     t->n_children = tn->n_children;
-    Type **kids = a.make_array<Type *>(tn->n_children);
-    for (u32 i = 0; i < tn->n_children; i++)
-      kids[i] = lower_type_node(tn->children[i], a, prog);
-    t->children = kids;
+    t->children = lower_children(tn->children, tn->n_children, a, prog);
     return t;
   }
   case TypeNodeKind::Fn: {
     Type *t = make_simple(a, TypeKind::Fn);
     t->n_children = tn->n_children;
-    Type **kids = a.make_array<Type *>(tn->n_children);
-    for (u32 i = 0; i < tn->n_children; i++)
-      kids[i] = lower_type_node(tn->children[i], a, prog);
-    t->children = kids;
+    t->children = lower_children(tn->children, tn->n_children, a, prog);
     t->result = lower_type_node(tn->result, a, prog);
     return t;
   }
