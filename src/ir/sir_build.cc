@@ -3105,6 +3105,15 @@ private:
                 any_bound = true;
               }
             }
+            // Source 4 (disabled): binding the return-typevar from
+            // the expected type stack would break callees like
+            // \`function zeros(n) = sail_zeros(n)\` whose body is a
+            // single extern call returning i64 — building a
+            // \`zeros$R120\` spec from a \`bits('os * 2)\` let
+            // annotation produces an unbuilt symbol because the
+            // body doesn't widen the i64 result to i120. Revisit
+            // once spec body lowering handles wider-than-arg
+            // returns by inserting a zext at the call site.
             if (any_bound) {
               // Evaluate the return type. Two shapes:
               //   * Bits(width_nexp) -> FBits(w)
