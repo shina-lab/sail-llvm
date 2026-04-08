@@ -2189,6 +2189,15 @@ private:
       e->range = range_from(start);
       return e;
     }
+    // `pure { e }` asserts that an effectful expression can be treated
+    // as pure. We don't track effects yet, so the wrapper is just an
+    // identity over the inner block expression.
+    if (consume(TokKind::Kw_pure)) {
+      if (at(TokKind::LBrace))
+        return parse_block();
+      // Less common form: `pure expr` without braces.
+      return parse_expr();
+    }
     if (consume(TokKind::Kw_match)) {
       Expr *scrut = parse_expr();
       auto arms = parse_match_arms();
