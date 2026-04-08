@@ -2583,15 +2583,9 @@ private:
       // user-function call path that would otherwise mangle the
       // operator name into a symbol.
       if ((name == "&&" || name == "||") && e->n_children == 2) {
-        ValueId a = lower_expr(e->children[0]);
-        a = coerce(a, st(SKind::Bool));
-        ValueId b = lower_expr(e->children[1]);
-        b = coerce(b, st(SKind::Bool));
-        SInstr i;
-        i.k = (name == "&&") ? IKind::And : IKind::Or;
-        i.ty = st(SKind::Bool);
-        i.args = {a, b};
-        return emit(std::move(i));
+        ValueId a = coerce(lower_expr(e->children[0]), st(SKind::Bool));
+        ValueId b = coerce(lower_expr(e->children[1]), st(SKind::Bool));
+        return emit_bool_op((name == "&&") ? IKind::And : IKind::Or, a, b);
       }
       if (is_known_arith_op(name) && e->n_children == 2 &&
           !dispatch_via_overload) {
@@ -2811,11 +2805,8 @@ private:
         if (target_w == 0)
           target_w = 64;
         if (vt.k == SKind::FBits && target_w > vt.width) {
-          SInstr ext;
-          ext.k = is_sign ? IKind::SExt : IKind::ZExt;
-          ext.ty = st(SKind::FBits, target_w);
-          ext.args = {v};
-          return emit(std::move(ext));
+          return emit_op(is_sign ? IKind::SExt : IKind::ZExt,
+                         st(SKind::FBits, target_w), {v});
         }
         return v;
       }
@@ -4364,11 +4355,8 @@ private:
       emit_br(bb_cond);
       emit_label(bb_cond);
       ValueId i_val = emit_load(slot, ity);
-      SInstr cmp;
-      cmp.k = e->iter_downto ? IKind::ICmpSGe : IKind::ICmpSLe;
-      cmp.ty = st(SKind::Bool);
-      cmp.args = {i_val, hi};
-      ValueId c = emit(std::move(cmp));
+      ValueId c = emit_bool_op(e->iter_downto ? IKind::ICmpSGe : IKind::ICmpSLe,
+                               i_val, hi);
       emit_cond_br(c, bb_body, bb_exit);
       emit_label(bb_body);
       // Make the loop variable visible inside the body.
@@ -4378,11 +4366,8 @@ private:
       lower_expr(e->body);
       // Increment / decrement.
       ValueId cur_i = emit_load(slot, ity);
-      SInstr add;
-      add.k = e->iter_downto ? IKind::Sub : IKind::Add;
-      add.ty = ity;
-      add.args = {cur_i, step};
-      ValueId next_i = emit(std::move(add));
+      ValueId next_i =
+          emit_op(e->iter_downto ? IKind::Sub : IKind::Add, ity, {cur_i, step});
       emit_store(slot, next_i, ity);
       emit_br(bb_cond);
       emit_label(bb_exit);
