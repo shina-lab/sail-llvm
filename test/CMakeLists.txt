@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_extend_to_bits
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/extend_to_bits.sail
+    -DEXPECT=0x2A\n0xABCD\n0x001F\n0xFFFF\n0x0080\n0xFF80
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/extend_to_bits
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_slice_assign
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>

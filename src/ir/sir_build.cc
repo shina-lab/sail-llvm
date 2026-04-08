@@ -1167,6 +1167,18 @@ private:
           return emit_const_int(0);
         }
         // Bitvector built-ins lowered inline.
+        // to_bits(N, v) — convert an int to a fixed-width bitvector.
+        // The first arg is the width (must be a compile-time literal),
+        // the second is the value.
+        if (name == "to_bits" && e->n_children == 2 &&
+            e->children[0] &&
+            e->children[0]->kind == ExprKind::IntLit) {
+          uint32_t w = uint32_t(e->children[0]->int_val);
+          if (w == 0 || w > 64) w = 64;
+          ValueId v = lower_expr(e->children[1]);
+          // coerce to FBits(w).
+          return coerce(v, st(SKind::FBits, w));
+        }
         // length(bv) for fixed-width bits is a compile-time constant.
         // For other (Vector / dynamic) inputs we still know it for the
         // fixed-vector case from value_ty_for.
@@ -1203,43 +1215,34 @@ private:
           }
           return v;
         }
-        if ((name == "zero_extend" || name == "sail_zero_extend") &&
+        if ((name == "zero_extend" || name == "sail_zero_extend" ||
+             name == "sign_extend" || name == "sail_sign_extend") &&
             e->n_children >= 1) {
-          // Sail signature: zero_extend(implicit('m), bits('n)) -> bits('m)
-          // The first explicit arg in source is the value; the implicit
-          // width comes from context. We approximate by inspecting the
-          // sema-inferred type, falling back to 64.
-          ValueId v = lower_expr(e->children[e->n_children - 1]);
+          bool is_sign = (name == "sign_extend" || name == "sail_sign_extend");
+          // Sail accepts both `zero_extend(bv)` (with implicit width
+          // from context) and `zero_extend(bv, n)` where n is an
+          // int literal target width. The value is the FIRST arg
+          // unless we have a single arg (where the value is also the
+          // first/last). When the second arg is an int literal, take
+          // the explicit width.
+          ValueId v = lower_expr(e->children[0]);
           SType vt = value_ty_for(v);
-          uint32_t target_w = 64;
-          if (e->type) {
+          uint32_t target_w = 0;
+          if (e->n_children >= 2 && e->children[1] &&
+              e->children[1]->kind == ExprKind::IntLit) {
+            target_w = uint32_t(e->children[1]->int_val);
+          }
+          if (target_w == 0 && e->type) {
             SType tt = lower_type_into(out_, static_cast<Type *>(e->type));
             if (tt.k == SKind::FBits) target_w = tt.width;
           }
+          if (target_w == 0) target_w = 64;
           if (vt.k == SKind::FBits && target_w > vt.width) {
-            SInstr z;
-            z.k = IKind::ZExt;
-            z.ty = st(SKind::FBits, target_w);
-            z.args = {v};
-            return emit(std::move(z));
-          }
-          return v;
-        }
-        if ((name == "sign_extend" || name == "sail_sign_extend") &&
-            e->n_children >= 1) {
-          ValueId v = lower_expr(e->children[e->n_children - 1]);
-          SType vt = value_ty_for(v);
-          uint32_t target_w = 64;
-          if (e->type) {
-            SType tt = lower_type_into(out_, static_cast<Type *>(e->type));
-            if (tt.k == SKind::FBits) target_w = tt.width;
-          }
-          if (vt.k == SKind::FBits && target_w > vt.width) {
-            SInstr s;
-            s.k = IKind::SExt;
-            s.ty = st(SKind::FBits, target_w);
-            s.args = {v};
-            return emit(std::move(s));
+            SInstr ext;
+            ext.k = is_sign ? IKind::SExt : IKind::ZExt;
+            ext.ty = st(SKind::FBits, target_w);
+            ext.args = {v};
+            return emit(std::move(ext));
           }
           return v;
         }
