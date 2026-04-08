@@ -177,7 +177,8 @@ void format_value(std::string &out, ValueId v) {
   out += std::format("%{}", v);
 }
 
-void format_instr(std::string &out, const SInstr &i, const Interner &interner) {
+void format_instr(std::string &out, const SInstr &i, const Interner &interner,
+                  const SourceManager *sm) {
   out += "  ";
   if (i.result != kInvalidValue) {
     format_value(out, i.result);
@@ -234,12 +235,22 @@ void format_instr(std::string &out, const SInstr &i, const Interner &interner) {
     }
     out += ")";
   }
+  if (sm && i.loc.valid() && i.loc.file() > 0 &&
+      i.loc.file() <= sm->file_count()) {
+    u32 line = 0, col = 0;
+    sm->loc_to_line_col(i.loc, &line, &col);
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), " ; %s:%u:%u",
+                  sm->path(i.loc.file()).c_str(), line, col);
+    out += buf;
+  }
   out += "\n";
 }
 
 } // namespace
 
-std::string sir_dump(const SModule &m, const Interner &interner) {
+std::string sir_dump(const SModule &m, const Interner &interner,
+                     const SourceManager *sm) {
   std::string out;
   out += "; --- externs ---\n";
   for (const auto &e : m.externs) {
@@ -269,9 +280,9 @@ std::string sir_dump(const SModule &m, const Interner &interner) {
     format_ty(out, f.return_ty);
     out += " {\n";
     for (const SInstr &i : f.entry_allocas)
-      format_instr(out, i, interner);
+      format_instr(out, i, interner, sm);
     for (const SInstr &i : f.instrs)
-      format_instr(out, i, interner);
+      format_instr(out, i, interner, sm);
     out += "}\n\n";
   }
   return out;

@@ -303,6 +303,29 @@ private:
   // Local name -> ValueId. Updated as the function body is walked.
   std::unordered_map<u32, ValueId> locals_;
 
+  // Source location of the Sail expression currently being lowered.
+  // Stamped into every emitted SInstr by `emit()` / `emit_void()` so
+  // codegen can attach DWARF !dbg metadata. Updated by LocGuard at the
+  // top of `lower_expr` and similar lowering helpers; falls back to an
+  // invalid loc when lowering compiler-synthesized instructions
+  // outside any source expression (entry allocas, register init).
+  SourceLoc cur_loc_;
+  // Source location of the function being lowered, used for entry-block
+  // allocas and any other instruction that needs a function-scope loc
+  // when there's no surrounding expression.
+  SourceLoc cur_fn_loc_;
+  // RAII helper to set cur_loc_ for the duration of a lowering scope.
+  // The previous loc is restored on destruction.
+  struct LocGuard {
+    Builder *b;
+    SourceLoc saved;
+    LocGuard(Builder *b_, SourceLoc loc) : b(b_), saved(b_->cur_loc_) {
+      if (loc.valid())
+        b_->cur_loc_ = loc;
+    }
+    ~LocGuard() { b->cur_loc_ = saved; }
+  };
+
   // Monomorphisation: name id -> FunDef* (for callee lookup).
   std::unordered_map<u32, FunDef *> funcs_by_name_;
   // Set of FunDef name ids whose body can let an exception escape.
@@ -873,6 +896,13 @@ private:
     locals_.clear();
     mutables_.clear();
     typevar_bindings_.clear();
+    // Function-scope source location: use the FunDef's body range if
+    // we have one. Falls back to invalid (no debug info attached) for
+    // synthetic functions or specialisations of external decls.
+    cur_fn_loc_ = SourceLoc{};
+    if (fd && fd->body)
+      cur_fn_loc_ = fd->body->range.begin;
+    cur_loc_ = SourceLoc{};
     // If this function is an alternative of any overload set, record
     // the set's name id so the binop dispatch keeps the built-in
     // lowering for the operator (otherwise the body would recurse
@@ -1277,6 +1307,8 @@ private:
         instr.k != IKind::Label) {
       instr.result = cur_->fresh();
     }
+    if (!instr.loc.valid())
+      instr.loc = cur_loc_;
     ValueId r = instr.result;
     cur_->instrs.push_back(std::move(instr));
     return r;
@@ -1369,6 +1401,7 @@ private:
     i.k = k;
     i.ty = ty;
     i.args = std::move(args);
+    i.loc = cur_loc_;
     cur_->instrs.push_back(std::move(i));
   }
 
@@ -1541,6 +1574,12 @@ private:
     i.k = IKind::Alloca;
     i.ty = ty; // ty is the *pointed-to* type; LLVM emitter prints accordingly
     i.result = cur_->fresh();
+    // Entry-block allocas are emitted before any source-driven
+    // instruction, so cur_loc_ is usually invalid here. Fall back to
+    // the function-scope loc so codegen can attach a !dbg under the
+    // DISubprogram (the verifier requires every instruction in a
+    // debug-info-bearing function to have one).
+    i.loc = cur_loc_.valid() ? cur_loc_ : cur_fn_loc_;
     cur_->entry_allocas.push_back(i);
     return i.result;
   }
@@ -1689,6 +1728,7 @@ private:
     i.ty = ty;
     i.args = {v};
     i.str_val = Symbol{reg_id};
+    i.loc = cur_loc_;
     cur_->instrs.push_back(std::move(i));
   }
 
@@ -1767,6 +1807,7 @@ private:
     SInstr i;
     i.k = IKind::Br;
     i.int_val = i64(target);
+    i.loc = cur_loc_;
     cur_->instrs.push_back(std::move(i));
   }
 
@@ -1779,6 +1820,7 @@ private:
     i.args = {cond};
     i.int_val = i64(bb_then);
     i.int_val2 = i64(bb_else);
+    i.loc = cur_loc_;
     cur_->instrs.push_back(std::move(i));
   }
 
@@ -1786,6 +1828,8 @@ private:
     SInstr i;
     i.k = IKind::Label;
     i.int_val = i64(bb);
+    // Labels are pure structure; the codegen attaches no debug info to
+    // them, so leaving loc invalid is fine and avoids fake !dbg refs.
     cur_->instrs.push_back(std::move(i));
   }
 
@@ -2248,6 +2292,12 @@ private:
   ValueId lower_expr(Expr *e) {
     if (!e)
       return kInvalidValue;
+    // Anchor the source loc for everything emitted while lowering this
+    // expression. Helpers that recurse back into lower_expr push their
+    // own LocGuard, so nested expressions get their own loc; helpers
+    // that don't recurse (slice splice, vec update, ...) inherit this
+    // outer expression's loc, which is the right granularity.
+    LocGuard _lg(this, e->range.begin);
     switch (e->kind) {
     case ExprKind::IntLit:
       return emit_const_int(e->int_val);

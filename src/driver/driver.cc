@@ -217,7 +217,10 @@ int run_driver(const DriverOptions &opts) {
 
   if (opts.dump_sir) {
     diag.print_all(); // print warnings
-    return emit_dump(sir_dump(module, interner), opts.output_path);
+    // -v / --verbose annotates each instruction with its source loc.
+    return emit_dump(
+        sir_dump(module, interner, opts.verbose ? &sm : nullptr),
+        opts.output_path);
   }
 
   // ---- Build llvm::Module from SIR ----

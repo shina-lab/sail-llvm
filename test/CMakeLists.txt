@@ -62,6 +62,18 @@ endforeach()
 # of comparing stdout against an // EXPECT: block.
 add_e2e_test(struct_call EXTRA_C struct_call.c RUNNER run_c_harness.cmake)
 
+# SIR source-location plumbing test: invokes sailc --dump-sir -v on a
+# small sail file and asserts the output contains source-loc annotations
+# referencing the file and at least three distinct line numbers. Catches
+# regressions where the per-instruction loc plumbing in sir_build's
+# emit chokepoints stops working — the foundation for the DWARF debug
+# info pipeline downstream.
+add_test(NAME sir_dump_locs
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/list.sail
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_dump_sir_locs.cmake)
+
 # Sail-x86 smoke test (Phase 3 seed). Compiles the full sail-x86
 # project with sailc, links it with host_externals.c (memory-backed
 # read/write_mem + no-op stubs for ports/MSRs/IRQs) plus the

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "support/intern.h"
+#include "support/source_manager.h"
 
 namespace sail {
 
@@ -143,6 +144,11 @@ struct SInstr {
   Symbol callee;  // Call
   // Phi predecessor block ids paired with args
   std::vector<i64> phi_blocks;
+  // Source location of the originating Sail expression. Used by codegen
+  // to attach DWARF !dbg metadata to the resulting llvm::Instruction.
+  // Default-constructed SourceLoc has file()==0 — codegen treats that
+  // as "no debug info for this instruction" and skips setDebugLoc.
+  SourceLoc loc;
 };
 
 struct SFunction {
