@@ -1107,6 +1107,28 @@ private:
           s.push_back(pt->set_vals[si]);
         int_var_set_[fd->params[i]->name.id] = std::move(s);
       }
+      // Implicit params: bind a single-element set from the
+      // typevar_bindings_ that the param/return walks above set up.
+      // For sail-x86's `forall 'os, 'os in {8,16,32,64}.
+      //   (implicit('os), bits('os)) -> ...` the spec is built once
+      // per concrete 'os value, so we know `os` is statically equal
+      // to that bound width. Recording it in int_var_set_ lets the
+      // case-split-on-bounded-set rewrite fire on `result[(os-1)..0]`
+      // and similar shapes inside the body.
+      for (u32 i = 0; i < fd->n_params; i++) {
+        const TypeNode *pt = sig_param(i);
+        if (!pt || pt->kind != TypeNodeKind::Implicit || !pt->width_nexp)
+          continue;
+        if (!fd->params[i]->name.valid())
+          continue;
+        if (pt->width_nexp->kind != NExpKind::Var ||
+            !pt->width_nexp->name.valid())
+          continue;
+        auto bit = typevar_bindings_.find(pt->width_nexp->name.id);
+        if (bit == typevar_bindings_.end())
+          continue;
+        int_var_set_[fd->params[i]->name.id] = {bit->second};
+      }
     }
     // If this function may throw, its return type was wrapped to
     // {T, payload, status} by enqueue_spec. Save the unwrapped (user)
@@ -4622,21 +4644,103 @@ private:
         }
         return masked;
       }
-      // Phase 3 only handles literal indices for correctness.
+      // Try to evaluate an index expression at compile time. Handles
+      // literal IntLits and a small set of patterns over Vars whose
+      // int_var_set_ entry is a single value (Implicit('os) params
+      // bound by build_specialization). This is what makes
+      // `result[(os - 1) .. 0]` and `result[(os * 2 - 1) .. os]`
+      // inside sail-x86's exec_mul body fold into literal slice
+      // bounds at SIR build time.
+      auto eval_const_idx = [&](Expr *idx, i64 *out) -> bool {
+        if (!idx)
+          return false;
+        if (idx->kind == ExprKind::IntLit) {
+          *out = idx->int_val;
+          return true;
+        }
+        if (idx->kind == ExprKind::Var) {
+          auto vit = int_var_set_.find(idx->name.id);
+          if (vit != int_var_set_.end() && vit->second.size() == 1) {
+            *out = vit->second[0];
+            return true;
+          }
+          return false;
+        }
+        if (idx->kind == ExprKind::Call && idx->n_children == 2) {
+          std::string opn(interner_.str(idx->name));
+          if (opn != "+" && opn != "-" && opn != "*" && opn != "/")
+            return false;
+          i64 l = 0, r = 0;
+          // Recurse — supports (os * 2 - 1).
+          // Self-call via std::function lambda.
+          auto self = [&](auto &self_ref, Expr *x, i64 *o) -> bool {
+            if (!x)
+              return false;
+            if (x->kind == ExprKind::IntLit) {
+              *o = x->int_val;
+              return true;
+            }
+            if (x->kind == ExprKind::Var) {
+              auto vit2 = int_var_set_.find(x->name.id);
+              if (vit2 != int_var_set_.end() && vit2->second.size() == 1) {
+                *o = vit2->second[0];
+                return true;
+              }
+              return false;
+            }
+            if (x->kind == ExprKind::Call && x->n_children == 2) {
+              std::string opn2(interner_.str(x->name));
+              if (opn2 != "+" && opn2 != "-" && opn2 != "*" && opn2 != "/")
+                return false;
+              i64 ll = 0, rr = 0;
+              if (!self_ref(self_ref, x->children[0], &ll))
+                return false;
+              if (!self_ref(self_ref, x->children[1], &rr))
+                return false;
+              if (opn2 == "+")
+                *o = ll + rr;
+              else if (opn2 == "-")
+                *o = ll - rr;
+              else if (opn2 == "*")
+                *o = ll * rr;
+              else if (opn2 == "/")
+                *o = (rr != 0) ? ll / rr : 0;
+              return true;
+            }
+            return false;
+          };
+          if (!self(self, idx->children[0], &l))
+            return false;
+          if (!self(self, idx->children[1], &r))
+            return false;
+          if (opn == "+")
+            *out = l + r;
+          else if (opn == "-")
+            *out = l - r;
+          else if (opn == "*")
+            *out = l * r;
+          else if (opn == "/")
+            *out = (r != 0) ? l / r : 0;
+          return true;
+        }
+        return false;
+      };
       i64 lo = 0, hi = 0;
       bool ok = false;
-      if (e->idx_lo && e->idx_lo->kind == ExprKind::IntLit) {
-        if (e->idx_hi && e->idx_hi->kind == ExprKind::IntLit) {
-          // Note: in Sail with `default Order dec` the syntax is
-          // bv[hi..lo] (high index first). Our parser stores the
-          // first index in idx_lo and the second in idx_hi; we treat
-          // them as (hi, lo).
-          hi = e->idx_lo->int_val;
-          lo = e->idx_hi->int_val;
-          ok = true;
-        } else {
-          hi = lo = e->idx_lo->int_val;
-          ok = true;
+      if (e->idx_lo) {
+        i64 hi_v = 0;
+        if (eval_const_idx(e->idx_lo, &hi_v)) {
+          if (e->idx_hi) {
+            i64 lo_v = 0;
+            if (eval_const_idx(e->idx_hi, &lo_v)) {
+              hi = hi_v;
+              lo = lo_v;
+              ok = true;
+            }
+          } else {
+            hi = lo = hi_v;
+            ok = true;
+          }
         }
       }
       if (!ok || vt.k != SKind::FBits)
