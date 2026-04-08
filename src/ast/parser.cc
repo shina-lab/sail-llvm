@@ -2159,6 +2159,23 @@ private:
       cat->range = SourceRange{start, peek().loc};
       p = cat;
     }
+    // List cons pattern: `h :: t`. Desugars to a Constructor pattern
+    // named "Cons" with two children, matching the call-position
+    // shape produced by the `::` operator. Right-associative so
+    // `a :: b :: rest` parses as `Cons(a, Cons(b, rest))`. The IR
+    // builder's Cons-pattern handling over SKind::List then walks
+    // the chain via head/tail extracts.
+    if (p && consume(TokKind::ColonColon)) {
+      Pattern *rest = parse_pattern();  // recursive => right-assoc
+      Pattern *cons = arena_.make<Pattern>();
+      cons->kind = PatKind::Constructor;
+      cons->name = interner_.intern("Cons");
+      Pattern *kids[2] = {p, rest};
+      cons->n_children = 2;
+      cons->children = arena_.copy_array<Pattern *>(kids, 2);
+      cons->range = SourceRange{start, peek().loc};
+      p = cons;
+    }
     // pat as name
     if (p && consume(TokKind::Kw_as)) {
       if (at(TokKind::Ident)) {
@@ -2244,6 +2261,58 @@ private:
       p->kind = PatKind::Tuple;
       p->n_children = uint32_t(elems.size());
       p->children = arena_.copy_array(elems.data(), elems.size());
+    } else if (at(TokKind::LBracket) &&
+               (peek(1).kind == TokKind::PipePipe ||
+                peek(1).kind == TokKind::Pipe)) {
+      // List pattern: [||] (empty) or [| p1, p2, ... |] (fixed-length).
+      // Desugars to a chain of Cons constructor patterns terminated by
+      // Nil(), mirroring the expression-side list-literal lowering.
+      // The inside-element subpattern parser uses the standard
+      // parse_pattern (which already understands ::, @, etc.); the
+      // closing |] uses the same lookahead trick as the expression
+      // side because the lexer doesn't tokenise |] as one symbol.
+      bool is_empty_list = peek(1).kind == TokKind::PipePipe &&
+                           peek(2).kind == TokKind::RBracket;
+      advance();  // [
+      std::vector<Pattern *> elems;
+      if (is_empty_list) {
+        advance();  // ||
+        advance();  // ]
+      } else {
+        advance();  // |
+        if (!(at(TokKind::Pipe) && peek(1).kind == TokKind::RBracket)) {
+          elems.push_back(parse_pattern());
+          while (consume(TokKind::Comma)) {
+            if (at(TokKind::Pipe) && peek(1).kind == TokKind::RBracket) break;
+            elems.push_back(parse_pattern());
+          }
+        }
+        if (at(TokKind::Pipe) && peek(1).kind == TokKind::RBracket) {
+          advance();  // |
+          advance();  // ]
+        } else {
+          diag_.error(peek().loc, "expected |] to close list pattern");
+        }
+      }
+      // Build Cons(p0, Cons(p1, ..., Cons(pN, Nil()))).
+      Pattern *acc = arena_.make<Pattern>();
+      acc->kind = PatKind::Constructor;
+      acc->name = interner_.intern("Nil");
+      acc->n_children = 0;
+      acc->range.begin = start;
+      acc->range.end = peek().loc;
+      for (size_t i = elems.size(); i > 0; i--) {
+        Pattern *cons = arena_.make<Pattern>();
+        cons->kind = PatKind::Constructor;
+        cons->name = interner_.intern("Cons");
+        Pattern *kids[2] = {elems[i - 1], acc};
+        cons->n_children = 2;
+        cons->children = arena_.copy_array<Pattern *>(kids, 2);
+        cons->range.begin = start;
+        cons->range.end = peek().loc;
+        acc = cons;
+      }
+      return acc;
     } else if (consume(TokKind::Kw_struct)) {
       expect(TokKind::LBrace);
       std::vector<StructPatField> fs;
