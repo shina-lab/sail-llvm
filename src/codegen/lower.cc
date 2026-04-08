@@ -725,14 +725,25 @@ private:
                         ? i.ty.elems[0]
                         : st(SKind::FInt, 64);
         if (ety.k == SKind::Unit) ety = st(SKind::FInt, 64);
+        bool numeric_elem = (ety.k == SKind::FInt || ety.k == SKind::FBits ||
+                             ety.k == SKind::Bool);
         uint32_t ew = type_width(ety);
         if (ew == 0) ew = 64;
         std::string prev = "undef";
         uint32_t last_n = 0;
         for (uint32_t k = 0; k < i.args.size(); k++) {
-          SType src_ty = value_ty_for_emit(i.args[k]);
-          std::string src_ref = widen_for_emit(i.args[k], src_ty, ew);
-          if (src_ref == "undef") src_ref = "0";
+          std::string src_ref;
+          if (numeric_elem) {
+            SType src_ty = value_ty_for_emit(i.args[k]);
+            src_ref = widen_for_emit(i.args[k], src_ty, ew);
+            if (src_ref == "undef") src_ref = "0";
+          } else {
+            // Aggregate element (struct, vector, string). Use the
+            // value reference directly — widen_for_emit would
+            // replace it with a literal "0" which is invalid for
+            // non-numeric types.
+            src_ref = val_ref(i.args[k]);
+          }
           uint32_t n = next_llvm_num_++;
           last_n = n;
           out_ += "  %" + std::to_string(n) + " = insertvalue " + ttext +
