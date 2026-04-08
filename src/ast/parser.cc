@@ -62,7 +62,6 @@ private:
   // ---- Token helpers ----
   const Token &peek(size_t n = 0) const { return toks_[pos_ + n]; }
   bool at(TokKind k) const { return peek().kind == k; }
-  bool at_kw(TokKind k) const { return peek().kind == k; }
 
   const Token &advance() {
     const Token &t = toks_[pos_];
@@ -88,6 +87,30 @@ private:
 
   SourceRange range_from(SourceLoc start) {
     return SourceRange{start, peek().loc};
+  }
+
+  // Advance past bracket-balanced tokens, tracking `()`, `[]`, and `{}`
+  // depth. At each token, if `depth == 0` and `stop()` returns true,
+  // return without consuming it. If `stop_on_unbalanced_close` is true,
+  // also return (without consuming) on a closing bracket at depth 0 —
+  // used when scanning inside an already-open region. Otherwise, stray
+  // closes at depth 0 are skipped over (used when resynchronising to
+  // the next top-level declaration).
+  template <typename F>
+  void skip_balanced_until(F stop, bool stop_on_unbalanced_close) {
+    int depth = 0;
+    while (!at(TokKind::Eof)) {
+      if (depth == 0 && stop()) return;
+      if (at(TokKind::LParen) || at(TokKind::LBrace) ||
+          at(TokKind::LBracket)) {
+        depth++;
+      } else if (at(TokKind::RParen) || at(TokKind::RBrace) ||
+                 at(TokKind::RBracket)) {
+        if (depth > 0) depth--;
+        else if (stop_on_unbalanced_close) return;
+      }
+      advance();
+    }
   }
 
   // ---- Top-level decl ----
@@ -137,16 +160,8 @@ private:
         if (n == "termination_measure" || n == "private" || n == "public" ||
             n == "outcome" || n == "instantiation" || n == "impl") {
           advance();
-          int depth = 0;
-          while (!at(TokKind::Eof)) {
-            if (depth == 0 && at_top_level_decl_start()) break;
-            if (at(TokKind::LBrace) || at(TokKind::LParen) || at(TokKind::LBracket))
-              depth++;
-            else if (at(TokKind::RBrace) || at(TokKind::RParen) || at(TokKind::RBracket)) {
-              if (depth > 0) depth--;
-            }
-            advance();
-          }
+          skip_balanced_until([&] { return at_top_level_decl_start(); },
+                              /*stop_on_unbalanced_close=*/false);
           Decl *d = arena_.make<Decl>();
           d->kind = DeclKind::Pragma;
           d->range = range_from(start);
@@ -233,16 +248,9 @@ private:
         // Optional `=> body` clause for enums with constructors? Skip.
         if (consume(TokKind::FatArrow)) {
           // Skip until comma or }
-          int depth = 0;
-          while (!at(TokKind::Eof)) {
-            if (depth == 0 && (at(TokKind::Comma) || at(TokKind::RBrace))) break;
-            if (at(TokKind::LParen) || at(TokKind::LBrace) || at(TokKind::LBracket)) depth++;
-            if (at(TokKind::RParen) || at(TokKind::RBrace) || at(TokKind::RBracket)) {
-              if (depth > 0) depth--;
-              else break;
-            }
-            advance();
-          }
+          skip_balanced_until(
+              [&] { return at(TokKind::Comma) || at(TokKind::RBrace); },
+              /*stop_on_unbalanced_close=*/true);
         }
         vars.push_back(v);
       } else {
@@ -532,16 +540,8 @@ private:
     // clause foo = ...  /  clause foo(pat) = ...
     if (at(TokKind::Ident)) advance();
     // Skip the body — parse until a top-level keyword starts.
-    int depth = 0;
-    while (!at(TokKind::Eof)) {
-      if (depth == 0 && at_top_level_decl_start()) break;
-      if (at(TokKind::LBrace) || at(TokKind::LParen) || at(TokKind::LBracket))
-        depth++;
-      else if (at(TokKind::RBrace) || at(TokKind::RParen) || at(TokKind::RBracket)) {
-        if (depth > 0) depth--;
-      }
-      advance();
-    }
+    skip_balanced_until([&] { return at_top_level_decl_start(); },
+                        /*stop_on_unbalanced_close=*/false);
     Decl *d = arena_.make<Decl>();
     d->kind = DeclKind::Clause;
     d->range = range_from(start);
@@ -832,17 +832,9 @@ private:
           advance();
         } else {
           // Pattern position: skip until next comma or ')' for Phase 2.
-          int depth = 0;
-          while (!at(TokKind::Eof)) {
-            if (depth == 0 && (at(TokKind::Comma) || at(TokKind::RParen))) break;
-            if (at(TokKind::LParen) || at(TokKind::LBrace) || at(TokKind::LBracket))
-              depth++;
-            else if (at(TokKind::RParen) || at(TokKind::RBrace) || at(TokKind::RBracket)) {
-              if (depth > 0) depth--;
-              else break;
-            }
-            advance();
-          }
+          skip_balanced_until(
+              [&] { return at(TokKind::Comma) || at(TokKind::RParen); },
+              /*stop_on_unbalanced_close=*/true);
         }
         // Optional type annotation: x : ty
         if (consume(TokKind::Colon)) {
@@ -1024,17 +1016,8 @@ private:
   NConstraint *parse_constraint() {
     NConstraint *c = arena_.make<NConstraint>();
     c->kind = NCKind::True;
-    int depth = 0;
-    while (!at(TokKind::Eof)) {
-      if (depth == 0 && at(TokKind::Dot)) break;
-      if (at(TokKind::LParen) || at(TokKind::LBrace) || at(TokKind::LBracket))
-        depth++;
-      else if (at(TokKind::RParen) || at(TokKind::RBrace) || at(TokKind::RBracket)) {
-        if (depth > 0) depth--;
-        else break;
-      }
-      advance();
-    }
+    skip_balanced_until([&] { return at(TokKind::Dot); },
+                        /*stop_on_unbalanced_close=*/true);
     return c;
   }
 
