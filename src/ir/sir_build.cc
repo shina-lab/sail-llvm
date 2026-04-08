@@ -322,7 +322,11 @@ private:
     // params. Unwrap the tuple to match the call-site shape so the
     // generated default spec has the same number of LLVM parameters
     // as call-driven specs (and so call-site specs hit the cache).
+    // Skip the unwrap when params[0] is a *named struct* (has
+    // struct_name_id) — that's a real one-arg function whose single
+    // param happens to be a struct, not the Sail tuple wrapper.
     if (params.size() == 1 && params[0].k == SKind::Tuple &&
+        params[0].struct_name_id == 0 &&
         params[0].n_elems == fd->n_params) {
       SType outer = params[0];
       params.clear();
@@ -346,7 +350,6 @@ private:
     auto it = spec_cache_.find(key);
     if (it != spec_cache_.end()) return it->second;
     spec_cache_[key] = mangled;
-    // Cache the inferred return type so Call lowering can use it.
     spec_return_ty_[mangled] = ret;
     spec_worklist_.push_back({fd, std::move(params), ret, mangled});
     return mangled;
@@ -425,6 +428,27 @@ private:
     f.return_ty = ret;
     out_->functions.push_back(f);
     cur_ = &out_->functions.back();
+    // Backfill missing struct_name_id on the spec param types from
+    // the function's declared signature, so the body sees `b : Builder`
+    // as a struct'd Tuple even if the call-site arg type lost the
+    // struct name through the spec key.
+    {
+      auto git = prog_.globals.find(fd->name.id);
+      if (git != prog_.globals.end() && git->second &&
+          git->second->kind == TypeKind::Fn) {
+        const Type *fnt = git->second;
+        if (cur_->param_tys.size() == fnt->n_children) {
+          for (uint32_t i = 0; i < fnt->n_children; i++) {
+            SType decl = lower_type_into(out_, fnt->children[i]);
+            if (decl.k == SKind::Tuple && decl.struct_name_id != 0 &&
+                cur_->param_tys[i].k == SKind::Tuple &&
+                cur_->param_tys[i].struct_name_id == 0) {
+              cur_->param_tys[i].struct_name_id = decl.struct_name_id;
+            }
+          }
+        }
+      }
+    }
     locals_.clear();
     mutables_.clear();
     typevar_bindings_.clear();
@@ -452,6 +476,7 @@ private:
         // Find the matching spec parameter, accounting for the
         // tuple-unwrap and implicit-pad cases below.
         if (params.size() == 1 && params[0].k == SKind::Tuple &&
+            params[0].struct_name_id == 0 &&
             fd->n_params == params[0].n_elems &&
             i < params[0].n_elems) {
           pty = params[0].elems[i];
@@ -478,8 +503,12 @@ private:
     // type system as a single Tuple{A, B} parameter, but the function
     // definition has two source-level params (a, b). When we see this
     // shape, destructure the tuple via TupleField extraction so each
-    // source param binds to the right element.
+    // source param binds to the right element. As with the unwrap
+    // above, skip this when params[0] is a *named struct* — that's
+    // a real one-arg function whose single param happens to be a
+    // struct (e.g. `function f(p : Pt)`), not the wrapper shape.
     if (params.size() == 1 && params[0].k == SKind::Tuple &&
+        params[0].struct_name_id == 0 &&
         fd->n_params == params[0].n_elems) {
       const SType &outer = params[0];
       for (uint32_t i = 0; i < fd->n_params; i++) {
@@ -1725,6 +1754,19 @@ private:
               // call's argument type valid.
               v = emit_const_int(0);
               vt = st(SKind::FInt, 64);
+            }
+            // If the callee declares this param as a struct (Tuple
+            // with struct_name_id) but the arg lowering produced a
+            // bare value (FInt etc.) — typically because the arg is
+            // a function call whose return type lost the struct
+            // identity — pull the struct identity back in from the
+            // declared type. This keeps the spec key stable across
+            // call chains.
+            if (i < expected_param_tys.size() &&
+                expected_param_tys[i].k == SKind::Tuple &&
+                expected_param_tys[i].struct_name_id != 0 &&
+                vt.k != SKind::Tuple) {
+              vt = expected_param_tys[i];
             }
             args.push_back(v);
             arg_tys.push_back(vt);
