@@ -42,6 +42,12 @@ public:
         decls.push_back(d);
       else if (!at(TokKind::Eof))
         advance(); // recover
+      // Drain any side-channel decls a previous call (e.g. parse_mapping
+      // synthesizing a `_backwards` companion) queued up.
+      for (Decl *extra : pending_decls_)
+        if (extra)
+          decls.push_back(extra);
+      pending_decls_.clear();
     }
     File f;
     f.file_id = file_id_;
@@ -57,6 +63,9 @@ private:
   Interner &interner_;
   DiagEngine &diag_;
   size_t pos_ = 0;
+  // Side channel for parsers that produce more than one Decl per call
+  // (parse_mapping synthesises both a forward and a backwards FunDef).
+  std::vector<Decl *> pending_decls_;
 
   // ---- Token helpers ----
   const Token &peek(size_t n = 0) const { return toks_[pos_ + n]; }
@@ -581,6 +590,70 @@ private:
     return d;
   }
 
+  // Convert a literal pattern into the equivalent literal expression.
+  // Used by parse_mapping when synthesising the backwards function:
+  // a clause's left side is parsed as a pattern but, in the backwards
+  // direction, becomes the value the arm body returns. Returns null
+  // for any pattern shape that can't be turned into an expression
+  // unambiguously (Var, Wildcard, Constructor, Concat, ...) — those
+  // mappings only get the forward direction synthesised.
+  Expr *pattern_to_expr(Pattern *p) {
+    if (!p)
+      return nullptr;
+    Expr *e = arena_.make<Expr>();
+    e->range = p->range;
+    switch (p->kind) {
+    case PatKind::IntLit:
+      e->kind = ExprKind::IntLit;
+      e->int_val = p->int_val;
+      return e;
+    case PatKind::BitsLit:
+      e->kind = ExprKind::BitsLit;
+      e->name = p->name;
+      return e;
+    case PatKind::StringLit:
+      e->kind = ExprKind::StringLit;
+      e->name = p->name;
+      return e;
+    case PatKind::BoolLit:
+      e->kind = ExprKind::BoolLit;
+      e->bool_val = p->bool_val;
+      return e;
+    default:
+      return nullptr;
+    }
+  }
+
+  // Convert a literal expression into the equivalent pattern. Mirror of
+  // pattern_to_expr — used to flip a clause's right side into the
+  // backwards function's match arm pattern.
+  Pattern *expr_to_pattern(Expr *e) {
+    if (!e)
+      return nullptr;
+    Pattern *p = arena_.make<Pattern>();
+    p->range = e->range;
+    switch (e->kind) {
+    case ExprKind::IntLit:
+      p->kind = PatKind::IntLit;
+      p->int_val = e->int_val;
+      return p;
+    case ExprKind::BitsLit:
+      p->kind = PatKind::BitsLit;
+      p->name = e->name;
+      return p;
+    case ExprKind::StringLit:
+      p->kind = PatKind::StringLit;
+      p->name = e->name;
+      return p;
+    case ExprKind::BoolLit:
+      p->kind = PatKind::BoolLit;
+      p->bool_val = e->bool_val;
+      return p;
+    default:
+      return nullptr;
+    }
+  }
+
   Decl *parse_mapping(SourceLoc start) {
     expect(TokKind::Kw_mapping);
     Symbol name;
@@ -618,6 +691,8 @@ private:
     }
     expect(TokKind::LBrace);
     std::vector<MatchArm> arms;
+    std::vector<MatchArm> back_arms;
+    bool back_ok = true;
     while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
       MatchArm a;
       a.pat = parse_pattern();
@@ -627,6 +702,24 @@ private:
       }
       a.body = parse_expr();
       arms.push_back(a);
+      // Try to flip the clause for the backwards function: the rhs
+      // becomes the arm pattern and the lhs becomes the arm body.
+      // Skipped if either side isn't a literal-shaped pattern/expr
+      // (Var bindings, constructors, concat, ...). When any clause
+      // can't flip, the backwards function isn't synthesised.
+      if (back_ok) {
+        Pattern *bp = expr_to_pattern(a.body);
+        Expr *be = pattern_to_expr(a.pat);
+        if (bp && be) {
+          MatchArm b;
+          b.pat = bp;
+          b.body = be;
+          back_arms.push_back(b);
+        } else {
+          back_ok = false;
+          back_arms.clear();
+        }
+      }
       if (!consume(TokKind::Comma))
         break;
     }
@@ -657,6 +750,40 @@ private:
     d->name = name;
     d->fun = fd;
     d->range = range_from(start);
+    // Synthesize the backwards function `<name>_backwards : RhsTy -> LhsTy`
+    // when every clause flipped successfully and we have both type
+    // annotations to populate the signature. Sail's convention is the
+    // `_backwards` suffix; assemblers and pretty-printers call into it
+    // directly when they need the reverse direction.
+    if (back_ok && !back_arms.empty() && lhs_ty && rhs_ty) {
+      std::string back_name = std::string(interner_.str(name)) + "_backwards";
+      Symbol bname = interner_.intern(back_name);
+      Param *bp_param = arena_.make<Param>();
+      bp_param->name = arg_name;
+      bp_param->ty = rhs_ty;
+      Param **bps = arena_.make_array<Param *>(1);
+      bps[0] = bp_param;
+      Expr *bscrut = arena_.make<Expr>();
+      bscrut->kind = ExprKind::Var;
+      bscrut->name = arg_name;
+      Expr *bm = arena_.make<Expr>();
+      bm->kind = ExprKind::Match;
+      bm->body = bscrut;
+      bm->n_arms = u32(back_arms.size());
+      bm->arms = arena_.copy_vec(back_arms);
+      FunDef *bfd = arena_.make<FunDef>();
+      bfd->name = bname;
+      bfd->n_params = 1;
+      bfd->params = bps;
+      bfd->return_ty = lhs_ty;
+      bfd->body = bm;
+      Decl *bd = arena_.make<Decl>();
+      bd->kind = DeclKind::FunDef;
+      bd->name = bname;
+      bd->fun = bfd;
+      bd->range = range_from(start);
+      pending_decls_.push_back(bd);
+    }
     return d;
   }
 
