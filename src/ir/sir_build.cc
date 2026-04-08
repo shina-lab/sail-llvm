@@ -1086,6 +1086,28 @@ private:
           locals_[fd->params[fd_idx]->name.id] = param_vals[i];
       }
     }
+    // Populate int_var_set_ for any source param whose declared type
+    // is a Set ({8, 16, 32, 64} etc.). This lets the case-split-on-
+    // bounded-set rewrite fire on uses of `os` inside helpers like
+    //   function exec_alu_rm_reg(op, dest, reg, os) = {
+    //     let a = v(os, dest); ...
+    //   }
+    // where `os` is a regular function parameter rather than a
+    // let-bound name.
+    if (sig && sig->kind == TypeNodeKind::Fn) {
+      for (u32 i = 0; i < fd->n_params; i++) {
+        const TypeNode *pt = sig_param(i);
+        if (!pt || pt->kind != TypeNodeKind::Set || !pt->set_vals)
+          continue;
+        if (!fd->params[i]->name.valid())
+          continue;
+        std::vector<i64> s;
+        s.reserve(pt->n_set);
+        for (u32 si = 0; si < pt->n_set; si++)
+          s.push_back(pt->set_vals[si]);
+        int_var_set_[fd->params[i]->name.id] = std::move(s);
+      }
+    }
     // If this function may throw, its return type was wrapped to
     // {T, payload, status} by enqueue_spec. Save the unwrapped (user)
     // T for body lowering and for the success-return tuple.
@@ -3221,6 +3243,16 @@ private:
               mut_children[i] = saved;
               if (k == 0) {
                 result_ty = value_ty_for(vk);
+                // Heuristic: when the set values appear to represent
+                // widths (the first arm's bitvector result is exactly
+                // vals[0] bits wide), pick the widest set value as
+                // the slot width. Without this, sets like {8,16,32,64}
+                // truncate every arm down to 8 bits via the slot.
+                if (result_ty.k == SKind::FBits && !vals.empty() &&
+                    result_ty.width == u32(vals.front()) &&
+                    vals.back() > vals.front()) {
+                  result_ty = st(SKind::FBits, u32(vals.back()));
+                }
                 if (result_ty.k != SKind::Unit)
                   slot = emit_alloca(result_ty);
               }
