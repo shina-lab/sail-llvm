@@ -158,7 +158,7 @@ private:
       return llvm::IntegerType::get(*ctx_, w);
     }
     case SKind::Str:
-      return llvm::PointerType::get(*ctx_, 0);
+      return ptr_ty();
     case SKind::Vector: {
       u32 n = t.width ? t.width : 1;
       SType e = (t.elems && t.n_elems > 0) ? t.elems[0] : st(SKind::FInt, 64);
@@ -180,7 +180,7 @@ private:
       // Lists are an opaque pointer to a runtime cons-cell chain.
       // The element type isn't tracked in LLVM-land — every cell
       // stores an i64 head and the runtime helpers do the work.
-      return llvm::PointerType::get(*ctx_, 0);
+      return ptr_ty();
     }
     return llvm::Type::getVoidTy(*ctx_);
   }
@@ -341,6 +341,10 @@ private:
       return llvm::Constant::getNullValue(ft);
     return v;
   }
+
+  // Opaque pointer type in the default address space. Used everywhere
+  // SIR loads/stores need a pointer operand.
+  llvm::PointerType *ptr_ty() { return llvm::PointerType::get(*ctx_, 0); }
 
   // Build an LLVM IntegerType for the given width, defaulting to 64
   // when the width is zero (which it is for sentinel SIR types like
@@ -611,8 +615,7 @@ private:
     case IKind::ConstStr: {
       auto it = str_pool_.find(i.str_val.id);
       if (it == str_pool_.end()) {
-        value_map_[i.result] =
-            llvm::ConstantPointerNull::get(llvm::PointerType::get(*ctx_, 0));
+        value_map_[i.result] = llvm::ConstantPointerNull::get(ptr_ty());
         break;
       }
       // Pointer to first byte of the global; in opaque-ptr LLVM the
@@ -809,7 +812,7 @@ private:
       llvm::Value *val = val_for(i.args[1], vt);
       if (is_int_kind(vty.k))
         val = coerce_to(b, val, vt);
-      llvm::Value *ptr = val_for(i.args[0], llvm::PointerType::get(*ctx_, 0));
+      llvm::Value *ptr = val_for(i.args[0], ptr_ty());
       b.CreateStore(val, ptr);
       break;
     }
@@ -817,7 +820,7 @@ private:
       SType lty = value_sty(i.ty);
       sty_[i.result] = lty;
       llvm::Type *lt = value_llvm_type(lty);
-      llvm::Value *ptr = val_for(i.args[0], llvm::PointerType::get(*ctx_, 0));
+      llvm::Value *ptr = val_for(i.args[0], ptr_ty());
       value_map_[i.result] = b.CreateLoad(lt, ptr);
       break;
     }
