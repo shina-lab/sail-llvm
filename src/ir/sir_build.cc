@@ -1769,17 +1769,25 @@ private:
     cur_->instrs.push_back(std::move(i));
   }
 
+  // Intern the name of the `<name>_backwards` companion that
+  // parse_mapping synthesises for every Sail `mapping` declaration.
+  // Returns an invalid Symbol when `name` itself is invalid.
+  Symbol mapping_backwards_name(Symbol name) {
+    if (!name.valid())
+      return Symbol{};
+    return interner_.intern(std::string(interner_.str(name)) + "_backwards");
+  }
+
   // True if `name` is a Sail mapping — i.e. parse_mapping synthesised
   // both a forward function called `name` and a `<name>_backwards`
   // companion. Used by test_pattern / bind_pattern_locals to detect
   // mapping-in-pattern-position uses (`match insn { reg_name(rd) => ... }`).
-  bool is_mapping_pattern(Symbol name) const {
+  bool is_mapping_pattern(Symbol name) {
     if (!name.valid())
       return false;
     if (prog_.globals.find(name.id) == prog_.globals.end())
       return false;
-    std::string back = std::string(interner_.str(name)) + "_backwards";
-    Symbol bs = interner_.intern(back);
+    Symbol bs = mapping_backwards_name(name);
     return prog_.globals.find(bs.id) != prog_.globals.end();
   }
 
@@ -1787,8 +1795,7 @@ private:
   // bind the inner pattern var of a mapping pattern to the right
   // SType after calling the backwards companion.
   SType mapping_backwards_return_ty(Symbol name) {
-    std::string back = std::string(interner_.str(name)) + "_backwards";
-    Symbol bs = interner_.intern(back);
+    Symbol bs = mapping_backwards_name(name);
     auto it = prog_.globals.find(bs.id);
     if (it == prog_.globals.end() || !it->second ||
         it->second->kind != TypeKind::Fn)
@@ -2162,8 +2169,8 @@ private:
       // only thing we need here.
       if (p->n_children == 1 && is_mapping_pattern(p->name)) {
         SType lhs_ty = mapping_backwards_return_ty(p->name);
-        std::string back = std::string(interner_.str(p->name)) + "_backwards";
-        ValueId v = emit_call(back.c_str(), lhs_ty, {scrut});
+        Symbol back = mapping_backwards_name(p->name);
+        ValueId v = emit_call(back, lhs_ty, {scrut});
         bind_pattern_locals(p->children[0], v, lhs_ty);
         return;
       }
