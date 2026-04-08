@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_logic_ops
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/logic_ops.sail
+    -DEXPECT=1\n2\n2\n0
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/logic_ops
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_field_slice_lhs
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>

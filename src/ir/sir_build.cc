@@ -1304,6 +1304,22 @@ private:
             dispatch_via_overload = cit->second;
           }
         }
+        // Logical and / or (Sail's &&, ||): lower as bool binops.
+        // We don't yet implement true short-circuit evaluation, but
+        // we do correctly produce a Bool result and avoid the
+        // user-function call path that would otherwise mangle the
+        // operator name into a symbol.
+        if ((name == "&&" || name == "||") && e->n_children == 2) {
+          ValueId a = lower_expr(e->children[0]);
+          a = coerce(a, st(SKind::Bool));
+          ValueId b = lower_expr(e->children[1]);
+          b = coerce(b, st(SKind::Bool));
+          SInstr i;
+          i.k = (name == "&&") ? IKind::And : IKind::Or;
+          i.ty = st(SKind::Bool);
+          i.args = {a, b};
+          return emit(std::move(i));
+        }
         if (is_known_arith_op(name) && e->n_children == 2 && !dispatch_via_overload) {
           ValueId a = lower_expr(e->children[0]);
           ValueId b = lower_expr(e->children[1]);
