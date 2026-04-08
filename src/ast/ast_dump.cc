@@ -434,7 +434,7 @@ struct Dumper {
     for (u32 i = 0; i < d->n_enum_vars; i++) {
       indent();
       out += "enum ";
-      name(d->enum_vars[i].name);
+      name(d->enum_vars[i]);
       out += "\n";
     }
     indent_--;

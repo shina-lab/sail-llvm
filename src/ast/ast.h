@@ -229,10 +229,6 @@ struct StructField {
   TypeNode *ty = nullptr;
 };
 
-struct EnumVariant {
-  Symbol name;
-};
-
 struct UnionVariant {
   Symbol name;
   TypeNode *ty = nullptr; // payload type or null for nullary
@@ -266,7 +262,7 @@ struct Decl {
   FunDef *fun = nullptr;    // FunDef
   StructField *fields = nullptr;
   u32 n_fields = 0;
-  EnumVariant *enum_vars = nullptr;
+  Symbol *enum_vars = nullptr;
   u32 n_enum_vars = 0;
   UnionVariant *union_vars = nullptr;
   u32 n_union_vars = 0;

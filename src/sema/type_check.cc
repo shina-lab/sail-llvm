@@ -996,7 +996,7 @@ private:
       EnumInfo &info = out_->enums[d->name.id];
       u32 base = u32(info.variants.size());
       for (u32 i = 0; i < d->n_enum_vars; i++) {
-        Symbol vn = d->enum_vars[i].name;
+        Symbol vn = d->enum_vars[i];
         i64 tag = i64(base + i);
         info.variants.push_back(vn);
         info.variant_tag[vn.id] = tag;

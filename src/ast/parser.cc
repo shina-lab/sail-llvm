@@ -540,8 +540,8 @@ private:
       Decl *d = make_decl(DeclKind::EnumDef);
       d->name = name;
       d->n_enum_vars = 1;
-      EnumVariant *vs = arena_.make_array<EnumVariant>(1);
-      vs[0].name = var_name;
+      Symbol *vs = arena_.make_array<Symbol>(1);
+      vs[0] = var_name;
       d->enum_vars = vs;
       d->is_clause = true;
       return d;
@@ -551,14 +551,12 @@ private:
     //   enum Color = { Red, Green, Blue }    (brace + comma)
     //   enum Color = Red | Green | Blue      (pipe-separated, no braces)
     bool brace_form = consume(TokKind::LBrace);
-    std::vector<EnumVariant> vars;
+    std::vector<Symbol> vars;
     if (!brace_form) {
       // Pipe form: <ident> ('|' <ident>)*
       while (at(TokKind::Ident)) {
-        EnumVariant v;
-        v.name = peek().value;
+        vars.push_back(peek().value);
         advance();
-        vars.push_back(v);
         if (!consume(TokKind::Pipe))
           break;
       }
@@ -569,9 +567,8 @@ private:
       return d;
     }
     while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
-      EnumVariant v;
       if (at(TokKind::Ident)) {
-        v.name = peek().value;
+        vars.push_back(peek().value);
         advance();
         // Optional `=> body` clause for enums with constructors? Skip.
         if (consume(TokKind::FatArrow)) {
@@ -580,7 +577,6 @@ private:
               [&] { return at(TokKind::Comma) || at(TokKind::RBrace); },
               /*stop_on_unbalanced_close=*/true);
         }
-        vars.push_back(v);
       } else {
         diag_.error(peek().loc, "expected enum variant");
         advance();
