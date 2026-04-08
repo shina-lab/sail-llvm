@@ -144,6 +144,28 @@ private:
     return call;
   }
 
+  // Parse a comma-separated list of elements terminated by `close`. The
+  // caller has already consumed the opening bracket; this helper consumes
+  // the matching `close`. An empty list (immediate `close`) is fine.
+  // `parse_elem` is a pointer to a member parse function so call sites
+  // can pass `&Parser::parse_pattern` directly without a lambda. Used by
+  // every parenthesised / bracketed list of typed children — call args,
+  // tuple expressions, vector literals, constructor / tuple patterns,
+  // type-application arguments — that share the
+  //   if (!at(close)) { push parse(); while (Comma) push parse(); }
+  // shape inline.
+  template <class T>
+  std::vector<T *> parse_comma_list(TokKind close, T *(Parser::*parse_elem)()) {
+    std::vector<T *> elems;
+    if (!at(close)) {
+      elems.push_back((this->*parse_elem)());
+      while (consume(TokKind::Comma))
+        elems.push_back((this->*parse_elem)());
+    }
+    expect(close);
+    return elems;
+  }
+
   // Drain tokens until the matching close, tracking nesting of all
   // bracket pairs (`()`, `[]`, `{}`). The opening bracket must already
   // have been consumed by the caller; the matching `close` is consumed
@@ -1513,13 +1535,8 @@ private:
       }
       // Generic type application or named type.
       if (consume(TokKind::LParen)) {
-        std::vector<TypeNode *> args;
-        if (!at(TokKind::RParen)) {
-          args.push_back(parse_type_or_nexp_arg());
-          while (consume(TokKind::Comma))
-            args.push_back(parse_type_or_nexp_arg());
-        }
-        expect(TokKind::RParen);
+        auto args =
+            parse_comma_list(TokKind::RParen, &Parser::parse_type_or_nexp_arg);
         t->kind = TypeNodeKind::App;
         t->name = name;
         t->n_children = u32(args.size());
@@ -1803,13 +1820,7 @@ private:
         // Call
         SourceLoc start = e ? e->range.begin : peek().loc;
         advance();
-        std::vector<Expr *> args;
-        if (!at(TokKind::RParen)) {
-          args.push_back(parse_expr());
-          while (consume(TokKind::Comma))
-            args.push_back(parse_expr());
-        }
-        expect(TokKind::RParen);
+        auto args = parse_comma_list(TokKind::RParen, &Parser::parse_expr);
         e = make_call(e ? e->name : Symbol{}, args, {start, peek().loc});
       } else if (at(TokKind::Dot) && peek(1).kind == TokKind::Ident) {
         advance(); // .
@@ -1997,13 +2008,7 @@ private:
       }
       // Vector literal [e, e, ...]
       advance();
-      std::vector<Expr *> elems;
-      if (!at(TokKind::RBracket)) {
-        elems.push_back(parse_expr());
-        while (consume(TokKind::Comma))
-          elems.push_back(parse_expr());
-      }
-      expect(TokKind::RBracket);
+      auto elems = parse_comma_list(TokKind::RBracket, &Parser::parse_expr);
       Expr *e = make_expr(ExprKind::Vector);
       e->n_children = u32(elems.size());
       e->children = arena_.copy_array(elems.data(), elems.size());
@@ -2435,13 +2440,7 @@ private:
       advance();
       // Could be a constructor: Foo(args) or just a var.
       if (consume(TokKind::LParen)) {
-        std::vector<Pattern *> args;
-        if (!at(TokKind::RParen)) {
-          args.push_back(parse_pattern());
-          while (consume(TokKind::Comma))
-            args.push_back(parse_pattern());
-        }
-        expect(TokKind::RParen);
+        auto args = parse_comma_list(TokKind::RParen, &Parser::parse_pattern);
         p->kind = PatKind::Constructor;
         p->name = n;
         p->n_children = u32(args.size());
@@ -2478,13 +2477,7 @@ private:
       p->bool_val = false;
     } else if (consume(TokKind::LParen)) {
       // Tuple pattern
-      std::vector<Pattern *> elems;
-      if (!at(TokKind::RParen)) {
-        elems.push_back(parse_pattern());
-        while (consume(TokKind::Comma))
-          elems.push_back(parse_pattern());
-      }
-      expect(TokKind::RParen);
+      auto elems = parse_comma_list(TokKind::RParen, &Parser::parse_pattern);
       if (elems.size() == 1) {
         return elems[0];
       }
