@@ -299,6 +299,14 @@ private:
   // Local name -> ValueId. Updated as the function body is walked.
   std::unordered_map<u32, ValueId> locals_;
 
+  // Local name -> finite set of int values, when the local is bound
+  // to an expression whose value is statically known to lie in that
+  // set. Populated for sail-x86's `let os = opsize(pfx)` style
+  // bindings (`{16, 32, 64}` etc.) so the case-split-on-bounded-set
+  // rewrite in Call lowering can replicate the surrounding call over
+  // each concrete width and produce monomorphic specializations.
+  std::unordered_map<u32, std::vector<i64>> int_var_set_;
+
   // Source location of the Sail expression currently being lowered.
   // Stamped into every emitted SInstr by `emit()` / `emit_void()` so
   // codegen can attach DWARF !dbg metadata. Updated by LocGuard at the
@@ -1262,10 +1270,31 @@ private:
     if (!tn)
       return;
     if (tn->kind == TypeNodeKind::Bits || tn->kind == TypeNodeKind::IntLit) {
-      if (tn->width_nexp && tn->width_nexp->kind == NExpKind::Var &&
-          tn->width_nexp->name.valid()) {
-        if (sty.k == SKind::FBits || sty.k == SKind::FInt) {
-          typevar_bindings_[tn->width_nexp->name.id] = i64(sty.width);
+      if (tn->width_nexp && (sty.k == SKind::FBits || sty.k == SKind::FInt)) {
+        const NExp *we = tn->width_nexp;
+        // bits('n) -> 'n = sty.width
+        if (we->kind == NExpKind::Var && we->name.valid()) {
+          typevar_bindings_[we->name.id] = i64(sty.width);
+        }
+        // bits(k * 'n) -> 'n = sty.width / k. Used by sail-x86's
+        // `fetch : forall 'n. int('n) -> bits(8 * 'n)`: when we
+        // build the fetch spec for return type bits(16), we need
+        // to deduce 'n = 2 so the implicit('n) param of the
+        // downstream phys_read call gets the right concrete value
+        // and __read_mem actually reads 16 bits, not 0 or 64.
+        if (we->kind == NExpKind::Mul && we->l && we->r) {
+          const NExp *lhs = we->l;
+          const NExp *rhs = we->r;
+          if (lhs->kind == NExpKind::Const && rhs->kind == NExpKind::Var &&
+              rhs->name.valid() && lhs->int_val != 0 &&
+              i64(sty.width) % lhs->int_val == 0) {
+            typevar_bindings_[rhs->name.id] = i64(sty.width) / lhs->int_val;
+          }
+          if (rhs->kind == NExpKind::Const && lhs->kind == NExpKind::Var &&
+              lhs->name.valid() && rhs->int_val != 0 &&
+              i64(sty.width) % rhs->int_val == 0) {
+            typevar_bindings_[lhs->name.id] = i64(sty.width) / rhs->int_val;
+          }
         }
       }
     }
@@ -2732,6 +2761,38 @@ private:
       // length(bv) for fixed-width bits is a compile-time constant.
       // For other (Vector / dynamic) inputs we still know it for the
       // fixed-vector case from value_ty_for.
+      // `zeros(n)` / `ones(n)` produce an all-zero / all-one bitvector
+      // of the surrounding context's width. Lower as a literal constant
+      // rather than going through the user-function call path so we
+      // don't try to build a `zeros$RN` spec whose body is a single
+      // i64-returning extern (sail_zeros) — that mismatches whenever
+      // the caller wants a wide bitvector like `bits(120)` and ends up
+      // emitting an unbuilt symbol at link time.
+      if ((name == "zeros" || name == "sail_zeros" || name == "ones" ||
+           name == "sail_ones") &&
+          e->n_children <= 1) {
+        bool all_one = (name == "ones" || name == "sail_ones");
+        u32 w = 64;
+        if (e->n_children == 1 && e->children[0] &&
+            e->children[0]->kind == ExprKind::IntLit) {
+          w = u32(e->children[0]->int_val);
+        } else if (e->type) {
+          SType tt = lower_type_into(out_, static_cast<Type *>(e->type));
+          if (tt.k == SKind::FBits && tt.width > 0)
+            w = tt.width;
+        } else if (!expected_ty_stack_.empty() &&
+                   expected_ty_stack_.back().k == SKind::FBits &&
+                   expected_ty_stack_.back().width > 0) {
+          w = expected_ty_stack_.back().width;
+        }
+        if (w == 0)
+          w = 64;
+        if (all_one) {
+          // -1 sign-extends to all-ones in any LLVM iN.
+          return emit_const_int(-1, w);
+        }
+        return emit_const_int(0, w);
+      }
       if (name == "length" && e->n_children == 1) {
         ValueId v = lower_expr(e->children[0]);
         SType vt = value_ty_for(v);
@@ -2958,6 +3019,202 @@ private:
       auto user_it = funcs_by_name_.find(resolved_id);
       if (user_it != funcs_by_name_.end()) {
         FunDef *callee_fd = user_it->second;
+        // Case-split-on-bounded-set rewrite. The Sail type checker
+        // refines `let os = opsize(pfx)` to `{16, 32, 64}` and uses
+        // it as a width parameter at call sites like
+        //   v(reg) = fetch(os / 8)
+        //   v(dest) = sign_extend(os, fetch(if os == 16 then 2 else 4))
+        // We don't track these refinement sets at SIR build time, so
+        // the spec lookup can't pick a concrete width and the call
+        // ends up with a non-specialised body. Sail-x86 already
+        // narrows the polymorphic shape down to two literal arms in
+        // the if-then-else form, so we can distribute the call over
+        // the if and let each branch specialize on the literal width.
+        // We do this only when the callee has at least one parameter
+        // that depends on a polymorphic numeric variable, so calls
+        // to plain (T -> U) functions don't get duplicated for free.
+        bool callee_has_poly_param = false;
+        {
+          auto git0 = prog_.globals.find(callee_fd->name.id);
+          if (git0 != prog_.globals.end() && git0->second &&
+              git0->second->kind == TypeKind::Fn) {
+            const Type *fnt0 = git0->second;
+            for (u32 ci = 0; ci < fnt0->n_children && !callee_has_poly_param;
+                 ci++) {
+              const Type *pt = fnt0->children[ci];
+              if (!pt)
+                continue;
+              if (pt->kind == TypeKind::Bits && pt->width == 0)
+                callee_has_poly_param = true;
+            }
+          }
+          auto sit0 = prog_.fn_signature_node.find(callee_fd->name.id);
+          if (sit0 != prog_.fn_signature_node.end() && sit0->second) {
+            const TypeNode *fn_tn0 = sit0->second;
+            auto walk_param = [&](const TypeNode *p) {
+              if (!p)
+                return;
+              if (p->kind == TypeNodeKind::Implicit)
+                callee_has_poly_param = true;
+              if ((p->kind == TypeNodeKind::IntLit ||
+                   p->kind == TypeNodeKind::Atom ||
+                   p->kind == TypeNodeKind::Range ||
+                   p->kind == TypeNodeKind::Bits) &&
+                  p->width_nexp && p->width_nexp->kind == NExpKind::Var)
+                callee_has_poly_param = true;
+            };
+            if (fn_tn0->n_children == 1 && fn_tn0->children[0] &&
+                fn_tn0->children[0]->kind == TypeNodeKind::Tuple) {
+              const TypeNode *tup = fn_tn0->children[0];
+              for (u32 ci = 0; ci < tup->n_children; ci++)
+                walk_param(tup->children[ci]);
+            } else {
+              for (u32 ci = 0; ci < fn_tn0->n_children; ci++)
+                walk_param(fn_tn0->children[ci]);
+            }
+          }
+        }
+        if (callee_has_poly_param) {
+          for (u32 i = 0; i < e->n_children; i++) {
+            Expr *arg = e->children[i];
+            if (arg && arg->kind == ExprKind::If && arg->then_e &&
+                arg->else_e && arg->then_e->kind == ExprKind::IntLit &&
+                arg->else_e->kind == ExprKind::IntLit) {
+              ValueId cond = lower_expr(arg->cond);
+              cond = coerce(cond, st(SKind::Bool));
+              u32 bb_then = cur_->fresh_block();
+              u32 bb_else = cur_->fresh_block();
+              u32 bb_join = cur_->fresh_block();
+              emit_cond_br(cond, bb_then, bb_else);
+
+              Expr **mut_children = const_cast<Expr **>(e->children);
+              Expr *saved = mut_children[i];
+
+              emit_label(bb_then);
+              mut_children[i] = arg->then_e;
+              ValueId v_then = lower_expr(e);
+              SType result_ty = value_ty_for(v_then);
+              ValueId slot = (result_ty.k != SKind::Unit)
+                                 ? emit_alloca(result_ty)
+                                 : kInvalidValue;
+              if (slot != kInvalidValue) {
+                v_then = coerce(v_then, result_ty);
+                emit_store(slot, v_then, result_ty);
+              }
+              emit_br(bb_join);
+
+              emit_label(bb_else);
+              mut_children[i] = arg->else_e;
+              ValueId v_else = lower_expr(e);
+              if (slot != kInvalidValue) {
+                v_else = coerce(v_else, result_ty);
+                emit_store(slot, v_else, result_ty);
+              }
+              emit_br(bb_join);
+
+              mut_children[i] = saved;
+
+              emit_label(bb_join);
+              if (slot != kInvalidValue)
+                return emit_load(slot, result_ty);
+              return kInvalidValue;
+            }
+          }
+          // Second case-split form: an int arg shaped like Var(x)
+          // or `Op(Var(x), IntLit(k))` where x is an immutable let-
+          // bound name with a tracked finite value set. Generates a
+          // cascaded `if x == v_k then call_with_lit(eval(v_k))`
+          // chain so each branch sees a literal at the call site.
+          for (u32 i = 0; i < e->n_children; i++) {
+            Expr *arg = e->children[i];
+            if (!arg)
+              continue;
+            Expr *var_e = nullptr;
+            std::string opn;
+            i64 op_rhs = 0;
+            bool has_op = false;
+            if (arg->kind == ExprKind::Var) {
+              var_e = arg;
+            } else if (arg->kind == ExprKind::Call && arg->n_children == 2 &&
+                       arg->children[0] &&
+                       arg->children[0]->kind == ExprKind::Var &&
+                       arg->children[1] &&
+                       arg->children[1]->kind == ExprKind::IntLit) {
+              opn = std::string(interner_.str(arg->name));
+              if (opn == "/" || opn == "*" || opn == "+" || opn == "-") {
+                var_e = arg->children[0];
+                has_op = true;
+                op_rhs = arg->children[1]->int_val;
+              }
+            }
+            if (!var_e)
+              continue;
+            auto vit = int_var_set_.find(var_e->name.id);
+            if (vit == int_var_set_.end() || vit->second.empty())
+              continue;
+            const std::vector<i64> vals = vit->second;
+
+            ValueId xv = lower_expr(var_e);
+            xv = coerce(xv, st(SKind::FInt, 64));
+
+            Expr **mut_children = const_cast<Expr **>(e->children);
+            Expr *saved = mut_children[i];
+
+            std::vector<Expr> synth_lits(vals.size());
+            for (size_t k = 0; k < vals.size(); k++) {
+              i64 vv = vals[k];
+              i64 result_v = vv;
+              if (has_op) {
+                if (opn == "/")
+                  result_v = (op_rhs != 0) ? vv / op_rhs : 0;
+                else if (opn == "*")
+                  result_v = vv * op_rhs;
+                else if (opn == "+")
+                  result_v = vv + op_rhs;
+                else if (opn == "-")
+                  result_v = vv - op_rhs;
+              }
+              synth_lits[k].kind = ExprKind::IntLit;
+              synth_lits[k].int_val = result_v;
+            }
+
+            u32 bb_join = cur_->fresh_block();
+            ValueId slot = kInvalidValue;
+            SType result_ty = st(SKind::Unit);
+            for (size_t k = 0; k < vals.size(); k++) {
+              bool last = (k + 1 == vals.size());
+              u32 bb_match = cur_->fresh_block();
+              u32 bb_next = last ? bb_match : cur_->fresh_block();
+              if (!last) {
+                ValueId vlit = emit_const_int(vals[k], 64);
+                ValueId cmp = emit_bool_op(IKind::ICmpEq, xv, vlit);
+                emit_cond_br(cmp, bb_match, bb_next);
+              } else {
+                emit_br(bb_match);
+              }
+              emit_label(bb_match);
+              mut_children[i] = &synth_lits[k];
+              ValueId vk = lower_expr(e);
+              mut_children[i] = saved;
+              if (k == 0) {
+                result_ty = value_ty_for(vk);
+                if (result_ty.k != SKind::Unit)
+                  slot = emit_alloca(result_ty);
+              }
+              if (slot != kInvalidValue) {
+                vk = coerce(vk, result_ty);
+                emit_store(slot, vk, result_ty);
+              }
+              emit_br(bb_join);
+              if (!last)
+                emit_label(bb_next);
+            }
+            emit_label(bb_join);
+            if (slot != kInvalidValue)
+              return emit_load(slot, result_ty);
+            return kInvalidValue;
+          }
+        }
         // Build a list of expected SIR types from the callee's
         // declared signature. We push these as the expected type
         // around each lower_expr so StructLit args can pick up the
@@ -3112,15 +3369,33 @@ private:
                 any_bound = true;
               }
             }
-            // Source 4 (disabled): binding the return-typevar from
-            // the expected type stack would break callees like
-            // \`function zeros(n) = sail_zeros(n)\` whose body is a
-            // single extern call returning i64 — building a
-            // \`zeros$R120\` spec from a \`bits('os * 2)\` let
-            // annotation produces an unbuilt symbol because the
-            // body doesn't widen the i64 result to i120. Revisit
-            // once spec body lowering handles wider-than-arg
-            // returns by inserting a zext at the call site.
+            // Source 4: bind a still-unbound return-typevar from the
+            // surrounding expected type. Used when an implicit('n)
+            // param is elided and only the let-annotation tells us
+            // the expected width — e.g.
+            //   let result : bits(8 * 'n) = read_mem_linear(addr, ...)
+            // The implicit('m) of read_mem_linear isn't on the call
+            // site at all, so without this binding the spec key has
+            // no width and the body's `__read_mem(addr, n)` ends up
+            // using the default i64 instead of the deduced concrete
+            // width. We narrow this to the case where the callee's
+            // return is `bits(width_nexp)` whose nexp is just a
+            // single Var (the simplest, safest shape) so we don't
+            // re-introduce the `zeros$R120` spec-body mismatch.
+            if (!expected_ty_stack_.empty()) {
+              const SType &ext = expected_ty_stack_.back();
+              const TypeNode *rt0 = fn_tn->result;
+              if (ext.k == SKind::FBits && ext.width > 0 && rt0 &&
+                  rt0->kind == TypeNodeKind::Bits && rt0->width_nexp &&
+                  rt0->width_nexp->kind == NExpKind::Var &&
+                  rt0->width_nexp->name.valid()) {
+                u32 tv = rt0->width_nexp->name.id;
+                if (typevar_bindings_.find(tv) == typevar_bindings_.end()) {
+                  typevar_bindings_[tv] = i64(ext.width);
+                  any_bound = true;
+                }
+              }
+            }
             if (any_bound) {
               // Evaluate the return type. Two shapes:
               //   * Bits(width_nexp) -> FBits(w)
@@ -3403,6 +3678,21 @@ private:
       ValueId v = lower_expr(e->value);
       if (pushed_expected)
         expected_ty_stack_.pop_back();
+      // Capture refined-set int information for the bound name. Used
+      // by Call lowering's case-split-on-bounded-set rewrite for
+      // patterns like `let os = opsize(pfx); fetch(os / 8)`.
+      std::vector<i64> bind_set;
+      if (e->value && e->value->kind == ExprKind::Call) {
+        auto sit = prog_.fn_signature_node.find(e->value->name.id);
+        if (sit != prog_.fn_signature_node.end() && sit->second &&
+            sit->second->kind == TypeNodeKind::Fn && sit->second->result) {
+          const TypeNode *rt = sit->second->result;
+          if (rt->kind == TypeNodeKind::Set && rt->set_vals) {
+            for (u32 si = 0; si < rt->n_set; si++)
+              bind_set.push_back(rt->set_vals[si]);
+          }
+        }
+      }
       if (pat && pat->kind == PatKind::Var && pat->name.valid()) {
         if (is_var) {
           SType vty =
@@ -3420,6 +3710,8 @@ private:
             v = coerce(v, annotated_ty);
           }
           locals_[pat->name.id] = v;
+          if (!bind_set.empty())
+            int_var_set_[pat->name.id] = std::move(bind_set);
         }
       } else if (e->pat && e->pat->kind == PatKind::Tuple) {
         // let (a, b, ...) = e — extract each element by index.
