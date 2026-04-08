@@ -75,8 +75,13 @@ public:
     // `declare void @name(...)` so any signature is accepted at link
     // time.
     std::unordered_set<std::string> defined;
-    for (const auto &fn : module_.functions)
+    for (const auto &fn : module_.functions) {
       defined.insert(mangle_name(interner_.str(fn.name)));
+      // Also remember each function's actual return type so the call
+      // emit can prefer the body-inferred type over whatever the
+      // call-site instruction was tagged with at SIR-build time.
+      func_return_ty_[mangle_name(interner_.str(fn.name))] = fn.return_ty;
+    }
     for (const auto &cn : referenced_callees_) {
       if (declared.count(cn) || defined.count(cn)) continue;
       out_ += "declare void @" + cn + "(...)\n";
@@ -161,6 +166,10 @@ private:
   // ValueId -> SType for the current function. Populated as instructions
   // are emitted, used to print correct call-argument types.
   std::unordered_map<ValueId, SType> value_ty_;
+  // Mangled function name -> return type, populated up front so call
+  // emits can prefer the actual definition's type over the SIR-build-
+  // time guess.
+  std::unordered_map<std::string, SType> func_return_ty_;
   // ValueId -> LLVM SSA number ("%N"). Allocated only for instructions
   // that actually produce an LLVM value, so we never leave gaps in the
   // unnamed-value sequence.
@@ -490,11 +499,26 @@ private:
       }
       case IKind::Call: {
         std::string callee = mangle_name(interner_.str(i.callee));
-        if (i.ty.k == SKind::Unit) {
+        // Prefer the actual function's return type over whatever was
+        // captured on the call instruction at SIR-build time. This
+        // matters for polymorphic functions whose body inference
+        // happened after the call site captured a guess. Only do
+        // this when the call already produces a non-void value at
+        // SIR level (i.ty != Unit) so that the result SSA name was
+        // pre-allocated by produces_value().
+        SType call_ty = i.ty;
+        if (call_ty.k != SKind::Unit) {
+          auto frt = func_return_ty_.find(callee);
+          if (frt != func_return_ty_.end() && frt->second.k != SKind::Unit) {
+            call_ty = frt->second;
+          }
+        }
+        if (call_ty.k == SKind::Unit) {
           out_ += "  call void @" + callee + "(";
         } else {
-          out_ += "  " + val_ref(i.result) + " = call " + llvm_type(i.ty) +
+          out_ += "  " + val_ref(i.result) + " = call " + llvm_type(call_ty) +
                   " @" + callee + "(";
+          value_ty_[i.result] = call_ty;
         }
         for (size_t a = 0; a < i.args.size(); a++) {
           if (a) out_ += ", ";

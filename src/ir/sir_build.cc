@@ -459,9 +459,13 @@ private:
     // Infer the actual return type from the body's result if the
     // declared return type was Unit/Unknown. This matters for
     // polymorphic functions whose signature has no explicit return.
-    if (cur_->return_ty.k == SKind::Unit && result != kInvalidValue) {
+    if (result != kInvalidValue) {
       SType actual = value_ty_for(result);
-      if (actual.k != SKind::Unit) {
+      if (cur_->return_ty.k == SKind::Unit && actual.k != SKind::Unit) {
+        cur_->return_ty = actual;
+      } else if (cur_->return_ty.k == SKind::FInt && actual.k == SKind::FBits) {
+        // Body produced a bitvector but the upstream inference guessed
+        // a plain int. Prefer the body's view.
         cur_->return_ty = actual;
       }
     }
@@ -472,6 +476,9 @@ private:
       retI.args.push_back(result);
     }
     cur_->instrs.push_back(std::move(retI));
+    // Push the (possibly updated) return type back into the spec
+    // cache so future call sites pick up the body-inferred type.
+    spec_return_ty_[std::string(interner_.str(cur_->name))] = cur_->return_ty;
   }
 
   void add_extern(const char *name, SType ret, std::vector<SType> params) {
@@ -1037,21 +1044,37 @@ private:
             c.args = {a, b};
             return emit(std::move(c));
           }
-          // Infer result type from operands. Pick the wider one so
-          // we don't lose high bits when an int operand is wider than
-          // a bitvector operand.
+          // Infer result type from operands.
+          //   - Shifts (<<, >>, >>>): result type = LHS type so the
+          //     bitvector being shifted preserves its width and the
+          //     shift amount is just a count.
+          //   - Both FInt: pick the wider width.
+          //   - Both FBits: pick the wider width.
+          //   - Mixed FBits + FInt for non-shift ops: pick the wider
+          //     width; if either operand is FBits, the result kind
+          //     is FBits.
+          //   - Both Bool: Bool.
           SType ta = value_ty_for(a);
           SType tb = value_ty_for(b);
           uint32_t wa = ta.width ? ta.width
                                  : (ta.k == SKind::Bool ? 1 : 64);
           uint32_t wb = tb.width ? tb.width
                                  : (tb.k == SKind::Bool ? 1 : 64);
-          uint32_t w = wa > wb ? wa : wb;
-          SType rty = st(SKind::FInt, w);
-          if (ta.k == SKind::FBits || tb.k == SKind::FBits) {
-            rty = st(SKind::FBits, w);
-          } else if (ta.k == SKind::Bool && tb.k == SKind::Bool) {
-            rty = st(SKind::Bool);
+          SType rty;
+          bool is_shift = (name == "<<" || name == ">>" || name == ">>>");
+          if (is_shift && ta.k == SKind::FBits) {
+            rty = st(SKind::FBits, wa);
+          } else if (is_shift && ta.k == SKind::FInt) {
+            rty = st(SKind::FInt, wa);
+          } else {
+            uint32_t w = wa > wb ? wa : wb;
+            if (ta.k == SKind::FBits || tb.k == SKind::FBits) {
+              rty = st(SKind::FBits, w);
+            } else if (ta.k == SKind::Bool && tb.k == SKind::Bool) {
+              rty = st(SKind::Bool);
+            } else {
+              rty = st(SKind::FInt, w);
+            }
           }
           // Coerce both operands to match rty so LLVM accepts the binop.
           a = coerce(a, rty);
@@ -1380,13 +1403,31 @@ private:
             //   2. Sema-inferred type on the call expression
             //   3. Body-shape inference from the function body
             auto git = prog_.globals.find(callee_fd->name.id);
+            // Use the declared return type ONLY if it's fully concrete.
+            // For polymorphic returns (Bits with no width = typevar)
+            // fall through to body inference, which will see the
+            // call-site arg types and produce the right specialization
+            // width.
+            bool decl_concrete = false;
             if (git != prog_.globals.end() && git->second &&
-                git->second->kind == TypeKind::Fn &&
-                git->second->result &&
+                git->second->kind == TypeKind::Fn && git->second->result &&
                 git->second->result->kind != TypeKind::Unknown) {
+              const Type *rt = git->second->result;
+              decl_concrete = !(rt->kind == TypeKind::Bits && rt->width == 0);
+            }
+            // The sema-stored expression type is also concrete only if
+            // it isn't a polymorphic-width Bits.
+            bool sema_concrete = false;
+            if (e->type) {
+              const Type *st = static_cast<Type *>(e->type);
+              if (st->kind != TypeKind::Unknown &&
+                  !(st->kind == TypeKind::Bits && st->width == 0)) {
+                sema_concrete = true;
+              }
+            }
+            if (decl_concrete) {
               ret_ty = lower_type_into(out_, git->second->result);
-            } else if (e->type &&
-                       static_cast<Type *>(e->type)->kind != TypeKind::Unknown) {
+            } else if (sema_concrete) {
               ret_ty = lower_type_into(out_, static_cast<Type *>(e->type));
             } else {
               ret_ty = infer_body_return_type(callee_fd->body, arg_tys, callee_fd);
