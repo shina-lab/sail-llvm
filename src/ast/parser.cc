@@ -1235,9 +1235,16 @@ private:
       // is a non-Var/Underscore pattern" up front and switch the
       // whole parameter list into clause-pattern parsing mode so
       // the literal patterns survive into sema's merge pass.
-      if (!is_clause && (at(TokKind::IntLit) || at(TokKind::StringLit) ||
-                         at(TokKind::BitsLit) || at(TokKind::Kw_true) ||
-                         at(TokKind::Kw_false))) {
+      if (!is_clause &&
+          (at(TokKind::IntLit) || at(TokKind::StringLit) ||
+           at(TokKind::BitsLit) || at(TokKind::Kw_true) ||
+           at(TokKind::Kw_false) ||
+           (at(TokKind::Ident) && peek(1).kind == TokKind::LParen))) {
+        // Constructor pattern: ident '(' ... ')'. Sail's convention
+        // is that variant names start uppercase, but the syntactic
+        // shape (ident immediately followed by an open paren) is a
+        // sufficient signal — a plain Var parameter is just an
+        // ident with no following paren.
         is_clause = true;
       }
       while (!at(TokKind::RParen) && !at(TokKind::Eof)) {

@@ -32,13 +32,24 @@ function classify_str(0) = "zero"
 function classify_str(1) = "one"
 function classify_str(n) = "many"
 
+// Constructor patterns in implicit-clause position must also work.
+union shape = { Circle : int, Square : int, Empty : unit }
+
+val area : shape -> int
+function area(Circle(r)) = r * r * 3
+function area(Square(s)) = s * s
+function area(Empty())   = 0
+
 function main() = {
   print_int(classify_int(0));                    // 100
   print_int(classify_int(1));                    // 200
   print_int(classify_int(7));                    // 70
   print_int(string_length(classify_str(0)));     // 4
   print_int(string_length(classify_str(1)));     // 3
-  print_int(string_length(classify_str(99)))     // 4
+  print_int(string_length(classify_str(99)));    // 4
+  print_int(area(Circle(5)));                    // 75
+  print_int(area(Square(4)));                    // 16
+  print_int(area(Empty()))                       // 0
 }
 
 // EXPECT:
@@ -48,3 +59,6 @@ function main() = {
 // 4
 // 3
 // 4
+// 75
+// 16
+// 0
