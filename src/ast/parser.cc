@@ -98,6 +98,22 @@ private:
     return SourceRange{start, peek().loc};
   }
 
+  // Allocate a fresh Expr with its `kind` field set. Most expression
+  // builders in this file allocate an Expr and immediately assign its
+  // kind, so wrapping the pair removes a line at every site.
+  Expr *make_expr(ExprKind k) {
+    Expr *e = arena_.make<Expr>();
+    e->kind = k;
+    return e;
+  }
+
+  // Same idea for Pattern nodes.
+  Pattern *make_pattern(PatKind k) {
+    Pattern *p = arena_.make<Pattern>();
+    p->kind = k;
+    return p;
+  }
+
   // Advance past bracket-balanced tokens, tracking `()`, `[]`, and `{}`
   // depth. At each token, if `depth == 0` and `stop()` returns true,
   // return without consuming it. If `stop_on_unbalanced_close` is true,
@@ -731,11 +747,9 @@ private:
     p->ty = lhs_ty;
     Param **ps = arena_.make_array<Param *>(1);
     ps[0] = p;
-    Expr *scrut = arena_.make<Expr>();
-    scrut->kind = ExprKind::Var;
+    Expr *scrut = make_expr(ExprKind::Var);
     scrut->name = arg_name;
-    Expr *m = arena_.make<Expr>();
-    m->kind = ExprKind::Match;
+    Expr *m = make_expr(ExprKind::Match);
     m->body = scrut;
     m->n_arms = u32(arms.size());
     m->arms = arena_.copy_vec(arms);
@@ -763,11 +777,9 @@ private:
       bp_param->ty = rhs_ty;
       Param **bps = arena_.make_array<Param *>(1);
       bps[0] = bp_param;
-      Expr *bscrut = arena_.make<Expr>();
-      bscrut->kind = ExprKind::Var;
+      Expr *bscrut = make_expr(ExprKind::Var);
       bscrut->name = arg_name;
-      Expr *bm = arena_.make<Expr>();
-      bm->kind = ExprKind::Match;
+      Expr *bm = make_expr(ExprKind::Match);
       bm->body = bscrut;
       bm->n_arms = u32(back_arms.size());
       bm->arms = arena_.copy_vec(back_arms);
@@ -1059,8 +1071,7 @@ private:
       if (clause_arg_pats.size() == 1) {
         param_pat = clause_arg_pats[0];
       } else {
-        Pattern *tp = arena_.make<Pattern>();
-        tp->kind = PatKind::Tuple;
+        Pattern *tp = make_pattern(PatKind::Tuple);
         tp->n_children = u32(clause_arg_pats.size());
         tp->children =
             arena_.copy_array(clause_arg_pats.data(), clause_arg_pats.size());
@@ -1626,8 +1637,7 @@ private:
     if (at(TokKind::Colon)) {
       advance();
       TypeNode *ty = parse_type();
-      Expr *cast = arena_.make<Expr>();
-      cast->kind = ExprKind::Cast;
+      Expr *cast = make_expr(ExprKind::Cast);
       cast->value = e;
       cast->ty = ty;
       cast->range = e->range;
@@ -1648,8 +1658,7 @@ private:
          lhs->kind == ExprKind::Deref)) {
       advance();
       Expr *rhs = parse_expr_assign();
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::Assign;
+      Expr *e = make_expr(ExprKind::Assign);
       e->value = rhs;
       e->body = lhs;
       e->name = lhs->name;
@@ -1796,8 +1805,7 @@ private:
       // and recurses with prec + 1.
       int next_min = (op == TokKind::ColonColon) ? prec : prec + 1;
       Expr *rhs = parse_expr_binop(next_min);
-      Expr *call = arena_.make<Expr>();
-      call->kind = ExprKind::Call;
+      Expr *call = make_expr(ExprKind::Call);
       call->name = interner_.intern(infix_name(op));
       Expr *args[2] = {lhs, rhs};
       call->n_children = 2;
@@ -1816,8 +1824,7 @@ private:
       SourceLoc start = peek().loc;
       advance();
       Expr *operand = parse_expr_unary();
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::Call;
+      Expr *e = make_expr(ExprKind::Call);
       e->name = interner_.intern(
           op == TokKind::Minus ? "neg" : (op == TokKind::Bang ? "not" : "~"));
       Expr *args[1] = {operand};
@@ -1844,8 +1851,7 @@ private:
             args.push_back(parse_expr());
         }
         expect(TokKind::RParen);
-        Expr *call = arena_.make<Expr>();
-        call->kind = ExprKind::Call;
+        Expr *call = make_expr(ExprKind::Call);
         call->name = e ? e->name : Symbol{};
         call->n_children = u32(args.size());
         call->children = arena_.copy_array(args.data(), args.size());
@@ -1854,8 +1860,7 @@ private:
         e = call;
       } else if (at(TokKind::Dot) && peek(1).kind == TokKind::Ident) {
         advance(); // .
-        Expr *f = arena_.make<Expr>();
-        f->kind = ExprKind::Field;
+        Expr *f = make_expr(ExprKind::Field);
         f->value = e;
         f->name = peek().value;
         advance();
@@ -1872,8 +1877,7 @@ private:
           hi = parse_expr_inside_bracket();
         }
         expect(TokKind::RBracket);
-        Expr *idx = arena_.make<Expr>();
-        idx->kind = ExprKind::Index;
+        Expr *idx = make_expr(ExprKind::Index);
         idx->value = e;
         idx->idx_lo = lo;
         idx->idx_hi = hi;
@@ -1890,8 +1894,7 @@ private:
   Expr *parse_expr_primary() {
     SourceLoc start = peek().loc;
     if (at(TokKind::IntLit)) {
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::IntLit;
+      Expr *e = make_expr(ExprKind::IntLit);
       e->int_val = std::strtoll(
           std::string(interner_.str(peek().value)).c_str(), nullptr, 10);
       advance();
@@ -1899,38 +1902,33 @@ private:
       return e;
     }
     if (at(TokKind::StringLit)) {
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::StringLit;
+      Expr *e = make_expr(ExprKind::StringLit);
       e->name = peek().value;
       advance();
       e->range = range_from(start);
       return e;
     }
     if (at(TokKind::BitsLit)) {
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::BitsLit;
+      Expr *e = make_expr(ExprKind::BitsLit);
       e->name = peek().value;
       advance();
       e->range = range_from(start);
       return e;
     }
     if (consume(TokKind::Kw_true)) {
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::BoolLit;
+      Expr *e = make_expr(ExprKind::BoolLit);
       e->bool_val = true;
       e->range = range_from(start);
       return e;
     }
     if (consume(TokKind::Kw_false)) {
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::BoolLit;
+      Expr *e = make_expr(ExprKind::BoolLit);
       e->bool_val = false;
       e->range = range_from(start);
       return e;
     }
     if (at(TokKind::Ident)) {
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::Var;
+      Expr *e = make_expr(ExprKind::Var);
       e->name = peek().value;
       advance();
       e->range = range_from(start);
@@ -1939,8 +1937,7 @@ private:
     if (at(TokKind::TypeVar)) {
       // 'n in expression position refers to the numeric value of the
       // type variable. Treat it as a Var lookup; sema will resolve.
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::Var;
+      Expr *e = make_expr(ExprKind::Var);
       e->name = peek().value;
       advance();
       e->range = range_from(start);
@@ -1949,8 +1946,7 @@ private:
     if (at(TokKind::LParen)) {
       advance();
       if (consume(TokKind::RParen)) {
-        Expr *e = arena_.make<Expr>();
-        e->kind = ExprKind::UnitLit;
+        Expr *e = make_expr(ExprKind::UnitLit);
         e->range = range_from(start);
         return e;
       }
@@ -1959,8 +1955,7 @@ private:
       if (consume(TokKind::Colon)) {
         TypeNode *ty = parse_type();
         expect(TokKind::RParen);
-        Expr *e = arena_.make<Expr>();
-        e->kind = ExprKind::Cast;
+        Expr *e = make_expr(ExprKind::Cast);
         e->value = first;
         e->ty = ty;
         e->range = range_from(start);
@@ -1973,8 +1968,7 @@ private:
         while (consume(TokKind::Comma))
           elems.push_back(parse_expr());
         expect(TokKind::RParen);
-        Expr *e = arena_.make<Expr>();
-        e->kind = ExprKind::Tuple;
+        Expr *e = make_expr(ExprKind::Tuple);
         e->n_children = u32(elems.size());
         e->children = arena_.copy_array(elems.data(), elems.size());
         e->range = range_from(start);
@@ -2024,14 +2018,12 @@ private:
           }
         }
         // Build Cons(e0, Cons(e1, ..., Cons(eN, Nil()))) from the right.
-        Expr *acc = arena_.make<Expr>();
-        acc->kind = ExprKind::Call;
+        Expr *acc = make_expr(ExprKind::Call);
         acc->name = interner_.intern("Nil");
         acc->n_children = 0;
         acc->range = range_from(start);
         for (size_t i = elems.size(); i > 0; i--) {
-          Expr *cons = arena_.make<Expr>();
-          cons->kind = ExprKind::Call;
+          Expr *cons = make_expr(ExprKind::Call);
           cons->name = interner_.intern("Cons");
           Expr *args[2] = {elems[i - 1], acc};
           cons->n_children = 2;
@@ -2050,8 +2042,7 @@ private:
           elems.push_back(parse_expr());
       }
       expect(TokKind::RBracket);
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::Vector;
+      Expr *e = make_expr(ExprKind::Vector);
       e->n_children = u32(elems.size());
       e->children = arena_.copy_array(elems.data(), elems.size());
       e->range = range_from(start);
@@ -2110,8 +2101,7 @@ private:
             break;
         }
         expect(TokKind::RBrace);
-        Expr *e = arena_.make<Expr>();
-        e->kind = ExprKind::StructUpdate;
+        Expr *e = make_expr(ExprKind::StructUpdate);
         e->value = base;
         e->n_fields = u32(fields.size());
         e->fields = arena_.copy_vec(fields);
@@ -2140,8 +2130,7 @@ private:
           break;
       }
       expect(TokKind::RBrace);
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::StructLit;
+      Expr *e = make_expr(ExprKind::StructLit);
       e->n_fields = u32(fields.size());
       e->fields = arena_.copy_vec(fields);
       e->range = range_from(start);
@@ -2163,8 +2152,7 @@ private:
           break;
       }
       expect(TokKind::RBrace);
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::Match;
+      Expr *e = make_expr(ExprKind::Match);
       e->body = scrut;
       e->n_arms = u32(arms.size());
       e->arms = arena_.copy_vec(arms);
@@ -2172,8 +2160,7 @@ private:
       return e;
     }
     if (consume(TokKind::Kw_throw)) {
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::Throw;
+      Expr *e = make_expr(ExprKind::Throw);
       if (!at(TokKind::Semicolon) && !at(TokKind::RBrace))
         e->value = parse_expr();
       e->range = range_from(start);
@@ -2196,8 +2183,7 @@ private:
           break;
       }
       expect(TokKind::RBrace);
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::Try;
+      Expr *e = make_expr(ExprKind::Try);
       e->body = body;
       e->n_arms = u32(arms.size());
       e->arms = arena_.copy_vec(arms);
@@ -2214,8 +2200,7 @@ private:
           args.push_back(parse_expr());
       }
       expect(TokKind::RParen);
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::Call;
+      Expr *e = make_expr(ExprKind::Call);
       e->name = interner_.intern("sail_assert");
       e->n_children = u32(args.size());
       e->children = arena_.copy_array(args.data(), args.size());
@@ -2225,8 +2210,7 @@ private:
     if (consume(TokKind::Kw_foreach)) {
       // foreach (i from lo to hi [by step]) body
       // also: foreach (i from lo downto hi)
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::Foreach;
+      Expr *e = make_expr(ExprKind::Foreach);
       bool full = false;
       if (consume(TokKind::LParen)) {
         if (at(TokKind::Ident)) {
@@ -2260,8 +2244,7 @@ private:
       Expr *cond = parse_expr();
       expect(TokKind::Kw_do);
       Expr *body = parse_expr();
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::While;
+      Expr *e = make_expr(ExprKind::While);
       e->cond = cond;
       e->body = body;
       e->range = range_from(start);
@@ -2271,8 +2254,7 @@ private:
       Expr *body = parse_expr();
       expect(TokKind::Kw_until);
       Expr *cond = parse_expr();
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::Repeat;
+      Expr *e = make_expr(ExprKind::Repeat);
       e->body = body;
       e->cond = cond;
       e->range = range_from(start);
@@ -2286,8 +2268,7 @@ private:
       if (consume(TokKind::Kw_else)) {
         else_e = parse_expr();
       }
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::If;
+      Expr *e = make_expr(ExprKind::If);
       e->cond = cond;
       e->then_e = then_e;
       e->else_e = else_e;
@@ -2301,8 +2282,7 @@ private:
       Expr *value = parse_expr();
       expect(TokKind::Kw_in);
       Expr *body = parse_expr();
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::Let;
+      Expr *e = make_expr(ExprKind::Let);
       e->pat = p;
       e->value = value;
       e->body = body;
@@ -2310,8 +2290,7 @@ private:
       return e;
     }
     if (consume(TokKind::Kw_return)) {
-      Expr *e = arena_.make<Expr>();
-      e->kind = ExprKind::Return;
+      Expr *e = make_expr(ExprKind::Return);
       if (!at(TokKind::Semicolon) && !at(TokKind::RBrace))
         e->value = parse_expr();
       e->range = range_from(start);
@@ -2320,8 +2299,7 @@ private:
     diag_.error(peek().loc, std::string("expected expression, got ") +
                                 tok_kind_str(peek().kind));
     advance();
-    Expr *e = arena_.make<Expr>();
-    e->kind = ExprKind::UnitLit;
+    Expr *e = make_expr(ExprKind::UnitLit);
     e->range = range_from(start);
     return e;
   }
@@ -2350,8 +2328,7 @@ private:
       // If we see `in`, this is the expression form: build a Let expr.
       if (consume(TokKind::Kw_in)) {
         Expr *body = parse_expr();
-        Expr *let = arena_.make<Expr>();
-        let->kind = ExprKind::Let;
+        Expr *let = make_expr(ExprKind::Let);
         let->pat = pat;
         let->value = value;
         let->body = body;
@@ -2361,8 +2338,7 @@ private:
       }
       // Statement form: produce a Let with empty body; the block builds
       // a chain of nested Lets so that scope works correctly.
-      Expr *let = arena_.make<Expr>();
-      let->kind = ExprKind::Let;
+      Expr *let = make_expr(ExprKind::Let);
       let->pat = pat;
       let->value = value;
       let->ty = ty;
@@ -2385,8 +2361,7 @@ private:
         break;
     }
     expect(TokKind::RBrace);
-    Expr *block = arena_.make<Expr>();
-    block->kind = ExprKind::Block;
+    Expr *block = make_expr(ExprKind::Block);
     block->n_children = u32(stmts.size());
     block->children = arena_.copy_array(stmts.data(), stmts.size());
     block->range = range_from(start);
@@ -2409,8 +2384,7 @@ private:
       pos_ = saved; // backtrack — this `:` belongs to a caller.
       return inner;
     }
-    Pattern *t = arena_.make<Pattern>();
-    t->kind = PatKind::Typed;
+    Pattern *t = make_pattern(PatKind::Typed);
     t->inner = inner;
     t->ty = ty;
     t->range = SourceRange{start, peek().loc};
@@ -2425,8 +2399,7 @@ private:
     Pattern *p = parse_pattern_atom();
     if (p && consume(TokKind::Colon)) {
       TypeNode *ty = parse_type();
-      Pattern *t = arena_.make<Pattern>();
-      t->kind = PatKind::Typed;
+      Pattern *t = make_pattern(PatKind::Typed);
       t->inner = p;
       t->ty = ty;
       t->range = SourceRange{start, peek().loc};
@@ -2452,8 +2425,7 @@ private:
         if (c)
           kids.push_back(c);
       }
-      Pattern *cat = arena_.make<Pattern>();
-      cat->kind = PatKind::BitsConcat;
+      Pattern *cat = make_pattern(PatKind::BitsConcat);
       cat->n_children = u32(kids.size());
       cat->children = arena_.copy_array(kids.data(), kids.size());
       cat->range = SourceRange{start, peek().loc};
@@ -2467,8 +2439,7 @@ private:
     // the chain via head/tail extracts.
     if (p && consume(TokKind::ColonColon)) {
       Pattern *rest = parse_pattern(); // recursive => right-assoc
-      Pattern *cons = arena_.make<Pattern>();
-      cons->kind = PatKind::Constructor;
+      Pattern *cons = make_pattern(PatKind::Constructor);
       cons->name = interner_.intern("Cons");
       Pattern *kids[2] = {p, rest};
       cons->n_children = 2;
@@ -2479,8 +2450,7 @@ private:
     // pat as name
     if (p && consume(TokKind::Kw_as)) {
       if (at(TokKind::Ident)) {
-        Pattern *outer = arena_.make<Pattern>();
-        outer->kind = PatKind::As;
+        Pattern *outer = make_pattern(PatKind::As);
         outer->name = peek().value;
         outer->inner = p;
         outer->range = SourceRange{start, peek().loc};
@@ -2597,15 +2567,13 @@ private:
         }
       }
       // Build Cons(p0, Cons(p1, ..., Cons(pN, Nil()))).
-      Pattern *acc = arena_.make<Pattern>();
-      acc->kind = PatKind::Constructor;
+      Pattern *acc = make_pattern(PatKind::Constructor);
       acc->name = interner_.intern("Nil");
       acc->n_children = 0;
       acc->range.begin = start;
       acc->range.end = peek().loc;
       for (size_t i = elems.size(); i > 0; i--) {
-        Pattern *cons = arena_.make<Pattern>();
-        cons->kind = PatKind::Constructor;
+        Pattern *cons = make_pattern(PatKind::Constructor);
         cons->name = interner_.intern("Cons");
         Pattern *kids[2] = {elems[i - 1], acc};
         cons->n_children = 2;
