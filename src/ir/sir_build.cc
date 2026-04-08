@@ -577,6 +577,36 @@ private:
     return i < fn_tn->n_children ? fn_tn->children[i] : nullptr;
   }
 
+  // True iff the callee identified by `name_id` has at least one
+  // parameter that depends on a polymorphic numeric type variable —
+  // either a sema `Bits('n)` (with width = 0) or any TypeNode form
+  // that mentions a typevar in its width nexp / Implicit slot. Used
+  // by the case-split-on-bounded-set rewrite to skip plain (T -> U)
+  // callees, which gain nothing from being case-split.
+  bool callee_has_poly_param(u32 name_id) {
+    if (const Type *fnt = fn_global(name_id)) {
+      for (u32 ci = 0; ci < fnt->n_children; ci++) {
+        const Type *pt = fnt->children[ci];
+        if (pt && pt->kind == TypeKind::Bits && pt->width == 0)
+          return true;
+      }
+    }
+    if (const TypeNode *fn_tn = fn_sig_node(name_id)) {
+      for (u32 ci = 0;; ci++) {
+        const TypeNode *p = sig_param_node(fn_tn, ci);
+        if (!p)
+          break;
+        if (p->kind == TypeNodeKind::Implicit)
+          return true;
+        if ((p->kind == TypeNodeKind::IntLit || p->kind == TypeNodeKind::Atom ||
+             p->kind == TypeNodeKind::Range || p->kind == TypeNodeKind::Bits) &&
+            p->width_nexp && p->width_nexp->kind == NExpKind::Var)
+          return true;
+      }
+    }
+    return false;
+  }
+
   // Same idea, but for the sema-lowered `Type *` shape: a function
   // type is `Fn{[A, B], C}` for arity > 1 — except that sema also
   // collapses `(A,B) -> C` to `Fn{[Tuple{A,B}], C}`. Returns nullptr
@@ -3155,40 +3185,7 @@ private:
         // We do this only when the callee has at least one parameter
         // that depends on a polymorphic numeric variable, so calls
         // to plain (T -> U) functions don't get duplicated for free.
-        bool callee_has_poly_param = false;
-        {
-          if (const Type *fnt0 = fn_global(callee_fd->name.id)) {
-            for (u32 ci = 0; ci < fnt0->n_children && !callee_has_poly_param;
-                 ci++) {
-              const Type *pt = fnt0->children[ci];
-              if (!pt)
-                continue;
-              if (pt->kind == TypeKind::Bits && pt->width == 0)
-                callee_has_poly_param = true;
-            }
-          }
-          if (const TypeNode *fn_tn0 = fn_sig_node(callee_fd->name.id)) {
-            auto walk_param = [&](const TypeNode *p) {
-              if (!p)
-                return;
-              if (p->kind == TypeNodeKind::Implicit)
-                callee_has_poly_param = true;
-              if ((p->kind == TypeNodeKind::IntLit ||
-                   p->kind == TypeNodeKind::Atom ||
-                   p->kind == TypeNodeKind::Range ||
-                   p->kind == TypeNodeKind::Bits) &&
-                  p->width_nexp && p->width_nexp->kind == NExpKind::Var)
-                callee_has_poly_param = true;
-            };
-            for (u32 ci = 0;; ci++) {
-              const TypeNode *p = sig_param_node(fn_tn0, ci);
-              if (!p)
-                break;
-              walk_param(p);
-            }
-          }
-        }
-        if (callee_has_poly_param) {
+        if (callee_has_poly_param(callee_fd->name.id)) {
           for (u32 i = 0; i < e->n_children; i++) {
             Expr *arg = e->children[i];
             if (arg && arg->kind == ExprKind::If && arg->then_e &&
