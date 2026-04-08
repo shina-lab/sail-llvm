@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace sail {
 
@@ -84,9 +85,9 @@ public:
     add_extern("sail_print_int", st(SKind::Unit), {st(SKind::FInt, 64)});
     add_extern("sail_print_bits", st(SKind::Unit),
                {st(SKind::FInt, 64), st(SKind::FInt, 32)});
-    add_extern("sail_throw", st(SKind::Unit), {st(SKind::FInt, 64)});
-    add_extern("sail_exn_check_and_clear", st(SKind::FInt, 32), {});
-    add_extern("sail_exn_get_tag", st(SKind::FInt, 64), {});
+    // (No exception runtime: throws and catches are pure SIR control
+    // flow with the payload carried in the return tuple alongside
+    // the status field. See compute_may_throw / enqueue_spec.)
     add_extern("sail_string_concat", st(SKind::Str),
                {st(SKind::Str), st(SKind::Str)});
     add_extern("sail_dec_str", st(SKind::Str), {st(SKind::FInt, 64)});
@@ -118,6 +119,11 @@ public:
     // Build a name -> FunDef map so Call lowering can find callees
     // without iterating prog_.functions linearly.
     for (FunDef *fd : prog_.functions) funcs_by_name_[fd->name.id] = fd;
+
+    // Determine which user functions may let an exception escape.
+    // Done before any specialization is queued so that enqueue_spec()
+    // can wrap each may-throw function's return type in {T, i64}.
+    compute_may_throw();
 
     // Emit a global per register.
     for (const auto &kv : prog_.registers) {
@@ -218,6 +224,32 @@ private:
 
   // Monomorphisation: name id -> FunDef* (for callee lookup).
   std::unordered_map<uint32_t, FunDef *> funcs_by_name_;
+  // Set of FunDef name ids whose body can let an exception escape.
+  // Computed by compute_may_throw() before we lower any specialization.
+  // Functions in this set get their return type rewritten from `T` to
+  // `{T, payload, status}` (status: 0=ok, 1=threw; payload is the
+  // value passed to `throw`); each call site to such a function gets
+  // an inline status check + branch that either propagates the error
+  // tuple back or hands the payload to the nearest enclosing catch.
+  std::unordered_set<uint32_t> may_throw_funcs_;
+  // The original (user-declared) return type of the function being
+  // lowered. While inside a may-throw function this is the unwrapped
+  // T, not the wrapped {T, payload, status} tuple — used by `throw`
+  // and call-site error checks to build the error-return tuple.
+  SType cur_user_ret_ty_{};
+  // Stack of pending exception landings. Each entry is a (handler
+  // basic block, payload alloca) pair. Pushed on entry to a `try`
+  // body, popped on exit. When non-empty, an in-flight exception
+  // (from `throw` or a call-site status check) stores its payload
+  // into the alloca and branches to the handler block, where the
+  // catch arm reads the payload back via load. When the stack is
+  // empty, in-flight exceptions inline a full error-return tuple at
+  // the throw site.
+  struct ExnLanding {
+    uint32_t handler_bb;
+    ValueId payload_slot;  // alloca pointer
+  };
+  std::vector<ExnLanding> exn_landing_stack_;
   // Specialization cache: spec key -> mangled callee name.
   std::unordered_map<std::string, std::string> spec_cache_;
   // Worklist of (FunDef*, param types, mangled name) waiting to build.
@@ -318,6 +350,96 @@ private:
     return s;
   }
 
+  // ---------- may-throw inference (AST level) ----------
+  //
+  // Walk every FunDef body and decide whether the function can let an
+  // exception escape upward to its caller. A function may throw if its
+  // body contains a `throw` expression OR a call to a may-throw user
+  // function, EXCLUDING any sub-expression enclosed by a `try` whose
+  // first catch arm is a wildcard pattern (a wildcard fully consumes
+  // the throw effect). Selective catches are conservatively treated
+  // as not consuming.
+  //
+  // We collect, for each function, (1) whether the body has a direct
+  // visible throw and (2) the set of user-function names called from
+  // visible positions, then propagate may-throw to fixpoint over the
+  // call graph.
+  void walk_throws_collect(Expr *e, bool &direct,
+                           std::unordered_set<uint32_t> &calls) {
+    if (!e) return;
+    switch (e->kind) {
+      case ExprKind::Throw:
+        direct = true;
+        walk_throws_collect(e->value, direct, calls);
+        return;
+      case ExprKind::Try: {
+        // A wildcard first arm consumes any throw escaping the body.
+        bool consumes = (e->n_arms > 0 && e->arms[0].pat &&
+                         e->arms[0].pat->kind == PatKind::Wildcard);
+        if (!consumes) walk_throws_collect(e->body, direct, calls);
+        // Catch arms themselves can re-throw or call may-throw fns;
+        // those escapes do leave the surrounding Try.
+        for (uint32_t i = 0; i < e->n_arms; i++) {
+          walk_throws_collect(e->arms[i].guard, direct, calls);
+          walk_throws_collect(e->arms[i].body, direct, calls);
+        }
+        return;
+      }
+      case ExprKind::Call:
+        if (e->name.valid()) calls.insert(e->name.id);
+        // Fall through to walk arguments below.
+        break;
+      default:
+        break;
+    }
+    for (uint32_t i = 0; i < e->n_children; i++)
+      walk_throws_collect(e->children[i], direct, calls);
+    walk_throws_collect(e->cond, direct, calls);
+    walk_throws_collect(e->then_e, direct, calls);
+    walk_throws_collect(e->else_e, direct, calls);
+    walk_throws_collect(e->value, direct, calls);
+    walk_throws_collect(e->body, direct, calls);
+    for (uint32_t i = 0; i < e->n_arms; i++) {
+      walk_throws_collect(e->arms[i].guard, direct, calls);
+      walk_throws_collect(e->arms[i].body, direct, calls);
+    }
+    for (uint32_t i = 0; i < e->n_fields; i++)
+      walk_throws_collect(e->fields[i].value, direct, calls);
+    walk_throws_collect(e->idx_lo, direct, calls);
+    walk_throws_collect(e->idx_hi, direct, calls);
+    walk_throws_collect(e->iter_lo, direct, calls);
+    walk_throws_collect(e->iter_hi, direct, calls);
+    walk_throws_collect(e->iter_step, direct, calls);
+  }
+
+  void compute_may_throw() {
+    struct Info {
+      bool direct = false;
+      std::unordered_set<uint32_t> calls;
+    };
+    std::unordered_map<uint32_t, Info> info;
+    info.reserve(prog_.functions.size());
+    for (FunDef *fd : prog_.functions) {
+      Info &i = info[fd->name.id];
+      walk_throws_collect(fd->body, i.direct, i.calls);
+      if (i.direct) may_throw_funcs_.insert(fd->name.id);
+    }
+    bool changed = true;
+    while (changed) {
+      changed = false;
+      for (const auto &kv : info) {
+        if (may_throw_funcs_.count(kv.first)) continue;
+        for (uint32_t callee : kv.second.calls) {
+          if (may_throw_funcs_.count(callee)) {
+            may_throw_funcs_.insert(kv.first);
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+
   // Schedule a specialization for the given function with the
   // declared-signature parameter types. Used for the initial pass over
   // prog_.functions and for any function that's a "natural" entry point.
@@ -362,8 +484,21 @@ private:
   }
 
   // Schedule (or look up) a specialization. Returns the mangled name.
+  // For may-throw functions the declared return type T is wrapped to
+  // {T, payload, status} so the optimizer sees the entire exception
+  // path in pure SIR. status: 0=ok / 1=threw; payload: i64 carrying
+  // the value passed to `throw` (i64 because the only payload type
+  // we currently support in source is `int`; once exception unions
+  // are declared this will become the union's SType).
   std::string enqueue_spec(FunDef *fd, std::vector<SType> params, SType ret,
                            std::string mangled) {
+    if (may_throw_funcs_.count(fd->name.id)) {
+      SType value_ty = ret;
+      if (value_ty.k == SKind::Unit) value_ty = st(SKind::FInt, 64);
+      ret = out_->make_tuple_ty({value_ty,
+                                 st(SKind::FInt, 64),   // payload
+                                 st(SKind::FInt, 64)}); // status
+    }
     std::string key = spec_key(fd->name.id, params);
     auto it = spec_cache_.find(key);
     if (it != spec_cache_.end()) return it->second;
@@ -661,42 +796,79 @@ private:
           locals_[fd->params[fd_idx]->name.id] = param_vals[i];
       }
     }
-    expected_ty_stack_.push_back(cur_->return_ty);
+    // If this function may throw, its return type was wrapped to
+    // {T, payload, status} by enqueue_spec. Save the unwrapped (user)
+    // T for body lowering and for the success-return tuple.
+    bool may_throw = may_throw_funcs_.count(fd->name.id) != 0;
+    SType user_ret_ty = cur_->return_ty;
+    exn_landing_stack_.clear();
+    if (may_throw && cur_->return_ty.k == SKind::Tuple &&
+        cur_->return_ty.n_elems == 3) {
+      user_ret_ty = cur_->return_ty.elems[0];
+    }
+    cur_user_ret_ty_ = user_ret_ty;
+    expected_ty_stack_.push_back(may_throw ? user_ret_ty : cur_->return_ty);
     ValueId result = lower_expr(fd->body);
     expected_ty_stack_.pop_back();
-    // Infer the actual return type from the body's result if the
-    // declared return type was Unit/Unknown. This matters for
-    // polymorphic functions whose signature has no explicit return.
-    if (result != kInvalidValue) {
-      SType actual = value_ty_for(result);
-      if (cur_->return_ty.k == SKind::Unit && actual.k != SKind::Unit) {
-        cur_->return_ty = actual;
-      } else if (cur_->return_ty.k == SKind::FInt && actual.k == SKind::FBits) {
-        // Body produced a bitvector but the upstream inference guessed
-        // a plain int. Prefer the body's view.
-        cur_->return_ty = actual;
-      } else if (cur_->return_ty.k == SKind::Tuple && actual.k == SKind::Tuple &&
-                 actual.n_elems == cur_->return_ty.n_elems) {
-        // Tuple return: prefer the body's view if any element width
-        // differs from the declared one. Handles polymorphic returns
-        // like \`(bits('n), bool)\` where the declared default is
-        // bits(64) but the body produces bits(N) for the call-site N.
-        for (uint32_t i = 0; i < actual.n_elems; i++) {
-          if (actual.elems[i].k != cur_->return_ty.elems[i].k ||
-              actual.elems[i].width != cur_->return_ty.elems[i].width) {
-            cur_->return_ty = actual;
-            break;
+    if (!may_throw) {
+      // Infer the actual return type from the body's result if the
+      // declared return type was Unit/Unknown. This matters for
+      // polymorphic functions whose signature has no explicit return.
+      if (result != kInvalidValue) {
+        SType actual = value_ty_for(result);
+        if (cur_->return_ty.k == SKind::Unit && actual.k != SKind::Unit) {
+          cur_->return_ty = actual;
+        } else if (cur_->return_ty.k == SKind::FInt && actual.k == SKind::FBits) {
+          // Body produced a bitvector but the upstream inference guessed
+          // a plain int. Prefer the body's view.
+          cur_->return_ty = actual;
+        } else if (cur_->return_ty.k == SKind::Tuple && actual.k == SKind::Tuple &&
+                   actual.n_elems == cur_->return_ty.n_elems) {
+          // Tuple return: prefer the body's view if any element width
+          // differs from the declared one. Handles polymorphic returns
+          // like \`(bits('n), bool)\` where the declared default is
+          // bits(64) but the body produces bits(N) for the call-site N.
+          for (uint32_t i = 0; i < actual.n_elems; i++) {
+            if (actual.elems[i].k != cur_->return_ty.elems[i].k ||
+                actual.elems[i].width != cur_->return_ty.elems[i].width) {
+              cur_->return_ty = actual;
+              break;
+            }
           }
         }
       }
+      SInstr retI;
+      retI.k = IKind::Ret;
+      retI.ty = cur_->return_ty;
+      if (cur_->return_ty.k != SKind::Unit && result != kInvalidValue) {
+        retI.args.push_back(result);
+      }
+      cur_->instrs.push_back(std::move(retI));
+    } else {
+      // Success return: wrap the body's result in {value, 0, 0}.
+      // Each `throw` and call-site error propagation inlines its
+      // own {zero, payload, 1} return at the throw/check site, so
+      // there's no shared exit-error block here.
+      ValueId v;
+      if (result == kInvalidValue || user_ret_ty.k == SKind::Unit) {
+        v = (user_ret_ty.k == SKind::Unit) ? emit_const_int(0)
+                                           : emit_zero_of(user_ret_ty);
+      } else {
+        v = coerce(result, user_ret_ty);
+      }
+      ValueId zero_payload = emit_const_int(0, 64);
+      ValueId ok_status = emit_const_int(0, 64);
+      SInstr mk;
+      mk.k = IKind::MakeTuple;
+      mk.ty = cur_->return_ty;
+      mk.args = {v, zero_payload, ok_status};
+      ValueId ok = emit(std::move(mk));
+      SInstr retI;
+      retI.k = IKind::Ret;
+      retI.ty = cur_->return_ty;
+      retI.args = {ok};
+      cur_->instrs.push_back(std::move(retI));
     }
-    SInstr retI;
-    retI.k = IKind::Ret;
-    retI.ty = cur_->return_ty;
-    if (cur_->return_ty.k != SKind::Unit && result != kInvalidValue) {
-      retI.args.push_back(result);
-    }
-    cur_->instrs.push_back(std::move(retI));
     // Push the (possibly updated) return type back into the spec
     // cache so future call sites pick up the body-inferred type.
     spec_return_ty_[std::string(interner_.str(cur_->name))] = cur_->return_ty;
@@ -795,6 +967,66 @@ private:
     i.ty = st(SKind::FInt, width);
     i.int_val = v;
     return emit(std::move(i));
+  }
+
+  // Build a zero value of the given SIR type. Used by may-throw
+  // functions on the error-return path: the {T, status} return tuple
+  // still needs a well-typed first element even when no real value
+  // is available. For tuples we recursively construct a tuple of
+  // zeros; for ints/bits/bool/unit we emit a width-appropriate ConstInt.
+  ValueId emit_zero_of(SType ty) {
+    switch (ty.k) {
+      case SKind::Bool:
+        return emit_const_int(0, 1);
+      case SKind::FInt:
+      case SKind::FBits:
+        return emit_const_int(0, ty.width ? ty.width : 64);
+      case SKind::Tuple: {
+        std::vector<ValueId> args;
+        args.reserve(ty.n_elems);
+        for (uint32_t i = 0; i < ty.n_elems; i++) {
+          SType et = ty.elems[i];
+          if (et.k == SKind::Unit) et = st(SKind::FInt, 64);
+          args.push_back(emit_zero_of(et));
+        }
+        SInstr mk;
+        mk.k = IKind::MakeTuple;
+        mk.ty = ty;
+        mk.args = std::move(args);
+        return emit(std::move(mk));
+      }
+      case SKind::Str: {
+        SInstr s;
+        s.k = IKind::ConstStr;
+        s.ty = st(SKind::Str);
+        s.str_val = interner_.intern("");
+        return emit(std::move(s));
+      }
+      case SKind::Unit:
+      default:
+        return emit_const_int(0, 64);
+    }
+  }
+
+  // Emit an inline error return from the current may-throw function:
+  // builds the {zero, payload, 1} tuple and Rets it. The current
+  // basic block is left terminated; the caller should open a fresh
+  // dead block before continuing to lower successor statements.
+  // Precondition: cur_->return_ty is the wrapped {T, i64, i64} tuple
+  // and cur_user_ret_ty_ is T.
+  void emit_error_return_inline(ValueId payload) {
+    ValueId zero_v = emit_zero_of(cur_user_ret_ty_);
+    ValueId one = emit_const_int(1, 64);
+    SInstr mk;
+    mk.k = IKind::MakeTuple;
+    mk.ty = cur_->return_ty;
+    mk.args = {zero_v, payload, one};
+    ValueId err = emit(std::move(mk));
+    SInstr ret;
+    ret.k = IKind::Ret;
+    ret.ty = cur_->return_ty;
+    ret.args = {err};
+    cur_->instrs.push_back(std::move(ret));
   }
 
   // Coerce a value to the given target SIR type by inserting zext /
@@ -2061,7 +2293,57 @@ private:
           c.callee = interner_.intern(mangled);
           c.ty = ret_ty;
           c.args = std::move(args);
-          return emit(std::move(c));
+          ValueId call_result = emit(std::move(c));
+          // If the callee may throw, ret_ty is the wrapped
+          // {T, payload, status} tuple. Extract the user value, test
+          // the status field, and on a non-zero status either:
+          //   - propagate to the nearest enclosing `try` handler by
+          //     storing the callee's payload into its alloca and
+          //     branching, OR
+          //   - inline an error return from the current function with
+          //     the same payload.
+          if (may_throw_funcs_.count(callee_fd->name.id) &&
+              ret_ty.k == SKind::Tuple && ret_ty.n_elems == 3) {
+            SType user_ty = ret_ty.elems[0];
+            SInstr extv;
+            extv.k = IKind::TupleField;
+            extv.args = {call_result};
+            extv.int_val = 0;
+            extv.ty = user_ty;
+            ValueId value = emit(std::move(extv));
+            SInstr extp;
+            extp.k = IKind::TupleField;
+            extp.args = {call_result};
+            extp.int_val = 1;
+            extp.ty = st(SKind::FInt, 64);
+            ValueId callee_payload = emit(std::move(extp));
+            SInstr exts;
+            exts.k = IKind::TupleField;
+            exts.args = {call_result};
+            exts.int_val = 2;
+            exts.ty = st(SKind::FInt, 64);
+            ValueId status = emit(std::move(exts));
+            ValueId zero = emit_const_int(0, 64);
+            SInstr cmp;
+            cmp.k = IKind::ICmpNe;
+            cmp.ty = st(SKind::Bool);
+            cmp.args = {status, zero};
+            ValueId cond = emit(std::move(cmp));
+            uint32_t bb_err = cur_->fresh_block();
+            uint32_t bb_cont = cur_->fresh_block();
+            emit_cond_br(cond, bb_err, bb_cont);
+            emit_label(bb_err);
+            if (!exn_landing_stack_.empty()) {
+              const ExnLanding &l = exn_landing_stack_.back();
+              emit_store(l.payload_slot, callee_payload, st(SKind::FInt, 64));
+              emit_br(l.handler_bb);
+            } else {
+              emit_error_return_inline(callee_payload);
+            }
+            emit_label(bb_cont);
+            return value;
+          }
+          return call_result;
         }
         // Map Sail names to runtime names for builtins.
         Symbol callee;
@@ -2875,56 +3157,63 @@ private:
         return emit(std::move(i));
       }
       case ExprKind::Throw: {
-        // Phase 3: lower throw to a runtime call that sets the TLS
-        // pending flag. We pass tag=0 since we don't yet track exception
-        // values; that's deferred to the explicit-error-return rewrite.
-        if (e->value) lower_expr(e->value);  // evaluate for side-effects
-        ValueId zero = emit_const_int(0);
-        SInstr c;
-        c.k = IKind::Call;
-        c.callee = interner_.intern("sail_throw");
-        c.ty = st(SKind::Unit);
-        c.args = {zero};
-        emit(std::move(c));
+        // Pure-SIR error propagation. The payload is carried inline:
+        //   - Inside a `try`: store it into the handler's payload
+        //     alloca and branch to the handler block. The handler
+        //     loads it back and binds the catch pattern.
+        //   - At function level: build {zero, payload, 1} and Ret.
+        // Inference guarantees one of the two cases applies.
+        ValueId payload;
+        if (e->value) {
+          payload = lower_expr(e->value);
+          payload = coerce(payload, st(SKind::FInt, 64));
+        } else {
+          payload = emit_const_int(0, 64);
+        }
+        if (!exn_landing_stack_.empty()) {
+          const ExnLanding &l = exn_landing_stack_.back();
+          emit_store(l.payload_slot, payload, st(SKind::FInt, 64));
+          emit_br(l.handler_bb);
+        } else {
+          emit_error_return_inline(payload);
+        }
+        // Open a fresh dead block so subsequent statements in the
+        // enclosing Block don't try to insert into the now-terminated
+        // current block. Codegen drops unreachable instructions.
+        emit_label(cur_->fresh_block());
         return kInvalidValue;
       }
       case ExprKind::Try: {
-        // Phase 3 placeholder: lower the try body, then if the runtime
-        // pending flag is set, dispatch to the catch arms. Catch
-        // patterns bind any constructor sub-pattern variables to zero
-        // (we don't yet propagate the actual exception payload through
-        // the runtime).
-        ValueId bv = lower_expr(e->body);
-        SInstr chk;
-        chk.k = IKind::Call;
-        chk.callee = interner_.intern("sail_exn_check_and_clear");
-        chk.ty = st(SKind::FInt, 32);
-        ValueId pending = emit(std::move(chk));
-        ValueId zero = emit_const_int(0, 32);
-        SInstr cmp;
-        cmp.k = IKind::ICmpNe;
-        cmp.ty = st(SKind::Bool);
-        cmp.args = {pending, zero};
-        ValueId c = emit(std::move(cmp));
+        // Allocate a per-try payload slot in the entry block. Throws
+        // and call-site error checks inside the body store their
+        // payload here before branching to bb_handler; the handler
+        // loads it back to bind catch patterns. mem2reg promotes the
+        // alloca to SSA registers post-lowering, so the payload flows
+        // as a phi at the LLVM level despite the SIR using memory.
+        ValueId payload_slot = emit_alloca(st(SKind::FInt, 64));
         uint32_t bb_handler = cur_->fresh_block();
         uint32_t bb_join = cur_->fresh_block();
-        emit_cond_br(c, bb_handler, bb_join);
+        exn_landing_stack_.push_back({bb_handler, payload_slot});
+        ValueId bv = lower_expr(e->body);
+        exn_landing_stack_.pop_back();
+        emit_br(bb_join);
+        // Catch handler block: load the payload, bind catch-pattern
+        // variables to it, run the (first) catch arm. Multi-arm
+        // dispatch is a follow-up; today's single test uses `_ =>`.
         emit_label(bb_handler);
-        // Bind any catch arm pattern variables to zero so the body
-        // bodies type-check. Iterate every arm so multi-arm catches
-        // also bind their pattern names.
+        ValueId payload = emit_load(payload_slot, st(SKind::FInt, 64));
         for (uint32_t i = 0; i < e->n_arms; i++) {
           MatchArm *a = &e->arms[i];
           if (a->pat) {
-            // Bind constructor sub-patterns and var patterns to a
-            // dummy zero value of the right shape.
-            ValueId dummy = emit_const_int(0);
-            bind_pattern_locals(a->pat, dummy, st(SKind::FInt, 64));
+            bind_pattern_locals(a->pat, payload, st(SKind::FInt, 64));
           }
         }
         if (e->n_arms > 0 && e->arms[0].body) lower_expr(e->arms[0].body);
         emit_br(bb_join);
         emit_label(bb_join);
+        // Try-as-expression value isn't modeled (matches the previous
+        // placeholder's behavior — it returned the body's value, which
+        // is undefined on the catch path).
         return bv;
       }
       case ExprKind::StructUpdate: {
