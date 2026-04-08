@@ -375,7 +375,6 @@ private:
       // consume the body as ordinary decls until it hits $else or
       // $endif, both of which are handled by the cases below.
       Decl *d = make_decl(DeclKind::Pragma);
-      d->range = range_from(start);
       return d;
     }
     if (consume(TokKind::HashElse)) {
@@ -402,13 +401,11 @@ private:
         advance();
       }
       Decl *d = make_decl(DeclKind::Pragma);
-      d->range = range_from(start);
       return d;
     }
     // Stray $endif at top level: consume and continue.
     if (consume(TokKind::HashEndif)) {
       Decl *d = make_decl(DeclKind::Pragma);
-      d->range = range_from(start);
       return d;
     }
     // Shouldn't get here, but be defensive.
@@ -480,7 +477,6 @@ private:
       if (at(TokKind::Ident))
         advance();
       Decl *d = make_decl(DeclKind::Pragma);
-      d->range = range_from(start);
       return d;
     }
     case TokKind::Ident: {
@@ -493,7 +489,6 @@ private:
         skip_balanced_until([&] { return at_top_level_decl_start(); },
                             /*stop_on_unbalanced_close=*/false);
         Decl *d = make_decl(DeclKind::Pragma);
-        d->range = range_from(start);
         return d;
       }
       diag_.error(peek().loc,
@@ -523,7 +518,6 @@ private:
     Decl *d = make_decl(DeclKind::TypeAlias);
     d->name = name;
     d->type = t;
-    d->range = range_from(start);
     return d;
   }
 
@@ -550,7 +544,6 @@ private:
       vs[0].name = var_name;
       d->enum_vars = vs;
       d->is_clause = true;
-      d->range = range_from(start);
       return d;
     }
     expect(TokKind::Equal);
@@ -573,7 +566,6 @@ private:
       d->name = name;
       d->n_enum_vars = u32(vars.size());
       d->enum_vars = arena_.copy_vec(vars);
-      d->range = range_from(start);
       return d;
     }
     while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
@@ -601,7 +593,6 @@ private:
     d->name = name;
     d->n_enum_vars = u32(vars.size());
     d->enum_vars = arena_.copy_vec(vars);
-    d->range = range_from(start);
     return d;
   }
 
@@ -640,7 +631,6 @@ private:
     d->name = name;
     d->n_fields = u32(fields.size());
     d->fields = arena_.copy_vec(fields);
-    d->range = range_from(start);
     return d;
   }
 
@@ -670,7 +660,6 @@ private:
       arr[0] = v;
       d->union_vars = arr;
       d->is_clause = true;
-      d->range = range_from(start);
       return d;
     }
     skip_paren_group();
@@ -697,7 +686,6 @@ private:
     d->name = name;
     d->n_union_vars = u32(vars.size());
     d->union_vars = arena_.copy_vec(vars);
-    d->range = range_from(start);
     return d;
   }
 
@@ -716,7 +704,6 @@ private:
     d->name = name;
     d->type = ty;
     d->expr = init;
-    d->range = range_from(start);
     return d;
   }
 
@@ -758,7 +745,6 @@ private:
     if (!alts.empty()) {
       d->bf_field_names = arena_.copy_vec(alts); // reuse field for alt list
     }
-    d->range = range_from(start);
     return d;
   }
 
@@ -823,7 +809,6 @@ private:
       Decl *d = make_decl(DeclKind::ValSpec);
       d->name = fname;
       d->type = ty;
-      d->range = range_from(start);
       return d;
     }
     // `scattered union name` is a forward declaration. Emit an empty
@@ -841,7 +826,6 @@ private:
       d->name = uname;
       d->n_union_vars = 0;
       d->union_vars = nullptr;
-      d->range = range_from(start);
       return d;
     }
     // `scattered enum name` — same shape as scattered union, emit
@@ -856,7 +840,6 @@ private:
       d->name = ename;
       d->n_enum_vars = 0;
       d->enum_vars = nullptr;
-      d->range = range_from(start);
       return d;
     }
     // Other scattered kinds (mapping): parse the name and drop the body.
@@ -868,7 +851,6 @@ private:
     // Skip until next decl
     skip_to_next_decl();
     Decl *d = make_decl(DeclKind::Scattered);
-    d->range = range_from(start);
     return d;
   }
 
@@ -881,7 +863,6 @@ private:
     skip_balanced_until([&] { return at_top_level_decl_start(); },
                         /*stop_on_unbalanced_close=*/false);
     Decl *d = make_decl(DeclKind::Clause);
-    d->range = range_from(start);
     return d;
   }
 
@@ -979,7 +960,6 @@ private:
       // Couldn't find `=`. Bail out as a no-op decl.
       skip_to_next_decl();
       Decl *d = make_decl(DeclKind::Mapping);
-      d->range = range_from(start);
       return d;
     }
     expect(TokKind::LBrace);
@@ -1046,7 +1026,6 @@ private:
       Decl *d = make_decl(DeclKind::FunDef);
       d->name = fn_name;
       d->fun = fd;
-      d->range = range_from(start);
       return d;
     };
     Decl *d = build_match_fn(name, lhs_ty, rhs_ty, arms);
@@ -1124,7 +1103,6 @@ private:
     }
     expect(TokKind::RBrace);
     Decl *d = make_decl(DeclKind::Bitfield);
-    d->range = range_from(start);
     d->name = bf_name;
     d->bf_width = width ? width : 64;
     d->bf_n_fields = u32(names.size());
@@ -1146,7 +1124,6 @@ private:
     if (!at(TokKind::Eof) && !at_top_level_decl_start())
       advance();
     Decl *d = make_decl(DeclKind::Fixity);
-    d->range = range_from(start);
     return d;
   }
 
@@ -1155,7 +1132,6 @@ private:
     // constraint <constraint> ;  — skip until next top-level
     skip_to_next_decl();
     Decl *d = make_decl(DeclKind::Constraint);
-    d->range = range_from(start);
     return d;
   }
 
@@ -1175,7 +1151,6 @@ private:
       }
     }
     Decl *d = make_decl(DeclKind::Include);
-    d->range = range_from(start);
     return d;
   }
 
@@ -1185,7 +1160,6 @@ private:
     // approximate by skipping until the next top-level start.
     skip_to_next_decl();
     Decl *d = make_decl(DeclKind::Pragma);
-    d->range = range_from(start);
     return d;
   }
 
@@ -1204,7 +1178,6 @@ private:
              !at(TokKind::Kw_default))
         advance();
     }
-    d->range = range_from(start);
     return d;
   }
 
@@ -1343,7 +1316,6 @@ private:
     Decl *d = make_decl(DeclKind::FunDef);
     d->name = name;
     d->fun = fd;
-    d->range = range_from(start);
     // Mutually-recursive function group: `function f(x) = ... and
     // g(y) = ... and h(z) = ...`. Each `and` introduces another
     // FunDef that shares the outer `function` keyword. We push the
@@ -1405,7 +1377,6 @@ private:
     Decl *d = make_decl(DeclKind::FunDef);
     d->name = name;
     d->fun = fd;
-    d->range = range_from(start);
     return d;
   }
 
@@ -1474,7 +1445,6 @@ private:
     Decl *d = make_decl(DeclKind::ValSpec);
     d->name = name;
     d->type = ty;
-    d->range = range_from(start);
     return d;
   }
 
@@ -1519,7 +1489,6 @@ private:
     d->name = name;
     d->type = ty;
     d->expr = e;
-    d->range = range_from(start);
     return d;
   }
 

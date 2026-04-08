@@ -271,7 +271,6 @@ struct FunDef {
 
 struct Decl {
   DeclKind kind;
-  SourceRange range;
   Symbol name;
   TypeNode *type = nullptr; // ValSpec, Let with type, TypeAlias body
   Expr *expr = nullptr;     // Let
