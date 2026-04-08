@@ -225,15 +225,6 @@ Type *make_fn(Arena &a, const std::vector<Type *> &params, Type *ret) {
   return t;
 }
 
-} // namespace
-
-Type *make_builtin_print_endline(Arena &arena) {
-  return make_fn(arena, {make_simple(arena, TypeKind::String)},
-                 make_simple(arena, TypeKind::Unit));
-}
-
-namespace {
-
 class Sema {
 public:
   Sema(Arena &a, Interner &i, DiagEngine &d, ElaboratedProgram *out)

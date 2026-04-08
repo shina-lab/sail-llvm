@@ -121,9 +121,6 @@ struct ElaboratedProgram {
 void type_check(const std::vector<File> &files, Arena &type_arena,
                 Interner &interner, DiagEngine &diag, ElaboratedProgram *out);
 
-// Look up a builtin (Phase 1: print_endline, etc.)
-Type *make_builtin_print_endline(Arena &arena);
-
 } // namespace sail
 
 #endif
