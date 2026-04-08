@@ -943,15 +943,30 @@ private:
           cur_->return_ty = actual;
         } else if (cur_->return_ty.k == SKind::Tuple && actual.k == SKind::Tuple &&
                    actual.n_elems == cur_->return_ty.n_elems) {
-          // Tuple return: prefer the body's view if any element width
-          // differs from the declared one. Handles polymorphic returns
-          // like \`(bits('n), bool)\` where the declared default is
-          // bits(64) but the body produces bits(N) for the call-site N.
-          for (uint32_t i = 0; i < actual.n_elems; i++) {
-            if (actual.elems[i].k != cur_->return_ty.elems[i].k ||
-                actual.elems[i].width != cur_->return_ty.elems[i].width) {
-              cur_->return_ty = actual;
+          // Tuple return: only prefer the body's view when the
+          // declared tuple has at least one default-width element
+          // (k=Unit or width=0). If every declared element is
+          // already concrete, the call site evaluated the polymorphic
+          // return shape ahead of time (see the alu_compute /
+          // bits('n)-tuple path in the Call handler) and we should
+          // keep that, not let body-inference downgrade it back to
+          // i64.
+          bool has_default = false;
+          for (uint32_t i = 0; i < cur_->return_ty.n_elems; i++) {
+            const SType &de = cur_->return_ty.elems[i];
+            if (de.k == SKind::Unit || (de.k == SKind::FInt && de.width == 0) ||
+                (de.k == SKind::FBits && de.width == 0)) {
+              has_default = true;
               break;
+            }
+          }
+          if (has_default) {
+            for (uint32_t i = 0; i < actual.n_elems; i++) {
+              if (actual.elems[i].k != cur_->return_ty.elems[i].k ||
+                  actual.elems[i].width != cur_->return_ty.elems[i].width) {
+                cur_->return_ty = actual;
+                break;
+              }
             }
           }
         }
@@ -2638,16 +2653,28 @@ private:
           // args, and remember the result so it ends up both in the
           // spec key (so e.g. fetch(1) and fetch(2) get distinct
           // specs) and the queued spec's return type.
-          int64_t lit_ret_width = 0;
-          bool has_lit_ret_width = false;
+          // Try to evaluate the callee's polymorphic return shape
+          // using bindings derived from the call args. The bindings
+          // come from two sources:
+          //   1. Literal int args paired with `int('n)`/`atom('n)`/
+          //      `range('n)` source params: bind 'n -> int_val.
+          //   2. FBits-typed args paired with `bits('n)` source
+          //      params: bind 'n -> arg's SIR width.
+          // Then evaluate the return type — supports:
+          //   * `bits(width_nexp)`        -> FBits(eval(nexp))
+          //   * `(bits(N1), bits(N2), ..., bool, ...)` Tuple of fixed
+          //     and width-dependent elements.
+          // We package the result as a single string suffix that
+          // gets appended to both the spec key and the mangled name
+          // so distinct evaluated return shapes get distinct specs.
+          std::string ret_suffix;
+          SType lit_ret_ty = st(SKind::Unit);
+          bool has_lit_ret = false;
           {
             auto sit = prog_.fn_signature_node.find(callee_fd->name.id);
-            if (sit != prog_.fn_signature_node.end() && sit->second &&
-                sit->second->kind == TypeNodeKind::Fn &&
-                sit->second->result &&
-                sit->second->result->kind == TypeNodeKind::Bits &&
-                sit->second->result->width_nexp) {
-              const TypeNode *fn_tn = sit->second;
+            const TypeNode *fn_tn =
+                (sit != prog_.fn_signature_node.end()) ? sit->second : nullptr;
+            if (fn_tn && fn_tn->kind == TypeNodeKind::Fn && fn_tn->result) {
               auto sig_pi = [&](uint32_t i) -> const TypeNode * {
                 if (fn_tn->n_children == 1 && fn_tn->children[0] &&
                     fn_tn->children[0]->kind == TypeNodeKind::Tuple) {
@@ -2656,19 +2683,32 @@ private:
                 }
                 return i < fn_tn->n_children ? fn_tn->children[i] : nullptr;
               };
-              // Use a *fresh* binding scope so we don't accidentally
-              // pick up typevars bound by the surrounding spec's
-              // build_specialization. Only literal call args may
-              // contribute. If none do, we leave the suffix unset.
               std::unordered_map<uint32_t, int64_t> saved = typevar_bindings_;
               typevar_bindings_.clear();
               bool any_bound = false;
+              uint32_t implicit_off = 0;
+              // Count leading implicit params so we can skip them
+              // when matching call args to source params (call args
+              // exclude implicits, source params include them).
+              for (uint32_t k = 0;; k++) {
+                const TypeNode *pk = sig_pi(k);
+                if (!pk || pk->kind != TypeNodeKind::Implicit) break;
+                if (pk->width_nexp &&
+                    pk->width_nexp->kind == NExpKind::Var &&
+                    pk->width_nexp->name.valid()) {
+                  // The implicit param's typevar will get bound by
+                  // a later non-implicit param (e.g. bits('n)
+                  // arg) — skip for now.
+                }
+                implicit_off++;
+              }
               for (uint32_t i = 0; i < e->n_children; i++) {
-                const TypeNode *pt = sig_pi(i);
+                const TypeNode *pt = sig_pi(i + implicit_off);
                 Expr *arg_e = e->children[i];
-                if (!pt || !arg_e || arg_e->kind != ExprKind::IntLit)
-                  continue;
-                if ((pt->kind == TypeNodeKind::IntLit ||
+                if (!pt) continue;
+                // Source 1: int literal arg paired with `int('n)` etc.
+                if (arg_e && arg_e->kind == ExprKind::IntLit &&
+                    (pt->kind == TypeNodeKind::IntLit ||
                      pt->kind == TypeNodeKind::Atom ||
                      pt->kind == TypeNodeKind::Range) &&
                     pt->width_nexp &&
@@ -2677,20 +2717,87 @@ private:
                   typevar_bindings_[pt->width_nexp->name.id] = arg_e->int_val;
                   any_bound = true;
                 }
+                // Source 2: bits('n) param with FBits-typed arg.
+                if (pt->kind == TypeNodeKind::Bits && pt->width_nexp &&
+                    pt->width_nexp->kind == NExpKind::Var &&
+                    pt->width_nexp->name.valid() &&
+                    i < arg_tys.size() &&
+                    arg_tys[i].k == SKind::FBits && arg_tys[i].width > 0) {
+                  typevar_bindings_[pt->width_nexp->name.id] = arg_tys[i].width;
+                  any_bound = true;
+                }
               }
-              int64_t w = 0;
-              if (any_bound && eval_nexp(fn_tn->result->width_nexp, &w) &&
-                  w > 0 && w <= 4096) {
-                lit_ret_width = w;
-                has_lit_ret_width = true;
+              if (any_bound) {
+                // Evaluate the return type. Two shapes:
+                //   * Bits(width_nexp) -> FBits(w)
+                //   * Tuple(...) -> Tuple of evaluated elements
+                const TypeNode *rt = fn_tn->result;
+                auto eval_one = [&](const TypeNode *tn,
+                                    SType *out_st) -> bool {
+                  if (!tn) return false;
+                  if (tn->kind == TypeNodeKind::Bool) {
+                    *out_st = st(SKind::Bool);
+                    return true;
+                  }
+                  if (tn->kind == TypeNodeKind::Bits && tn->width_nexp) {
+                    int64_t w = 0;
+                    if (eval_nexp(tn->width_nexp, &w) && w > 0 &&
+                        w <= 4096) {
+                      *out_st = st(SKind::FBits, uint32_t(w));
+                      return true;
+                    }
+                    return false;
+                  }
+                  if (tn->kind == TypeNodeKind::Bits && tn->bits_width) {
+                    *out_st = st(SKind::FBits, uint32_t(tn->bits_width));
+                    return true;
+                  }
+                  if (tn->kind == TypeNodeKind::Bool) {
+                    *out_st = st(SKind::Bool);
+                    return true;
+                  }
+                  return false;
+                };
+                if (rt->kind == TypeNodeKind::Bits && rt->width_nexp) {
+                  SType w_ty;
+                  if (eval_one(rt, &w_ty)) {
+                    lit_ret_ty = w_ty;
+                    has_lit_ret = true;
+                    ret_suffix = "$R" + std::to_string(w_ty.width);
+                  }
+                } else if (rt->kind == TypeNodeKind::Tuple &&
+                           rt->n_children > 0 && rt->n_children <= 8) {
+                  std::vector<SType> elems;
+                  bool ok = true;
+                  for (uint32_t i = 0; i < rt->n_children; i++) {
+                    SType e_ty;
+                    if (!eval_one(rt->children[i], &e_ty)) {
+                      ok = false;
+                      break;
+                    }
+                    elems.push_back(e_ty);
+                  }
+                  if (ok) {
+                    SType tt = out_->make_tuple_ty(elems);
+                    lit_ret_ty = tt;
+                    has_lit_ret = true;
+                    ret_suffix = "$RT";
+                    for (const SType &e : elems) {
+                      append_mangle(ret_suffix, e);
+                      ret_suffix += "_";
+                    }
+                    if (!ret_suffix.empty() && ret_suffix.back() == '_')
+                      ret_suffix.pop_back();
+                  }
+                }
               }
               typevar_bindings_ = std::move(saved);
             }
           }
           // Compute the spec key, look up or queue the spec.
           std::string key = spec_key(callee_fd->name.id, arg_tys);
-          if (has_lit_ret_width) {
-            key += "|R" + std::to_string(lit_ret_width);
+          if (has_lit_ret) {
+            key += "|" + ret_suffix;
           }
           auto cit = spec_cache_.find(key);
           std::string mangled;
@@ -2734,22 +2841,24 @@ private:
             } else {
               ret_ty = infer_body_return_type(callee_fd->body, arg_tys, callee_fd);
             }
-            // If we already evaluated a concrete return width from
-            // the literal call args (above), prefer it over the
-            // body-inference fallback. This is what makes
-            // `fetch(1)` see ret_ty=FBits 8 instead of FInt 64.
-            if (has_lit_ret_width) {
-              ret_ty = st(SKind::FBits, uint32_t(lit_ret_width));
+            // If we already evaluated a concrete return type from
+            // the call args (above), prefer it over the body-
+            // inference fallback. This is what makes `fetch(1)` see
+            // ret_ty=FBits 8 instead of FInt 64, and what makes
+            // `alu_compute(...)` see {FBits 8, Bool} instead of
+            // {FInt 64, Bool}.
+            if (has_lit_ret) {
+              ret_ty = lit_ret_ty;
             }
             std::string base(interner_.str(callee_fd->name));
             mangled = mangle_spec(base, arg_tys);
-            // Append the evaluated literal return width so distinct
-            // call-site widths get distinct mangled names. Without
-            // this, fetch(1)'s spec (return bits(8)) and fetch(2)'s
-            // spec (return bits(16)) would both be `@fetch$i64` and
-            // collide at link time.
-            if (has_lit_ret_width) {
-              mangled += "$R" + std::to_string(lit_ret_width);
+            // Append the evaluated literal return type so distinct
+            // call-site return shapes get distinct mangled names.
+            // Without this, fetch(1)'s spec (return bits(8)) and
+            // fetch(2)'s spec (return bits(16)) would both be
+            // `@fetch$i64` and collide at link time.
+            if (has_lit_ret) {
+              mangled += ret_suffix;
             }
             enqueue_spec(callee_fd, arg_tys, ret_ty, mangled);
             // enqueue_spec wraps may-throw return types to
@@ -3987,6 +4096,30 @@ private:
               break;
             }
           }
+        }
+        // If sema gave us a Tuple result with default-width elements
+        // (Bits with width=0 widened to i64) and the surrounding
+        // expected type is a more specific Tuple, prefer expected.
+        // This is what makes alu_compute's body match return
+        // {bits(8), bool} instead of {i64, bool} when the call site
+        // already evaluated the polymorphic 'os to 8.
+        auto tuple_has_default = [](const SType &t) {
+          if (t.k != SKind::Tuple) return false;
+          for (uint32_t i = 0; i < t.n_elems; i++) {
+            const SType &e = t.elems[i];
+            if (e.k == SKind::Unit) return true;
+            if (e.k == SKind::FBits && e.width == 0) return true;
+            if (e.k == SKind::FInt && e.width == 0) return true;
+          }
+          return false;
+        };
+        if (!expected_ty_stack_.empty() &&
+            expected_ty_stack_.back().k == SKind::Tuple &&
+            result_ty.k == SKind::Tuple &&
+            result_ty.n_elems == expected_ty_stack_.back().n_elems &&
+            tuple_has_default(result_ty) &&
+            !tuple_has_default(expected_ty_stack_.back())) {
+          result_ty = expected_ty_stack_.back();
         }
         if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
             expected_ty_stack_.back().k != SKind::Unit) {
