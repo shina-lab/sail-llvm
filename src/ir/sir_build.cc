@@ -2108,13 +2108,8 @@ private:
     if (!e)
       return kInvalidValue;
     switch (e->kind) {
-    case ExprKind::IntLit: {
-      SInstr i;
-      i.k = IKind::ConstInt;
-      i.ty = st(SKind::FInt, 64);
-      i.int_val = e->int_val;
-      return emit(std::move(i));
-    }
+    case ExprKind::IntLit:
+      return emit_const_int(e->int_val);
     case ExprKind::StringLit: {
       SInstr i;
       i.k = IKind::ConstStr;
