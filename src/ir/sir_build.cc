@@ -1392,6 +1392,37 @@ private:
     return kInvalidValue;
   }
 
+  // Extract literal `hi`/`lo` from a Sail slice/index expression.
+  // Both `bv[hi..lo]` (idx_hi populated) and `bv[i]` (idx_hi null) are
+  // supported; the latter yields hi == lo == i. Returns false if the
+  // bounds aren't both int literals.
+  bool parse_slice_bounds(Expr *idx_lo_e, Expr *idx_hi_e, int64_t *hi_out,
+                          int64_t *lo_out) {
+    if (!idx_lo_e || idx_lo_e->kind != ExprKind::IntLit) return false;
+    if (idx_hi_e && idx_hi_e->kind == ExprKind::IntLit) {
+      *hi_out = idx_lo_e->int_val;
+      *lo_out = idx_hi_e->int_val;
+    } else {
+      *hi_out = *lo_out = idx_lo_e->int_val;
+    }
+    return true;
+  }
+
+  // Build a VecUpdate that replaces element `idx_e` of `vec_val`
+  // (typed `vec_ty`, an SKind::Vector) with the coerced `rhs`. Returns
+  // the new vector value. Shared by every assignment lowering whose
+  // LHS is a single-index access into a vector-typed receiver.
+  ValueId emit_vec_update(ValueId vec_val, SType vec_ty, Expr *idx_e,
+                          ValueId rhs) {
+    ValueId idx = lower_expr(idx_e);
+    idx = coerce(idx, st(SKind::FInt, 64));
+    SType elem_ty = (vec_ty.elems && vec_ty.n_elems > 0)
+                        ? vec_ty.elems[0]
+                        : st(SKind::FInt, 64);
+    ValueId new_elem = coerce(rhs, elem_ty);
+    return emit_op(IKind::VecUpdate, vec_ty, {vec_val, idx, new_elem});
+  }
+
   // Splice `rhs` into the `[lo..hi]` window of bitvector `base_val`
   // (typed `base_ty`, an FBits). Returns a new value of the same type
   // with the rhs bits sitting at positions [lo..hi] and the rest copied
@@ -3322,18 +3353,12 @@ private:
             lhs->idx_lo->kind == ExprKind::IntLit) {
           ValueId bv_v = lower_expr(lhs->value);
           SType bv_ty = value_ty_for(bv_v);
-          if (bv_ty.k == SKind::FBits) {
-            int64_t hi, lo;
-            if (lhs->idx_hi && lhs->idx_hi->kind == ExprKind::IntLit) {
-              hi = lhs->idx_lo->int_val;
-              lo = lhs->idx_hi->int_val;
-            } else {
-              hi = lo = lhs->idx_lo->int_val;
-            }
-            if (lo >= 0 && hi >= lo && hi < int64_t(bv_ty.width)) {
-              ValueId merged = splice_bits(bv_v, bv_ty, rhs, lo, hi);
-              return update_field_chain(lhs->value, merged);
-            }
+          int64_t hi, lo;
+          if (bv_ty.k == SKind::FBits &&
+              parse_slice_bounds(lhs->idx_lo, lhs->idx_hi, &hi, &lo) &&
+              lo >= 0 && hi >= lo && hi < int64_t(bv_ty.width)) {
+            ValueId merged = splice_bits(bv_v, bv_ty, rhs, lo, hi);
+            return update_field_chain(lhs->value, merged);
           }
         }
         // Index assignment with a non-Var base: x[i][j] = rhs,
@@ -3345,17 +3370,7 @@ private:
           ValueId base_v = lower_expr(lhs->value);
           SType base_t = value_ty_for(base_v);
           if (base_t.k == SKind::Vector) {
-            ValueId idx = lower_expr(lhs->idx_lo);
-            idx = coerce(idx, st(SKind::FInt, 64));
-            SType elem_ty = (base_t.elems && base_t.n_elems > 0)
-                                ? base_t.elems[0]
-                                : st(SKind::FInt, 64);
-            ValueId new_elem = coerce(rhs, elem_ty);
-            SInstr upd;
-            upd.k = IKind::VecUpdate;
-            upd.ty = base_t;
-            upd.args = {base_v, idx, new_elem};
-            ValueId updated = emit(std::move(upd));
+            ValueId updated = emit_vec_update(base_v, base_t, lhs->idx_lo, rhs);
             return update_field_chain(lhs->value, updated);
           }
         }
@@ -3367,17 +3382,7 @@ private:
           ValueId vec_v = lower_expr(lhs->value);
           SType vec_ty = value_ty_for(vec_v);
           if (vec_ty.k == SKind::Vector) {
-            ValueId idx = lower_expr(lhs->idx_lo);
-            idx = coerce(idx, st(SKind::FInt, 64));
-            SType elem_ty = (vec_ty.elems && vec_ty.n_elems > 0)
-                                ? vec_ty.elems[0]
-                                : st(SKind::FInt, 64);
-            ValueId new_elem = coerce(rhs, elem_ty);
-            SInstr upd;
-            upd.k = IKind::VecUpdate;
-            upd.ty = vec_ty;
-            upd.args = {vec_v, idx, new_elem};
-            ValueId updated = emit(std::move(upd));
+            ValueId updated = emit_vec_update(vec_v, vec_ty, lhs->idx_lo, rhs);
             return update_field_chain(lhs->value, updated);
           }
         }
@@ -3406,21 +3411,10 @@ private:
         if (is_vector_base) {
           VarSink sink = load_var_sink(lhs->value->name.id);
           if (!sink.ok) return kInvalidValue;
-          ValueId base_val = sink.value;
-          SType base_ty = sink.ty;
-          if (base_ty.k != SKind::Vector) return kInvalidValue;
-          ValueId idx_v = lower_expr(lhs->idx_lo);
-          idx_v = coerce(idx_v, st(SKind::FInt, 64));
-          SType elem_ty = (base_ty.elems && base_ty.n_elems > 0)
-                              ? base_ty.elems[0]
-                              : st(SKind::FInt, 64);
-          ValueId new_elem = coerce(rhs, elem_ty);
-          SInstr upd;
-          upd.k = IKind::VecUpdate;
-          upd.ty = base_ty;
-          upd.args = {base_val, idx_v, new_elem};
-          ValueId updated = emit(std::move(upd));
-          store_var_sink(sink, updated, base_ty);
+          if (sink.ty.k != SKind::Vector) return kInvalidValue;
+          ValueId updated =
+              emit_vec_update(sink.value, sink.ty, lhs->idx_lo, rhs);
+          store_var_sink(sink, updated, sink.ty);
           return kInvalidValue;
         }
         // Slice assignment whose base is *itself* an indexing
@@ -3435,18 +3429,12 @@ private:
             lhs->idx_lo->kind == ExprKind::IntLit) {
           ValueId base_val = lower_expr(lhs->value);
           SType base_ty = value_ty_for(base_val);
-          if (base_ty.k == SKind::FBits) {
-            int64_t hi, lo;
-            if (lhs->idx_hi && lhs->idx_hi->kind == ExprKind::IntLit) {
-              hi = lhs->idx_lo->int_val;
-              lo = lhs->idx_hi->int_val;
-            } else {
-              hi = lo = lhs->idx_lo->int_val;
-            }
-            if (lo >= 0 && hi >= lo && hi < int64_t(base_ty.width)) {
-              ValueId merged = splice_bits(base_val, base_ty, rhs, lo, hi);
-              return update_field_chain(lhs->value, merged);
-            }
+          int64_t hi, lo;
+          if (base_ty.k == SKind::FBits &&
+              parse_slice_bounds(lhs->idx_lo, lhs->idx_hi, &hi, &lo) &&
+              lo >= 0 && hi >= lo && hi < int64_t(base_ty.width)) {
+            ValueId merged = splice_bits(base_val, base_ty, rhs, lo, hi);
+            return update_field_chain(lhs->value, merged);
           }
         }
         // Bitvector slice assignment: v[hi..lo] = rhs (or v[i] = rhs).
@@ -3460,16 +3448,10 @@ private:
           ValueId base_val = sink.value;
           SType base_ty = sink.ty;
           if (base_ty.k != SKind::FBits) return kInvalidValue;
-          uint32_t total_w = base_ty.width;
           int64_t hi, lo;
-          if (lhs->idx_hi && lhs->idx_hi->kind == ExprKind::IntLit) {
-            // Sail dec order: bv[hi..lo]
-            hi = lhs->idx_lo->int_val;
-            lo = lhs->idx_hi->int_val;
-          } else {
-            hi = lo = lhs->idx_lo->int_val;
-          }
-          if (lo < 0 || hi < lo || hi >= int64_t(total_w))
+          if (!parse_slice_bounds(lhs->idx_lo, lhs->idx_hi, &hi, &lo))
+            return kInvalidValue;
+          if (lo < 0 || hi < lo || hi >= int64_t(base_ty.width))
             return kInvalidValue;
           ValueId merged = splice_bits(base_val, base_ty, rhs, lo, hi);
           store_var_sink(sink, merged, base_ty);
