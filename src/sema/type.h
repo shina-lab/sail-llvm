@@ -38,27 +38,6 @@ struct Type {
   u32 struct_name_id = 0;
 };
 
-inline bool type_eq(const Type *a, const Type *b) {
-  if (a == b)
-    return true;
-  if (!a || !b)
-    return false;
-  if (a->kind != b->kind)
-    return false;
-  if (a->kind == TypeKind::Bits)
-    return a->width == b->width;
-  if (a->kind == TypeKind::Tuple || a->kind == TypeKind::Fn) {
-    if (a->n_children != b->n_children)
-      return false;
-    for (u32 i = 0; i < a->n_children; i++)
-      if (!type_eq(a->children[i], b->children[i]))
-        return false;
-    if (a->kind == TypeKind::Fn)
-      return type_eq(a->result, b->result);
-  }
-  return true;
-}
-
 const char *type_name(TypeKind k);
 
 } // namespace sail
