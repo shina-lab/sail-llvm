@@ -327,6 +327,23 @@ private:
     return &it->second[size_t(variant_tag)];
   }
 
+  // Build an aggregate (struct or array) by inserting each `args[k]`,
+  // coerced into the field type returned by `field_ty(k)`. Used by
+  // MakeTuple, VecLit, and UnionMake — every site that walks an
+  // SInstr's args list and shoves them into an LLVM aggregate.
+  template <typename FieldTyFn>
+  llvm::Value *insert_into_aggregate(llvm::IRBuilder<> &b, llvm::Type *agg_ty,
+                                     const std::vector<ValueId> &args,
+                                     unsigned field_count, FieldTyFn field_ty) {
+    llvm::Value *agg = llvm::UndefValue::get(agg_ty);
+    for (u32 k = 0; k < args.size() && k < field_count; k++) {
+      llvm::Type *ft = field_ty(k);
+      llvm::Value *v = coerce_field(b, val_for(args[k], ft), ft);
+      agg = b.CreateInsertValue(agg, v, k);
+    }
+    return agg;
+  }
+
   // Coerce a value into a target aggregate-element type. Integer fields
   // get a width-correcting zext/trunc; other types pass through if they
   // already match, otherwise fall back to a null of the target type so
@@ -848,15 +865,9 @@ private:
         break;
       }
       auto *st_ty = llvm::cast<llvm::StructType>(tty);
-      llvm::Value *agg = llvm::UndefValue::get(st_ty);
-      for (u32 k = 0; k < i.args.size(); k++) {
-        if (k >= st_ty->getNumElements())
-          break;
-        llvm::Type *ft = st_ty->getElementType(k);
-        llvm::Value *v = coerce_field(b, val_for(i.args[k], ft), ft);
-        agg = b.CreateInsertValue(agg, v, k);
-      }
-      value_map_[i.result] = agg;
+      value_map_[i.result] = insert_into_aggregate(
+          b, st_ty, i.args, st_ty->getNumElements(),
+          [&](unsigned k) { return st_ty->getElementType(k); });
       break;
     }
     case IKind::TupleField: {
@@ -905,14 +916,9 @@ private:
       }
       auto *arr_ty = llvm::cast<llvm::ArrayType>(vec_ty_llvm);
       llvm::Type *et = arr_ty->getElementType();
-      llvm::Value *agg = llvm::UndefValue::get(arr_ty);
-      for (u32 k = 0; k < i.args.size(); k++) {
-        if (k >= arr_ty->getNumElements())
-          break;
-        llvm::Value *v = coerce_field(b, val_for(i.args[k], et), et);
-        agg = b.CreateInsertValue(agg, v, k);
-      }
-      value_map_[i.result] = agg;
+      value_map_[i.result] =
+          insert_into_aggregate(b, arr_ty, i.args, arr_ty->getNumElements(),
+                                [&](unsigned) { return et; });
       break;
     }
     case IKind::VecAccess: {
@@ -959,16 +965,13 @@ private:
           lookup_variant_fields(union_ty.struct_name_id, i.int_val);
       if (variant_fields && !variant_fields->empty()) {
         llvm::StructType *vt = variant_payload_type(*variant_fields);
-        llvm::Value *agg = llvm::UndefValue::get(vt);
-        for (u32 k = 0; k < i.args.size() && k < vt->getNumElements(); k++) {
-          llvm::Type *ft = vt->getElementType(k);
-          // Aggregate field type mismatch falls back to a null of the
-          // field type so insertvalue stays well-typed. Real mismatches
-          // here would indicate a sir_build/codegen disagreement about
-          // variant layout and would surface as test failures.
-          llvm::Value *v = coerce_field(b, val_for(i.args[k], ft), ft);
-          agg = b.CreateInsertValue(agg, v, k);
-        }
+        // Aggregate field type mismatch falls back to a null of the
+        // field type so insertvalue stays well-typed. Real mismatches
+        // here would indicate a sir_build/codegen disagreement about
+        // variant layout and would surface as test failures.
+        llvm::Value *agg = insert_into_aggregate(
+            b, vt, i.args, vt->getNumElements(),
+            [&](unsigned k) { return vt->getElementType(k); });
         // Bitcast the payload buffer pointer (the [N x i8] array
         // field) to a pointer-to-variant-struct and store. With
         // opaque pointers the bitcast is a no-op at the IR level —
