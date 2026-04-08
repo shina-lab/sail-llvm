@@ -1217,21 +1217,36 @@ private:
       t = unknown();
       break;
     case ExprKind::Try:
-    case ExprKind::Match:
+    case ExprKind::Match: {
       // Both forms walk a scrutinee/body in e->body and a list of
-      // MatchArms; the difference is purely runtime semantics.
-      check_expr(e->body);
+      // MatchArms; the difference is purely runtime semantics. The
+      // result type is the *widest* non-Unknown arm body type — same
+      // rule the SIR builder's body-shape inference uses (and the
+      // reason it matters is read_gpr-style dispatch where every arm
+      // returns a concrete bits(N) but the slot needs to fit the
+      // widest one).
+      Type *body_t = check_expr(e->body);
+      Type *widest = nullptr;
+      if (e->kind == ExprKind::Try && body_t &&
+          body_t->kind != TypeKind::Unknown)
+        widest = body_t;
       for (u32 i = 0; i < e->n_arms; i++) {
         MatchArm *a = &e->arms[i];
         if (a->pat)
           bind_pattern(a->pat, unknown());
         if (a->guard)
           check_expr(a->guard);
-        if (a->body)
-          check_expr(a->body);
+        Type *arm_t = a->body ? check_expr(a->body) : nullptr;
+        if (!arm_t || arm_t->kind == TypeKind::Unknown)
+          continue;
+        if (!widest)
+          widest = arm_t;
+        else if (arm_t->kind == widest->kind && arm_t->width > widest->width)
+          widest = arm_t;
       }
-      t = unknown();
+      t = widest ? widest : unknown();
       break;
+    }
     case ExprKind::StructLit:
     case ExprKind::StructUpdate:
       if (e->kind == ExprKind::StructUpdate)
@@ -1240,20 +1255,62 @@ private:
         check_expr(e->fields[i].value);
       t = unknown();
       break;
-    case ExprKind::Field:
-      if (e->value)
-        check_expr(e->value);
-      t = unknown();
+    case ExprKind::Field: {
+      Type *recv = e->value ? check_expr(e->value) : nullptr;
+      Type *ft = nullptr;
+      if (recv && recv->kind == TypeKind::Tuple && recv->struct_name_id != 0) {
+        auto sit = out_->structs.find(recv->struct_name_id);
+        if (sit != out_->structs.end()) {
+          auto fi = sit->second.field_index.find(e->name.id);
+          if (fi != sit->second.field_index.end() &&
+              fi->second < recv->n_children) {
+            ft = recv->children[fi->second];
+          }
+        }
+      }
+      if (!ft) {
+        // Bitfield field accessor: produce a bits(hi-lo+1) slice. The
+        // global bitfield_field map is keyed by field name id alone
+        // (good enough because field names are typically unique
+        // across bitfields in real Sail).
+        auto bf = out_->bitfield_field.find(e->name.id);
+        if (bf != out_->bitfield_field.end()) {
+          i32 hi, lo;
+          u32 total_w;
+          std::tie(hi, lo, total_w) = bf->second;
+          ft = bits_t(hi - lo + 1);
+        }
+      }
+      t = ft ? ft : unknown();
       break;
-    case ExprKind::Index:
-      if (e->value)
-        check_expr(e->value);
+    }
+    case ExprKind::Index: {
+      Type *recv = e->value ? check_expr(e->value) : nullptr;
       if (e->idx_lo)
         check_expr(e->idx_lo);
       if (e->idx_hi)
         check_expr(e->idx_hi);
+      // Bits slice with literal endpoints. Sail writes `bv[hi..lo]`
+      // so idx_lo holds the high bit and idx_hi the low bit; mirror
+      // the SIR builder's body-shape inference at sir_build.cc:474.
+      if (recv && recv->kind == TypeKind::Bits && e->idx_lo &&
+          e->idx_lo->kind == ExprKind::IntLit && e->idx_hi &&
+          e->idx_hi->kind == ExprKind::IntLit) {
+        i64 hi = e->idx_lo->int_val;
+        i64 lo = e->idx_hi->int_val;
+        if (hi >= lo) {
+          t = bits_t(hi - lo + 1);
+          break;
+        }
+      }
+      if (recv && recv->kind == TypeKind::Vector && recv->n_children > 0 &&
+          recv->children[0]) {
+        t = recv->children[0];
+        break;
+      }
       t = unknown();
       break;
+    }
     case ExprKind::Cast:
       if (e->value)
         check_expr(e->value);
