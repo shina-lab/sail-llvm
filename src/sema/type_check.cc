@@ -897,24 +897,14 @@ private:
     }
     case DeclKind::UnionDef: {
       type_names_.insert(d->name.id);
-      // For clause mode, we append to any existing UnionInfo in
-      // place. For the full-declaration and `scattered union`
-      // forward-declaration forms we create a fresh one if none
-      // exists yet.
-      UnionInfo *info_ptr = nullptr;
-      {
-        auto it = out_->unions.find(d->name.id);
-        if (it != out_->unions.end()) {
-          info_ptr = &it->second;
-        } else {
-          UnionInfo fresh;
-          fresh.name = d->name;
-          auto &slot = out_->unions[d->name.id];
-          slot = std::move(fresh);
-          info_ptr = &slot;
-        }
-      }
-      UnionInfo &info = *info_ptr;
+      // For clause mode we append to any existing UnionInfo in place;
+      // for the full-declaration and `scattered union`
+      // forward-declaration forms we create a fresh one. operator[]
+      // handles both: it default-constructs the slot if missing, and
+      // we just stamp the name onto whatever ends up there.
+      UnionInfo &info = out_->unions[d->name.id];
+      if (!info.name.valid())
+        info.name = d->name;
       u32 base = u32(info.variants.size());
       for (u32 i = 0; i < d->n_union_vars; i++) {
         UnionVariantInfo vi;
