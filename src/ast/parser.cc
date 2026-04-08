@@ -550,20 +550,78 @@ private:
 
   Decl *parse_mapping(SourceLoc start) {
     expect(TokKind::Kw_mapping);
-    if (at(TokKind::Ident)) advance();
-    // Skip until next top-level decl.
-    int depth = 0;
-    while (!at(TokKind::Eof)) {
-      if (depth == 0 && at_top_level_decl_start()) break;
-      if (at(TokKind::LBrace) || at(TokKind::LParen) || at(TokKind::LBracket))
-        depth++;
-      else if (at(TokKind::RBrace) || at(TokKind::RParen) || at(TokKind::RBracket)) {
-        if (depth > 0) depth--;
-      }
+    Symbol name;
+    if (at(TokKind::Ident)) {
+      name = peek().value;
       advance();
     }
+    // `mapping name : LhsTy <-> RhsTy = { lhs1 <-> rhs1, ... }`
+    // Phase 2 supports the forward direction only: each clause's
+    // left side is parsed as a pattern, the right side as an
+    // expression. We synthesize a regular function whose body is a
+    // match over the parameter, so sema and IR don't need to know
+    // mappings exist at all.
+    TypeNode *lhs_ty = nullptr;
+    TypeNode *rhs_ty = nullptr;
+    if (consume(TokKind::Colon)) {
+      lhs_ty = parse_type();
+      if (consume(TokKind::BiArrow)) rhs_ty = parse_type();
+    }
+    // Skip an optional `effect { ... }` annotation, etc., until `=`.
+    if (!at(TokKind::Equal)) {
+      // Tolerate `mapping foo = { ... }` without an explicit type
+      // signature by leaving lhs/rhs as null — sema will fall back
+      // to Unknown and the function still lowers.
+    }
+    if (!consume(TokKind::Equal)) {
+      // Couldn't find `=`. Bail out as a no-op decl.
+      while (!at(TokKind::Eof) && !at_top_level_decl_start()) advance();
+      Decl *d = arena_.make<Decl>();
+      d->kind = DeclKind::Mapping;
+      d->range = range_from(start);
+      return d;
+    }
+    expect(TokKind::LBrace);
+    std::vector<MatchArm> arms;
+    while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+      MatchArm a;
+      a.pat = parse_pattern();
+      if (!consume(TokKind::BiArrow)) {
+        // Bidirectional clauses also accept `=>` in some dialects.
+        consume(TokKind::FatArrow);
+      }
+      a.body = parse_expr();
+      arms.push_back(a);
+      if (!consume(TokKind::Comma)) break;
+    }
+    expect(TokKind::RBrace);
+    // Synthesize the parameter and the match scrutinee.
+    Symbol arg_name = interner_.intern("__map_arg");
+    Param *p = arena_.make<Param>();
+    p->name = arg_name;
+    p->ty = lhs_ty;
+    Param **ps = arena_.make_array<Param *>(1);
+    ps[0] = p;
+    Expr *scrut = arena_.make<Expr>();
+    scrut->kind = ExprKind::Var;
+    scrut->name = arg_name;
+    Expr *m = arena_.make<Expr>();
+    m->kind = ExprKind::Match;
+    m->body = scrut;
+    m->n_arms = uint32_t(arms.size());
+    MatchArm *arr = arena_.make_array<MatchArm>(arms.size());
+    for (size_t i = 0; i < arms.size(); i++) arr[i] = arms[i];
+    m->arms = arr;
+    FunDef *fd = arena_.make<FunDef>();
+    fd->name = name;
+    fd->n_params = 1;
+    fd->params = ps;
+    fd->return_ty = rhs_ty;
+    fd->body = m;
     Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::Mapping;
+    d->kind = DeclKind::FunDef;
+    d->name = name;
+    d->fun = fd;
     d->range = range_from(start);
     return d;
   }
