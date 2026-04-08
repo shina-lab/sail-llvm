@@ -1171,6 +1171,9 @@ private:
       t = unknown();
       break;
     case ExprKind::Try:
+    case ExprKind::Match:
+      // Both forms walk a scrutinee/body in e->body and a list of
+      // MatchArms; the difference is purely runtime semantics.
       check_expr(e->body);
       for (u32 i = 0; i < e->n_arms; i++) {
         MatchArm *a = &e->arms[i];
@@ -1183,33 +1186,14 @@ private:
       }
       t = unknown();
       break;
-    case ExprKind::Match: {
-      check_expr(e->body); // scrutinee stored in body
-      for (u32 i = 0; i < e->n_arms; i++) {
-        MatchArm *a = &e->arms[i];
-        if (a->pat)
-          bind_pattern(a->pat, unknown());
-        if (a->guard)
-          check_expr(a->guard);
-        if (a->body)
-          check_expr(a->body);
-      }
-      t = unknown();
-      break;
-    }
-    case ExprKind::StructLit: {
+    case ExprKind::StructLit:
+    case ExprKind::StructUpdate:
+      if (e->kind == ExprKind::StructUpdate)
+        check_expr(e->value); // base
       for (u32 i = 0; i < e->n_fields; i++)
         check_expr(e->fields[i].value);
       t = unknown();
       break;
-    }
-    case ExprKind::StructUpdate: {
-      check_expr(e->value); // base
-      for (u32 i = 0; i < e->n_fields; i++)
-        check_expr(e->fields[i].value);
-      t = unknown();
-      break;
-    }
     case ExprKind::Field:
       if (e->value)
         check_expr(e->value);
