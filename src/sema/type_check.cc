@@ -182,6 +182,85 @@ public:
   Sema(Arena &a, Interner &i, DiagEngine &d, ElaboratedProgram *out)
       : arena_(a), interner_(i), diag_(d), out_(out) {}
 
+  // Try to evaluate `e` as a compile-time integer constant. Handles
+  // int / bits literals, references to other already-evaluated let
+  // constants, and Call nodes for the standard arith / bitwise / shift
+  // operators applied to other constants. Returns true on success.
+  bool eval_const_expr(const Expr *e, int64_t *out_val) {
+    if (!e) return false;
+    if (e->kind == ExprKind::IntLit) {
+      *out_val = e->int_val;
+      return true;
+    }
+    if (e->kind == ExprKind::BoolLit) {
+      *out_val = e->bool_val ? 1 : 0;
+      return true;
+    }
+    if (e->kind == ExprKind::BitsLit) {
+      std::string text(interner_.str(e->name));
+      int64_t v = 0;
+      if (text.size() >= 2 && text[0] == '0' &&
+          (text[1] == 'x' || text[1] == 'X')) {
+        for (size_t i = 2; i < text.size(); i++) {
+          char c = text[i];
+          if (c == '_') continue;
+          int dgt;
+          if (c >= '0' && c <= '9') dgt = c - '0';
+          else if (c >= 'a' && c <= 'f') dgt = 10 + c - 'a';
+          else if (c >= 'A' && c <= 'F') dgt = 10 + c - 'A';
+          else continue;
+          v = (v << 4) | int64_t(dgt);
+        }
+      } else if (text.size() >= 2 && text[0] == '0' &&
+                 (text[1] == 'b' || text[1] == 'B')) {
+        for (size_t i = 2; i < text.size(); i++) {
+          char c = text[i];
+          if (c == '_') continue;
+          if (c != '0' && c != '1') continue;
+          v = (v << 1) | int64_t(c - '0');
+        }
+      }
+      *out_val = v;
+      return true;
+    }
+    if (e->kind == ExprKind::Var) {
+      auto it = out_->let_const_value.find(e->name.id);
+      if (it == out_->let_const_value.end()) return false;
+      *out_val = it->second;
+      return true;
+    }
+    if (e->kind == ExprKind::Cast && e->value) {
+      // Type ascription doesn't change the integer value.
+      return eval_const_expr(e->value, out_val);
+    }
+    if (e->kind == ExprKind::Call) {
+      std::string n(interner_.str(e->name));
+      if (e->n_children == 1 && (n == "neg" || n == "-")) {
+        int64_t a;
+        if (!eval_const_expr(e->children[0], &a)) return false;
+        *out_val = -a;
+        return true;
+      }
+      if (e->n_children == 2) {
+        int64_t a, b;
+        if (!eval_const_expr(e->children[0], &a)) return false;
+        if (!eval_const_expr(e->children[1], &b)) return false;
+        if (n == "+") { *out_val = a + b; return true; }
+        if (n == "-") { *out_val = a - b; return true; }
+        if (n == "*") { *out_val = a * b; return true; }
+        if (n == "/" && b != 0) { *out_val = a / b; return true; }
+        if (n == "%" && b != 0) { *out_val = a % b; return true; }
+        if (n == "&") { *out_val = a & b; return true; }
+        if (n == "|") { *out_val = a | b; return true; }
+        if (n == "^") { *out_val = a ^ b; return true; }
+        if (n == "<<") { *out_val = a << b; return true; }
+        if (n == ">>") { *out_val = int64_t(uint64_t(a) >> b); return true; }
+        if (n == ">>>") { *out_val = a >> b; return true; }
+      }
+    }
+    return false;
+  }
+
   void run(const std::vector<File> &files) {
     install_builtins();
     // Pass 1a: register all type declarations first, so that subsequent
@@ -362,61 +441,12 @@ private:
             d->type->bits_width > 0 && d->name.valid()) {
           out_->let_const_width[d->name.id] = uint32_t(d->type->bits_width);
         }
-        // If the initializer is a simple int / bits literal, record
-        // its value so the SIR builder can inline it as a constant.
+        // Try to evaluate the initializer as a compile-time integer
+        // constant so the SIR builder can inline references.
         if (d->expr && d->name.valid()) {
-          if (d->expr->kind == ExprKind::IntLit) {
-            out_->let_const_value[d->name.id] = d->expr->int_val;
-          } else if (d->expr->kind == ExprKind::Call &&
-                     d->expr->n_children == 2 &&
-                     d->expr->children[0] &&
-                     d->expr->children[0]->kind == ExprKind::IntLit &&
-                     d->expr->children[1] &&
-                     d->expr->children[1]->kind == ExprKind::IntLit &&
-                     d->expr->name.valid() &&
-                     std::string(interner_.str(d->expr->name)) == "-") {
-            // 0 - N or A - B with both literals.
-            out_->let_const_value[d->name.id] =
-                d->expr->children[0]->int_val - d->expr->children[1]->int_val;
-          } else if (d->expr->kind == ExprKind::Call &&
-                     d->expr->n_children == 1 &&
-                     d->expr->children[0] &&
-                     d->expr->children[0]->kind == ExprKind::IntLit &&
-                     d->expr->name.valid() &&
-                     std::string(interner_.str(d->expr->name)) == "neg") {
-            out_->let_const_value[d->name.id] = -d->expr->children[0]->int_val;
-          } else if (d->expr->kind == ExprKind::BitsLit) {
-            // Parse the literal text into an integer.
-            std::string text(interner_.str(d->expr->name));
-            int64_t v = 0;
-            if (text.size() >= 2 && text[0] == '0' &&
-                (text[1] == 'x' || text[1] == 'X')) {
-              for (size_t i = 2; i < text.size(); i++) {
-                char c = text[i];
-                if (c == '_') continue;
-                int dgt;
-                if (c >= '0' && c <= '9') dgt = c - '0';
-                else if (c >= 'a' && c <= 'f') dgt = 10 + c - 'a';
-                else if (c >= 'A' && c <= 'F') dgt = 10 + c - 'A';
-                else continue;
-                v = (v << 4) | int64_t(dgt);
-              }
-            } else if (text.size() >= 2 && text[0] == '0' &&
-                       (text[1] == 'b' || text[1] == 'B')) {
-              for (size_t i = 2; i < text.size(); i++) {
-                char c = text[i];
-                if (c == '_') continue;
-                if (c != '0' && c != '1') continue;
-                v = (v << 1) | int64_t(c - '0');
-              }
-            }
+          int64_t v;
+          if (eval_const_expr(d->expr, &v)) {
             out_->let_const_value[d->name.id] = v;
-          } else if (d->expr->kind == ExprKind::Var) {
-            // `let X : T = Y` where Y is itself another let constant —
-            // chain the lookup so we get the right value.
-            auto it = out_->let_const_value.find(d->expr->name.id);
-            if (it != out_->let_const_value.end())
-              out_->let_const_value[d->name.id] = it->second;
           }
         }
         break;
