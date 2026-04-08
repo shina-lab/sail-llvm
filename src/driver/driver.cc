@@ -33,6 +33,7 @@
 #include <thread>
 #include <vector>
 
+#include "ast/ast_dump.h"
 #include "ast/lexer.h"
 #include "ast/parser.h"
 #include "codegen/lower.h"
@@ -150,6 +151,19 @@ int run_driver(const DriverOptions &opts) {
 
   if (opts.parse_only) {
     diag.print_all();
+    return 0;
+  }
+
+  if (opts.dump_ast) {
+    diag.print_all();
+    std::string text = ast_dump(files, interner);
+    std::string out_path = opts.output_path;
+    if (out_path.empty()) {
+      std::fwrite(text.data(), 1, text.size(), stdout);
+    } else if (!write_file(out_path, text)) {
+      std::fprintf(stderr, "sailc: cannot write '%s'\n", out_path.c_str());
+      return 1;
+    }
     return 0;
   }
 

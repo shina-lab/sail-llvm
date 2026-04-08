@@ -29,6 +29,7 @@ add_executable(sailc
   src/support/intern.cc
   src/ast/lexer.cc
   src/ast/parser.cc
+  src/ast/ast_dump.cc
   src/sema/type_check.cc
   src/ir/sir_build.cc
   src/ir/sir_dump.cc
