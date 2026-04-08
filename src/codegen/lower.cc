@@ -1127,8 +1127,7 @@ private:
     case IKind::VecAccess: {
       SType vec_ty = sty_for(i.args[0]);
       llvm::Type *elem_llvm = value_llvm_type(i.ty);
-      auto [slot, gep] = vec_elem_slot(b, vec_ty, i.args[0], i.args[1]);
-      (void)slot;
+      auto [_, gep] = vec_elem_slot(b, vec_ty, i.args[0], i.args[1]);
       value_map_[i.result] = b.CreateLoad(elem_llvm, gep);
       break;
     }
