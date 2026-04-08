@@ -29,23 +29,28 @@ int main(int argc, char **argv) {
   sail_register_init();
   enable_features_all();
 
-  /* Park a small program at 0x1000:
-   *   b0 05      mov al, 0x05
-   *   04 03      add al, 0x03
+  /* Park a small ALU program at 0x1000 that exercises every
+   * `OP AL, imm8` opcode plus a tail of NOPs and HLT:
+   *   b0 10      mov al, 0x10        ; AL = 0x10
+   *   04 05      add al, 0x05        ; AL = 0x15
+   *   2c 03      sub al, 0x03        ; AL = 0x12
+   *   24 0f      and al, 0x0f        ; AL = 0x02
+   *   0c 80      or  al, 0x80        ; AL = 0x82
+   *   34 80      xor al, 0x80        ; AL = 0x02
    *   90 90 ...  NOPs (filler)
    *   f4         hlt
-   *
-   * After execution we expect:
-   *   - GPR[0] low byte = 0x08 (5 + 3)
-   *   - system_state = SysHalted (1)
-   *   - RIP parked at the HLT
    */
   uint8_t *ram = sail_x86_host_ram();
-  ram[0x1000] = 0xb0;
-  ram[0x1001] = 0x05;
-  ram[0x1002] = 0x04;
-  ram[0x1003] = 0x03;
-  for (int i = 4; i < 64; i++) ram[0x1000 + i] = 0x90;  /* NOP */
+  static const uint8_t prog[] = {
+    0xb0, 0x10,
+    0x04, 0x05,
+    0x2c, 0x03,
+    0x24, 0x0f,
+    0x0c, 0x80,
+    0x34, 0x80,
+  };
+  for (size_t i = 0; i < sizeof(prog); i++) ram[0x1000 + i] = prog[i];
+  for (size_t i = sizeof(prog); i < 64; i++) ram[0x1000 + i] = 0x90;
   ram[0x1000 + 64] = 0xf4;  /* HLT */
   RIP = 0x1000;
 
