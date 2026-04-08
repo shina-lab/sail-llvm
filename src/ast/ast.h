@@ -282,6 +282,14 @@ struct Decl {
   bool default_dec = true;
   // Pragma payload
   Symbol pragma_text;
+  // Bitfield payload (DeclKind::Bitfield).
+  // bf_width is the underlying bits(N) width.
+  // bf_field_names / bf_field_hi / bf_field_lo are parallel arrays.
+  uint32_t bf_width = 0;
+  Symbol *bf_field_names = nullptr;
+  int32_t *bf_field_hi = nullptr;
+  int32_t *bf_field_lo = nullptr;
+  uint32_t bf_n_fields = 0;
 };
 
 // ----------------------------------------------------------------------

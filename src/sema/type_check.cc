@@ -195,6 +195,7 @@ public:
             d->kind == DeclKind::UnionDef ||
             d->kind == DeclKind::EnumDef ||
             d->kind == DeclKind::TypeAlias ||
+            d->kind == DeclKind::Bitfield ||
             d->kind == DeclKind::RegisterDef) {
           register_decl(d);
         }
@@ -209,6 +210,7 @@ public:
             d->kind != DeclKind::UnionDef &&
             d->kind != DeclKind::EnumDef &&
             d->kind != DeclKind::TypeAlias &&
+            d->kind != DeclKind::Bitfield &&
             d->kind != DeclKind::RegisterDef) {
           register_decl(d);
         }
@@ -464,6 +466,48 @@ private:
             d->type ? lower_type_node(d->type, arena_, out_) : unknown();
         out_->globals[d->name.id] = rt;
         out_->registers[d->name.id] = rt;
+        break;
+      }
+      case DeclKind::Bitfield: {
+        // Register the bitfield as a type alias to bits(N) so type
+        // annotations like `r : Reg` lower to a fixed-width FBits.
+        // Also register Mk_<name> as a synthetic constructor and
+        // remember the field bit ranges.
+        type_names_.insert(d->name.id);
+        ElaboratedProgram::BitfieldInfo bi;
+        bi.width = d->bf_width;
+        for (uint32_t i = 0; i < d->bf_n_fields; i++) {
+          bi.field_range[d->bf_field_names[i].id] =
+              {d->bf_field_hi[i], d->bf_field_lo[i]};
+        }
+        for (uint32_t i = 0; i < d->bf_n_fields; i++) {
+          out_->bitfield_field[d->bf_field_names[i].id] =
+              std::make_tuple(d->bf_field_hi[i], d->bf_field_lo[i],
+                              d->bf_width);
+        }
+        out_->bitfields[d->name.id] = std::move(bi);
+        // Create a TypeNode for bits(width) and register it as the
+        // type alias for the bitfield's name.
+        TypeNode *tn = arena_.make<TypeNode>();
+        tn->kind = TypeNodeKind::Bits;
+        tn->bits_width = int64_t(d->bf_width);
+        out_->type_aliases[d->name.id] = tn;
+        // Mk_<name>: register the mangled-name id so the SIR builder
+        // can identify the constructor at the call site.
+        std::string mk = std::string("Mk_") + std::string(interner_.str(d->name));
+        Symbol mk_sym = interner_.intern(mk);
+        out_->bitfield_mk[mk_sym.id] = d->name.id;
+        // Also expose Mk_<name> as a global "function" so name lookups
+        // resolve. The type is bits(N) -> bits(N).
+        Type *bits_t = make_simple(arena_, TypeKind::Bits);
+        bits_t->width = int64_t(d->bf_width);
+        Type *fn = make_simple(arena_, TypeKind::Fn);
+        Type **kids = arena_.make_array<Type *>(1);
+        kids[0] = bits_t;
+        fn->children = kids;
+        fn->n_children = 1;
+        fn->result = bits_t;
+        out_->globals[mk_sym.id] = fn;
         break;
       }
       default:

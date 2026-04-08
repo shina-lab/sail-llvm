@@ -76,6 +76,23 @@ struct ElaboratedProgram {
   std::unordered_map<uint32_t, TypeNode *> type_aliases;
   // Registers: name id -> declared type. Become LLVM globals.
   std::unordered_map<uint32_t, Type *> registers;
+  // Bitfields: name id -> field name id -> (hi, lo) bit range, plus
+  // the underlying bits(N) width. Used by the SIR builder to lower
+  // Mk_<name>(bv) constructors and field-as-slice accessors.
+  struct BitfieldInfo {
+    uint32_t width = 0;
+    std::unordered_map<uint32_t, std::pair<int32_t, int32_t>> field_range;
+  };
+  std::unordered_map<uint32_t, BitfieldInfo> bitfields;
+  // Mk_<name> mangled-name id -> bitfield name id, so the call site
+  // can find the underlying width and treat the call as identity.
+  std::unordered_map<uint32_t, uint32_t> bitfield_mk;
+  // Global field name id -> (hi, lo, width). Built from every
+  // bitfield's field declarations. Used by Field lowering on a
+  // bitfield-typed receiver — the receiver's SIR type is just
+  // FBits(N), so we look up the field by its (assumed unique) name.
+  std::unordered_map<uint32_t, std::tuple<int32_t, int32_t, uint32_t>>
+      bitfield_field;
   // Top-level `let` constants whose initializer is a simple integer
   // literal: name id -> value. Used by Var lowering to inline the
   // constant rather than emitting a load.

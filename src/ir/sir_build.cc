@@ -1167,6 +1167,15 @@ private:
           return emit_const_int(0);
         }
         // Bitvector built-ins lowered inline.
+        // Mk_<bitfield>: synthetic constructor that just wraps a bits
+        // value. Identity at SIR level — the bitfield IS its underlying
+        // bits(N) representation.
+        {
+          auto mit = prog_.bitfield_mk.find(e->name.id);
+          if (mit != prog_.bitfield_mk.end() && e->n_children == 1) {
+            return lower_expr(e->children[0]);
+          }
+        }
         // to_bits(N, v) — convert an int to a fixed-width bitvector.
         // The first arg is the width (must be a compile-time literal),
         // the second is the value.
@@ -2062,6 +2071,35 @@ private:
         return emit(std::move(mk));
       }
       case ExprKind::Field: {
+        // Bitfield field access: if the field name is registered as
+        // a bitfield field, lower as a slice of the receiver value.
+        {
+          auto bf_it = prog_.bitfield_field.find(e->name.id);
+          if (bf_it != prog_.bitfield_field.end()) {
+            ValueId v = lower_expr(e->value);
+            SType vt = value_ty_for(v);
+            if (vt.k == SKind::FBits) {
+              int32_t hi, lo;
+              uint32_t total_w;
+              std::tie(hi, lo, total_w) = bf_it->second;
+              uint32_t result_w = uint32_t(hi - lo + 1);
+              ValueId shamt = emit_const_int(int64_t(lo), vt.width);
+              SInstr sh;
+              sh.k = IKind::LShr;
+              sh.ty = vt;
+              sh.args = {v, shamt};
+              ValueId shifted = emit(std::move(sh));
+              if (result_w < vt.width) {
+                SInstr tr;
+                tr.k = IKind::Trunc;
+                tr.ty = st(SKind::FBits, result_w);
+                tr.args = {shifted};
+                return emit(std::move(tr));
+              }
+              return shifted;
+            }
+          }
+        }
         // e.f — look up f in the struct registry by the value's struct id.
         ValueId v = lower_expr(e->value);
         SType vt = value_ty_for(v);

@@ -444,24 +444,82 @@ private:
 
   Decl *parse_bitfield(SourceLoc start) {
     expect(TokKind::Kw_bitfield, "'bitfield'");
-    if (at(TokKind::Ident)) advance();
-    // Skip until '}'
-    int depth = 0;
-    bool in_body = false;
-    while (!at(TokKind::Eof)) {
-      if (at(TokKind::LBrace)) { depth++; in_body = true; }
-      else if (at(TokKind::RBrace)) {
-        depth--;
-        if (depth == 0 && in_body) {
-          advance();
-          break;
-        }
-      }
+    Symbol bf_name{0};
+    if (at(TokKind::Ident)) {
+      bf_name = peek().value;
       advance();
     }
+    // Optional `: bits(N)` underlying type.
+    uint32_t width = 0;
+    if (consume(TokKind::Colon)) {
+      TypeNode *t = parse_type();
+      if (t && t->kind == TypeNodeKind::Bits) {
+        width = uint32_t(t->bits_width);
+      }
+    }
+    expect(TokKind::Equal, "'='");
+    expect(TokKind::LBrace, "'{'");
+    auto parse_int_lit = [&](int32_t *out) -> bool {
+      if (!at(TokKind::IntLit)) return false;
+      int64_t v = std::strtoll(
+          std::string(interner_.str(peek().value)).c_str(), nullptr, 0);
+      *out = int32_t(v);
+      advance();
+      return true;
+    };
+    // Each field: ident : hi .. lo  (or ident : i for single bit).
+    std::vector<Symbol> names;
+    std::vector<int32_t> his, los;
+    while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+      if (at(TokKind::Ident)) {
+        Symbol fn = peek().value;
+        advance();
+        if (consume(TokKind::Colon)) {
+          int32_t hi = 0, lo = 0;
+          if (parse_int_lit(&hi)) {
+            // Two-token .. lookahead.
+            if (at(TokKind::Dot) && peek(1).kind == TokKind::Dot) {
+              advance(); advance();
+              if (parse_int_lit(&lo)) {
+                names.push_back(fn);
+                his.push_back(hi);
+                los.push_back(lo);
+              }
+            } else {
+              lo = hi;
+              names.push_back(fn);
+              his.push_back(hi);
+              los.push_back(lo);
+            }
+          }
+        }
+      } else {
+        advance();
+      }
+      if (!consume(TokKind::Comma)) {
+        if (!at(TokKind::RBrace)) advance();
+      }
+    }
+    expect(TokKind::RBrace, "'}'");
     Decl *d = arena_.make<Decl>();
     d->kind = DeclKind::Bitfield;
     d->range = range_from(start);
+    d->name = bf_name;
+    d->bf_width = width ? width : 64;
+    d->bf_n_fields = uint32_t(names.size());
+    if (!names.empty()) {
+      Symbol *na = arena_.make_array<Symbol>(names.size());
+      int32_t *ha = arena_.make_array<int32_t>(names.size());
+      int32_t *la = arena_.make_array<int32_t>(names.size());
+      for (size_t i = 0; i < names.size(); i++) {
+        na[i] = names[i];
+        ha[i] = his[i];
+        la[i] = los[i];
+      }
+      d->bf_field_names = na;
+      d->bf_field_hi = ha;
+      d->bf_field_lo = la;
+    }
     return d;
   }
 

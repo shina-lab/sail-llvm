@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_bitfield
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/bitfield.sail
+    -DEXPECT=0xDEAD\n0xBEEF\n0xEF\n0xBE\n0x1234\n0x78
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/bitfield
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_extend_to_bits
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
