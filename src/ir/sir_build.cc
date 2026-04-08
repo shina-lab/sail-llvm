@@ -1900,6 +1900,22 @@ private:
         // No sub-patterns: the tag check is the whole answer.
         if (p->n_children == 0)
           return tag_match;
+        // `Pair((a, b))` shape: the user wrapped the payload pattern
+        // in an explicit tuple. sema flattened the variant's tuple
+        // payload into N separate fields, so a 1-child Constructor
+        // pattern whose only child is a Tuple of N elements maps
+        // onto the same flat payload list. Walk the inner tuple's
+        // children rather than the wrapper.
+        Pattern *const *children = p->children;
+        u32 n_children = p->n_children;
+        const std::vector<SType> *payload_check =
+            union_variant_payload(uvr->second.union_id, uvr->second.tag);
+        if (n_children == 1 && p->children[0] &&
+            p->children[0]->kind == PatKind::Tuple && payload_check &&
+            p->children[0]->n_children == payload_check->size()) {
+          children = p->children[0]->children;
+          n_children = p->children[0]->n_children;
+        }
         // The payload sub-pattern tests can't run unconditionally:
         // emit_union_get_field at the variant's tag interprets
         // whatever bytes are in the payload as the variant's
@@ -1922,11 +1938,11 @@ private:
         const std::vector<SType> *payload =
             union_variant_payload(uvr->second.union_id, uvr->second.tag);
         ValueId sub_acc = emit_const_int(1, 1);
-        for (u32 i = 0; i < p->n_children; i++) {
+        for (u32 i = 0; i < n_children; i++) {
           SType ety = (payload && i < payload->size()) ? (*payload)[i]
                                                        : st(SKind::FInt, 64);
           ValueId child = emit_union_get_field(scrut, uvr->second.tag, i, ety);
-          ValueId sub = test_pattern(p->children[i], child, ety);
+          ValueId sub = test_pattern(children[i], child, ety);
           sub_acc = emit_bool_op(IKind::And, sub_acc, sub);
         }
         emit_store(slot, sub_acc, st(SKind::Bool));
@@ -2101,11 +2117,22 @@ private:
       if (uvr != prog_.union_variant_ref.end() && scrut_ty.k == SKind::Union) {
         const std::vector<SType> *payload =
             union_variant_payload(uvr->second.union_id, uvr->second.tag);
-        for (u32 i = 0; i < p->n_children; i++) {
+        // Same `Pair((a, b))` unwrap as the test_pattern path: a
+        // 1-child Constructor whose only child is a Tuple of N
+        // elements maps onto the variant's flat N-element payload.
+        Pattern *const *children = p->children;
+        u32 n_children = p->n_children;
+        if (n_children == 1 && p->children[0] &&
+            p->children[0]->kind == PatKind::Tuple && payload &&
+            p->children[0]->n_children == payload->size()) {
+          children = p->children[0]->children;
+          n_children = p->children[0]->n_children;
+        }
+        for (u32 i = 0; i < n_children; i++) {
           SType ety = (payload && i < payload->size()) ? (*payload)[i]
                                                        : st(SKind::FInt, 64);
           ValueId child = emit_union_get_field(scrut, uvr->second.tag, i, ety);
-          bind_pattern_locals(p->children[i], child, ety);
+          bind_pattern_locals(children[i], child, ety);
         }
       } else {
         // Extraction isn't possible (scrut isn't a union value).
