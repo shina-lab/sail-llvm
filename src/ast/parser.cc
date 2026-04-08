@@ -149,6 +149,24 @@ private:
     return d;
   }
 
+  // Parse the body of a `let pat = value in body` form. Caller has
+  // already consumed the leading `let` (or `internal_plet`) keyword
+  // and supplies the source-range start so the resulting Let node
+  // covers the whole form. Used by both spellings in parse_expr_primary.
+  Expr *parse_let_in_body(SourceLoc start) {
+    Pattern *p = parse_pattern();
+    expect(TokKind::Equal);
+    Expr *value = parse_expr();
+    expect(TokKind::Kw_in);
+    Expr *body = parse_expr();
+    Expr *e = make_expr(ExprKind::Let);
+    e->pat = p;
+    e->value = value;
+    e->body = body;
+    e->range = range_from(start);
+    return e;
+  }
+
   // Parse the current IntLit token's lexeme as a signed 64-bit value
   // (in the given base) and advance past it. Caller must already have
   // verified at(TokKind::IntLit) — every site that wants the integer
@@ -1931,17 +1949,7 @@ private:
     // Ident path so it isn't swallowed as a Var lookup.
     if (at(TokKind::Ident) && interner_.str(peek().value) == "internal_plet") {
       advance();
-      Pattern *p = parse_pattern();
-      expect(TokKind::Equal);
-      Expr *value = parse_expr();
-      expect(TokKind::Kw_in);
-      Expr *body = parse_expr();
-      Expr *e = make_expr(ExprKind::Let);
-      e->pat = p;
-      e->value = value;
-      e->body = body;
-      e->range = range_from(start);
-      return e;
+      return parse_let_in_body(start);
     }
     // Plain identifier or numeric type variable: both lower to a Var
     // lookup. ('n in expression position refers to the numeric value
@@ -2207,17 +2215,7 @@ private:
     }
     if (consume(TokKind::Kw_let)) {
       // let pat = e in e2
-      Pattern *p = parse_pattern();
-      expect(TokKind::Equal);
-      Expr *value = parse_expr();
-      expect(TokKind::Kw_in);
-      Expr *body = parse_expr();
-      Expr *e = make_expr(ExprKind::Let);
-      e->pat = p;
-      e->value = value;
-      e->body = body;
-      e->range = range_from(start);
-      return e;
+      return parse_let_in_body(start);
     }
     if (consume(TokKind::Kw_return)) {
       Expr *e = make_expr(ExprKind::Return);
