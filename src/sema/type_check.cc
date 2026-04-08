@@ -703,8 +703,25 @@ private:
       }
       case DeclKind::UnionDef: {
         type_names_.insert(d->name.id);
-        UnionInfo info;
-        info.name = d->name;
+        // For clause mode, we append to any existing UnionInfo in
+        // place. For the full-declaration and `scattered union`
+        // forward-declaration forms we create a fresh one if none
+        // exists yet.
+        UnionInfo *info_ptr = nullptr;
+        {
+          auto it = out_->unions.find(d->name.id);
+          if (it != out_->unions.end()) {
+            info_ptr = &it->second;
+          } else {
+            UnionInfo fresh;
+            fresh.name = d->name;
+            auto &slot = out_->unions[d->name.id];
+            slot = std::move(fresh);
+            info_ptr = &slot;
+          }
+        }
+        UnionInfo &info = *info_ptr;
+        uint32_t base = uint32_t(info.variants.size());
         for (uint32_t i = 0; i < d->n_union_vars; i++) {
           UnionVariantInfo vi;
           vi.name = d->union_vars[i].name;
@@ -719,15 +736,15 @@ private:
               vi.payload_types.push_back(lower_type_node(pty, arena_, out_));
             }
           }
+          uint32_t tag = base + i;
           info.variants.push_back(vi);
-          info.variant_tag[vi.name.id] = int64_t(i);
+          info.variant_tag[vi.name.id] = int64_t(tag);
           if (vi.payload_types.size() > info.max_payload)
             info.max_payload = uint32_t(vi.payload_types.size());
           out_->globals[vi.name.id] = unknown();
           out_->union_variant_ref[vi.name.id] =
-              {d->name.id, int64_t(i), uint32_t(vi.payload_types.size())};
+              {d->name.id, int64_t(tag), uint32_t(vi.payload_types.size())};
         }
-        out_->unions[d->name.id] = std::move(info);
         break;
       }
       case DeclKind::EnumDef: {

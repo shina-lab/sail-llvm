@@ -118,6 +118,18 @@ private:
         // `pure val ...` style — skip pure and recurse.
         advance();
         return parse_decl();
+      case TokKind::Kw_end: {
+        // `end name` marks the end of a scattered declaration. We
+        // merge clauses by name regardless of where the block ends,
+        // so the marker is purely informational — consume it and
+        // emit a no-op Pragma decl.
+        advance();
+        if (at(TokKind::Ident)) advance();
+        Decl *d = arena_.make<Decl>();
+        d->kind = DeclKind::Pragma;
+        d->range = range_from(start);
+        return d;
+      }
       case TokKind::Ident: {
         // Some Sail decls start with a contextual keyword: `termination_measure`,
         // `private`, etc. Skip the line until the next top-level decl.
@@ -299,12 +311,36 @@ private:
 
   Decl *parse_union(SourceLoc start) {
     expect(TokKind::Kw_union);
+    // `union clause name = Variant : ty` appends a single variant
+    // to a pre-declared scattered union. Parse it as a normal
+    // UnionDef with a single entry and is_clause=true — sema's
+    // register_decl path merges it into the existing UnionInfo.
+    bool is_clause = consume(TokKind::Kw_clause);
     if (!at(TokKind::Ident)) {
       diag_.error(peek().loc, "expected union name");
       return nullptr;
     }
     Symbol name = peek().value;
     advance();
+    if (is_clause) {
+      expect(TokKind::Equal);
+      UnionVariant v;
+      if (at(TokKind::Ident)) {
+        v.name = peek().value;
+        advance();
+      }
+      if (consume(TokKind::Colon)) v.ty = parse_type();
+      Decl *d = arena_.make<Decl>();
+      d->kind = DeclKind::UnionDef;
+      d->name = name;
+      d->n_union_vars = 1;
+      UnionVariant *arr = arena_.make_array<UnionVariant>(1);
+      arr[0] = v;
+      d->union_vars = arr;
+      d->is_clause = true;
+      d->range = range_from(start);
+      return d;
+    }
     if (consume(TokKind::LParen)) {
       while (!at(TokKind::RParen) && !at(TokKind::Eof)) advance();
       expect(TokKind::RParen);
@@ -421,6 +457,7 @@ private:
       case TokKind::Kw_infixl:
       case TokKind::Kw_infixr:
       case TokKind::Kw_default:
+      case TokKind::Kw_end:
       case TokKind::HashInclude:
       case TokKind::HashOption:
         return true;
@@ -454,10 +491,31 @@ private:
       d->range = range_from(start);
       return d;
     }
-    // Other scattered kinds (enum/union/mapping): parse the name and
-    // drop the body. Phase 2 doesn't merge union/enum clauses yet.
-    if (at(TokKind::Kw_enum) || at(TokKind::Kw_union) ||
-        at(TokKind::Kw_mapping)) {
+    // `scattered union name` is a forward declaration. Emit an empty
+    // UnionDef so sema registers a UnionInfo shell that later
+    // `union clause name = Variant : ty` decls can append to.
+    if (consume(TokKind::Kw_union)) {
+      Symbol uname;
+      if (at(TokKind::Ident)) {
+        uname = peek().value;
+        advance();
+      }
+      // Optional type parameter list: `scattered union X ('a : Type)`.
+      if (consume(TokKind::LParen)) {
+        while (!at(TokKind::RParen) && !at(TokKind::Eof)) advance();
+        expect(TokKind::RParen);
+      }
+      Decl *d = arena_.make<Decl>();
+      d->kind = DeclKind::UnionDef;
+      d->name = uname;
+      d->n_union_vars = 0;
+      d->union_vars = nullptr;
+      d->range = range_from(start);
+      return d;
+    }
+    // Other scattered kinds (enum/mapping): parse the name and drop
+    // the body. Phase 2 doesn't merge enum or mapping clauses yet.
+    if (at(TokKind::Kw_enum) || at(TokKind::Kw_mapping)) {
       advance();
     }
     if (at(TokKind::Ident)) advance();

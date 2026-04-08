@@ -297,6 +297,10 @@ struct Decl {
   int32_t *bf_field_hi = nullptr;
   int32_t *bf_field_lo = nullptr;
   uint32_t bf_n_fields = 0;
+  // For `union clause name = Variant : ty`: the Decl looks like a
+  // single-variant UnionDef, but sema appends the variant to an
+  // existing UnionInfo rather than creating a fresh one.
+  bool is_clause = false;
 };
 
 // ----------------------------------------------------------------------
