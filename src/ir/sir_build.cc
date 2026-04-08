@@ -636,6 +636,11 @@ private:
       }
       return st(SKind::Unit);
     }
+    case ExprKind::Try:
+      // Sema's Try annotation already covers the widest-of-arms
+      // case via the e->type early-return; the structural fallback
+      // here just walks the success-path body.
+      return infer_expr_type(e->body);
     case ExprKind::Call: {
       std::string_view n = interner_.str(e->name);
       if (lookup_arith_op(n) && e->n_children >= 1) {
@@ -4382,17 +4387,10 @@ private:
       // Try-as-expression result slot: the body's value on the
       // success path, the catch arm body's value on the catch path.
       // Pre-allocated so both paths converge through memory and
-      // mem2reg phis it later. Result type comes from sema's
-      // elaborated e->type when present, else from a body-shape
-      // inference walk, else from the surrounding expected type;
-      // mirrors the If / Match handlers below.
-      Type *eat = static_cast<Type *>(e->type);
-      SType result_ty = lower_type_into(out_, eat);
-      if (result_ty.k == SKind::Unit) {
-        SType inferred = infer_expr_type(e->body);
-        if (inferred.k != SKind::Unit)
-          result_ty = inferred;
-      }
+      // mem2reg phis it later. infer_expr_type's early-return uses
+      // sema's e->type when present and falls back to walking the
+      // success-path body otherwise.
+      SType result_ty = infer_expr_type(e);
       if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
           expected_ty_stack_.back().k != SKind::Unit) {
         result_ty = expected_ty_stack_.back();
