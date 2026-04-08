@@ -12,6 +12,6 @@ namespace sail {
 void build_sir(const std::vector<File> &files, const ElaboratedProgram &prog,
                Interner &interner, DiagEngine &diag, SModule *out);
 
-}  // namespace sail
+} // namespace sail
 
 #endif

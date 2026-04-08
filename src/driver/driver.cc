@@ -51,22 +51,25 @@ namespace {
 int run_command(const std::vector<std::string> &argv, bool verbose) {
   std::string cmd;
   for (size_t i = 0; i < argv.size(); i++) {
-    if (i) cmd += " ";
+    if (i)
+      cmd += " ";
     cmd += "'" + argv[i] + "'";
   }
-  if (verbose) std::fprintf(stderr, "+ %s\n", cmd.c_str());
+  if (verbose)
+    std::fprintf(stderr, "+ %s\n", cmd.c_str());
   int rc = std::system(cmd.c_str());
   return rc;
 }
 
 bool write_file(const std::string &path, const std::string &content) {
   std::ofstream f(path, std::ios::out | std::ios::binary);
-  if (!f) return false;
+  if (!f)
+    return false;
   f << content;
   return true;
 }
 
-}  // namespace
+} // namespace
 
 int run_driver(const DriverOptions &opts) {
   if (opts.input_files.empty()) {
@@ -82,8 +85,8 @@ int run_driver(const DriverOptions &opts) {
   // Resolve input files: expand .sail_project files into their member list.
   std::vector<std::string> resolved_inputs;
   for (const auto &p : opts.input_files) {
-    bool is_project = p.size() >= 13 &&
-                      p.compare(p.size() - 13, 13, ".sail_project") == 0;
+    bool is_project =
+        p.size() >= 13 && p.compare(p.size() - 13, 13, ".sail_project") == 0;
     if (is_project) {
       std::string err;
       if (!parse_project_file(p, &resolved_inputs, &err)) {
@@ -128,17 +131,17 @@ int run_driver(const DriverOptions &opts) {
   // Each file gets its own arena so threads don't fight over allocations.
   // The Files vector is sized once, so writes by index are race-free.
   std::vector<std::unique_ptr<Arena>> ast_arenas(file_ids.size());
-  for (auto &p : ast_arenas) p = std::make_unique<Arena>();
+  for (auto &p : ast_arenas)
+    p = std::make_unique<Arena>();
   std::vector<File> files(file_ids.size());
-  oneapi::tbb::parallel_for(
-      size_t(0), file_ids.size(), [&](size_t i) {
-        DiagEngine local(&sm);
-        u32 fid = file_ids[i];
-        files[i] = parse_file(token_streams[fid - 1], fid, *ast_arenas[i],
-                              interner, local);
-        std::lock_guard<std::mutex> lk(diag_mtx);
-        diag.absorb(local);
-      });
+  oneapi::tbb::parallel_for(size_t(0), file_ids.size(), [&](size_t i) {
+    DiagEngine local(&sm);
+    u32 fid = file_ids[i];
+    files[i] = parse_file(token_streams[fid - 1], fid, *ast_arenas[i], interner,
+                          local);
+    std::lock_guard<std::mutex> lk(diag_mtx);
+    diag.absorb(local);
+  });
   if (diag.has_errors()) {
     diag.print_all();
     return 1;
@@ -158,7 +161,7 @@ int run_driver(const DriverOptions &opts) {
   }
 
   if (opts.check_only) {
-    diag.print_all();  // print warnings
+    diag.print_all(); // print warnings
     return 0;
   }
 
@@ -176,7 +179,8 @@ int run_driver(const DriverOptions &opts) {
 
   // Determine output path.
   std::string out = opts.output_path;
-  if (out.empty()) out = "a.out";
+  if (out.empty())
+    out = "a.out";
 
   if (opts.emit_ll) {
     std::string s;
@@ -254,58 +258,59 @@ int run_driver(const DriverOptions &opts) {
   auto record_failure = [&](std::string msg) {
     any_failed = true;
     std::lock_guard<std::mutex> lk(err_mtx);
-    if (codegen_err.empty()) codegen_err = std::move(msg);
+    if (codegen_err.empty())
+      codegen_err = std::move(msg);
   };
 
-  oneapi::tbb::parallel_for(
-      size_t(0), partition_bitcode.size(), [&](size_t i) {
-        if (any_failed.load()) return;
+  oneapi::tbb::parallel_for(size_t(0), partition_bitcode.size(), [&](size_t i) {
+    if (any_failed.load())
+      return;
 
-        // Per-thread LLVMContext + reparsed module so codegen is lock-free.
-        auto local_ctx = std::make_unique<llvm::LLVMContext>();
-        auto bitcode_buf = llvm::MemoryBuffer::getMemBuffer(
-            llvm::StringRef(partition_bitcode[i].data(),
-                            partition_bitcode[i].size()),
-            "partition", /*RequiresNullTerminator=*/false);
-        auto parsed = llvm::parseBitcodeFile(bitcode_buf->getMemBufferRef(),
-                                             *local_ctx);
-        if (!parsed) {
-          record_failure("bitcode parse failed");
-          return;
-        }
-        std::unique_ptr<llvm::Module> part = std::move(*parsed);
+    // Per-thread LLVMContext + reparsed module so codegen is lock-free.
+    auto local_ctx = std::make_unique<llvm::LLVMContext>();
+    auto bitcode_buf = llvm::MemoryBuffer::getMemBuffer(
+        llvm::StringRef(partition_bitcode[i].data(),
+                        partition_bitcode[i].size()),
+        "partition",
+        /*RequiresNullTerminator=*/false);
+    auto parsed =
+        llvm::parseBitcodeFile(bitcode_buf->getMemBufferRef(), *local_ctx);
+    if (!parsed) {
+      record_failure("bitcode parse failed");
+      return;
+    }
+    std::unique_ptr<llvm::Module> part = std::move(*parsed);
 
-        llvm::TargetOptions topts;
-        std::unique_ptr<llvm::TargetMachine> tm(target->createTargetMachine(
-            triple, /*CPU=*/"generic", /*Features=*/"", topts,
-            llvm::Reloc::PIC_, std::nullopt,
-            llvm::CodeGenOptLevel::Aggressive));
-        if (!tm) {
-          record_failure("createTargetMachine failed");
-          return;
-        }
-        part->setDataLayout(tm->createDataLayout());
-        part->setTargetTriple(triple);
+    llvm::TargetOptions topts;
+    std::unique_ptr<llvm::TargetMachine> tm(target->createTargetMachine(
+        triple, /*CPU=*/"generic", /*Features=*/"", topts, llvm::Reloc::PIC_,
+        std::nullopt, llvm::CodeGenOptLevel::Aggressive));
+    if (!tm) {
+      record_failure("createTargetMachine failed");
+      return;
+    }
+    part->setDataLayout(tm->createDataLayout());
+    part->setTargetTriple(triple);
 
-        std::string obj_path = out + ".sail." + std::to_string(i) + ".o";
-        obj_paths[i] = obj_path;
+    std::string obj_path = out + ".sail." + std::to_string(i) + ".o";
+    obj_paths[i] = obj_path;
 
-        std::error_code ec;
-        llvm::raw_fd_ostream os(obj_path, ec, llvm::sys::fs::OF_None);
-        if (ec) {
-          record_failure(ec.message());
-          return;
-        }
+    std::error_code ec;
+    llvm::raw_fd_ostream os(obj_path, ec, llvm::sys::fs::OF_None);
+    if (ec) {
+      record_failure(ec.message());
+      return;
+    }
 
-        llvm::legacy::PassManager pm;
-        if (tm->addPassesToEmitFile(pm, os, /*DwoOut=*/nullptr,
-                                    llvm::CodeGenFileType::ObjectFile)) {
-          record_failure("addPassesToEmitFile rejected target");
-          return;
-        }
-        pm.run(*part);
-        os.flush();
-      });
+    llvm::legacy::PassManager pm;
+    if (tm->addPassesToEmitFile(pm, os, /*DwoOut=*/nullptr,
+                                llvm::CodeGenFileType::ObjectFile)) {
+      record_failure("addPassesToEmitFile rejected target");
+      return;
+    }
+    pm.run(*part);
+    os.flush();
+  });
 
   if (any_failed) {
     std::fprintf(stderr, "sailc: codegen failed: %s\n",
@@ -328,29 +333,31 @@ int run_driver(const DriverOptions &opts) {
       }
     } else {
       std::vector<std::string> ld_cmd{"ld", "-r", "-o", out};
-      for (const auto &p : obj_paths) ld_cmd.push_back(p);
+      for (const auto &p : obj_paths)
+        ld_cmd.push_back(p);
       int rc = run_command(ld_cmd, opts.verbose);
       if (rc != 0) {
         std::fprintf(stderr, "sailc: ld -r merge failed\n");
         return 1;
       }
       if (!opts.verbose) {
-        for (const auto &p : obj_paths) std::remove(p.c_str());
+        for (const auto &p : obj_paths)
+          std::remove(p.c_str());
       }
     }
     return 0;
   }
 
   if (opts.runtime_lib.empty()) {
-    std::fprintf(stderr,
-                 "sailc: --rt is required to link a final binary "
-                 "(or pass --emit-obj)\n");
+    std::fprintf(stderr, "sailc: --rt is required to link a final binary "
+                         "(or pass --emit-obj)\n");
     return 1;
   }
 
   // ---- Link all partition object files together ----
   std::vector<std::string> link_cmd{"clang", "-O3", "-o", out};
-  for (const auto &p : obj_paths) link_cmd.push_back(p);
+  for (const auto &p : obj_paths)
+    link_cmd.push_back(p);
   link_cmd.push_back(opts.runtime_lib);
   int rc = run_command(link_cmd, opts.verbose);
   if (rc != 0) {
@@ -360,10 +367,11 @@ int run_driver(const DriverOptions &opts) {
 
   // Clean up intermediate object files unless --verbose was set.
   if (!opts.verbose) {
-    for (const auto &p : obj_paths) std::remove(p.c_str());
+    for (const auto &p : obj_paths)
+      std::remove(p.c_str());
   }
 
   return 0;
 }
 
-}  // namespace sail
+} // namespace sail

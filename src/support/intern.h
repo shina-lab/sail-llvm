@@ -39,12 +39,12 @@ private:
   std::unordered_map<std::string, u32> map_;
 };
 
-}  // namespace sail
+} // namespace sail
 
 namespace std {
 template <> struct hash<sail::Symbol> {
   size_t operator()(sail::Symbol s) const noexcept { return s.id; }
 };
-}  // namespace std
+} // namespace std
 
 #endif

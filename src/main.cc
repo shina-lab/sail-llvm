@@ -9,17 +9,16 @@
 namespace {
 
 void print_usage() {
-  std::fprintf(stderr,
-               "usage: sailc [options] <input.sail>...\n"
-               "options:\n"
-               "  -o <path>       output path\n"
-               "  --emit-ll       emit LLVM IR text and stop\n"
-               "  --emit-obj      emit object file and stop\n"
-               "  --rt <lib>      path to libsail_llvm_rt.a (required for linking)\n"
-               "  -v              verbose\n");
+  std::fprintf(stderr, "usage: sailc [options] <input.sail>...\n"
+                       "options:\n"
+                       "  -o <path>       output path\n"
+                       "  --emit-ll       emit LLVM IR text and stop\n"
+                       "  --emit-obj      emit object file and stop\n"
+                       "  --rt <lib>      path to libsail_llvm_rt.a (required for linking)\n"
+                       "  -v              verbose\n");
 }
 
-}  // namespace
+} // namespace
 
 int main(int argc, char **argv) {
   sail::DriverOptions opts;

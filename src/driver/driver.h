@@ -8,19 +8,19 @@ namespace sail {
 
 struct DriverOptions {
   std::vector<std::string> input_files;
-  std::string output_path;     // empty = stdout
-  bool emit_ll = false;        // stop after emitting .ll
-  bool emit_obj = false;       // stop after emitting .o
-  bool link = true;            // run clang to link a final binary
-  bool check_only = false;     // parse + typecheck only, no codegen
-  bool parse_only = false;     // parse only, skip sema and codegen
-  std::string runtime_lib;     // path to libsail_llvm_rt.a
+  std::string output_path; // empty = stdout
+  bool emit_ll = false;    // stop after emitting .ll
+  bool emit_obj = false;   // stop after emitting .o
+  bool link = true;        // run clang to link a final binary
+  bool check_only = false; // parse + typecheck only, no codegen
+  bool parse_only = false; // parse only, skip sema and codegen
+  std::string runtime_lib; // path to libsail_llvm_rt.a
   bool verbose = false;
 };
 
 // Returns process exit code (0 on success).
 int run_driver(const DriverOptions &opts);
 
-}  // namespace sail
+} // namespace sail
 
 #endif

@@ -51,6 +51,6 @@ private:
   std::vector<File> files_;
 };
 
-}  // namespace sail
+} // namespace sail
 
 #endif

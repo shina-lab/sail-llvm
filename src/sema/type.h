@@ -15,12 +15,12 @@ enum class TypeKind : u8 {
   Bool,
   Int,
   String,
-  Bits,        // fixed-width
+  Bits, // fixed-width
   Tuple,
   Fn,
-  Vector,      // fixed-size array of T (length in `width`)
-  Union,       // tagged union; struct_name_id identifies the UnionInfo
-  List,        // singly-linked list of T (children[0] = element type)
+  Vector, // fixed-size array of T (length in `width`)
+  Union,  // tagged union; struct_name_id identifies the UnionInfo
+  List,   // singly-linked list of T (children[0] = element type)
   Unknown,
 };
 
@@ -39,21 +39,28 @@ struct Type {
 };
 
 inline bool type_eq(const Type *a, const Type *b) {
-  if (a == b) return true;
-  if (!a || !b) return false;
-  if (a->kind != b->kind) return false;
-  if (a->kind == TypeKind::Bits) return a->width == b->width;
+  if (a == b)
+    return true;
+  if (!a || !b)
+    return false;
+  if (a->kind != b->kind)
+    return false;
+  if (a->kind == TypeKind::Bits)
+    return a->width == b->width;
   if (a->kind == TypeKind::Tuple || a->kind == TypeKind::Fn) {
-    if (a->n_children != b->n_children) return false;
+    if (a->n_children != b->n_children)
+      return false;
     for (u32 i = 0; i < a->n_children; i++)
-      if (!type_eq(a->children[i], b->children[i])) return false;
-    if (a->kind == TypeKind::Fn) return type_eq(a->result, b->result);
+      if (!type_eq(a->children[i], b->children[i]))
+        return false;
+    if (a->kind == TypeKind::Fn)
+      return type_eq(a->result, b->result);
   }
   return true;
 }
 
 const char *type_name(TypeKind k);
 
-}  // namespace sail
+} // namespace sail
 
 #endif

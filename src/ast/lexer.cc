@@ -9,123 +9,238 @@ namespace sail {
 
 const char *tok_kind_str(TokKind k) {
   switch (k) {
-    case TokKind::Eof: return "end of file";
-    case TokKind::IntLit: return "integer literal";
-    case TokKind::StringLit: return "string literal";
-    case TokKind::BitsLit: return "bitvector literal";
-    case TokKind::Ident: return "identifier";
-    case TokKind::TypeVar: return "type variable";
+  case TokKind::Eof:
+    return "end of file";
+  case TokKind::IntLit:
+    return "integer literal";
+  case TokKind::StringLit:
+    return "string literal";
+  case TokKind::BitsLit:
+    return "bitvector literal";
+  case TokKind::Ident:
+    return "identifier";
+  case TokKind::TypeVar:
+    return "type variable";
 
-    case TokKind::Kw_default: return "default";
-    case TokKind::Kw_Order: return "Order";
-    case TokKind::Kw_dec: return "dec";
-    case TokKind::Kw_inc: return "inc";
-    case TokKind::Kw_function: return "function";
-    case TokKind::Kw_val: return "val";
-    case TokKind::Kw_let: return "let";
-    case TokKind::Kw_in: return "in";
-    case TokKind::Kw_if: return "if";
-    case TokKind::Kw_then: return "then";
-    case TokKind::Kw_else: return "else";
-    case TokKind::Kw_match: return "match";
-    case TokKind::Kw_end: return "end";
-    case TokKind::Kw_unit: return "unit";
-    case TokKind::Kw_bool: return "bool";
-    case TokKind::Kw_int: return "int";
-    case TokKind::Kw_string: return "string";
-    case TokKind::Kw_bits: return "bits";
-    case TokKind::Kw_true: return "true";
-    case TokKind::Kw_false: return "false";
-    case TokKind::Kw_pure: return "pure";
-    case TokKind::Kw_forall: return "forall";
-    case TokKind::Kw_overload: return "overload";
-    case TokKind::Kw_type: return "type";
-    case TokKind::Kw_struct: return "struct";
-    case TokKind::Kw_union: return "union";
-    case TokKind::Kw_enum: return "enum";
-    case TokKind::Kw_register: return "register";
-    case TokKind::Kw_scattered: return "scattered";
-    case TokKind::Kw_clause: return "clause";
-    case TokKind::Kw_throw: return "throw";
-    case TokKind::Kw_try: return "try";
-    case TokKind::Kw_catch: return "catch";
-    case TokKind::Kw_assert: return "assert";
-    case TokKind::Kw_return: return "return";
-    case TokKind::Kw_foreach: return "foreach";
-    case TokKind::Kw_while: return "while";
-    case TokKind::Kw_until: return "until";
-    case TokKind::Kw_repeat: return "repeat";
-    case TokKind::Kw_do: return "do";
-    case TokKind::Kw_to: return "to";
-    case TokKind::Kw_from: return "from";
-    case TokKind::Kw_by: return "by";
-    case TokKind::Kw_implicit: return "implicit";
-    case TokKind::Kw_constraint: return "constraint";
-    case TokKind::Kw_mapping: return "mapping";
-    case TokKind::Kw_bitfield: return "bitfield";
-    case TokKind::Kw_infix: return "infix";
-    case TokKind::Kw_infixl: return "infixl";
-    case TokKind::Kw_infixr: return "infixr";
-    case TokKind::Kw_operator: return "operator";
-    case TokKind::Kw_as: return "as";
-    case TokKind::Kw_var: return "var";
-    case TokKind::Kw_ref: return "ref";
-    case TokKind::Kw_and: return "and";
+  case TokKind::Kw_default:
+    return "default";
+  case TokKind::Kw_Order:
+    return "Order";
+  case TokKind::Kw_dec:
+    return "dec";
+  case TokKind::Kw_inc:
+    return "inc";
+  case TokKind::Kw_function:
+    return "function";
+  case TokKind::Kw_val:
+    return "val";
+  case TokKind::Kw_let:
+    return "let";
+  case TokKind::Kw_in:
+    return "in";
+  case TokKind::Kw_if:
+    return "if";
+  case TokKind::Kw_then:
+    return "then";
+  case TokKind::Kw_else:
+    return "else";
+  case TokKind::Kw_match:
+    return "match";
+  case TokKind::Kw_end:
+    return "end";
+  case TokKind::Kw_unit:
+    return "unit";
+  case TokKind::Kw_bool:
+    return "bool";
+  case TokKind::Kw_int:
+    return "int";
+  case TokKind::Kw_string:
+    return "string";
+  case TokKind::Kw_bits:
+    return "bits";
+  case TokKind::Kw_true:
+    return "true";
+  case TokKind::Kw_false:
+    return "false";
+  case TokKind::Kw_pure:
+    return "pure";
+  case TokKind::Kw_forall:
+    return "forall";
+  case TokKind::Kw_overload:
+    return "overload";
+  case TokKind::Kw_type:
+    return "type";
+  case TokKind::Kw_struct:
+    return "struct";
+  case TokKind::Kw_union:
+    return "union";
+  case TokKind::Kw_enum:
+    return "enum";
+  case TokKind::Kw_register:
+    return "register";
+  case TokKind::Kw_scattered:
+    return "scattered";
+  case TokKind::Kw_clause:
+    return "clause";
+  case TokKind::Kw_throw:
+    return "throw";
+  case TokKind::Kw_try:
+    return "try";
+  case TokKind::Kw_catch:
+    return "catch";
+  case TokKind::Kw_assert:
+    return "assert";
+  case TokKind::Kw_return:
+    return "return";
+  case TokKind::Kw_foreach:
+    return "foreach";
+  case TokKind::Kw_while:
+    return "while";
+  case TokKind::Kw_until:
+    return "until";
+  case TokKind::Kw_repeat:
+    return "repeat";
+  case TokKind::Kw_do:
+    return "do";
+  case TokKind::Kw_to:
+    return "to";
+  case TokKind::Kw_from:
+    return "from";
+  case TokKind::Kw_by:
+    return "by";
+  case TokKind::Kw_implicit:
+    return "implicit";
+  case TokKind::Kw_constraint:
+    return "constraint";
+  case TokKind::Kw_mapping:
+    return "mapping";
+  case TokKind::Kw_bitfield:
+    return "bitfield";
+  case TokKind::Kw_infix:
+    return "infix";
+  case TokKind::Kw_infixl:
+    return "infixl";
+  case TokKind::Kw_infixr:
+    return "infixr";
+  case TokKind::Kw_operator:
+    return "operator";
+  case TokKind::Kw_as:
+    return "as";
+  case TokKind::Kw_var:
+    return "var";
+  case TokKind::Kw_ref:
+    return "ref";
+  case TokKind::Kw_and:
+    return "and";
 
-    case TokKind::LParen: return "(";
-    case TokKind::RParen: return ")";
-    case TokKind::LBrace: return "{";
-    case TokKind::RBrace: return "}";
-    case TokKind::LBracket: return "[";
-    case TokKind::RBracket: return "]";
-    case TokKind::Comma: return ",";
-    case TokKind::Semicolon: return ";";
-    case TokKind::Colon: return ":";
-    case TokKind::ColonColon: return "::";
-    case TokKind::Dot: return ".";
-    case TokKind::At: return "@";
-    case TokKind::Arrow: return "->";
-    case TokKind::FatArrow: return "=>";
-    case TokKind::BiArrow: return "<->";
-    case TokKind::Equal: return "=";
-    case TokKind::EqualEqual: return "==";
-    case TokKind::Bang: return "!";
-    case TokKind::BangEqual: return "!=";
-    case TokKind::Lt: return "<";
-    case TokKind::Le: return "<=";
-    case TokKind::Gt: return ">";
-    case TokKind::Ge: return ">=";
-    case TokKind::ShiftL: return "<<";
-    case TokKind::ShiftR: return ">>";
-    case TokKind::AShiftR: return ">>>";
-    case TokKind::LtSigned: return "<_s";
-    case TokKind::LeSigned: return "<=_s";
-    case TokKind::GtSigned: return ">_s";
-    case TokKind::GeSigned: return ">=_s";
-    case TokKind::LtUnsigned: return "<_u";
-    case TokKind::LeUnsigned: return "<=_u";
-    case TokKind::GtUnsigned: return ">_u";
-    case TokKind::GeUnsigned: return ">=_u";
-    case TokKind::Plus: return "+";
-    case TokKind::Minus: return "-";
-    case TokKind::Star: return "*";
-    case TokKind::Slash: return "/";
-    case TokKind::Percent: return "%";
-    case TokKind::Amp: return "&";
-    case TokKind::AmpAmp: return "&&";
-    case TokKind::Pipe: return "|";
-    case TokKind::PipePipe: return "||";
-    case TokKind::Caret: return "^";
-    case TokKind::Tilde: return "~";
-    case TokKind::Question: return "?";
-    case TokKind::Hash: return "#";
-    case TokKind::HashInclude: return "$include";
-    case TokKind::HashIfdef: return "$ifdef";
-    case TokKind::HashEndif: return "$endif";
-    case TokKind::HashElse: return "$else";
-    case TokKind::HashOption: return "$option";
-    case TokKind::Underscore: return "_";
-    case TokKind::InfixOp: return "infix operator";
+  case TokKind::LParen:
+    return "(";
+  case TokKind::RParen:
+    return ")";
+  case TokKind::LBrace:
+    return "{";
+  case TokKind::RBrace:
+    return "}";
+  case TokKind::LBracket:
+    return "[";
+  case TokKind::RBracket:
+    return "]";
+  case TokKind::Comma:
+    return ",";
+  case TokKind::Semicolon:
+    return ";";
+  case TokKind::Colon:
+    return ":";
+  case TokKind::ColonColon:
+    return "::";
+  case TokKind::Dot:
+    return ".";
+  case TokKind::At:
+    return "@";
+  case TokKind::Arrow:
+    return "->";
+  case TokKind::FatArrow:
+    return "=>";
+  case TokKind::BiArrow:
+    return "<->";
+  case TokKind::Equal:
+    return "=";
+  case TokKind::EqualEqual:
+    return "==";
+  case TokKind::Bang:
+    return "!";
+  case TokKind::BangEqual:
+    return "!=";
+  case TokKind::Lt:
+    return "<";
+  case TokKind::Le:
+    return "<=";
+  case TokKind::Gt:
+    return ">";
+  case TokKind::Ge:
+    return ">=";
+  case TokKind::ShiftL:
+    return "<<";
+  case TokKind::ShiftR:
+    return ">>";
+  case TokKind::AShiftR:
+    return ">>>";
+  case TokKind::LtSigned:
+    return "<_s";
+  case TokKind::LeSigned:
+    return "<=_s";
+  case TokKind::GtSigned:
+    return ">_s";
+  case TokKind::GeSigned:
+    return ">=_s";
+  case TokKind::LtUnsigned:
+    return "<_u";
+  case TokKind::LeUnsigned:
+    return "<=_u";
+  case TokKind::GtUnsigned:
+    return ">_u";
+  case TokKind::GeUnsigned:
+    return ">=_u";
+  case TokKind::Plus:
+    return "+";
+  case TokKind::Minus:
+    return "-";
+  case TokKind::Star:
+    return "*";
+  case TokKind::Slash:
+    return "/";
+  case TokKind::Percent:
+    return "%";
+  case TokKind::Amp:
+    return "&";
+  case TokKind::AmpAmp:
+    return "&&";
+  case TokKind::Pipe:
+    return "|";
+  case TokKind::PipePipe:
+    return "||";
+  case TokKind::Caret:
+    return "^";
+  case TokKind::Tilde:
+    return "~";
+  case TokKind::Question:
+    return "?";
+  case TokKind::Hash:
+    return "#";
+  case TokKind::HashInclude:
+    return "$include";
+  case TokKind::HashIfdef:
+    return "$ifdef";
+  case TokKind::HashEndif:
+    return "$endif";
+  case TokKind::HashElse:
+    return "$else";
+  case TokKind::HashOption:
+    return "$option";
+  case TokKind::Underscore:
+    return "_";
+  case TokKind::InfixOp:
+    return "infix operator";
   }
   return "?";
 }
@@ -204,7 +319,8 @@ public:
     build_kw_map();
     while (cur_ < src_.size()) {
       skip_ws_and_comments();
-      if (cur_ >= src_.size()) break;
+      if (cur_ >= src_.size())
+        break;
       tok_start_ = cur_;
       lex_one();
     }
@@ -226,7 +342,8 @@ private:
   std::unordered_map<std::string_view, TokKind> kw_map_;
 
   void build_kw_map() {
-    for (auto &k : kKeywords) kw_map_[k.name] = k.kind;
+    for (auto &k : kKeywords)
+      kw_map_[k.name] = k.kind;
   }
 
   char peek(size_t n = 0) const {
@@ -240,7 +357,8 @@ private:
         cur_++;
       } else if (c == '/' && peek(1) == '/') {
         // Line comment
-        while (cur_ < src_.size() && src_[cur_] != '\n') cur_++;
+        while (cur_ < src_.size() && src_[cur_] != '\n')
+          cur_++;
       } else if (c == '/' && peek(1) == '*') {
         // Block comment, supports nesting
         cur_ += 2;
@@ -324,8 +442,8 @@ private:
     // Numeric literal.
     if (std::isdigit(static_cast<unsigned char>(c))) {
       // Hex/bin literals start with 0x / 0b → BitsLit-style.
-      if (c == '0' && (peek(1) == 'x' || peek(1) == 'X' ||
-                        peek(1) == 'b' || peek(1) == 'B')) {
+      if (c == '0' && (peek(1) == 'x' || peek(1) == 'X' || peek(1) == 'b' ||
+                       peek(1) == 'B')) {
         cur_ += 2;
         while (cur_ < src_.size()) {
           char d = src_[cur_];
@@ -360,13 +478,27 @@ private:
         if (d == '\\' && cur_ + 1 < src_.size()) {
           char e = src_[cur_ + 1];
           switch (e) {
-            case 'n': buf.push_back('\n'); break;
-            case 't': buf.push_back('\t'); break;
-            case 'r': buf.push_back('\r'); break;
-            case '\\': buf.push_back('\\'); break;
-            case '"': buf.push_back('"'); break;
-            case '0': buf.push_back('\0'); break;
-            default: buf.push_back(e); break;
+          case 'n':
+            buf.push_back('\n');
+            break;
+          case 't':
+            buf.push_back('\t');
+            break;
+          case 'r':
+            buf.push_back('\r');
+            break;
+          case '\\':
+            buf.push_back('\\');
+            break;
+          case '"':
+            buf.push_back('"');
+            break;
+          case '0':
+            buf.push_back('\0');
+            break;
+          default:
+            buf.push_back(e);
+            break;
           }
           cur_ += 2;
         } else {
@@ -374,7 +506,8 @@ private:
           cur_++;
         }
       }
-      if (cur_ < src_.size()) cur_++;  // closing "
+      if (cur_ < src_.size())
+        cur_++; // closing "
       emit(TokKind::StringLit, interner_.intern(buf));
       return;
     }
@@ -404,115 +537,149 @@ private:
     // Punctuation.
     cur_++;
     switch (c) {
-      case '(': emit(TokKind::LParen); return;
-      case ')': emit(TokKind::RParen); return;
-      case '{': emit(TokKind::LBrace); return;
-      case '}': emit(TokKind::RBrace); return;
-      case '[': emit(TokKind::LBracket); return;
-      case ']': emit(TokKind::RBracket); return;
-      case ',': emit(TokKind::Comma); return;
-      case ';': emit(TokKind::Semicolon); return;
-      case '.': emit(TokKind::Dot); return;
-      case '@': emit(TokKind::At); return;
-      case '?': emit(TokKind::Question); return;
-      case '~': emit(TokKind::Tilde); return;
-      case ':':
-        if (match(':'))
-          emit(TokKind::ColonColon);
-        else
-          emit(TokKind::Colon);
-        return;
-      case '-':
-        if (match('>'))
-          emit(TokKind::Arrow);
-        else
-          emit(TokKind::Minus);
-        return;
-      case '=':
-        if (match('='))
-          emit(TokKind::EqualEqual);
-        else if (match('>'))
-          emit(TokKind::FatArrow);
-        else
-          emit(TokKind::Equal);
-        return;
-      case '!':
-        if (match('='))
-          emit(TokKind::BangEqual);
-        else
-          emit(TokKind::Bang);
-        return;
-      case '<':
-        if (match('=')) {
-          // <= or <=_s or <=_u
-          if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
-            char u = peek(1);
-            cur_ += 2;
-            emit(u == 's' ? TokKind::LeSigned : TokKind::LeUnsigned);
-          } else {
-            emit(TokKind::Le);
-          }
-        } else if (match('<')) {
-          emit(TokKind::ShiftL);
-        } else if (match('-') && match('>')) {
-          emit(TokKind::BiArrow);
-        } else if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
+    case '(':
+      emit(TokKind::LParen);
+      return;
+    case ')':
+      emit(TokKind::RParen);
+      return;
+    case '{':
+      emit(TokKind::LBrace);
+      return;
+    case '}':
+      emit(TokKind::RBrace);
+      return;
+    case '[':
+      emit(TokKind::LBracket);
+      return;
+    case ']':
+      emit(TokKind::RBracket);
+      return;
+    case ',':
+      emit(TokKind::Comma);
+      return;
+    case ';':
+      emit(TokKind::Semicolon);
+      return;
+    case '.':
+      emit(TokKind::Dot);
+      return;
+    case '@':
+      emit(TokKind::At);
+      return;
+    case '?':
+      emit(TokKind::Question);
+      return;
+    case '~':
+      emit(TokKind::Tilde);
+      return;
+    case ':':
+      if (match(':'))
+        emit(TokKind::ColonColon);
+      else
+        emit(TokKind::Colon);
+      return;
+    case '-':
+      if (match('>'))
+        emit(TokKind::Arrow);
+      else
+        emit(TokKind::Minus);
+      return;
+    case '=':
+      if (match('='))
+        emit(TokKind::EqualEqual);
+      else if (match('>'))
+        emit(TokKind::FatArrow);
+      else
+        emit(TokKind::Equal);
+      return;
+    case '!':
+      if (match('='))
+        emit(TokKind::BangEqual);
+      else
+        emit(TokKind::Bang);
+      return;
+    case '<':
+      if (match('=')) {
+        // <= or <=_s or <=_u
+        if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
           char u = peek(1);
           cur_ += 2;
-          emit(u == 's' ? TokKind::LtSigned : TokKind::LtUnsigned);
+          emit(u == 's' ? TokKind::LeSigned : TokKind::LeUnsigned);
         } else {
-          emit(TokKind::Lt);
+          emit(TokKind::Le);
         }
-        return;
-      case '>':
-        if (match('=')) {
-          if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
-            char u = peek(1);
-            cur_ += 2;
-            emit(u == 's' ? TokKind::GeSigned : TokKind::GeUnsigned);
-          } else {
-            emit(TokKind::Ge);
-          }
-        } else if (match('>')) {
-          if (match('>')) {
-            emit(TokKind::AShiftR);
-          } else {
-            emit(TokKind::ShiftR);
-          }
-        } else if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
+      } else if (match('<')) {
+        emit(TokKind::ShiftL);
+      } else if (match('-') && match('>')) {
+        emit(TokKind::BiArrow);
+      } else if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
+        char u = peek(1);
+        cur_ += 2;
+        emit(u == 's' ? TokKind::LtSigned : TokKind::LtUnsigned);
+      } else {
+        emit(TokKind::Lt);
+      }
+      return;
+    case '>':
+      if (match('=')) {
+        if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
           char u = peek(1);
           cur_ += 2;
-          emit(u == 's' ? TokKind::GtSigned : TokKind::GtUnsigned);
+          emit(u == 's' ? TokKind::GeSigned : TokKind::GeUnsigned);
         } else {
-          emit(TokKind::Gt);
+          emit(TokKind::Ge);
         }
-        return;
-      case '+': emit(TokKind::Plus); return;
-      case '*': emit(TokKind::Star); return;
-      case '/': emit(TokKind::Slash); return;
-      case '%': emit(TokKind::Percent); return;
-      case '&':
-        if (match('&'))
-          emit(TokKind::AmpAmp);
-        else
-          emit(TokKind::Amp);
-        return;
-      case '|':
-        if (match('|'))
-          emit(TokKind::PipePipe);
-        else
-          emit(TokKind::Pipe);
-        return;
-      case '^': emit(TokKind::Caret); return;
-      default:
-        diag_.error(SourceLoc::make(file_, tok_start_),
-                    std::string("unexpected character: ") + c);
-        return;
+      } else if (match('>')) {
+        if (match('>')) {
+          emit(TokKind::AShiftR);
+        } else {
+          emit(TokKind::ShiftR);
+        }
+      } else if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
+        char u = peek(1);
+        cur_ += 2;
+        emit(u == 's' ? TokKind::GtSigned : TokKind::GtUnsigned);
+      } else {
+        emit(TokKind::Gt);
+      }
+      return;
+    case '+':
+      emit(TokKind::Plus);
+      return;
+    case '*':
+      emit(TokKind::Star);
+      return;
+    case '/':
+      emit(TokKind::Slash);
+      return;
+    case '%':
+      emit(TokKind::Percent);
+      return;
+    case '&':
+      if (match('&'))
+        emit(TokKind::AmpAmp);
+      else
+        emit(TokKind::Amp);
+      return;
+    case '|':
+      if (match('|'))
+        emit(TokKind::PipePipe);
+      else
+        emit(TokKind::Pipe);
+      return;
+    case '^':
+      emit(TokKind::Caret);
+      return;
+    default:
+      diag_.error(SourceLoc::make(file_, tok_start_),
+                  std::string("unexpected character: ") + c);
+      return;
     }
   }
 };
 
-}  // namespace
+} // namespace
 
 std::vector<Token> lex_file(const SourceManager &sm, u32 file_id,
                             Interner &interner, DiagEngine &diag) {
@@ -520,4 +687,4 @@ std::vector<Token> lex_file(const SourceManager &sm, u32 file_id,
   return lex.run();
 }
 
-}  // namespace sail
+} // namespace sail

@@ -6,9 +6,12 @@ namespace sail {
 
 static const char *level_str(DiagLevel l) {
   switch (l) {
-    case DiagLevel::Error: return "error";
-    case DiagLevel::Warning: return "warning";
-    case DiagLevel::Note: return "note";
+  case DiagLevel::Error:
+    return "error";
+  case DiagLevel::Warning:
+    return "warning";
+  case DiagLevel::Note:
+    return "note";
   }
   return "?";
 }
@@ -27,4 +30,4 @@ void DiagEngine::print_all() const {
   }
 }
 
-}  // namespace sail
+} // namespace sail

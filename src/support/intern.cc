@@ -11,7 +11,8 @@ Symbol Interner::intern(std::string_view s) {
   std::lock_guard<std::mutex> lk(mu_);
   std::string key(s);
   auto it = map_.find(key);
-  if (it != map_.end()) return Symbol{it->second};
+  if (it != map_.end())
+    return Symbol{it->second};
   u32 id = u32(strings_.size());
   strings_.push_back(key);
   map_.emplace(std::move(key), id);
@@ -28,4 +29,4 @@ size_t Interner::size() const {
   return strings_.size();
 }
 
-}  // namespace sail
+} // namespace sail

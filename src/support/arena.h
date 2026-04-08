@@ -19,7 +19,8 @@ public:
   Arena(const Arena &) = delete;
   Arena &operator=(const Arena &) = delete;
   ~Arena() {
-    for (void *b : blocks_) std::free(b);
+    for (void *b : blocks_)
+      std::free(b);
   }
 
   void *allocate(size_t size, size_t align) {
@@ -44,7 +45,8 @@ public:
     static_assert(std::is_trivially_destructible_v<T>);
     void *p = allocate(sizeof(T) * n, alignof(T));
     T *arr = static_cast<T *>(p);
-    for (size_t i = 0; i < n; i++) new (&arr[i]) T();
+    for (size_t i = 0; i < n; i++)
+      new (&arr[i]) T();
     return arr;
   }
 
@@ -54,7 +56,8 @@ public:
   // members) by going through their assignment operator.
   template <class T> T *copy_vec(const std::vector<T> &src) {
     T *arr = make_array<T>(src.size());
-    for (size_t i = 0; i < src.size(); i++) arr[i] = src[i];
+    for (size_t i = 0; i < src.size(); i++)
+      arr[i] = src[i];
     return arr;
   }
 
@@ -62,14 +65,16 @@ public:
   template <class T> T *copy_array(const T *src, size_t n) {
     static_assert(std::is_trivially_copyable_v<T>);
     void *p = allocate(sizeof(T) * n, alignof(T));
-    if (n) std::memcpy(p, src, sizeof(T) * n);
+    if (n)
+      std::memcpy(p, src, sizeof(T) * n);
     return static_cast<T *>(p);
   }
 
   // Copy a string into the arena and return a NUL-terminated pointer.
   char *strdup(const char *s, size_t n) {
     char *p = static_cast<char *>(allocate(n + 1, 1));
-    if (n) std::memcpy(p, s, n);
+    if (n)
+      std::memcpy(p, s, n);
     p[n] = 0;
     return p;
   }
@@ -83,13 +88,14 @@ private:
   void grow(size_t min_size) {
     size_t sz = kBlockSize > min_size ? kBlockSize : min_size + 64;
     void *block = std::malloc(sz);
-    if (!block) std::abort();
+    if (!block)
+      std::abort();
     blocks_.push_back(block);
     ptr_ = static_cast<char *>(block);
     end_ = ptr_ + sz;
   }
 };
 
-}  // namespace sail
+} // namespace sail
 
 #endif

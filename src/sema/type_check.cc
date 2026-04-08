@@ -29,17 +29,28 @@ namespace sail {
 
 const char *type_name(TypeKind k) {
   switch (k) {
-    case TypeKind::Unit: return "unit";
-    case TypeKind::Bool: return "bool";
-    case TypeKind::Int: return "int";
-    case TypeKind::String: return "string";
-    case TypeKind::Bits: return "bits";
-    case TypeKind::Tuple: return "tuple";
-    case TypeKind::Fn: return "fn";
-    case TypeKind::Vector: return "vector";
-    case TypeKind::Union: return "union";
-    case TypeKind::List: return "list";
-    case TypeKind::Unknown: return "?";
+  case TypeKind::Unit:
+    return "unit";
+  case TypeKind::Bool:
+    return "bool";
+  case TypeKind::Int:
+    return "int";
+  case TypeKind::String:
+    return "string";
+  case TypeKind::Bits:
+    return "bits";
+  case TypeKind::Tuple:
+    return "tuple";
+  case TypeKind::Fn:
+    return "fn";
+  case TypeKind::Vector:
+    return "vector";
+  case TypeKind::Union:
+    return "union";
+  case TypeKind::List:
+    return "list";
+  case TypeKind::Unknown:
+    return "?";
   }
   return "?";
 }
@@ -60,7 +71,8 @@ Type *lower_struct_as_tuple(const StructInfo &si, u32 name_id, Arena &a) {
   Type *t = make_simple(a, TypeKind::Tuple);
   t->n_children = u32(si.field_types.size());
   Type **kids = a.make_array<Type *>(si.field_types.size());
-  for (size_t i = 0; i < si.field_types.size(); i++) kids[i] = si.field_types[i];
+  for (size_t i = 0; i < si.field_types.size(); i++)
+    kids[i] = si.field_types[i];
   t->children = kids;
   t->struct_name_id = name_id;
   return t;
@@ -88,109 +100,115 @@ Type *resolve_struct_or_union(u32 name_id, Arena &a,
 
 Type *lower_type_node(const TypeNode *tn, Arena &a,
                       const ElaboratedProgram *prog = nullptr) {
-  if (!tn) return make_simple(a, TypeKind::Unknown);
+  if (!tn)
+    return make_simple(a, TypeKind::Unknown);
   switch (tn->kind) {
-    case TypeNodeKind::Unit: return make_simple(a, TypeKind::Unit);
-    case TypeNodeKind::Bool: return make_simple(a, TypeKind::Bool);
-    case TypeNodeKind::Int:
-    case TypeNodeKind::IntLit:
-    case TypeNodeKind::Range:
-    case TypeNodeKind::Atom:
-    case TypeNodeKind::Set:
-      return make_simple(a, TypeKind::Int);
-    case TypeNodeKind::String: return make_simple(a, TypeKind::String);
-    case TypeNodeKind::Real: return make_simple(a, TypeKind::Unknown);
-    case TypeNodeKind::Bits:
-    case TypeNodeKind::Bit: {
-      Type *t = make_simple(a, TypeKind::Bits);
-      t->width = tn->bits_width ? tn->bits_width : (tn->kind == TypeNodeKind::Bit ? 1 : 0);
-      return t;
-    }
-    case TypeNodeKind::Tuple: {
-      Type *t = make_simple(a, TypeKind::Tuple);
-      t->n_children = tn->n_children;
-      Type **kids = a.make_array<Type *>(tn->n_children);
-      for (u32 i = 0; i < tn->n_children; i++)
-        kids[i] = lower_type_node(tn->children[i], a, prog);
+  case TypeNodeKind::Unit:
+    return make_simple(a, TypeKind::Unit);
+  case TypeNodeKind::Bool:
+    return make_simple(a, TypeKind::Bool);
+  case TypeNodeKind::Int:
+  case TypeNodeKind::IntLit:
+  case TypeNodeKind::Range:
+  case TypeNodeKind::Atom:
+  case TypeNodeKind::Set:
+    return make_simple(a, TypeKind::Int);
+  case TypeNodeKind::String:
+    return make_simple(a, TypeKind::String);
+  case TypeNodeKind::Real:
+    return make_simple(a, TypeKind::Unknown);
+  case TypeNodeKind::Bits:
+  case TypeNodeKind::Bit: {
+    Type *t = make_simple(a, TypeKind::Bits);
+    t->width = tn->bits_width ? tn->bits_width
+                              : (tn->kind == TypeNodeKind::Bit ? 1 : 0);
+    return t;
+  }
+  case TypeNodeKind::Tuple: {
+    Type *t = make_simple(a, TypeKind::Tuple);
+    t->n_children = tn->n_children;
+    Type **kids = a.make_array<Type *>(tn->n_children);
+    for (u32 i = 0; i < tn->n_children; i++)
+      kids[i] = lower_type_node(tn->children[i], a, prog);
+    t->children = kids;
+    return t;
+  }
+  case TypeNodeKind::Fn: {
+    Type *t = make_simple(a, TypeKind::Fn);
+    t->n_children = tn->n_children;
+    Type **kids = a.make_array<Type *>(tn->n_children);
+    for (u32 i = 0; i < tn->n_children; i++)
+      kids[i] = lower_type_node(tn->children[i], a, prog);
+    t->children = kids;
+    t->result = lower_type_node(tn->result, a, prog);
+    return t;
+  }
+  case TypeNodeKind::Vector:
+  case TypeNodeKind::FVector: {
+    // vector(N, T) — fixed-size array. We track the length and one
+    // element type. Length comes from the literal nexp constant if
+    // available; otherwise default 0 (unknown).
+    Type *t = make_simple(a, TypeKind::Vector);
+    i64 len = 0;
+    if (tn->width_nexp && tn->width_nexp->kind == NExpKind::Const)
+      len = tn->width_nexp->int_val;
+    t->width = len;
+    if (tn->elem) {
+      Type *et = lower_type_node(tn->elem, a, prog);
+      Type **kids = a.make_array<Type *>(1);
+      kids[0] = et;
       t->children = kids;
-      return t;
+      t->n_children = 1;
     }
-    case TypeNodeKind::Fn: {
-      Type *t = make_simple(a, TypeKind::Fn);
-      t->n_children = tn->n_children;
-      Type **kids = a.make_array<Type *>(tn->n_children);
-      for (u32 i = 0; i < tn->n_children; i++)
-        kids[i] = lower_type_node(tn->children[i], a, prog);
+    return t;
+  }
+  case TypeNodeKind::List: {
+    Type *t = make_simple(a, TypeKind::List);
+    if (tn->elem) {
+      Type *et = lower_type_node(tn->elem, a, prog);
+      Type **kids = a.make_array<Type *>(1);
+      kids[0] = et;
       t->children = kids;
-      t->result = lower_type_node(tn->result, a, prog);
-      return t;
+      t->n_children = 1;
     }
-    case TypeNodeKind::Vector:
-    case TypeNodeKind::FVector: {
-      // vector(N, T) — fixed-size array. We track the length and one
-      // element type. Length comes from the literal nexp constant if
-      // available; otherwise default 0 (unknown).
-      Type *t = make_simple(a, TypeKind::Vector);
-      i64 len = 0;
-      if (tn->width_nexp && tn->width_nexp->kind == NExpKind::Const)
-        len = tn->width_nexp->int_val;
-      t->width = len;
-      if (tn->elem) {
-        Type *et = lower_type_node(tn->elem, a, prog);
-        Type **kids = a.make_array<Type *>(1);
-        kids[0] = et;
-        t->children = kids;
-        t->n_children = 1;
+    return t;
+  }
+  case TypeNodeKind::Named: {
+    // Look up the named type in the registries. Order: type aliases
+    // first (so `type qword = bits(64)` expands), then structs/unions/
+    // enums. If nothing matches, fall through to Unknown.
+    if (prog && tn->name.valid()) {
+      auto ait = prog->type_aliases.find(tn->name.id);
+      if (ait != prog->type_aliases.end()) {
+        return lower_type_node(ait->second, a, prog);
       }
-      return t;
-    }
-    case TypeNodeKind::List: {
-      Type *t = make_simple(a, TypeKind::List);
-      if (tn->elem) {
-        Type *et = lower_type_node(tn->elem, a, prog);
-        Type **kids = a.make_array<Type *>(1);
-        kids[0] = et;
-        t->children = kids;
-        t->n_children = 1;
+      if (Type *t = resolve_struct_or_union(tn->name.id, a, prog)) {
+        return t;
       }
-      return t;
-    }
-    case TypeNodeKind::Named: {
-      // Look up the named type in the registries. Order: type aliases
-      // first (so `type qword = bits(64)` expands), then structs/unions/
-      // enums. If nothing matches, fall through to Unknown.
-      if (prog && tn->name.valid()) {
-        auto ait = prog->type_aliases.find(tn->name.id);
-        if (ait != prog->type_aliases.end()) {
-          return lower_type_node(ait->second, a, prog);
-        }
-        if (Type *t = resolve_struct_or_union(tn->name.id, a, prog)) {
-          return t;
-        }
-        // Could be an enum: lower as Int
-        if (prog->enums.find(tn->name.id) != prog->enums.end()) {
-          return make_simple(a, TypeKind::Int);
-        }
+      // Could be an enum: lower as Int
+      if (prog->enums.find(tn->name.id) != prog->enums.end()) {
+        return make_simple(a, TypeKind::Int);
       }
-      return make_simple(a, TypeKind::Unknown);
     }
-    case TypeNodeKind::App: {
-      // Polymorphic type application like `option(int)`. We currently
-      // ignore the type arguments and resolve the constructor by name
-      // — `option(int)` and `option(qword)` both share the single
-      // monomorphic `option` UnionInfo registered in install_builtins.
-      // This loses information for aggregate-payload uses but is
-      // correct for every scalar use found in sail-x86.
-      if (prog && tn->name.valid()) {
-        if (Type *t = resolve_struct_or_union(tn->name.id, a, prog)) {
-          return t;
-        }
+    return make_simple(a, TypeKind::Unknown);
+  }
+  case TypeNodeKind::App: {
+    // Polymorphic type application like `option(int)`. We currently
+    // ignore the type arguments and resolve the constructor by name
+    // — `option(int)` and `option(qword)` both share the single
+    // monomorphic `option` UnionInfo registered in install_builtins.
+    // This loses information for aggregate-payload uses but is
+    // correct for every scalar use found in sail-x86.
+    if (prog && tn->name.valid()) {
+      if (Type *t = resolve_struct_or_union(tn->name.id, a, prog)) {
+        return t;
       }
-      return make_simple(a, TypeKind::Unknown);
     }
-    case TypeNodeKind::Var:
-    case TypeNodeKind::Implicit:
-      return make_simple(a, TypeKind::Unknown);
+    return make_simple(a, TypeKind::Unknown);
+  }
+  case TypeNodeKind::Var:
+  case TypeNodeKind::Implicit:
+    return make_simple(a, TypeKind::Unknown);
   }
   return make_simple(a, TypeKind::Unknown);
 }
@@ -199,13 +217,14 @@ Type *make_fn(Arena &a, std::vector<Type *> params, Type *ret) {
   Type *t = make_simple(a, TypeKind::Fn);
   t->n_children = u32(params.size());
   Type **kids = a.make_array<Type *>(params.size());
-  for (size_t i = 0; i < params.size(); i++) kids[i] = params[i];
+  for (size_t i = 0; i < params.size(); i++)
+    kids[i] = params[i];
   t->children = kids;
   t->result = ret;
   return t;
 }
 
-}  // namespace
+} // namespace
 
 Type *make_builtin_print_endline(Arena &arena) {
   return make_fn(arena, {make_simple(arena, TypeKind::String)},
@@ -224,7 +243,8 @@ public:
   // constants, and Call nodes for the standard arith / bitwise / shift
   // operators applied to other constants. Returns true on success.
   bool eval_const_expr(const Expr *e, i64 *out_val) {
-    if (!e) return false;
+    if (!e)
+      return false;
     if (e->kind == ExprKind::IntLit) {
       *out_val = e->int_val;
       return true;
@@ -240,20 +260,27 @@ public:
           (text[1] == 'x' || text[1] == 'X')) {
         for (size_t i = 2; i < text.size(); i++) {
           char c = text[i];
-          if (c == '_') continue;
+          if (c == '_')
+            continue;
           int dgt;
-          if (c >= '0' && c <= '9') dgt = c - '0';
-          else if (c >= 'a' && c <= 'f') dgt = 10 + c - 'a';
-          else if (c >= 'A' && c <= 'F') dgt = 10 + c - 'A';
-          else continue;
+          if (c >= '0' && c <= '9')
+            dgt = c - '0';
+          else if (c >= 'a' && c <= 'f')
+            dgt = 10 + c - 'a';
+          else if (c >= 'A' && c <= 'F')
+            dgt = 10 + c - 'A';
+          else
+            continue;
           v = (v << 4) | i64(dgt);
         }
       } else if (text.size() >= 2 && text[0] == '0' &&
                  (text[1] == 'b' || text[1] == 'B')) {
         for (size_t i = 2; i < text.size(); i++) {
           char c = text[i];
-          if (c == '_') continue;
-          if (c != '0' && c != '1') continue;
+          if (c == '_')
+            continue;
+          if (c != '0' && c != '1')
+            continue;
           v = (v << 1) | i64(c - '0');
         }
       }
@@ -262,7 +289,8 @@ public:
     }
     if (e->kind == ExprKind::Var) {
       auto it = out_->let_const_value.find(e->name.id);
-      if (it == out_->let_const_value.end()) return false;
+      if (it == out_->let_const_value.end())
+        return false;
       *out_val = it->second;
       return true;
     }
@@ -274,25 +302,61 @@ public:
       std::string n(interner_.str(e->name));
       if (e->n_children == 1 && (n == "neg" || n == "-")) {
         i64 a;
-        if (!eval_const_expr(e->children[0], &a)) return false;
+        if (!eval_const_expr(e->children[0], &a))
+          return false;
         *out_val = -a;
         return true;
       }
       if (e->n_children == 2) {
         i64 a, b;
-        if (!eval_const_expr(e->children[0], &a)) return false;
-        if (!eval_const_expr(e->children[1], &b)) return false;
-        if (n == "+") { *out_val = a + b; return true; }
-        if (n == "-") { *out_val = a - b; return true; }
-        if (n == "*") { *out_val = a * b; return true; }
-        if (n == "/" && b != 0) { *out_val = a / b; return true; }
-        if (n == "%" && b != 0) { *out_val = a % b; return true; }
-        if (n == "&") { *out_val = a & b; return true; }
-        if (n == "|") { *out_val = a | b; return true; }
-        if (n == "^") { *out_val = a ^ b; return true; }
-        if (n == "<<") { *out_val = a << b; return true; }
-        if (n == ">>") { *out_val = i64(u64(a) >> b); return true; }
-        if (n == ">>>") { *out_val = a >> b; return true; }
+        if (!eval_const_expr(e->children[0], &a))
+          return false;
+        if (!eval_const_expr(e->children[1], &b))
+          return false;
+        if (n == "+") {
+          *out_val = a + b;
+          return true;
+        }
+        if (n == "-") {
+          *out_val = a - b;
+          return true;
+        }
+        if (n == "*") {
+          *out_val = a * b;
+          return true;
+        }
+        if (n == "/" && b != 0) {
+          *out_val = a / b;
+          return true;
+        }
+        if (n == "%" && b != 0) {
+          *out_val = a % b;
+          return true;
+        }
+        if (n == "&") {
+          *out_val = a & b;
+          return true;
+        }
+        if (n == "|") {
+          *out_val = a | b;
+          return true;
+        }
+        if (n == "^") {
+          *out_val = a ^ b;
+          return true;
+        }
+        if (n == "<<") {
+          *out_val = a << b;
+          return true;
+        }
+        if (n == ">>") {
+          *out_val = i64(u64(a) >> b);
+          return true;
+        }
+        if (n == ">>>") {
+          *out_val = a >> b;
+          return true;
+        }
       }
     }
     return false;
@@ -307,12 +371,9 @@ public:
     for (const File &f : files) {
       for (u32 i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
-        if (d->kind == DeclKind::StructDef ||
-            d->kind == DeclKind::UnionDef ||
-            d->kind == DeclKind::EnumDef ||
-            d->kind == DeclKind::TypeAlias ||
-            d->kind == DeclKind::Bitfield ||
-            d->kind == DeclKind::Overload ||
+        if (d->kind == DeclKind::StructDef || d->kind == DeclKind::UnionDef ||
+            d->kind == DeclKind::EnumDef || d->kind == DeclKind::TypeAlias ||
+            d->kind == DeclKind::Bitfield || d->kind == DeclKind::Overload ||
             d->kind == DeclKind::RegisterDef) {
           register_decl(d);
         }
@@ -323,12 +384,9 @@ public:
     for (const File &f : files) {
       for (u32 i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
-        if (d->kind != DeclKind::StructDef &&
-            d->kind != DeclKind::UnionDef &&
-            d->kind != DeclKind::EnumDef &&
-            d->kind != DeclKind::TypeAlias &&
-            d->kind != DeclKind::Bitfield &&
-            d->kind != DeclKind::Overload &&
+        if (d->kind != DeclKind::StructDef && d->kind != DeclKind::UnionDef &&
+            d->kind != DeclKind::EnumDef && d->kind != DeclKind::TypeAlias &&
+            d->kind != DeclKind::Bitfield && d->kind != DeclKind::Overload &&
             d->kind != DeclKind::RegisterDef) {
           register_decl(d);
         }
@@ -342,7 +400,8 @@ public:
     for (const File &f : files) {
       for (u32 i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
-        if (d->kind == DeclKind::FunDef) check_fundef(d->fun);
+        if (d->kind == DeclKind::FunDef)
+          check_fundef(d->fun);
         else if (d->kind == DeclKind::Let && d->expr) {
           locals_.clear();
           check_expr(d->expr);
@@ -357,7 +416,8 @@ public:
   // Later passes (and sir_build) see one function per name; each
   // clause becomes a match arm.
   void merge_clauses() {
-    if (out_->functions.empty()) return;
+    if (out_->functions.empty())
+      return;
     // Group by name (order-insensitive: clauses need not be contiguous
     // in source — a val spec, or unrelated decls, may sit between
     // them). We still preserve the order of clauses within a group as
@@ -367,7 +427,8 @@ public:
     bool any_clauses = false;
     for (size_t i = 0; i < out_->functions.size(); i++) {
       FunDef *fd = out_->functions[i];
-      if (fd->is_clause) any_clauses = true;
+      if (fd->is_clause)
+        any_clauses = true;
       auto it = groups.find(fd->name.id);
       if (it == groups.end()) {
         groups[fd->name.id] = {i};
@@ -376,7 +437,8 @@ public:
         it->second.push_back(i);
       }
     }
-    if (!any_clauses) return;
+    if (!any_clauses)
+      return;
     std::vector<FunDef *> merged;
     merged.reserve(out_->functions.size());
     for (u32 nid : order) {
@@ -388,7 +450,10 @@ public:
       // non-clause body is kept as the fallback (last arm).
       bool has_clause = false;
       for (size_t i : idxs)
-        if (out_->functions[i]->is_clause) { has_clause = true; break; }
+        if (out_->functions[i]->is_clause) {
+          has_clause = true;
+          break;
+        }
       if (!has_clause) {
         merged.push_back(out_->functions[idxs[0]]);
         continue;
@@ -396,7 +461,10 @@ public:
       // Pick the first clause's arity as the merged function's arity.
       FunDef *first = nullptr;
       for (size_t i : idxs) {
-        if (out_->functions[i]->is_clause) { first = out_->functions[i]; break; }
+        if (out_->functions[i]->is_clause) {
+          first = out_->functions[i];
+          break;
+        }
       }
       if (!first) {
         merged.push_back(out_->functions[idxs[0]]);
@@ -466,11 +534,13 @@ public:
         a.body = c->body;
         // Thread `function clause f(pat) if guard = body` through to
         // the synthetic match arm.
-        if (c->is_clause && c->clause_guard) a.guard = c->clause_guard;
+        if (c->is_clause && c->clause_guard)
+          a.guard = c->clause_guard;
         arm_vec.push_back(a);
       }
       MatchArm *arms = arena_.make_array<MatchArm>(arm_vec.size());
-      for (size_t k = 0; k < arm_vec.size(); k++) arms[k] = arm_vec[k];
+      for (size_t k = 0; k < arm_vec.size(); k++)
+        arms[k] = arm_vec[k];
 
       Expr *m = arena_.make<Expr>();
       m->kind = ExprKind::Match;
@@ -483,7 +553,10 @@ public:
       TypeNode *ret_ty = nullptr;
       for (size_t i : idxs) {
         FunDef *c = out_->functions[i];
-        if (c->return_ty) { ret_ty = c->return_ty; break; }
+        if (c->return_ty) {
+          ret_ty = c->return_ty;
+          break;
+        }
       }
 
       FunDef *mf = arena_.make<FunDef>();
@@ -500,9 +573,8 @@ public:
       // spec's Fn type is authoritative for call-site resolution.
       std::vector<Type *> ptypes;
       for (u32 k = 0; k < arity; k++)
-        ptypes.push_back(ps[k]->ty
-                             ? lower_type_node(ps[k]->ty, arena_, out_)
-                             : unknown());
+        ptypes.push_back(ps[k]->ty ? lower_type_node(ps[k]->ty, arena_, out_)
+                                   : unknown());
       Type *rt = ret_ty ? lower_type_node(ret_ty, arena_, out_) : unknown();
       Type *fn_t = make_fn(arena_, ptypes, rt);
       auto git = out_->globals.find(first->name.id);
@@ -548,60 +620,175 @@ private:
     // Unknown — Phase 3 will give them precise polymorphic schemes.
     static const char *const kNames[] = {
         // Constants and constructors
-        "true", "false", "Some", "None", "Cons", "Nil", "Ok", "Err",
-        "bitone", "bitzero", "undefined",
+        "true",
+        "false",
+        "Some",
+        "None",
+        "Cons",
+        "Nil",
+        "Ok",
+        "Err",
+        "bitone",
+        "bitzero",
+        "undefined",
         // I/O
-        "print", "print_endline", "prerr", "prerr_endline", "print_int",
-        "print_bits", "print_string", "print_bool", "concat_str",
-        "string_of_int", "string_of_bits", "string_of_bool", "string_length",
-        "string_startswith", "string_drop", "string_take", "string_append",
-        "dec_str", "hex_str", "hex_str_upper", "hex_bits_str",
+        "print",
+        "print_endline",
+        "prerr",
+        "prerr_endline",
+        "print_int",
+        "print_bits",
+        "print_string",
+        "print_bool",
+        "concat_str",
+        "string_of_int",
+        "string_of_bits",
+        "string_of_bool",
+        "string_length",
+        "string_startswith",
+        "string_drop",
+        "string_take",
+        "string_append",
+        "dec_str",
+        "hex_str",
+        "hex_str_upper",
+        "hex_bits_str",
         // Termination / errors
-        "exit", "sail_assert", "assert", "internal_error", "unreachable",
-        "throw", "sail_throw",
+        "exit",
+        "sail_assert",
+        "assert",
+        "internal_error",
+        "unreachable",
+        "throw",
+        "sail_throw",
         // Numeric
-        "abs_int", "min_int", "max_int", "neg_int", "add_int", "sub_int",
-        "mult_int", "tdiv_int", "tmod_int", "ediv_int", "emod_int",
-        "negate", "pow2", "shl_int", "shr_int", "div", "mod", "min", "max",
+        "abs_int",
+        "min_int",
+        "max_int",
+        "neg_int",
+        "add_int",
+        "sub_int",
+        "mult_int",
+        "tdiv_int",
+        "tmod_int",
+        "ediv_int",
+        "emod_int",
+        "negate",
+        "pow2",
+        "shl_int",
+        "shr_int",
+        "div",
+        "mod",
+        "min",
+        "max",
         "abs",
         // Bitvectors
-        "bits_of_int", "int_of_bits", "unsigned", "signed", "length",
-        "sail_zero_extend", "zero_extend", "sail_sign_extend", "sign_extend",
-        "sail_zeros", "zeros", "sail_ones", "ones",
-        "truncate", "truncate_lsb", "sail_truncate", "sail_truncate_lsb",
-        "vector_subrange", "subrange_bits", "vector_update_subrange",
-        "update_subrange_bits", "vector_access", "vector_update", "slice",
-        "set_slice", "set_slice_int", "get_slice_int", "set_slice_bits",
-        "add_bits", "sub_bits", "and_bits", "or_bits", "xor_bits",
-        "and_vec", "or_vec", "xor_vec", "not_vec", "not_bool", "and_bool", "or_bool",
-        "add_vec", "sub_vec", "mult_vec", "concat_vec", "concat",
-        "add_bits_int", "sub_bits_int", "shl_bits", "shr_bits", "shiftl",
-        "shiftr", "sail_shiftl", "sail_shiftr", "sail_arith_shiftr",
-        "shift_bits_left", "shift_bits_right", "shift_bits_right_arith",
-        "replicate_bits", "sail_eq", "eq_bits", "eq_int", "eq_bool",
-        "eq_string", "eq_anything", "neq_bits", "neq_int", "neq_bool",
-        "lt_int", "gt_int", "lteq_int", "gteq_int",
-        "lt_bits", "gt_bits", "lteq_bits", "gteq_bits",
-        "tdiv_int", "tmod_int", "neg",
+        "bits_of_int",
+        "int_of_bits",
+        "unsigned",
+        "signed",
+        "length",
+        "sail_zero_extend",
+        "zero_extend",
+        "sail_sign_extend",
+        "sign_extend",
+        "sail_zeros",
+        "zeros",
+        "sail_ones",
+        "ones",
+        "truncate",
+        "truncate_lsb",
+        "sail_truncate",
+        "sail_truncate_lsb",
+        "vector_subrange",
+        "subrange_bits",
+        "vector_update_subrange",
+        "update_subrange_bits",
+        "vector_access",
+        "vector_update",
+        "slice",
+        "set_slice",
+        "set_slice_int",
+        "get_slice_int",
+        "set_slice_bits",
+        "add_bits",
+        "sub_bits",
+        "and_bits",
+        "or_bits",
+        "xor_bits",
+        "and_vec",
+        "or_vec",
+        "xor_vec",
+        "not_vec",
+        "not_bool",
+        "and_bool",
+        "or_bool",
+        "add_vec",
+        "sub_vec",
+        "mult_vec",
+        "concat_vec",
+        "concat",
+        "add_bits_int",
+        "sub_bits_int",
+        "shl_bits",
+        "shr_bits",
+        "shiftl",
+        "shiftr",
+        "sail_shiftl",
+        "sail_shiftr",
+        "sail_arith_shiftr",
+        "shift_bits_left",
+        "shift_bits_right",
+        "shift_bits_right_arith",
+        "replicate_bits",
+        "sail_eq",
+        "eq_bits",
+        "eq_int",
+        "eq_bool",
+        "eq_string",
+        "eq_anything",
+        "neq_bits",
+        "neq_int",
+        "neq_bool",
+        "lt_int",
+        "gt_int",
+        "lteq_int",
+        "gteq_int",
+        "lt_bits",
+        "gt_bits",
+        "lteq_bits",
+        "gteq_bits",
+        "tdiv_int",
+        "tmod_int",
+        "neg",
         // Vectors / lists
-        "head", "tail", "vector_init", "list_length",
+        "head",
+        "tail",
+        "vector_init",
+        "list_length",
         // Memory / platform stubs
-        "__read_mem", "__write_mem", "__monomorphize",
-        "__check_pending_irq", "platform_read_mem", "platform_write_mem",
+        "__read_mem",
+        "__write_mem",
+        "__monomorphize",
+        "__check_pending_irq",
+        "platform_read_mem",
+        "platform_write_mem",
         // Pattern operators
-        "bitvector_concat", "subrange",
+        "bitvector_concat",
+        "subrange",
     };
-    for (const char *n : kNames) declare(n, unknown());
+    for (const char *n : kNames)
+      declare(n, unknown());
     // Common builtin operators bound to symbol-name form (already
     // covered above for functional names; the lexer-emitted infix names
     // also need entries to keep the resolver happy).
     static const char *const kOps[] = {
-        "+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">=",
-        "&", "|", "^", "@", "<<", ">>", ">>>",
-        "<_s", "<=_s", ">_s", ">=_s", "<_u", "<=_u", ">_u", ">=_u",
-        "&&", "||", "!", "~",
+        "+",   "-",    "*",   "/",    "%",   "==",   "!=", "<",   "<=",  ">",
+        ">=",  "&",    "|",   "^",    "@",   "<<",   ">>", ">>>", "<_s", "<=_s",
+        ">_s", ">=_s", "<_u", "<=_u", ">_u", ">=_u", "&&", "||",  "!",   "~",
     };
-    for (const char *n : kOps) declare(n, unknown());
+    for (const char *n : kOps)
+      declare(n, unknown());
 
     // Inject the prelude `option` union so that `register r : option(...)`,
     // `match m { Some(v) => ..., None() => ... }`, and value-position
@@ -640,206 +827,207 @@ private:
 
   void register_decl(const Decl *d) {
     switch (d->kind) {
-      case DeclKind::ValSpec: {
-        Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
-        out_->globals[d->name.id] = ty;
-        if (d->type) out_->fn_signature_node[d->name.id] = d->type;
-        break;
+    case DeclKind::ValSpec: {
+      Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
+      out_->globals[d->name.id] = ty;
+      if (d->type)
+        out_->fn_signature_node[d->name.id] = d->type;
+      break;
+    }
+    case DeclKind::FunDef: {
+      FunDef *fd = d->fun;
+      std::vector<Type *> params;
+      for (u32 i = 0; i < fd->n_params; i++)
+        params.push_back(fd->params[i]->ty
+                             ? lower_type_node(fd->params[i]->ty, arena_, out_)
+                             : unknown());
+      Type *ret = fd->return_ty ? lower_type_node(fd->return_ty, arena_, out_)
+                                : unknown();
+      Type *fn = make_fn(arena_, params, ret);
+      // User definitions always shadow builtin placeholders. If a val
+      // spec was registered earlier with a more precise scheme, we
+      // still want the function definition to win for codegen, since
+      // it's the source of truth for the body.
+      auto it = out_->globals.find(fd->name.id);
+      bool keep_existing = false;
+      if (it != out_->globals.end() && it->second &&
+          it->second->kind == TypeKind::Fn) {
+        // Existing entry is a real function type — keep it (it's
+        // probably from a val spec with explicit param/return types).
+        keep_existing = true;
       }
-      case DeclKind::FunDef: {
-        FunDef *fd = d->fun;
-        std::vector<Type *> params;
-        for (u32 i = 0; i < fd->n_params; i++)
-          params.push_back(fd->params[i]->ty
-                               ? lower_type_node(fd->params[i]->ty, arena_, out_)
-                               : unknown());
-        Type *ret = fd->return_ty ? lower_type_node(fd->return_ty, arena_, out_)
-                                  : unknown();
-        Type *fn = make_fn(arena_, params, ret);
-        // User definitions always shadow builtin placeholders. If a val
-        // spec was registered earlier with a more precise scheme, we
-        // still want the function definition to win for codegen, since
-        // it's the source of truth for the body.
-        auto it = out_->globals.find(fd->name.id);
-        bool keep_existing = false;
-        if (it != out_->globals.end() && it->second &&
-            it->second->kind == TypeKind::Fn) {
-          // Existing entry is a real function type — keep it (it's
-          // probably from a val spec with explicit param/return types).
-          keep_existing = true;
-        }
-        if (!keep_existing) out_->globals[fd->name.id] = fn;
-        out_->functions.push_back(fd);
-        break;
+      if (!keep_existing)
+        out_->globals[fd->name.id] = fn;
+      out_->functions.push_back(fd);
+      break;
+    }
+    case DeclKind::Let: {
+      Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
+      out_->globals[d->name.id] = ty;
+      // Record the declared bits width if the annotation is bits(N).
+      if (d->type && d->type->kind == TypeNodeKind::Bits &&
+          d->type->bits_width > 0 && d->name.valid()) {
+        out_->let_const_width[d->name.id] = u32(d->type->bits_width);
       }
-      case DeclKind::Let: {
-        Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
-        out_->globals[d->name.id] = ty;
-        // Record the declared bits width if the annotation is bits(N).
-        if (d->type && d->type->kind == TypeNodeKind::Bits &&
-            d->type->bits_width > 0 && d->name.valid()) {
-          out_->let_const_width[d->name.id] = u32(d->type->bits_width);
+      // Try to evaluate the initializer as a compile-time integer
+      // constant so the SIR builder can inline references.
+      if (d->expr && d->name.valid()) {
+        i64 v;
+        if (eval_const_expr(d->expr, &v)) {
+          out_->let_const_value[d->name.id] = v;
         }
-        // Try to evaluate the initializer as a compile-time integer
-        // constant so the SIR builder can inline references.
-        if (d->expr && d->name.valid()) {
-          i64 v;
-          if (eval_const_expr(d->expr, &v)) {
-            out_->let_const_value[d->name.id] = v;
-          }
-        }
-        break;
       }
-      case DeclKind::TypeAlias:
-        type_names_.insert(d->name.id);
-        out_->globals[d->name.id] = unknown();
-        // Register the alias so lower_type_node can expand it.
-        if (d->type) out_->type_aliases[d->name.id] = d->type;
-        break;
-      case DeclKind::StructDef: {
-        type_names_.insert(d->name.id);
-        out_->globals[d->name.id] = unknown();
-        StructInfo info;
-        info.name = d->name;
-        for (u32 i = 0; i < d->n_fields; i++) {
-          const StructField &f = d->fields[i];
-          info.field_names.push_back(f.name);
-          info.field_types.push_back(
-              f.ty ? lower_type_node(f.ty, arena_, out_) : unknown());
-          info.field_index[f.name.id] = i;
-        }
-        out_->structs[d->name.id] = std::move(info);
-        break;
+      break;
+    }
+    case DeclKind::TypeAlias:
+      type_names_.insert(d->name.id);
+      out_->globals[d->name.id] = unknown();
+      // Register the alias so lower_type_node can expand it.
+      if (d->type)
+        out_->type_aliases[d->name.id] = d->type;
+      break;
+    case DeclKind::StructDef: {
+      type_names_.insert(d->name.id);
+      out_->globals[d->name.id] = unknown();
+      StructInfo info;
+      info.name = d->name;
+      for (u32 i = 0; i < d->n_fields; i++) {
+        const StructField &f = d->fields[i];
+        info.field_names.push_back(f.name);
+        info.field_types.push_back(f.ty ? lower_type_node(f.ty, arena_, out_)
+                                        : unknown());
+        info.field_index[f.name.id] = i;
       }
-      case DeclKind::UnionDef: {
-        type_names_.insert(d->name.id);
-        // For clause mode, we append to any existing UnionInfo in
-        // place. For the full-declaration and `scattered union`
-        // forward-declaration forms we create a fresh one if none
-        // exists yet.
-        UnionInfo *info_ptr = nullptr;
-        {
-          auto it = out_->unions.find(d->name.id);
-          if (it != out_->unions.end()) {
-            info_ptr = &it->second;
+      out_->structs[d->name.id] = std::move(info);
+      break;
+    }
+    case DeclKind::UnionDef: {
+      type_names_.insert(d->name.id);
+      // For clause mode, we append to any existing UnionInfo in
+      // place. For the full-declaration and `scattered union`
+      // forward-declaration forms we create a fresh one if none
+      // exists yet.
+      UnionInfo *info_ptr = nullptr;
+      {
+        auto it = out_->unions.find(d->name.id);
+        if (it != out_->unions.end()) {
+          info_ptr = &it->second;
+        } else {
+          UnionInfo fresh;
+          fresh.name = d->name;
+          auto &slot = out_->unions[d->name.id];
+          slot = std::move(fresh);
+          info_ptr = &slot;
+        }
+      }
+      UnionInfo &info = *info_ptr;
+      u32 base = u32(info.variants.size());
+      for (u32 i = 0; i < d->n_union_vars; i++) {
+        UnionVariantInfo vi;
+        vi.name = d->union_vars[i].name;
+        if (d->union_vars[i].ty) {
+          // Payload type may be a tuple — flatten it.
+          const TypeNode *pty = d->union_vars[i].ty;
+          if (pty->kind == TypeNodeKind::Tuple) {
+            for (u32 j = 0; j < pty->n_children; j++)
+              vi.payload_types.push_back(
+                  lower_type_node(pty->children[j], arena_, out_));
           } else {
-            UnionInfo fresh;
-            fresh.name = d->name;
-            auto &slot = out_->unions[d->name.id];
-            slot = std::move(fresh);
-            info_ptr = &slot;
+            vi.payload_types.push_back(lower_type_node(pty, arena_, out_));
           }
         }
-        UnionInfo &info = *info_ptr;
-        u32 base = u32(info.variants.size());
-        for (u32 i = 0; i < d->n_union_vars; i++) {
-          UnionVariantInfo vi;
-          vi.name = d->union_vars[i].name;
-          if (d->union_vars[i].ty) {
-            // Payload type may be a tuple — flatten it.
-            const TypeNode *pty = d->union_vars[i].ty;
-            if (pty->kind == TypeNodeKind::Tuple) {
-              for (u32 j = 0; j < pty->n_children; j++)
-                vi.payload_types.push_back(
-                    lower_type_node(pty->children[j], arena_, out_));
-            } else {
-              vi.payload_types.push_back(lower_type_node(pty, arena_, out_));
-            }
-          }
-          u32 tag = base + i;
-          info.variants.push_back(vi);
-          info.variant_tag[vi.name.id] = i64(tag);
-          if (vi.payload_types.size() > info.max_payload)
-            info.max_payload = u32(vi.payload_types.size());
-          out_->globals[vi.name.id] = unknown();
-          out_->union_variant_ref[vi.name.id] =
-              {d->name.id, i64(tag), u32(vi.payload_types.size())};
-        }
-        break;
+        u32 tag = base + i;
+        info.variants.push_back(vi);
+        info.variant_tag[vi.name.id] = i64(tag);
+        if (vi.payload_types.size() > info.max_payload)
+          info.max_payload = u32(vi.payload_types.size());
+        out_->globals[vi.name.id] = unknown();
+        out_->union_variant_ref[vi.name.id] = {d->name.id, i64(tag),
+                                               u32(vi.payload_types.size())};
       }
-      case DeclKind::EnumDef: {
-        type_names_.insert(d->name.id);
-        EnumInfo info;
-        info.name = d->name;
-        for (u32 i = 0; i < d->n_enum_vars; i++) {
-          Symbol vn = d->enum_vars[i].name;
-          info.variants.push_back(vn);
-          info.variant_tag[vn.id] = i64(i);
-          out_->globals[vn.id] = make_simple(arena_, TypeKind::Int);
-          out_->enum_variant_value[vn.id] = i64(i);
-        }
-        out_->enums[d->name.id] = std::move(info);
-        break;
+      break;
+    }
+    case DeclKind::EnumDef: {
+      type_names_.insert(d->name.id);
+      EnumInfo info;
+      info.name = d->name;
+      for (u32 i = 0; i < d->n_enum_vars; i++) {
+        Symbol vn = d->enum_vars[i].name;
+        info.variants.push_back(vn);
+        info.variant_tag[vn.id] = i64(i);
+        out_->globals[vn.id] = make_simple(arena_, TypeKind::Int);
+        out_->enum_variant_value[vn.id] = i64(i);
       }
-      case DeclKind::RegisterDef: {
-        Type *rt =
-            d->type ? lower_type_node(d->type, arena_, out_) : unknown();
-        out_->globals[d->name.id] = rt;
-        out_->registers[d->name.id] = rt;
-        if (d->expr)
-          out_->register_init.emplace_back(d->name.id, d->expr);
-        break;
-      }
-      case DeclKind::Overload: {
-        if (d->name.valid() && d->bf_n_fields > 0 && d->bf_field_names) {
-          // Sail allows the same overload name to be re-opened across
-          // files: each `overload v = {...}` adds alternatives to the
-          // existing set. sail-x86 does this for `v` in both
-          // regs.sail (GPR getters/setters) and operands.sail (memref
-          // getters/setters); silently overwriting would drop the
-          // GPR alternatives and route every B0 dispatch through the
-          // memref setter, which has the wrong arg type.
-          auto &alts = out_->overloads[d->name.id];
-          for (u32 i = 0; i < d->bf_n_fields; i++) {
-            alts.push_back(d->bf_field_names[i].id);
-          }
-        }
-        break;
-      }
-      case DeclKind::Bitfield: {
-        // Register the bitfield as a type alias to bits(N) so type
-        // annotations like `r : Reg` lower to a fixed-width FBits.
-        // Also register Mk_<name> as a synthetic constructor and
-        // remember the field bit ranges.
-        type_names_.insert(d->name.id);
-        ElaboratedProgram::BitfieldInfo bi;
-        bi.width = d->bf_width;
+      out_->enums[d->name.id] = std::move(info);
+      break;
+    }
+    case DeclKind::RegisterDef: {
+      Type *rt = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
+      out_->globals[d->name.id] = rt;
+      out_->registers[d->name.id] = rt;
+      if (d->expr)
+        out_->register_init.emplace_back(d->name.id, d->expr);
+      break;
+    }
+    case DeclKind::Overload: {
+      if (d->name.valid() && d->bf_n_fields > 0 && d->bf_field_names) {
+        // Sail allows the same overload name to be re-opened across
+        // files: each `overload v = {...}` adds alternatives to the
+        // existing set. sail-x86 does this for `v` in both
+        // regs.sail (GPR getters/setters) and operands.sail (memref
+        // getters/setters); silently overwriting would drop the
+        // GPR alternatives and route every B0 dispatch through the
+        // memref setter, which has the wrong arg type.
+        auto &alts = out_->overloads[d->name.id];
         for (u32 i = 0; i < d->bf_n_fields; i++) {
-          bi.field_range[d->bf_field_names[i].id] =
-              {d->bf_field_hi[i], d->bf_field_lo[i]};
+          alts.push_back(d->bf_field_names[i].id);
         }
-        for (u32 i = 0; i < d->bf_n_fields; i++) {
-          out_->bitfield_field[d->bf_field_names[i].id] =
-              std::make_tuple(d->bf_field_hi[i], d->bf_field_lo[i],
-                              d->bf_width);
-        }
-        out_->bitfields[d->name.id] = std::move(bi);
-        // Create a TypeNode for bits(width) and register it as the
-        // type alias for the bitfield's name.
-        TypeNode *tn = arena_.make<TypeNode>();
-        tn->kind = TypeNodeKind::Bits;
-        tn->bits_width = i64(d->bf_width);
-        out_->type_aliases[d->name.id] = tn;
-        // Mk_<name>: register the mangled-name id so the SIR builder
-        // can identify the constructor at the call site.
-        std::string mk = std::string("Mk_") + std::string(interner_.str(d->name));
-        Symbol mk_sym = interner_.intern(mk);
-        out_->bitfield_mk[mk_sym.id] = d->name.id;
-        // Also expose Mk_<name> as a global "function" so name lookups
-        // resolve. The type is bits(N) -> bits(N).
-        Type *bits_t = make_simple(arena_, TypeKind::Bits);
-        bits_t->width = i64(d->bf_width);
-        Type *fn = make_simple(arena_, TypeKind::Fn);
-        Type **kids = arena_.make_array<Type *>(1);
-        kids[0] = bits_t;
-        fn->children = kids;
-        fn->n_children = 1;
-        fn->result = bits_t;
-        out_->globals[mk_sym.id] = fn;
-        break;
       }
-      default:
-        break;
+      break;
+    }
+    case DeclKind::Bitfield: {
+      // Register the bitfield as a type alias to bits(N) so type
+      // annotations like `r : Reg` lower to a fixed-width FBits.
+      // Also register Mk_<name> as a synthetic constructor and
+      // remember the field bit ranges.
+      type_names_.insert(d->name.id);
+      ElaboratedProgram::BitfieldInfo bi;
+      bi.width = d->bf_width;
+      for (u32 i = 0; i < d->bf_n_fields; i++) {
+        bi.field_range[d->bf_field_names[i].id] = {d->bf_field_hi[i],
+                                                   d->bf_field_lo[i]};
+      }
+      for (u32 i = 0; i < d->bf_n_fields; i++) {
+        out_->bitfield_field[d->bf_field_names[i].id] =
+            std::make_tuple(d->bf_field_hi[i], d->bf_field_lo[i], d->bf_width);
+      }
+      out_->bitfields[d->name.id] = std::move(bi);
+      // Create a TypeNode for bits(width) and register it as the
+      // type alias for the bitfield's name.
+      TypeNode *tn = arena_.make<TypeNode>();
+      tn->kind = TypeNodeKind::Bits;
+      tn->bits_width = i64(d->bf_width);
+      out_->type_aliases[d->name.id] = tn;
+      // Mk_<name>: register the mangled-name id so the SIR builder
+      // can identify the constructor at the call site.
+      std::string mk = std::string("Mk_") + std::string(interner_.str(d->name));
+      Symbol mk_sym = interner_.intern(mk);
+      out_->bitfield_mk[mk_sym.id] = d->name.id;
+      // Also expose Mk_<name> as a global "function" so name lookups
+      // resolve. The type is bits(N) -> bits(N).
+      Type *bits_t = make_simple(arena_, TypeKind::Bits);
+      bits_t->width = i64(d->bf_width);
+      Type *fn = make_simple(arena_, TypeKind::Fn);
+      Type **kids = arena_.make_array<Type *>(1);
+      kids[0] = bits_t;
+      fn->children = kids;
+      fn->n_children = 1;
+      fn->result = bits_t;
+      out_->globals[mk_sym.id] = fn;
+      break;
+    }
+    default:
+      break;
     }
   }
 
@@ -847,7 +1035,8 @@ private:
     locals_.clear();
     Type *fn = nullptr;
     auto it = out_->globals.find(fd->name.id);
-    if (it != out_->globals.end()) fn = it->second;
+    if (it != out_->globals.end())
+      fn = it->second;
     for (u32 i = 0; i < fd->n_params; i++) {
       Type *pt = unknown();
       if (fn && fn->kind == TypeKind::Fn && i < fn->n_children)
@@ -859,192 +1048,234 @@ private:
   }
 
   void bind_pattern(const Pattern *p, Type *t) {
-    if (!p) return;
+    if (!p)
+      return;
     switch (p->kind) {
-      case PatKind::Var:
-      case PatKind::As:
-        if (p->name.valid()) locals_[p->name.id] = t ? t : unknown();
-        if (p->kind == PatKind::As && p->inner) bind_pattern(p->inner, t);
-        break;
-      case PatKind::Tuple:
-      case PatKind::Constructor:
-      case PatKind::BitsConcat:
-        for (u32 i = 0; i < p->n_children; i++)
-          bind_pattern(p->children[i], unknown());
-        break;
-      case PatKind::Typed:
-        if (p->inner) bind_pattern(p->inner, t);
-        break;
-      case PatKind::Struct:
-        for (u32 i = 0; i < p->n_fields; i++)
-          if (p->fields[i].pat) bind_pattern(p->fields[i].pat, unknown());
-          else if (p->fields[i].name.valid())
-            locals_[p->fields[i].name.id] = unknown();
-        break;
-      default:
-        break;
+    case PatKind::Var:
+    case PatKind::As:
+      if (p->name.valid())
+        locals_[p->name.id] = t ? t : unknown();
+      if (p->kind == PatKind::As && p->inner)
+        bind_pattern(p->inner, t);
+      break;
+    case PatKind::Tuple:
+    case PatKind::Constructor:
+    case PatKind::BitsConcat:
+      for (u32 i = 0; i < p->n_children; i++)
+        bind_pattern(p->children[i], unknown());
+      break;
+    case PatKind::Typed:
+      if (p->inner)
+        bind_pattern(p->inner, t);
+      break;
+    case PatKind::Struct:
+      for (u32 i = 0; i < p->n_fields; i++)
+        if (p->fields[i].pat)
+          bind_pattern(p->fields[i].pat, unknown());
+        else if (p->fields[i].name.valid())
+          locals_[p->fields[i].name.id] = unknown();
+      break;
+    default:
+      break;
     }
   }
 
   Type *check_expr(Expr *e) {
-    if (!e) return unknown();
+    if (!e)
+      return unknown();
     Type *t = unknown();
     switch (e->kind) {
-      case ExprKind::IntLit: t = int_t(); break;
-      case ExprKind::StringLit: t = string_t(); break;
-      case ExprKind::BoolLit: t = bool_t(); break;
-      case ExprKind::UnitLit: t = unit_t(); break;
-      case ExprKind::BitsLit: t = bits_t(0); break;
-      case ExprKind::Var: {
-        auto it = locals_.find(e->name.id);
-        if (it != locals_.end()) {
-          t = it->second;
-        } else {
-          auto git = out_->globals.find(e->name.id);
-          if (git != out_->globals.end()) {
-            t = git->second;
-          } else {
-            // Permissive: warn, don't fail. Real resolution comes in Phase 3.
-          }
-        }
-        break;
-      }
-      case ExprKind::Block: {
-        Type *last = unit_t();
-        for (u32 i = 0; i < e->n_children; i++)
-          last = check_expr(e->children[i]);
-        t = last;
-        break;
-      }
-      case ExprKind::Call: {
-        Type *fnt = nullptr;
+    case ExprKind::IntLit:
+      t = int_t();
+      break;
+    case ExprKind::StringLit:
+      t = string_t();
+      break;
+    case ExprKind::BoolLit:
+      t = bool_t();
+      break;
+    case ExprKind::UnitLit:
+      t = unit_t();
+      break;
+    case ExprKind::BitsLit:
+      t = bits_t(0);
+      break;
+    case ExprKind::Var: {
+      auto it = locals_.find(e->name.id);
+      if (it != locals_.end()) {
+        t = it->second;
+      } else {
         auto git = out_->globals.find(e->name.id);
-        if (git != out_->globals.end()) fnt = git->second;
-        for (u32 i = 0; i < e->n_children; i++) check_expr(e->children[i]);
-        if (fnt && fnt->kind == TypeKind::Fn) t = fnt->result;
-        else t = unknown();
-        break;
+        if (git != out_->globals.end()) {
+          t = git->second;
+        } else {
+          // Permissive: warn, don't fail. Real resolution comes in Phase 3.
+        }
       }
-      case ExprKind::Let: {
-        Type *vt = check_expr(e->value);
-        bind_pattern(e->pat, vt);
-        if (e->body) t = check_expr(e->body);
-        else t = unit_t();  // statement-let form
-        break;
-      }
-      case ExprKind::If: {
-        check_expr(e->cond);
-        Type *ta = check_expr(e->then_e);
-        if (e->else_e) check_expr(e->else_e);
-        t = ta;
-        break;
-      }
-      case ExprKind::Tuple: {
-        std::vector<Type *> elems;
-        for (u32 i = 0; i < e->n_children; i++)
-          elems.push_back(check_expr(e->children[i]));
-        Type *tt = make_simple(arena_, TypeKind::Tuple);
-        tt->n_children = u32(elems.size());
-        Type **kids = arena_.make_array<Type *>(elems.size());
-        for (size_t i = 0; i < elems.size(); i++) kids[i] = elems[i];
-        tt->children = kids;
-        t = tt;
-        break;
-      }
-      case ExprKind::Assign:
-        if (e->body) check_expr(e->body);
-        check_expr(e->value);
-        t = unit_t();
-        break;
-      case ExprKind::Return:
-        if (e->value) check_expr(e->value);
-        t = unit_t();
-        break;
-      case ExprKind::Throw:
-        if (e->value) check_expr(e->value);
+      break;
+    }
+    case ExprKind::Block: {
+      Type *last = unit_t();
+      for (u32 i = 0; i < e->n_children; i++)
+        last = check_expr(e->children[i]);
+      t = last;
+      break;
+    }
+    case ExprKind::Call: {
+      Type *fnt = nullptr;
+      auto git = out_->globals.find(e->name.id);
+      if (git != out_->globals.end())
+        fnt = git->second;
+      for (u32 i = 0; i < e->n_children; i++)
+        check_expr(e->children[i]);
+      if (fnt && fnt->kind == TypeKind::Fn)
+        t = fnt->result;
+      else
         t = unknown();
-        break;
-      case ExprKind::Try:
+      break;
+    }
+    case ExprKind::Let: {
+      Type *vt = check_expr(e->value);
+      bind_pattern(e->pat, vt);
+      if (e->body)
+        t = check_expr(e->body);
+      else
+        t = unit_t(); // statement-let form
+      break;
+    }
+    case ExprKind::If: {
+      check_expr(e->cond);
+      Type *ta = check_expr(e->then_e);
+      if (e->else_e)
+        check_expr(e->else_e);
+      t = ta;
+      break;
+    }
+    case ExprKind::Tuple: {
+      std::vector<Type *> elems;
+      for (u32 i = 0; i < e->n_children; i++)
+        elems.push_back(check_expr(e->children[i]));
+      Type *tt = make_simple(arena_, TypeKind::Tuple);
+      tt->n_children = u32(elems.size());
+      Type **kids = arena_.make_array<Type *>(elems.size());
+      for (size_t i = 0; i < elems.size(); i++)
+        kids[i] = elems[i];
+      tt->children = kids;
+      t = tt;
+      break;
+    }
+    case ExprKind::Assign:
+      if (e->body)
         check_expr(e->body);
-        for (u32 i = 0; i < e->n_arms; i++) {
-          MatchArm *a = &e->arms[i];
-          if (a->pat) bind_pattern(a->pat, unknown());
-          if (a->guard) check_expr(a->guard);
-          if (a->body) check_expr(a->body);
-        }
-        t = unknown();
-        break;
-      case ExprKind::Match: {
-        check_expr(e->body);  // scrutinee stored in body
-        for (u32 i = 0; i < e->n_arms; i++) {
-          MatchArm *a = &e->arms[i];
-          if (a->pat) bind_pattern(a->pat, unknown());
-          if (a->guard) check_expr(a->guard);
-          if (a->body) check_expr(a->body);
-        }
-        t = unknown();
-        break;
+      check_expr(e->value);
+      t = unit_t();
+      break;
+    case ExprKind::Return:
+      if (e->value)
+        check_expr(e->value);
+      t = unit_t();
+      break;
+    case ExprKind::Throw:
+      if (e->value)
+        check_expr(e->value);
+      t = unknown();
+      break;
+    case ExprKind::Try:
+      check_expr(e->body);
+      for (u32 i = 0; i < e->n_arms; i++) {
+        MatchArm *a = &e->arms[i];
+        if (a->pat)
+          bind_pattern(a->pat, unknown());
+        if (a->guard)
+          check_expr(a->guard);
+        if (a->body)
+          check_expr(a->body);
       }
-      case ExprKind::StructLit: {
-        for (u32 i = 0; i < e->n_fields; i++)
-          check_expr(e->fields[i].value);
-        t = unknown();
-        break;
+      t = unknown();
+      break;
+    case ExprKind::Match: {
+      check_expr(e->body); // scrutinee stored in body
+      for (u32 i = 0; i < e->n_arms; i++) {
+        MatchArm *a = &e->arms[i];
+        if (a->pat)
+          bind_pattern(a->pat, unknown());
+        if (a->guard)
+          check_expr(a->guard);
+        if (a->body)
+          check_expr(a->body);
       }
-      case ExprKind::StructUpdate: {
-        check_expr(e->value);  // base
-        for (u32 i = 0; i < e->n_fields; i++)
-          check_expr(e->fields[i].value);
-        t = unknown();
-        break;
-      }
-      case ExprKind::Field:
-        if (e->value) check_expr(e->value);
-        t = unknown();
-        break;
-      case ExprKind::Index:
-        if (e->value) check_expr(e->value);
-        if (e->idx_lo) check_expr(e->idx_lo);
-        if (e->idx_hi) check_expr(e->idx_hi);
-        t = unknown();
-        break;
-      case ExprKind::Cast:
-        if (e->value) check_expr(e->value);
-        t = e->ty ? lower_type_node(e->ty, arena_, out_) : unknown();
-        break;
-      case ExprKind::Foreach:
-      case ExprKind::While:
-      case ExprKind::Repeat:
-        if (e->cond) check_expr(e->cond);
-        if (e->body) check_expr(e->body);
-        t = unit_t();
-        break;
-      case ExprKind::Vector:
-      case ExprKind::List:
-        for (u32 i = 0; i < e->n_children; i++) check_expr(e->children[i]);
-        t = unknown();
-        break;
-      case ExprKind::Cons:
-      case ExprKind::Ref:
-      case ExprKind::Deref:
-      case ExprKind::Sizeof:
-        if (e->value) check_expr(e->value);
-        for (u32 i = 0; i < e->n_children; i++) check_expr(e->children[i]);
-        t = unknown();
-        break;
+      t = unknown();
+      break;
+    }
+    case ExprKind::StructLit: {
+      for (u32 i = 0; i < e->n_fields; i++)
+        check_expr(e->fields[i].value);
+      t = unknown();
+      break;
+    }
+    case ExprKind::StructUpdate: {
+      check_expr(e->value); // base
+      for (u32 i = 0; i < e->n_fields; i++)
+        check_expr(e->fields[i].value);
+      t = unknown();
+      break;
+    }
+    case ExprKind::Field:
+      if (e->value)
+        check_expr(e->value);
+      t = unknown();
+      break;
+    case ExprKind::Index:
+      if (e->value)
+        check_expr(e->value);
+      if (e->idx_lo)
+        check_expr(e->idx_lo);
+      if (e->idx_hi)
+        check_expr(e->idx_hi);
+      t = unknown();
+      break;
+    case ExprKind::Cast:
+      if (e->value)
+        check_expr(e->value);
+      t = e->ty ? lower_type_node(e->ty, arena_, out_) : unknown();
+      break;
+    case ExprKind::Foreach:
+    case ExprKind::While:
+    case ExprKind::Repeat:
+      if (e->cond)
+        check_expr(e->cond);
+      if (e->body)
+        check_expr(e->body);
+      t = unit_t();
+      break;
+    case ExprKind::Vector:
+    case ExprKind::List:
+      for (u32 i = 0; i < e->n_children; i++)
+        check_expr(e->children[i]);
+      t = unknown();
+      break;
+    case ExprKind::Cons:
+    case ExprKind::Ref:
+    case ExprKind::Deref:
+    case ExprKind::Sizeof:
+      if (e->value)
+        check_expr(e->value);
+      for (u32 i = 0; i < e->n_children; i++)
+        check_expr(e->children[i]);
+      t = unknown();
+      break;
     }
     e->type = t;
     return t;
   }
 };
 
-}  // namespace
+} // namespace
 
 void type_check(const std::vector<File> &files, Arena &type_arena,
-                Interner &interner, DiagEngine &diag,
-                ElaboratedProgram *out) {
+                Interner &interner, DiagEngine &diag, ElaboratedProgram *out) {
   Sema s(type_arena, interner, diag, out);
   s.run(files);
 }
 
-}  // namespace sail
+} // namespace sail

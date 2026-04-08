@@ -40,7 +40,8 @@ struct Group {
 
 std::string read_file(const std::string &path) {
   std::ifstream f(path, std::ios::in | std::ios::binary);
-  if (!f) return "";
+  if (!f)
+    return "";
   std::ostringstream ss;
   ss << f.rdbuf();
   return ss.str();
@@ -48,7 +49,8 @@ std::string read_file(const std::string &path) {
 
 std::string dirname(const std::string &p) {
   size_t i = p.find_last_of('/');
-  if (i == std::string::npos) return ".";
+  if (i == std::string::npos)
+    return ".";
   return p.substr(0, i);
 }
 
@@ -61,9 +63,13 @@ public:
   void skip() {
     while (pos_ < src_.size()) {
       char c = src_[pos_];
-      if (std::isspace(static_cast<unsigned char>(c))) { pos_++; continue; }
+      if (std::isspace(static_cast<unsigned char>(c))) {
+        pos_++;
+        continue;
+      }
       if (c == '/' && pos_ + 1 < src_.size() && src_[pos_ + 1] == '/') {
-        while (pos_ < src_.size() && src_[pos_] != '\n') pos_++;
+        while (pos_ < src_.size() && src_[pos_] != '\n')
+          pos_++;
         continue;
       }
       if (c == '/' && pos_ + 1 < src_.size() && src_[pos_ + 1] == '*') {
@@ -71,7 +77,8 @@ public:
         while (pos_ + 1 < src_.size() &&
                !(src_[pos_] == '*' && src_[pos_ + 1] == '/'))
           pos_++;
-        if (pos_ + 1 < src_.size()) pos_ += 2;
+        if (pos_ + 1 < src_.size())
+          pos_ += 2;
         continue;
       }
       break;
@@ -85,8 +92,10 @@ public:
     size_t start = pos_;
     while (pos_ < src_.size()) {
       char c = src_[pos_];
-      if (std::isspace(static_cast<unsigned char>(c))) break;
-      if (c == ',' || c == '{' || c == '}') break;
+      if (std::isspace(static_cast<unsigned char>(c)))
+        break;
+      if (c == ',' || c == '{' || c == '}')
+        break;
       pos_++;
     }
     return src_.substr(start, pos_ - start);
@@ -111,13 +120,14 @@ private:
   size_t pos_ = 0;
 };
 
-}  // namespace
+} // namespace
 
 bool parse_project_file(const std::string &path, std::vector<std::string> *out,
                         std::string *error) {
   std::string src = read_file(path);
   if (src.empty()) {
-    if (error) *error = "cannot read " + path;
+    if (error)
+      *error = "cannot read " + path;
     return false;
   }
   std::string dir = dirname(path);
@@ -128,9 +138,11 @@ bool parse_project_file(const std::string &path, std::vector<std::string> *out,
 
   while (!lex.eof()) {
     std::string name = lex.token();
-    if (name.empty()) break;
+    if (name.empty())
+      break;
     if (!lex.match('{')) {
-      if (error) *error = "expected '{' after group name '" + name + "'";
+      if (error)
+        *error = "expected '{' after group name '" + name + "'";
       return false;
     }
     Group g;
@@ -141,16 +153,20 @@ bool parse_project_file(const std::string &path, std::vector<std::string> *out,
         // requires a, b, c
         while (true) {
           std::string r = lex.token();
-          if (r.empty()) break;
+          if (r.empty())
+            break;
           g.requires_.push_back(r);
-          if (!lex.match(',')) break;
+          if (!lex.match(','))
+            break;
         }
       } else if (kw == "files") {
         while (true) {
           std::string f = lex.token();
-          if (f.empty()) break;
+          if (f.empty())
+            break;
           g.files.push_back(f);
-          if (!lex.match(',')) break;
+          if (!lex.match(','))
+            break;
         }
       } else if (kw == "directory") {
         // directory <name> — record but ignore for the file list.
@@ -159,11 +175,13 @@ bool parse_project_file(const std::string &path, std::vector<std::string> *out,
         break;
       } else {
         // Unknown stanza — skip to next semicolon or comma.
-        while (lex.peek() != ',' && lex.peek() != '}' && !lex.eof()) lex.token();
+        while (lex.peek() != ',' && lex.peek() != '}' && !lex.eof())
+          lex.token();
       }
     }
     if (!lex.match('}')) {
-      if (error) *error = "expected '}' to close group '" + name + "'";
+      if (error)
+        *error = "expected '}' to close group '" + name + "'";
       return false;
     }
     by_name[g.name] = groups.size();
@@ -174,15 +192,18 @@ bool parse_project_file(const std::string &path, std::vector<std::string> *out,
   std::vector<size_t> order;
   std::unordered_set<size_t> visited;
   std::function<void(size_t)> visit = [&](size_t i) {
-    if (visited.count(i)) return;
+    if (visited.count(i))
+      return;
     visited.insert(i);
     for (const auto &r : groups[i].requires_) {
       auto it = by_name.find(r);
-      if (it != by_name.end()) visit(it->second);
+      if (it != by_name.end())
+        visit(it->second);
     }
     order.push_back(i);
   };
-  for (size_t i = 0; i < groups.size(); i++) visit(i);
+  for (size_t i = 0; i < groups.size(); i++)
+    visit(i);
 
   for (size_t idx : order) {
     for (const auto &f : groups[idx].files) {
@@ -192,4 +213,4 @@ bool parse_project_file(const std::string &path, std::vector<std::string> *out,
   return true;
 }
 
-}  // namespace sail
+} // namespace sail

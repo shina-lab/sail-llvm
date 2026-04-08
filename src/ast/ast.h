@@ -20,14 +20,22 @@ struct Decl;
 // Numeric type expressions: 'n + 'm, 8, 2 * 'k, etc.
 // ----------------------------------------------------------------------
 enum class NExpKind : u8 {
-  Const, Var, Add, Sub, Mul, Neg, Pow2, App, Times2,
+  Const,
+  Var,
+  Add,
+  Sub,
+  Mul,
+  Neg,
+  Pow2,
+  App,
+  Times2,
 };
 
 struct NExp {
   NExpKind kind;
   SourceRange range;
   i64 int_val = 0;
-  Symbol name;            // Var, App
+  Symbol name; // Var, App
   NExp *l = nullptr;
   NExp *r = nullptr;
 };
@@ -36,7 +44,18 @@ struct NExp {
 // Type-level constraints: 'n >= 0, 'n + 'm == 64, 'n in {8,16,32,64}, ...
 // ----------------------------------------------------------------------
 enum class NCKind : u8 {
-  True, False, Eq, Ne, Le, Lt, Ge, Gt, And, Or, Set, Not,
+  True,
+  False,
+  Eq,
+  Ne,
+  Le,
+  Lt,
+  Ge,
+  Gt,
+  And,
+  Or,
+  Set,
+  Not,
 };
 
 struct NConstraint {
@@ -55,20 +74,36 @@ struct NConstraint {
 // Type expressions in source code (distinct from semantic Type).
 // ----------------------------------------------------------------------
 enum class TypeNodeKind : u8 {
-  Unit, Bool, Int, String, Bits, Bit, Named, Tuple, Fn, App, Range,
-  Set,        // {8, 16, 32, 64}
-  IntLit,     // int(N)
-  Vector, FVector, List, Atom, Real, Var, Implicit,
+  Unit,
+  Bool,
+  Int,
+  String,
+  Bits,
+  Bit,
+  Named,
+  Tuple,
+  Fn,
+  App,
+  Range,
+  Set,    // {8, 16, 32, 64}
+  IntLit, // int(N)
+  Vector,
+  FVector,
+  List,
+  Atom,
+  Real,
+  Var,
+  Implicit,
 };
 
 struct TypeNode {
   TypeNodeKind kind;
   SourceRange range;
   // Common payload
-  Symbol name;                  // for Named, App, Var
-  TypeNode *const *children = nullptr;  // for Tuple, App args, Fn params
+  Symbol name;                         // for Named, App, Var
+  TypeNode *const *children = nullptr; // for Tuple, App args, Fn params
   u32 n_children = 0;
-  TypeNode *result = nullptr;   // Fn return
+  TypeNode *result = nullptr; // Fn return
   // Bits/Vector: width nexp + literal width fast path
   NExp *width_nexp = nullptr;
   i64 bits_width = 0;
@@ -87,12 +122,19 @@ struct TypeNode {
 // Patterns
 // ----------------------------------------------------------------------
 enum class PatKind : u8 {
-  Wildcard, Var, IntLit, StringLit, BoolLit, BitsLit, Tuple, Cons,
-  Constructor,   // Foo(args) or Foo
-  Struct,        // struct { f = pat, ... }
-  As,            // pat as name
-  Typed,         // (pat : ty)
-  BitsConcat,    // p1 @ p2 @ ... @ pN on bits(N)
+  Wildcard,
+  Var,
+  IntLit,
+  StringLit,
+  BoolLit,
+  BitsLit,
+  Tuple,
+  Cons,
+  Constructor, // Foo(args) or Foo
+  Struct,      // struct { f = pat, ... }
+  As,          // pat as name
+  Typed,       // (pat : ty)
+  BitsConcat,  // p1 @ p2 @ ... @ pN on bits(N)
 };
 
 struct Pattern;
@@ -104,14 +146,14 @@ struct StructPatField {
 struct Pattern {
   PatKind kind;
   SourceRange range;
-  Symbol name;             // Var, Constructor name, BitsLit text, StringLit text, As name
-  i64 int_val = 0;     // IntLit
+  Symbol name; // Var, Constructor name, BitsLit text, StringLit text, As name
+  i64 int_val = 0; // IntLit
   bool bool_val = false;
-  Pattern *const *children = nullptr;  // Tuple, Constructor args
+  Pattern *const *children = nullptr; // Tuple, Constructor args
   u32 n_children = 0;
-  Pattern *inner = nullptr;  // As inner, Typed inner
-  TypeNode *ty = nullptr;    // Typed
-  StructPatField *fields = nullptr;   // Struct
+  Pattern *inner = nullptr;         // As inner, Typed inner
+  TypeNode *ty = nullptr;           // Typed
+  StructPatField *fields = nullptr; // Struct
   u32 n_fields = 0;
 };
 
@@ -125,29 +167,29 @@ enum class ExprKind : u8 {
   BitsLit,
   UnitLit,
   Var,
-  Call,            // f(args)
-  Block,           // { e1; e2; ...; eN }
-  Let,             // let x = e1 in e2
-  If,              // if c then a else b
+  Call,  // f(args)
+  Block, // { e1; e2; ...; eN }
+  Let,   // let x = e1 in e2
+  If,    // if c then a else b
   Tuple,
-  Assign,          // x = e
+  Assign, // x = e
   Return,
   Throw,
   Try,
   Match,
-  StructLit,       // struct { f = e, ... }
-  StructUpdate,    // { e with f = v, ... }
-  Field,           // e.f
-  Index,           // e[i] or e[a..b]
-  Cast,            // (e : ty)
+  StructLit,    // struct { f = e, ... }
+  StructUpdate, // { e with f = v, ... }
+  Field,        // e.f
+  Index,        // e[i] or e[a..b]
+  Cast,         // (e : ty)
   Foreach,
   While,
   Repeat,
   Vector,
   List,
   Cons,
-  Ref,             // ref x
-  Deref,           // *x
+  Ref,   // ref x
+  Deref, // *x
   Sizeof,
 };
 
@@ -168,16 +210,17 @@ struct Expr {
   // Common payload (union-ish, used by kind):
   i64 int_val = 0;
   bool bool_val = false;
-  Symbol name;              // Var, Call callee, Field name, BitsLit text, StringLit text
-  Expr *const *children = nullptr;  // Call args, Block stmts, Tuple, Vector elems
+  Symbol name; // Var, Call callee, Field name, BitsLit text, StringLit text
+  Expr *const *children =
+      nullptr; // Call args, Block stmts, Tuple, Vector elems
   u32 n_children = 0;
-  Expr *cond = nullptr;     // If cond, Foreach iter expr
-  Expr *then_e = nullptr;   // If then
-  Expr *else_e = nullptr;   // If else
-  Pattern *pat = nullptr;   // Let pattern, Foreach var
-  Expr *value = nullptr;    // Let bound value, Assign rhs, StructUpdate base
-  Expr *body = nullptr;     // Let body, Match scrutinee, Foreach body
-  TypeNode *ty = nullptr;   // Cast target
+  Expr *cond = nullptr;   // If cond, Foreach iter expr
+  Expr *then_e = nullptr; // If then
+  Expr *else_e = nullptr; // If else
+  Pattern *pat = nullptr; // Let pattern, Foreach var
+  Expr *value = nullptr;  // Let bound value, Assign rhs, StructUpdate base
+  Expr *body = nullptr;   // Let body, Match scrutinee, Foreach body
+  TypeNode *ty = nullptr; // Cast target
   StructFieldInit *fields = nullptr;
   u32 n_fields = 0;
   MatchArm *arms = nullptr;
@@ -199,11 +242,11 @@ struct Expr {
 // Top-level declarations
 // ----------------------------------------------------------------------
 enum class DeclKind : u8 {
-  Default,         // default Order dec
-  ValSpec,         // val foo : ty
-  FunDef,          // function foo(args) = body
-  Let,             // let x = e (top-level)
-  TypeAlias,       // type X = T
+  Default,   // default Order dec
+  ValSpec,   // val foo : ty
+  FunDef,    // function foo(args) = body
+  Let,       // let x = e (top-level)
+  TypeAlias, // type X = T
   StructDef,
   UnionDef,
   EnumDef,
@@ -231,7 +274,7 @@ struct Param {
 struct KindedVar {
   Symbol name;
   // 't (Type), 'n (Int), 'b (Bool) — Phase 2 we just track via tag.
-  u8 kind = 0;  // 0=Type, 1=Int, 2=Bool, 3=Order
+  u8 kind = 0; // 0=Type, 1=Int, 2=Bool, 3=Order
 };
 
 struct TypeScheme {
@@ -252,7 +295,7 @@ struct EnumVariant {
 
 struct UnionVariant {
   Symbol name;
-  TypeNode *ty = nullptr;   // payload type or null for nullary
+  TypeNode *ty = nullptr; // payload type or null for nullary
 };
 
 struct FunDef {
@@ -281,8 +324,8 @@ struct Decl {
   Symbol name;
   TypeNode *type = nullptr;     // ValSpec, Let with type, TypeAlias body
   TypeScheme *scheme = nullptr; // ValSpec with forall
-  Expr *expr = nullptr;          // Let
-  FunDef *fun = nullptr;         // FunDef
+  Expr *expr = nullptr;         // Let
+  FunDef *fun = nullptr;        // FunDef
   StructField *fields = nullptr;
   u32 n_fields = 0;
   EnumVariant *enum_vars = nullptr;
@@ -316,6 +359,6 @@ struct File {
   u32 n_decls = 0;
 };
 
-}  // namespace sail
+} // namespace sail
 
 #endif

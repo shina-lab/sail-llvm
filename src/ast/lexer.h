@@ -16,6 +16,6 @@ namespace sail {
 std::vector<Token> lex_file(const SourceManager &sm, u32 file_id,
                             Interner &interner, DiagEngine &diag);
 
-}  // namespace sail
+} // namespace sail
 
 #endif

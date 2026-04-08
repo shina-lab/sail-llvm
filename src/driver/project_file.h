@@ -12,6 +12,6 @@ namespace sail {
 bool parse_project_file(const std::string &path, std::vector<std::string> *out,
                         std::string *error);
 
-}  // namespace sail
+} // namespace sail
 
 #endif

@@ -15,9 +15,9 @@ enum class TokKind : u8 {
   // Literals
   IntLit,
   StringLit,
-  BitsLit,  // 0xff, 0b1010 with bitvector context
+  BitsLit, // 0xff, 0b1010 with bitvector context
   Ident,
-  TypeVar,  // 'n
+  TypeVar, // 'n
 
   // Keywords (subset for Phase 1; extended in Phase 2)
   Kw_default,
@@ -89,28 +89,28 @@ enum class TokKind : u8 {
   ColonColon,
   Dot,
   At,
-  Arrow,        // ->
-  FatArrow,     // =>
-  BiArrow,      // <->
-  Equal,        // =
-  EqualEqual,   // ==
-  Bang,         // !
-  BangEqual,    // !=
+  Arrow,      // ->
+  FatArrow,   // =>
+  BiArrow,    // <->
+  Equal,      // =
+  EqualEqual, // ==
+  Bang,       // !
+  BangEqual,  // !=
   Lt,
   Le,
   Gt,
   Ge,
-  ShiftL,    // <<
-  ShiftR,    // >>
-  AShiftR,   // >>>
-  LtSigned,    // <_s
-  LeSigned,    // <=_s
-  GtSigned,    // >_s
-  GeSigned,    // >=_s
-  LtUnsigned,  // <_u
-  LeUnsigned,  // <=_u
-  GtUnsigned,  // >_u
-  GeUnsigned,  // >=_u
+  ShiftL,     // <<
+  ShiftR,     // >>
+  AShiftR,    // >>>
+  LtSigned,   // <_s
+  LeSigned,   // <=_s
+  GtSigned,   // >_s
+  GeSigned,   // >=_s
+  LtUnsigned, // <_u
+  LeUnsigned, // <=_u
+  GtUnsigned, // >_u
+  GeUnsigned, // >=_u
   Plus,
   Minus,
   Star,
@@ -124,11 +124,11 @@ enum class TokKind : u8 {
   Tilde,
   Question,
   Hash,
-  HashInclude,  // $include
+  HashInclude, // $include
   HashIfdef,
   HashEndif,
   HashElse,
-  HashOption,   // $option
+  HashOption, // $option
   Underscore,
   // Generic infix-operator token (catch-all for user-defined operators)
   InfixOp,
@@ -150,6 +150,6 @@ struct Token {
 // literal". Used for error messages and for interning operator names.
 const char *tok_kind_str(TokKind k);
 
-}  // namespace sail
+} // namespace sail
 
 #endif

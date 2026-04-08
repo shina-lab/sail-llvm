@@ -16,12 +16,20 @@ namespace sail {
 // we only need straight-line statements.
 
 enum class SKind : u8 {
-  Unit, Bool, FBits, FInt, Str, Tuple, Vector, Union, List,
+  Unit,
+  Bool,
+  FBits,
+  FInt,
+  Str,
+  Tuple,
+  Vector,
+  Union,
+  List,
 };
 
 struct SType {
   SKind k = SKind::Unit;
-  u32 width = 0;  // FBits/FInt width in bits, Vector length
+  u32 width = 0; // FBits/FInt width in bits, Vector length
   // For Tuple: pointer to a heap-allocated array of element types,
   // owned by the SModule. n_elems is the count.
   // For Vector: elems[0] is the element type; n_elems is unused (use width).
@@ -46,38 +54,57 @@ using ValueId = u32;
 constexpr ValueId kInvalidValue = 0xffffffff;
 
 enum class IKind : u8 {
-  ConstInt,        // result := constant int
-  ConstStr,        // result := constant string ptr (interned text)
+  ConstInt, // result := constant int
+  ConstStr, // result := constant string ptr (interned text)
   ConstBool,
   ConstUnit,
-  Call,            // result := call <fn>(args...)
-  Ret,             // ret <val> (or ret void if value is invalid)
+  Call, // result := call <fn>(args...)
+  Ret,  // ret <val> (or ret void if value is invalid)
   // Phase 3: arithmetic and control flow
-  Add, Sub, Mul, SDiv, SRem, Shl, LShr, AShr,
-  And, Or, Xor,
-  ICmpEq, ICmpNe, ICmpSLt, ICmpSLe, ICmpSGt, ICmpSGe,
-  ICmpULt, ICmpULe, ICmpUGt, ICmpUGe,
-  Neg,             // 0 - x
-  Not,             // ~x or !x
+  Add,
+  Sub,
+  Mul,
+  SDiv,
+  SRem,
+  Shl,
+  LShr,
+  AShr,
+  And,
+  Or,
+  Xor,
+  ICmpEq,
+  ICmpNe,
+  ICmpSLt,
+  ICmpSLe,
+  ICmpSGt,
+  ICmpSGe,
+  ICmpULt,
+  ICmpULe,
+  ICmpUGt,
+  ICmpUGe,
+  Neg, // 0 - x
+  Not, // ~x or !x
   // Conversions
-  ZExt, SExt, Trunc,
+  ZExt,
+  SExt,
+  Trunc,
   // Local mutable storage (for Sail `var`).
-  Alloca,          // result := alloca <ty>
-  Store,           // store <val> -> args[0] (ptr)
-  Load,            // result := load <ty> from args[0] (ptr)
+  Alloca, // result := alloca <ty>
+  Store,  // store <val> -> args[0] (ptr)
+  Load,   // result := load <ty> from args[0] (ptr)
   // Control flow
-  Br,              // br label %bb<int_val>
-  CondBr,          // cond_br args[0], %bb<int_val>, %bb<int_val2>
-  Phi,             // phi (val,bb) pairs in args + phi_blocks
-  Label,           // basic block label, int_val is block id
+  Br,     // br label %bb<int_val>
+  CondBr, // cond_br args[0], %bb<int_val>, %bb<int_val2>
+  Phi,    // phi (val,bb) pairs in args + phi_blocks
+  Label,  // basic block label, int_val is block id
   // Tuples (lowered to LLVM literal struct types)
-  MakeTuple,       // result := { args[0], args[1], ... }
-  TupleField,      // result := extractvalue args[0], int_val
+  MakeTuple,  // result := { args[0], args[1], ... }
+  TupleField, // result := extractvalue args[0], int_val
   // Register access (str_val carries the register name as a Symbol).
-  RegLoad,         // result := load <ty>, ptr @<reg>
-  RegStore,        // store <ty> args[0], ptr @<reg>
+  RegLoad,  // result := load <ty>, ptr @<reg>
+  RegStore, // store <ty> args[0], ptr @<reg>
   // Vector dynamic access via stack temp + GEP.
-  VecAccess,       // result := load(GEP(alloca(args[0]), 0, args[1]))
+  VecAccess, // result := load(GEP(alloca(args[0]), 0, args[1]))
   // Vector literal: i.args = element values, i.ty = vector SType.
   // Lowered as a chain of insertvalue from undef.
   VecLit,
@@ -112,8 +139,8 @@ struct SInstr {
   i64 int_val = 0;
   i64 int_val2 = 0;
   bool bool_val = false;
-  Symbol str_val;        // ConstStr (interned)
-  Symbol callee;         // Call
+  Symbol str_val; // ConstStr (interned)
+  Symbol callee;  // Call
   // Phi predecessor block ids paired with args
   std::vector<i64> phi_blocks;
 };
@@ -127,7 +154,7 @@ struct SFunction {
   std::vector<SInstr> entry_allocas;
   std::vector<SInstr> instrs;
   u32 next_value = 0;
-  u32 next_block = 0;  // basic block id counter
+  u32 next_block = 0; // basic block id counter
 
   ValueId fresh() { return next_value++; }
   u32 fresh_block() { return next_block++; }
@@ -180,6 +207,6 @@ struct SModule {
   }
 };
 
-}  // namespace sail
+} // namespace sail
 
 #endif

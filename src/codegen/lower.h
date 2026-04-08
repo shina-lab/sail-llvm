@@ -9,7 +9,7 @@
 namespace llvm {
 class LLVMContext;
 class Module;
-}  // namespace llvm
+} // namespace llvm
 
 namespace sail {
 
@@ -23,6 +23,6 @@ struct EmittedModule {
 // Build an llvm::Module from the given SModule.
 EmittedModule emit_llvm(const SModule &module, Interner &interner);
 
-}  // namespace sail
+} // namespace sail
 
 #endif

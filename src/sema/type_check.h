@@ -41,7 +41,7 @@ struct UnionVariantInfo {
 struct UnionInfo {
   Symbol name;
   std::vector<UnionVariantInfo> variants;
-  std::unordered_map<u32, i64> variant_tag;  // variant id -> tag
+  std::unordered_map<u32, i64> variant_tag; // variant id -> tag
   // Maximum payload arity across all variants — used to size the
   // common runtime layout.
   u32 max_payload = 0;
@@ -96,8 +96,7 @@ struct ElaboratedProgram {
   // bitfield's field declarations. Used by Field lowering on a
   // bitfield-typed receiver — the receiver's SIR type is just
   // FBits(N), so we look up the field by its (assumed unique) name.
-  std::unordered_map<u32, std::tuple<i32, i32, u32>>
-      bitfield_field;
+  std::unordered_map<u32, std::tuple<i32, i32, u32>> bitfield_field;
   // Overload sets: name id -> ordered list of alternative function
   // name ids. Resolution at the call site picks the first alt whose
   // arity matches and whose first param type matches the call's first
@@ -120,12 +119,11 @@ struct ElaboratedProgram {
 };
 
 void type_check(const std::vector<File> &files, Arena &type_arena,
-                Interner &interner, DiagEngine &diag,
-                ElaboratedProgram *out);
+                Interner &interner, DiagEngine &diag, ElaboratedProgram *out);
 
 // Look up a builtin (Phase 1: print_endline, etc.)
 Type *make_builtin_print_endline(Arena &arena);
 
-}  // namespace sail
+} // namespace sail
 
 #endif

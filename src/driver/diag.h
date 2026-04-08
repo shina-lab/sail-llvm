@@ -32,14 +32,16 @@ public:
 
   bool has_errors() const {
     for (const auto &d : diags_)
-      if (d.level == DiagLevel::Error) return true;
+      if (d.level == DiagLevel::Error)
+        return true;
     return false;
   }
 
   size_t error_count() const {
     size_t n = 0;
     for (const auto &d : diags_)
-      if (d.level == DiagLevel::Error) ++n;
+      if (d.level == DiagLevel::Error)
+        ++n;
     return n;
   }
 
@@ -49,7 +51,8 @@ public:
   // level. Used by the driver to fan results from per-file worker
   // DiagEngines back into the global one under a mutex.
   void absorb(const DiagEngine &other) {
-    for (const auto &d : other.diags_) diags_.push_back(d);
+    for (const auto &d : other.diags_)
+      diags_.push_back(d);
   }
 
   const std::vector<Diagnostic> &diags() const { return diags_; }
@@ -59,6 +62,6 @@ private:
   std::vector<Diagnostic> diags_;
 };
 
-}  // namespace sail
+} // namespace sail
 
 #endif
