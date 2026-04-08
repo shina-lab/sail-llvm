@@ -20,3 +20,10 @@ function main() = {
   print_endline(classify(1));
   print_endline(classify(42))
 }
+
+// EXPECT:
+// minus one
+// minus hundred
+// zero
+// one
+// other

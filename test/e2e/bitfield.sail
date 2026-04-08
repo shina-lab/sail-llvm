@@ -29,3 +29,13 @@ function main() = {
   print_bits(r3.hi);
   print_bits(r3.lo)
 }
+
+// EXPECT:
+// 0xDEAD
+// 0xBEEF
+// 0xEF
+// 0xBE
+// 0x1234
+// 0x78
+// 0xCAFE
+// 0xBEEF

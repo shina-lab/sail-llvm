@@ -20,3 +20,9 @@ function main() = {
   print_bits(r.value);
   print_int(r.tag)
 }
+
+// EXPECT:
+// 0xDEADCDAB
+// 7
+// 0xDEAD1234
+// 7

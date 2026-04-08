@@ -10,3 +10,7 @@ function main() = {
   print_int(fact(10));
   print_int(fib(20))
 }
+
+// EXPECT:
+// 3628800
+// 6765

@@ -16,3 +16,7 @@ function main() = {
   print_bits(x & y);   // and_vec -> 0xa5
   print_int(3 & 4)     // plus_int -> 7
 }
+
+// EXPECT:
+// 0xA5
+// 7

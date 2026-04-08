@@ -13,3 +13,7 @@ function main() = {
   let y = sum_to(10);
   print_int(y)
 }
+
+// EXPECT:
+// 5
+// 55

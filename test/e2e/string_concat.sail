@@ -10,3 +10,8 @@ function main() = {
   print_endline(greet("sail"));
   print_endline("a" ^ "b" ^ "c")
 }
+
+// EXPECT:
+// hello, world
+// hello, sail
+// abc

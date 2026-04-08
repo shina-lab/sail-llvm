@@ -18,3 +18,9 @@ function main() = {
   print_int(classify(""));
   print_int(classify("xyz"))
 }
+
+// EXPECT:
+// 1
+// 2
+// 0
+// 99

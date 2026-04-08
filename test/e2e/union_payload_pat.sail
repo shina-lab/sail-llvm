@@ -27,3 +27,9 @@ function main() = {
   print_int(eval(Reg(1), (10, 20)));
   print_int(eval(Mem(3, 7), (10, 20)))
 }
+
+// EXPECT:
+// 42
+// 10
+// 20
+// 307

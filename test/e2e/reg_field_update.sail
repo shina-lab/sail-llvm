@@ -20,3 +20,11 @@ function main() = {
   print_int(local.pc);
   print_int(local.sp)
 }
+
+// EXPECT:
+// 0
+// 100
+// 4
+// 108
+// 99
+// 2

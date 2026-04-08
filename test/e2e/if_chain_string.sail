@@ -21,3 +21,10 @@ function main() = {
   print_endline(classify(5000));
   print_endline(classify(0 - 7))
 }
+
+// EXPECT:
+// small
+// medium
+// large
+// huge
+// small

@@ -9,3 +9,8 @@ function main() = {
   };
   print_endline("after")
 }
+
+// EXPECT:
+// before
+// caught!
+// after

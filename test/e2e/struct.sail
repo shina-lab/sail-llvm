@@ -31,3 +31,13 @@ function main() = {
   print_int(r.x);
   print_int(r.y)
 }
+
+// EXPECT:
+// 0
+// 0
+// 3
+// 4
+// 13
+// 24
+// 100
+// 24

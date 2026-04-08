@@ -14,3 +14,9 @@ function main() = {
   print_int(c);
   print_bits(d)
 }
+
+// EXPECT:
+// 100
+// 0xFF
+// -7
+// 0xDEAD

@@ -22,3 +22,8 @@ function main() = {
   w[15..8] = 0x12;
   print_bits(w)
 }
+
+// EXPECT:
+// 0xDEADCDAB
+// 0xFF00
+// 0x1200

@@ -16,3 +16,10 @@ function main() = {
   print_int(bit_count_estimate(0b1));   // bits(1)  -> 1
   print_int(bit_count_estimate(0b1010)) // bits(4)  -> 4
 }
+
+// EXPECT:
+// 8
+// 16
+// 32
+// 1
+// 4

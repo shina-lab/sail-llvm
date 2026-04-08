@@ -15,3 +15,9 @@ function main() = {
   let sum = mem_read(0) + mem_read(1) + mem_read(2);
   print_int(sum)
 }
+
+// EXPECT:
+// 42
+// 100
+// 7
+// 149

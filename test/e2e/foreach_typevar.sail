@@ -17,3 +17,8 @@ function main() = {
   print_int(count_to(0xffff));      // 'n = 16, sum 1..16 = 136
   print_int(count_to(0xff_ff_ff))   // 'n = 24, sum 1..24 = 300
 }
+
+// EXPECT:
+// 36
+// 136
+// 300

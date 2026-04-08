@@ -24,3 +24,12 @@ function main() = {
   print_int(quadrant((3, 5)));
   print_int(quadrant((-1, 1)))
 }
+
+// EXPECT:
+// 100
+// 200
+// 300
+// 70
+// 0
+// 1
+// 9

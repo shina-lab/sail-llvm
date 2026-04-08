@@ -14,3 +14,10 @@ function main() = {
   let w = [100, 200, 300, 400];
   print_int(pick(w, 2))
 }
+
+// EXPECT:
+// 11
+// 22
+// 33
+// 44
+// 300

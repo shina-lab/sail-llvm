@@ -17,3 +17,9 @@ function main() = {
   print_int(check(false, true));
   print_int(check(false, false))
 }
+
+// EXPECT:
+// 1
+// 2
+// 2
+// 0

@@ -25,3 +25,8 @@ function main() = {
   print_int(describe(check(0 - 7)));
   print_int(describe(check(0)))
 }
+
+// EXPECT:
+// 1010
+// -7
+// 1000

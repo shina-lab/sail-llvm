@@ -16,3 +16,11 @@ function main() = {
   print_int(unsigned(A));
   print_int(unsigned(B))
 }
+
+// EXPECT:
+// 0xAB
+// 0xCDEF
+// 0xDEADBEEF
+// 0xAC
+// 171
+// 52719

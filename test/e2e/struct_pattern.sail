@@ -20,3 +20,9 @@ function main() = {
   print_int(classify(struct { x = 7, y = 0 }));
   print_int(classify(struct { x = 3, y = 4 }))
 }
+
+// EXPECT:
+// 0
+// 1
+// 2
+// 7

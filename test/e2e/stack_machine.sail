@@ -81,3 +81,7 @@ function main() = {
   execute(1, 0);    // ADD
   execute(3, 0)     // PRT -> 150
 }
+
+// EXPECT:
+// 60
+// 150

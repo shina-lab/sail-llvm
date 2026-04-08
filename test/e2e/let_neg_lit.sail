@@ -16,3 +16,10 @@ function main() = {
   print_int(MAX + MIN);
   print_int(MAX - MIN)
 }
+
+// EXPECT:
+// 100
+// -100
+// -50
+// 0
+// 200

@@ -18,3 +18,8 @@ function main() = {
   print_int(classify(Pair(10, 20)));
   print_int(classify(Quit))
 }
+
+// EXPECT:
+// 42
+// 30
+// 0

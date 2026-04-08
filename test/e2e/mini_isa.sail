@@ -52,3 +52,8 @@ function main() = {
   execute(Mk_Inst(0xff000100));   // print r1 -> 5
   execute(Mk_Inst(0xff000200))    // print r2 -> 7
 }
+
+// EXPECT:
+// 49
+// 5
+// 7

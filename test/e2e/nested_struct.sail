@@ -21,3 +21,11 @@ function main() = {
   print_int(get_a(o2));
   print_int(get_b(o2))
 }
+
+// EXPECT:
+// 99
+// 1
+// 2
+// 7
+// 100
+// 200

@@ -1,5 +1,9 @@
-# Compile a Sail file with sailc, run the binary, check stdout matches.
-# Args (set with -D): SAILC, RT, SRC, EXPECT, OUT
+# Compile a Sail file with sailc, run the binary, check stdout matches the
+# `// EXPECT:` block embedded at the bottom of the source file.
+# Args (set with -D): SAILC, RT, SRC, OUT
+
+include(${CMAKE_CURRENT_LIST_DIR}/extract_expect.cmake)
+extract_expect(${SRC} EXPECT)
 
 execute_process(
   COMMAND ${SAILC} -v --rt ${RT} -o ${OUT} ${SRC}

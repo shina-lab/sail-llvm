@@ -26,3 +26,12 @@ function main() = {
   print_bits(f);
   print_bits(g)
 }
+
+// EXPECT:
+// 0xFF
+// 0xFFFF
+// 0xFFFFFFFF
+// 0xFFFFFFFFFFFFFFFF
+// 0x42
+// 0x0042
+// 0x00000042

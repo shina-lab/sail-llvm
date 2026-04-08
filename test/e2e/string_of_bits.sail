@@ -14,3 +14,9 @@ function main() = {
   print_endline(string_of_bits(0x0 : bits(4)));
   print_endline(string_of_bits(0xdeadbeef : bits(32)))
 }
+
+// EXPECT:
+// [0xABCD]
+// 0x42
+// 0x0
+// 0xDEADBEEF

@@ -24,3 +24,9 @@ function main() = {
   print_int(sum_foreach(10));
   print_int(sum_foreach(100))
 }
+
+// EXPECT:
+// 55
+// 5050
+// 55
+// 5050

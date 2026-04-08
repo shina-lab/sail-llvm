@@ -19,3 +19,8 @@ function main() = {
   print_bits(rotr(0xabcd : bits(16), 8));    // expect 0xCDAB
   print_bits(rotr(0xdeadbeef : bits(32), 16)); // expect 0xBEEFDEAD
 }
+
+// EXPECT:
+// 0x5A
+// 0xCDAB
+// 0xBEEFDEAD

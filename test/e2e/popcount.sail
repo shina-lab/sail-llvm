@@ -24,3 +24,10 @@ function main() = {
   print_int(popcount(0xffff : bits(16)));
   print_int(popcount(0xdeadbeef : bits(32)))
 }
+
+// EXPECT:
+// 8
+// 4
+// 0
+// 16
+// 24

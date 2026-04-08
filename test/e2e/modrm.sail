@@ -26,3 +26,8 @@ function main() = {
   // 0x9d = 10 011 101 = mod=2, reg=3, rm=5
   print_int(describe(0x9d))
 }
+
+// EXPECT:
+// 300
+// 117
+// 235

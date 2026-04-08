@@ -65,3 +65,8 @@ function main() = {
   execute(2, 5, 4, 1, 0);
   execute(3, 5, 0, 0, 0)
 }
+
+// EXPECT:
+// 30
+// 130
+// 120

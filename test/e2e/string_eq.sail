@@ -16,3 +16,9 @@ function main() = {
   print_int(classify("xx"));
   print_int(classify(""))
 }
+
+// EXPECT:
+// 1
+// 2
+// 3
+// 0

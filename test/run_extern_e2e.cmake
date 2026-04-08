@@ -1,5 +1,9 @@
-# Build a Sail program with user-supplied C externs and verify output.
-# Args (set with -D): SAILC, RT, SRC, EXTRA_C, EXPECT, OUT.
+# Build a Sail program with user-supplied C externs and verify output
+# against the `// EXPECT:` block embedded in the source file.
+# Args (set with -D): SAILC, RT, SRC, EXTRA_C, OUT.
+
+include(${CMAKE_CURRENT_LIST_DIR}/extract_expect.cmake)
+extract_expect(${SRC} EXPECT)
 
 execute_process(
   COMMAND ${SAILC} --emit-ll -o ${OUT}.ll ${SRC}

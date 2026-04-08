@@ -17,3 +17,17 @@ function main() = {
   foreach (i from 0 to 3)
     print_int(local[i])
 }
+
+// EXPECT:
+// 0
+// 1
+// 4
+// 9
+// 16
+// 25
+// 36
+// 49
+// 100
+// 20
+// 60
+// 40

@@ -111,3 +111,8 @@ function main() = {
   execute(enc_rrr(2, 6, 5, 1));      // r6 = r5 - r1 = 95
   execute(enc_r(4, 6))               // PRT r6 -> 95
 }
+
+// EXPECT:
+// 12
+// 96
+// 95

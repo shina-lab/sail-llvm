@@ -21,3 +21,11 @@ function main() = {
   print_int(state.inner.x);
   print_int(state.inner.y)
 }
+
+// EXPECT:
+// 1
+// 100
+// 200
+// 99
+// 100
+// 200

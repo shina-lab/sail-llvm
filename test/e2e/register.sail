@@ -15,3 +15,8 @@ function main() = {
   print_int(tick());
   print_int(tick())
 }
+
+// EXPECT:
+// 1
+// 2
+// 3

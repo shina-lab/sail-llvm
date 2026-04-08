@@ -23,3 +23,8 @@ function main() = {
   print_int(checksum4(17664, 52, 4660, 22136));
   print_int(checksum4(65535, 65535, 65535, 65535))
 }
+
+// EXPECT:
+// 47819
+// 21023
+// 0

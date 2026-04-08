@@ -19,3 +19,9 @@ function main() = {
   let y : bits(16) = 0x00ff : bits(16);
   print_int(unsigned(y))
 }
+
+// EXPECT:
+// 16
+// 8
+// 42
+// 255

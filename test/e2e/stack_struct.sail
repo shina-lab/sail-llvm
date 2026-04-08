@@ -28,3 +28,8 @@ function main() = {
   print_int(pop());
   print_int(pop())
 }
+
+// EXPECT:
+// 30
+// 20
+// 10

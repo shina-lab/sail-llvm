@@ -11,3 +11,9 @@ function main() = {
   print_int(q2);
   print_int(r2)
 }
+
+// EXPECT:
+// 3
+// 2
+// 14
+// 2

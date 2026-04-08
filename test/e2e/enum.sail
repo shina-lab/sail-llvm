@@ -14,3 +14,8 @@ function main() = {
   print_int(name_of(Green));
   print_int(name_of(Blue))
 }
+
+// EXPECT:
+// 1
+// 2
+// 3

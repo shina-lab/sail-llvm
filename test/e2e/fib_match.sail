@@ -16,3 +16,10 @@ function main() = {
   print_int(fib(10));
   print_int(fib(15))
 }
+
+// EXPECT:
+// 0
+// 1
+// 5
+// 55
+// 610

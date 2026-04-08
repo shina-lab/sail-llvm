@@ -19,3 +19,7 @@ function main() = {
   print_endline(describe(alice));
   print_endline(describe(bob))
 }
+
+// EXPECT:
+// id=1/alice
+// id=2/bob

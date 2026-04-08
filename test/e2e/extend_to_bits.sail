@@ -19,3 +19,11 @@ function main() = {
   let s2 = sign_extend(0x80 : bits(8), 16);
   print_bits(s2)
 }
+
+// EXPECT:
+// 0x2A
+// 0xABCD
+// 0x001F
+// 0xFFFF
+// 0x0080
+// 0xFF80

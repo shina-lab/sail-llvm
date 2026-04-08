@@ -23,3 +23,9 @@ function main() = {
   print_int(pick(v, 3));            // 40
   print_int(pick(v, 1) + pick(v, 2)) // 50
 }
+
+// EXPECT:
+// 60
+// 10
+// 40
+// 50

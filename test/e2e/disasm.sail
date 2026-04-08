@@ -23,3 +23,9 @@ function main() = {
   print_endline(describe_op(0x03, 0x0, 0xf));
   print_endline(describe_op(0xff, 0x0, 0x1))
 }
+
+// EXPECT:
+// ADD r3, r5
+// SUB r10, r11
+// MUL r0, r15
+// ? r0, r1

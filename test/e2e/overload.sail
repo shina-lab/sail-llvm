@@ -14,3 +14,7 @@ function main() = {
   print_int(add(3, 4));
   print_bits(add(0x10 : bits(8), 0x20 : bits(8)))
 }
+
+// EXPECT:
+// 7
+// 0x30

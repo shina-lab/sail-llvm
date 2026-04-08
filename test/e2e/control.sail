@@ -12,3 +12,9 @@ function main() = {
   print_int(max(10, 20));
   print_int(max(20, 10))
 }
+
+// EXPECT:
+// 7
+// 3
+// 20
+// 20

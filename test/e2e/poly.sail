@@ -11,3 +11,9 @@ function main() = {
   print_bits(pick(true, 0xff, 0xaa));
   print_bits(pick(false, 0xff, 0xaa))
 }
+
+// EXPECT:
+// 10
+// 20
+// 0xFF
+// 0xAA
