@@ -267,8 +267,6 @@ private:
 
   // Monomorphisation: name id -> FunDef* (for callee lookup).
   std::unordered_map<u32, FunDef *> funcs_by_name_;
-  // (`may_throw_funcs_` is declared earlier so the SpecializationCache
-  // constructor can take it by reference.)
   // The original (user-declared) return type of the function being
   // lowered. While inside a may-throw function this is the unwrapped
   // T, not the wrapped {T, payload, status} tuple — used by `throw`

@@ -957,8 +957,7 @@ private:
             want = int_ty(32);
           }
         }
-        llvm::Value *v = val_for(i.args[k], want);
-        args.push_back(coerce_to(b, v, want));
+        args.push_back(val_at(b, i.args[k], want));
       }
       llvm::Value *r = b.CreateCall(callee_fn, args);
       if (!fty->getReturnType()->isVoidTy()) {
