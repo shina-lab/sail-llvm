@@ -3627,6 +3627,22 @@ private:
       } else if (e->type) {
         ret_ty = lower_type_into(out_, static_cast<Type *>(e->type));
       }
+      // Last-ditch: look up the callee in the runtime extern table.
+      // Compiler-builtin externs like `pow2` aren't in prog_.globals
+      // (sema doesn't see them) and the call expression's e->type is
+      // unset, so without this the call would be emitted with a Unit
+      // return type. value_ty_for() then returns Unit and any
+      // downstream coerce() turns the call result into a constant
+      // zero — which silently broke `quotient >= pow2(os)` in
+      // exec_div / exec_idiv and made every DIV path raise #DE.
+      if (ret_ty.k == SKind::Unit) {
+        for (const auto &ext : out_->externs) {
+          if (ext.name.id == e->name.id) {
+            ret_ty = ext.ret;
+            break;
+          }
+        }
+      }
       return emit_call(callee, ret_ty, std::move(args));
     }
     case ExprKind::Let: {
