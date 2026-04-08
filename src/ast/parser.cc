@@ -1706,7 +1706,10 @@ private:
     case TokKind::LBrace: {
       // Set type {8, 16, 32, 64} or existential {'n, C. T}
       advance();
-      // Heuristic: if first token is IntLit, it's a set.
+      // Heuristic: if first token is IntLit, it's a set type like
+      // `{16, 32, 64}` (sail-x86 uses these for opsize / vector-length
+      // refinements). Capture the values into the TypeNode so the
+      // SIR builder's case-split-on-bounded-set rewrite can read them.
       if (at(TokKind::IntLit)) {
         std::vector<i64> vals;
         while (at(TokKind::IntLit)) {
@@ -1716,8 +1719,10 @@ private:
         }
         expect(TokKind::RBrace);
         t->kind = TypeNodeKind::Set;
-        t->n_set = u32(vals.size());
-        t->set_vals = arena_.copy_vec(vals);
+        if (!vals.empty()) {
+          t->n_set = u32(vals.size());
+          t->set_vals = arena_.copy_vec(vals);
+        }
       } else {
         // Existential — Phase 2 skip body.
         drain_to_close(TokKind::RBrace);

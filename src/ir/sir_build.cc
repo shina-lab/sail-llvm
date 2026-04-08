@@ -933,6 +933,7 @@ private:
     locals_.clear();
     mutables_.clear();
     typevar_bindings_.clear();
+    int_var_set_.clear();
     // Function-scope source location: use the FunDef's body range if
     // we have one. Falls back to invalid (no debug info attached) for
     // synthetic functions or specialisations of external decls.
@@ -4741,6 +4742,19 @@ private:
         SType ttv = value_ty_for(tv);
         if (ttv.k != SKind::Unit)
           result_ty = ttv;
+      }
+      // If the then-arm yielded a narrow concrete bitvector but the
+      // else-arm's static-inferred type is wider — typically because
+      // the else-arm calls a polymorphic function whose return width
+      // is decided by the spec context — prefer the wider one for the
+      // slot. Without this, sail-x86's read_gpr_ref body
+      //   if os == 8 then bits(8) else read_gpr(idx)
+      // forced every 16/32/64-bit register read down to 8 bits via
+      // an i8 slot, and the high bytes were lost.
+      if (result_ty.k == SKind::FBits && e->else_e) {
+        SType est = infer_expr_type(e->else_e);
+        if (est.k == SKind::FBits && est.width > result_ty.width)
+          result_ty = est;
       }
       if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
           expected_ty_stack_.back().k != SKind::Unit) {

@@ -1145,9 +1145,31 @@ private:
     case ExprKind::If: {
       check_expr(e->cond);
       Type *ta = check_expr(e->then_e);
-      if (e->else_e)
-        check_expr(e->else_e);
+      Type *tb = e->else_e ? check_expr(e->else_e) : nullptr;
+      // Pick the wider Bits arm so a polymorphic-width function whose
+      // body is `if os == 8 then bits(8) else bits('n)` doesn't truncate
+      // every wider call to 8 bits via the if's result slot. Without
+      // this, sail-x86's read_gpr_ref's `if os == 8 then ... else
+      // read_gpr(idx)` made every 16/32/64-bit register read collapse
+      // to its low byte.
       t = ta;
+      if (ta && tb && ta->kind == TypeKind::Bits &&
+          tb->kind == TypeKind::Bits) {
+        // Polymorphic-width Bits (width == 0) wins over a concrete
+        // narrow arm — at spec time the polymorphic version will be
+        // resolved to whatever the surrounding context demands, while
+        // the concrete arm only ever produces its fixed width. The
+        // sail-x86 case that motivated this is read_gpr_ref's
+        //   if os == 8 then bits(8) else read_gpr(idx)  // bits('n)
+        // where picking the bits(8) then-arm collapses every wider
+        // register read to its low byte.
+        bool ta_poly = ta->width == 0;
+        bool tb_poly = tb->width == 0;
+        if (tb_poly && !ta_poly)
+          t = tb;
+        else if (!tb_poly && !ta_poly && tb->width > ta->width)
+          t = tb;
+      }
       break;
     }
     case ExprKind::Tuple: {
