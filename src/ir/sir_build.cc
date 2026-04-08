@@ -1347,6 +1347,22 @@ private:
     return emit_op(k, st(SKind::Bool), {a, b});
   }
 
+  // Lower a bits-typed argument and return the (i64-extended value,
+  // i32 width-constant) pair that the runtime helpers
+  // sail_print_bits / sail_string_of_bits expect. The width comes from
+  // the SSA operand's recorded SIR type, defaulting to 64 when the
+  // operand isn't an FBits value. Used by every Sail-side print/render
+  // builtin that maps to a `(i64, i32)` runtime ABI.
+  std::pair<ValueId, ValueId> lower_bits_arg_zext_i64(Expr *child) {
+    ValueId arg = lower_expr(child);
+    SType at = value_ty_for(arg);
+    u32 width = (at.k == SKind::FBits && at.width) ? at.width : 64;
+    ValueId zarg = (at.k == SKind::FBits && width < 64)
+                       ? emit_op(IKind::ZExt, st(SKind::FInt, 64), {arg})
+                       : arg;
+    return {zarg, emit_const_int(i64(width), 32)};
+  }
+
   // Look up a union variant's payload field types in the SModule's
   // union_info registry. Returns nullptr if the union isn't registered
   // yet or the tag is out of range — callers fall back to i64 slots.
@@ -3277,32 +3293,12 @@ private:
         callee = interner_.intern("sail_" + name);
       } else if (name == "print_bits" && e->n_children == 1) {
         // sail_print_bits(zext_to_i64(val), width)
-        ValueId arg = lower_expr(e->children[0]);
-        // Use the value-id's recorded type (more reliable than
-        // peeking at the last instruction, which may be unrelated
-        // for cached/let-bound values).
-        u32 width = 64;
-        SType at = value_ty_for(arg);
-        if (at.k == SKind::FBits && at.width)
-          width = at.width;
-        // ZExt to i64.
-        ValueId zarg = arg;
-        if (width < 64) {
-          zarg = emit_op(IKind::ZExt, st(SKind::FInt, 64), {arg});
-        }
-        ValueId wval = emit_const_int(i64(width), 32);
+        auto [zarg, wval] = lower_bits_arg_zext_i64(e->children[0]);
         return emit_call("sail_print_bits", st(SKind::Unit), {zarg, wval});
       } else if ((name == "string_of_bits" || name == "BitStr" ||
                   name == "bits_str") &&
                  e->n_children == 1) {
-        ValueId arg = lower_expr(e->children[0]);
-        SType vt = value_ty_for(arg);
-        u32 width = (vt.k == SKind::FBits && vt.width) ? vt.width : 64;
-        ValueId zarg = arg;
-        if (vt.k == SKind::FBits && width < 64) {
-          zarg = emit_op(IKind::ZExt, st(SKind::FInt, 64), {arg});
-        }
-        ValueId wval = emit_const_int(i64(width), 32);
+        auto [zarg, wval] = lower_bits_arg_zext_i64(e->children[0]);
         return emit_call("sail_string_of_bits", st(SKind::Str), {zarg, wval});
       } else if (name == "dec_str" && e->n_children == 1) {
         ValueId arg = lower_expr(e->children[0]);
