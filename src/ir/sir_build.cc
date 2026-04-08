@@ -3894,52 +3894,13 @@ private:
            lhs->value->kind == ExprKind::Index)) {
         return update_field_chain(lhs, rhs);
       }
-      // Field assignment: x.f = rhs. Currently only supports a Var
-      // base that is either a register, a mutable local, or an
-      // immutable local rebound to the updated value. Lowers to
-      // load + insertvalue + store.
+      // Field assignment: x.f = rhs. The Var-base case has the same
+      // shape as a deeper Field-of-Field chain, so it's handled by the
+      // same update_field_chain walker that owns the per-field rebuild
+      // and writeback to the root sink.
       if (lhs && lhs->kind == ExprKind::Field && lhs->value &&
           lhs->value->kind == ExprKind::Var) {
-        u32 field_name_id = lhs->name.id;
-        // Resolve the base value and its tuple type, plus a writeback
-        // closure that stores an updated tuple value back to wherever
-        // the base lives.
-        VarSink sink = load_var_sink(lhs->value->name.id);
-        if (!sink.ok)
-          return kInvalidValue;
-        ValueId base_val = sink.value;
-        SType base_ty = sink.ty;
-        if (base_ty.k != SKind::Tuple || base_ty.struct_name_id == 0) {
-          return kInvalidValue;
-        }
-        auto si_it = prog_.structs.find(base_ty.struct_name_id);
-        if (si_it == prog_.structs.end())
-          return kInvalidValue;
-        const StructInfo &si = si_it->second;
-        auto fi = si.field_index.find(field_name_id);
-        if (fi == si.field_index.end())
-          return kInvalidValue;
-        u32 fidx = fi->second;
-        // Extract every field, override the one being assigned.
-        std::vector<ValueId> vals(si.field_names.size(), kInvalidValue);
-        std::vector<SType> elem_tys;
-        for (u32 i = 0; i < si.field_names.size(); i++) {
-          SType ety =
-              (i < base_ty.n_elems) ? base_ty.elems[i] : st(SKind::FInt, 64);
-          vals[i] = emit_tuple_field(base_val, i, ety);
-          elem_tys.push_back(ety);
-        }
-        SType field_ty = elem_tys[fidx];
-        ValueId new_val = coerce(rhs, field_ty);
-        vals[fidx] = new_val;
-        SType tt = out_->make_tuple_ty(elem_tys);
-        tt.struct_name_id = base_ty.struct_name_id;
-        ValueId updated = emit_op(IKind::MakeTuple, tt, vals);
-        // Write back. For Imm sinks this rebinds the local to the
-        // updated value, matching Sail's let-bound semantics for
-        // in-place updates.
-        store_var_sink(sink, updated, tt);
-        return kInvalidValue;
+        return update_field_chain(lhs, rhs);
       }
       // Field-of-Index slice assignment: x.field[hi..lo] = rhs
       // where field is a fixed-width FBits. Read the current bv,
