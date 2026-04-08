@@ -70,10 +70,7 @@ Type *make_simple(Arena &a, TypeKind k) {
 Type *lower_struct_as_tuple(const StructInfo &si, u32 name_id, Arena &a) {
   Type *t = make_simple(a, TypeKind::Tuple);
   t->n_children = u32(si.field_types.size());
-  Type **kids = a.make_array<Type *>(si.field_types.size());
-  for (size_t i = 0; i < si.field_types.size(); i++)
-    kids[i] = si.field_types[i];
-  t->children = kids;
+  t->children = a.copy_vec(si.field_types);
   t->struct_name_id = name_id;
   return t;
 }
@@ -220,13 +217,10 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
   return make_simple(a, TypeKind::Unknown);
 }
 
-Type *make_fn(Arena &a, std::vector<Type *> params, Type *ret) {
+Type *make_fn(Arena &a, const std::vector<Type *> &params, Type *ret) {
   Type *t = make_simple(a, TypeKind::Fn);
   t->n_children = u32(params.size());
-  Type **kids = a.make_array<Type *>(params.size());
-  for (size_t i = 0; i < params.size(); i++)
-    kids[i] = params[i];
-  t->children = kids;
+  t->children = a.copy_vec(params);
   t->result = ret;
   return t;
 }
@@ -545,9 +539,7 @@ public:
           a.guard = c->clause_guard;
         arm_vec.push_back(a);
       }
-      MatchArm *arms = arena_.make_array<MatchArm>(arm_vec.size());
-      for (size_t k = 0; k < arm_vec.size(); k++)
-        arms[k] = arm_vec[k];
+      MatchArm *arms = arena_.copy_vec(arm_vec);
 
       Expr *m = arena_.make<Expr>();
       m->kind = ExprKind::Match;
@@ -1160,14 +1152,12 @@ private:
     }
     case ExprKind::Tuple: {
       std::vector<Type *> elems;
+      elems.reserve(e->n_children);
       for (u32 i = 0; i < e->n_children; i++)
         elems.push_back(check_expr(e->children[i]));
       Type *tt = make_simple(arena_, TypeKind::Tuple);
       tt->n_children = u32(elems.size());
-      Type **kids = arena_.make_array<Type *>(elems.size());
-      for (size_t i = 0; i < elems.size(); i++)
-        kids[i] = elems[i];
-      tt->children = kids;
+      tt->children = arena_.copy_vec(elems);
       t = tt;
       break;
     }
