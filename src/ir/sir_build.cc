@@ -2735,8 +2735,7 @@ private:
       // precedence over the stdlib stub.
       if ((name == "None" || name == "Some" || name == "Nil" ||
            name == "Cons" || name == "Ok" || name == "Err" || name == "head" ||
-           name == "tail" || name == "list_length" || name == "vector_init" ||
-           name == "internal_error") &&
+           name == "tail" || name == "list_length" || name == "vector_init") &&
           prog_.union_variant_ref.find(e->name.id) ==
               prog_.union_variant_ref.end()) {
         for (u32 i = 0; i < e->n_children; i++)

@@ -43,6 +43,12 @@ const char *string_of_int(long long n);
  * `assert(...)` to `sail_assert(...)`. */
 void sail_assert(int cond, const char *msg);
 
+/* Sail prelude `internal_error(msg)`. Always aborts after printing
+ * the message — used for "this branch is unreachable in well-formed
+ * specs" cases. Bare-named so the SIR Call lowering's fall-through
+ * resolves it without a per-name routing entry. */
+long long internal_error(const char *msg);
+
 /* Sail `list(int)` support. The runtime represents a list as a
  * NULL-terminated singly-linked chain of cons cells. Cells are
  * heap-allocated and never freed — short-running spec programs are

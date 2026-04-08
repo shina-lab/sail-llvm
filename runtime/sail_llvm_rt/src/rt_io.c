@@ -105,6 +105,16 @@ void sail_assert(int cond, const char *msg) {
   abort();
 }
 
+/* Sail prelude `internal_error(msg)`. Always aborts after printing
+ * the message. Returns long long so the SIR caller can plug it into
+ * any int-typed expression slot — control never returns. */
+long long internal_error(const char *msg) {
+  fputs("sail: internal error: ", stderr);
+  if (msg) fputs(msg, stderr);
+  fputc('\n', stderr);
+  abort();
+}
+
 /* sail_zeros / sail_ones: produce an i64 of all-zero or all-one
  * bits. Used by Sail's bit-vector helpers when the width is a
  * runtime quantity. We treat them as i64 since the SIR builder
