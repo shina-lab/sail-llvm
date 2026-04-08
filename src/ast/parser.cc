@@ -1221,52 +1221,33 @@ private:
     std::vector<Pattern *> clause_arg_pats;
     Pattern *param_pat = nullptr;
     if (consume(TokKind::LParen)) {
-      // Real Sail also accepts the implicit-clause form
-      //   function f(0) = body
-      //   function f(n) = body
+      // Real Sail accepts the implicit-clause form
+      //   function f(0)         = body
+      //   function f(_, 0)      = body
+      //   function f(Some(x))   = body
+      //   function f(n)         = body
       // — multiple definitions of the same function whose
-      // parameters use literal / constructor patterns are merged
-      // into a single match-dispatched body, exactly like
-      // `function clause f(pat) = body`. Detect "this parameter
-      // is a non-Var/Underscore pattern" up front and switch the
-      // whole parameter list into clause-pattern parsing mode so
-      // the literal patterns survive into sema's merge pass.
-      if (!is_clause &&
-          (at(TokKind::IntLit) || at(TokKind::StringLit) ||
-           at(TokKind::BitsLit) || at(TokKind::Kw_true) ||
-           at(TokKind::Kw_false) ||
-           (at(TokKind::Ident) && peek(1).kind == TokKind::LParen))) {
-        // Constructor pattern: ident '(' ... ')'. Sail's convention
-        // is that variant names start uppercase, but the syntactic
-        // shape (ident immediately followed by an open paren) is a
-        // sufficient signal — a plain Var parameter is just an
-        // ident with no following paren.
-        is_clause = true;
-      }
+      // parameters use literal / wildcard / constructor / tuple
+      // patterns get merged into a single match-dispatched body,
+      // exactly like `function clause f(pat) = body`. Always
+      // parse parameters as patterns so we capture every shape;
+      // promote to a clause iff any parameter pattern isn't a
+      // simple Var (or the explicit `clause` keyword was given).
+      // A pure Var-parameter list keeps the historical non-clause
+      // path so single-definition functions don't pay for an
+      // unnecessary match-arm wrap.
       while (!at(TokKind::RParen) && !at(TokKind::Eof)) {
         Param *p = arena_.make<Param>();
-        if (is_clause) {
-          // Clause position: parse the full pattern so literal /
-          // constructor / tuple patterns drive the eventual match.
-          Pattern *pat = parse_pattern();
-          clause_arg_pats.push_back(pat);
-          // If the pattern is a simple Var, surface its name so the
-          // Param still carries a binding (keeps lookups consistent
-          // with non-clause functions). For non-Var patterns the
-          // binding is introduced by the match arm in sema's merge.
-          if (pat && pat->kind == PatKind::Var)
-            p->name = pat->name;
-        } else if (at(TokKind::Ident)) {
-          p->name = peek().value;
-          advance();
-        } else if (at(TokKind::Underscore)) {
+        Pattern *pat = nullptr;
+        if (at(TokKind::Underscore)) {
+          pat = make_pattern(PatKind::Wildcard);
           advance();
         } else {
-          // Pattern position: skip until next comma or ')' for Phase 2.
-          skip_balanced_until(
-              [&] { return at(TokKind::Comma) || at(TokKind::RParen); },
-              /*stop_on_unbalanced_close=*/true);
+          pat = parse_pattern();
         }
+        clause_arg_pats.push_back(pat);
+        if (pat && pat->kind == PatKind::Var)
+          p->name = pat->name;
         // Optional type annotation: x : ty
         if (consume(TokKind::Colon)) {
           p->ty = parse_type();
@@ -1276,6 +1257,19 @@ private:
           break;
       }
       expect(TokKind::RParen);
+      if (!is_clause) {
+        for (Pattern *pat : clause_arg_pats) {
+          if (!pat || pat->kind != PatKind::Var) {
+            is_clause = true;
+            break;
+          }
+        }
+      }
+      // Pure-Var (or empty) parameter lists: drop the patterns
+      // so the historical non-clause path (which uses Param::name)
+      // handles them as before.
+      if (!is_clause)
+        clause_arg_pats.clear();
     } else if (at(TokKind::Ident) || at(TokKind::Underscore)) {
       // function f x = ...
       Param *p = arena_.make<Param>();

@@ -40,6 +40,15 @@ function area(Circle(r)) = r * r * 3
 function area(Square(s)) = s * s
 function area(Empty())   = 0
 
+// Mixed wildcard / literal / Var across multiple parameters: each
+// definition must be promoted to a clause if any of its parameters
+// is non-Var, not just the first.
+val cmp : (int, int) -> int
+function cmp(0, 0) = 0
+function cmp(0, _) = -1
+function cmp(_, 0) = 1
+function cmp(a, b) = if a < b then -1 else if a > b then 1 else 0
+
 function main() = {
   print_int(classify_int(0));                    // 100
   print_int(classify_int(1));                    // 200
@@ -49,7 +58,13 @@ function main() = {
   print_int(string_length(classify_str(99)));    // 4
   print_int(area(Circle(5)));                    // 75
   print_int(area(Square(4)));                    // 16
-  print_int(area(Empty()))                       // 0
+  print_int(area(Empty()));                      // 0
+  print_int(cmp(0, 0));                          // 0
+  print_int(cmp(0, 5));                          // -1
+  print_int(cmp(5, 0));                          // 1
+  print_int(cmp(3, 7));                          // -1
+  print_int(cmp(7, 3));                          // 1
+  print_int(cmp(4, 4))                           // 0
 }
 
 // EXPECT:
@@ -61,4 +76,10 @@ function main() = {
 // 4
 // 75
 // 16
+// 0
+// 0
+// -1
+// 1
+// -1
+// 1
 // 0
