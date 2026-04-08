@@ -953,20 +953,9 @@ private:
       type_names_.insert(d->name.id);
       // Append-or-create: scattered enum shells start as empty
       // EnumInfo entries, and `enum clause` decls extend them with
-      // one variant each. Same shape as the UnionDef case above.
-      EnumInfo *info_ptr = nullptr;
-      {
-        auto it = out_->enums.find(d->name.id);
-        if (it != out_->enums.end()) {
-          info_ptr = &it->second;
-        } else {
-          EnumInfo fresh;
-          auto &slot = out_->enums[d->name.id];
-          slot = std::move(fresh);
-          info_ptr = &slot;
-        }
-      }
-      EnumInfo &info = *info_ptr;
+      // one variant each. operator[] handles both cases — same shape
+      // as the UnionDef case above.
+      EnumInfo &info = out_->enums[d->name.id];
       u32 base = u32(info.variants.size());
       for (u32 i = 0; i < d->n_enum_vars; i++) {
         Symbol vn = d->enum_vars[i].name;

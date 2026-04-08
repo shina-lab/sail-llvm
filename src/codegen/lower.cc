@@ -681,7 +681,7 @@ private:
       auto *init = llvm::Constant::getNullValue(ty);
       new llvm::GlobalVariable(*mod_, ty, /*isConstant=*/false,
                                llvm::GlobalValue::ExternalLinkage, init,
-                               std::string(interner_.str(r.name)));
+                               llvm::StringRef(interner_.str(r.name)));
     }
   }
 
@@ -1084,7 +1084,7 @@ private:
       break;
     }
     case IKind::RegLoad: {
-      std::string rname = std::string(interner_.str(i.str_val));
+      llvm::StringRef rname(interner_.str(i.str_val));
       auto *gv = mod_->getNamedGlobal(rname);
       if (!gv) {
         // Should have been emitted already, but be defensive.
@@ -1098,7 +1098,7 @@ private:
       break;
     }
     case IKind::RegStore: {
-      std::string rname = std::string(interner_.str(i.str_val));
+      llvm::StringRef rname(interner_.str(i.str_val));
       auto *gv = mod_->getNamedGlobal(rname);
       if (!gv)
         break;
