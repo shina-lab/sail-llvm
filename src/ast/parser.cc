@@ -149,6 +149,20 @@ private:
     return d;
   }
 
+  // Expect an Ident token at the current position, consume it, and
+  // return its Symbol. On mismatch, emit a "expected <what> name"
+  // diagnostic and return an invalid Symbol so the caller can bail.
+  // Used by every parse_<decl> entry that requires a bare name token.
+  Symbol expect_decl_name(const char *what) {
+    if (!at(TokKind::Ident)) {
+      diag_.error(peek().loc, std::string("expected ") + what + " name");
+      return Symbol{};
+    }
+    Symbol s = peek().value;
+    advance();
+    return s;
+  }
+
   // Build a Call expression with the given callee name and arguments,
   // arena-copying the argument list. Used by binop / unary lowering,
   // list-literal Cons chains, and the assert / postfix-call sites.
@@ -384,12 +398,9 @@ private:
 
   Decl *parse_type_alias(SourceLoc start) {
     expect(TokKind::Kw_type);
-    if (!at(TokKind::Ident)) {
-      diag_.error(peek().loc, "expected type name");
+    Symbol name = expect_decl_name("type");
+    if (!name.valid())
       return nullptr;
-    }
-    Symbol name = peek().value;
-    advance();
     // Optional type parameters: type T('n) or type T('n : Int) = ...
     skip_paren_group();
     expect(TokKind::Equal);
@@ -403,12 +414,9 @@ private:
 
   Decl *parse_enum(SourceLoc start) {
     expect(TokKind::Kw_enum);
-    if (!at(TokKind::Ident)) {
-      diag_.error(peek().loc, "expected enum name");
+    Symbol name = expect_decl_name("enum");
+    if (!name.valid())
       return nullptr;
-    }
-    Symbol name = peek().value;
-    advance();
     expect(TokKind::Equal);
     // Two accepted syntaxes:
     //   enum Color = { Red, Green, Blue }    (brace + comma)
@@ -463,12 +471,9 @@ private:
 
   Decl *parse_struct(SourceLoc start) {
     expect(TokKind::Kw_struct);
-    if (!at(TokKind::Ident)) {
-      diag_.error(peek().loc, "expected struct name");
+    Symbol name = expect_decl_name("struct");
+    if (!name.valid())
       return nullptr;
-    }
-    Symbol name = peek().value;
-    advance();
     // Optional type parameters
     skip_paren_group();
     // Optional constraint after parameters: struct T(...), 'n > 0 = {...}
@@ -510,12 +515,9 @@ private:
     // UnionDef with a single entry and is_clause=true — sema's
     // register_decl path merges it into the existing UnionInfo.
     bool is_clause = consume(TokKind::Kw_clause);
-    if (!at(TokKind::Ident)) {
-      diag_.error(peek().loc, "expected union name");
+    Symbol name = expect_decl_name("union");
+    if (!name.valid())
       return nullptr;
-    }
-    Symbol name = peek().value;
-    advance();
     if (is_clause) {
       expect(TokKind::Equal);
       UnionVariant v;
@@ -565,12 +567,9 @@ private:
 
   Decl *parse_register(SourceLoc start) {
     expect(TokKind::Kw_register);
-    if (!at(TokKind::Ident)) {
-      diag_.error(peek().loc, "expected register name");
+    Symbol name = expect_decl_name("register");
+    if (!name.valid())
       return nullptr;
-    }
-    Symbol name = peek().value;
-    advance();
     expect(TokKind::Colon);
     TypeNode *ty = parse_type();
     // Optional initializer: register R : ty = e
