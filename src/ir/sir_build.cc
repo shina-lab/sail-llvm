@@ -1347,6 +1347,15 @@ private:
     return emit_op(k, st(SKind::Bool), {a, b});
   }
 
+  // Width of an SType in bits, defaulting to Bool→1 / everything-else→64
+  // when the type doesn't carry an explicit width. Used by binop and
+  // cmp operand-coercion at the SIR level.
+  static u32 type_bit_width(const SType &t) {
+    if (t.width)
+      return t.width;
+    return t.k == SKind::Bool ? 1 : 64;
+  }
+
   // Lower a bits-typed argument and return the (i64-extended value,
   // i32 width-constant) pair that the runtime helpers
   // sail_print_bits / sail_string_of_bits expect. The width comes from
@@ -2578,8 +2587,8 @@ private:
         //   - Both Bool: Bool.
         SType ta = value_ty_for(a);
         SType tb = value_ty_for(b);
-        u32 wa = ta.width ? ta.width : (ta.k == SKind::Bool ? 1 : 64);
-        u32 wb = tb.width ? tb.width : (tb.k == SKind::Bool ? 1 : 64);
+        u32 wa = type_bit_width(ta);
+        u32 wb = type_bit_width(tb);
         SType rty;
         bool is_shift = (name == "<<" || name == ">>" || name == ">>>");
         // Result type follows the LHS for shifts and any mixed-kind
@@ -2631,8 +2640,8 @@ private:
         // so we don't lose information.
         SType ta = value_ty_for(a);
         SType tb = value_ty_for(b);
-        u32 wa = ta.width ? ta.width : (ta.k == SKind::Bool ? 1 : 64);
-        u32 wb = tb.width ? tb.width : (tb.k == SKind::Bool ? 1 : 64);
+        u32 wa = type_bit_width(ta);
+        u32 wb = type_bit_width(tb);
         u32 w = wa > wb ? wa : wb;
         SType common = (ta.k == SKind::FBits || tb.k == SKind::FBits)
                            ? st(SKind::FBits, w)
