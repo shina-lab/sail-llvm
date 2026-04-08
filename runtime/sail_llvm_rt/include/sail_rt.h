@@ -49,6 +49,11 @@ void sail_assert(int cond, const char *msg);
  * resolves it without a per-name routing entry. */
 long long internal_error(const char *msg);
 
+/* Sail prelude `min(a, b)` / `max(a, b)` over int. */
+long long min(long long a, long long b);
+long long max(long long a, long long b);
+long long abs_int(long long n);
+
 /* Sail `list(int)` support. The runtime represents a list as a
  * NULL-terminated singly-linked chain of cons cells. Cells are
  * heap-allocated and never freed — short-running spec programs are

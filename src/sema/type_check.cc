@@ -777,6 +777,9 @@ private:
     declare("string_of_int", make_fn(arena_, {int_t()}, string_t()));
     declare("sail_assert", make_fn(arena_, {bool_t(), string_t()}, unit_t()));
     declare("internal_error", make_fn(arena_, {string_t()}, int_t()));
+    declare("min", make_fn(arena_, {int_t(), int_t()}, int_t()));
+    declare("max", make_fn(arena_, {int_t(), int_t()}, int_t()));
+    declare("abs_int", make_fn(arena_, {int_t()}, int_t()));
     // Common builtin operators bound to symbol-name form (already
     // covered above for functional names; the lexer-emitted infix names
     // also need entries to keep the resolver happy).

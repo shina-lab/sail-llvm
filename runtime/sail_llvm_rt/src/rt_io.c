@@ -47,13 +47,19 @@ int sail_string_eq(const char *a, const char *b) {
  * fall-through path resolves it at link time without needing an entry
  * in sir_build's per-name dispatch block. Returns the number of bytes
  * (not codepoints), which matches the upstream Sail prelude. */
-long long string_length(const char *s) {
+/* All of the bare-named prelude builtins below are marked weak so a
+ * user spec that ships its own definition of the same name overrides
+ * the prelude version at link time. Without weak linkage, specs that
+ * define their own e.g. `string_length` (or `max`, see above) would
+ * fail with `multiple definition` errors. */
+__attribute__((weak)) long long string_length(const char *s) {
   if (!s) return 0;
   return (long long)strlen(s);
 }
 
 /* Returns 1 if `s` begins with `prefix`, 0 otherwise. */
-int string_startswith(const char *s, const char *prefix) {
+__attribute__((weak)) int string_startswith(const char *s,
+                                            const char *prefix) {
   if (!s || !prefix) return 0;
   size_t pn = strlen(prefix);
   if (strlen(s) < pn) return 0;
@@ -62,7 +68,7 @@ int string_startswith(const char *s, const char *prefix) {
 
 /* Returns a heap copy of `s` with the first `n` bytes removed. n is
  * clamped to [0, len(s)] so the result is always a valid C string. */
-const char *string_drop(const char *s, long long n) {
+__attribute__((weak)) const char *string_drop(const char *s, long long n) {
   if (!s) return "";
   size_t len = strlen(s);
   if (n < 0) n = 0;
@@ -76,7 +82,7 @@ const char *string_drop(const char *s, long long n) {
 
 /* Returns a heap copy of the first `n` bytes of `s`. n is clamped
  * to [0, len(s)] so the result is always a valid C string. */
-const char *string_take(const char *s, long long n) {
+__attribute__((weak)) const char *string_take(const char *s, long long n) {
   if (!s) return "";
   size_t len = strlen(s);
   if (n < 0) n = 0;
@@ -88,10 +94,14 @@ const char *string_take(const char *s, long long n) {
 }
 
 /* "true" / "false". Returns a static string — callers must not free. */
-const char *string_of_bool(int b) { return b ? "true" : "false"; }
+__attribute__((weak)) const char *string_of_bool(int b) {
+  return b ? "true" : "false";
+}
 
 /* Decimal rendering, alias for sail_dec_str under the bare prelude name. */
-const char *string_of_int(long long n) { return sail_dec_str(n); }
+__attribute__((weak)) const char *string_of_int(long long n) {
+  return sail_dec_str(n);
+}
 
 /* Sail prelude `assert(cond, msg)`. Aborts the process when cond is
  * zero, printing the message to stderr first. The Sail parser
@@ -113,6 +123,23 @@ long long internal_error(const char *msg) {
   if (msg) fputs(msg, stderr);
   fputc('\n', stderr);
   abort();
+}
+
+/* Integer min / max / abs. The Sail prelude exposes these as
+ * bare-named builtins; sema gives them precise int-int signatures
+ * so the SIR Call lowering picks the right return type. Marked
+ * weak so a user-defined `min` / `max` / `abs_int` in spec source
+ * overrides the prelude version at link time — without this,
+ * specs like test/e2e/control.sail that ship their own `max`
+ * fail with "multiple definition" link errors. */
+__attribute__((weak)) long long min(long long a, long long b) {
+  return a < b ? a : b;
+}
+__attribute__((weak)) long long max(long long a, long long b) {
+  return a > b ? a : b;
+}
+__attribute__((weak)) long long abs_int(long long n) {
+  return n < 0 ? -n : n;
 }
 
 /* sail_zeros / sail_ones: produce an i64 of all-zero or all-one
