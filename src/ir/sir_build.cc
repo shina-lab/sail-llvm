@@ -644,6 +644,19 @@ private:
         // Body produced a bitvector but the upstream inference guessed
         // a plain int. Prefer the body's view.
         cur_->return_ty = actual;
+      } else if (cur_->return_ty.k == SKind::Tuple && actual.k == SKind::Tuple &&
+                 actual.n_elems == cur_->return_ty.n_elems) {
+        // Tuple return: prefer the body's view if any element width
+        // differs from the declared one. Handles polymorphic returns
+        // like \`(bits('n), bool)\` where the declared default is
+        // bits(64) but the body produces bits(N) for the call-site N.
+        for (uint32_t i = 0; i < actual.n_elems; i++) {
+          if (actual.elems[i].k != cur_->return_ty.elems[i].k ||
+              actual.elems[i].width != cur_->return_ty.elems[i].width) {
+            cur_->return_ty = actual;
+            break;
+          }
+        }
       }
     }
     SInstr retI;
