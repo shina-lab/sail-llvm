@@ -3904,28 +3904,17 @@ private:
           return update_field_chain(lhs->value, merged);
         }
       }
-      // Index assignment with a non-Var base: x[i][j] = rhs,
-      // s.field[i] = rhs, etc. Generalised path that hands the
-      // computation off to update_field_chain. The base may be
-      // Field, another Index, etc.
+      // Index assignment with a non-Var base (`s.field[i] = rhs`,
+      // `x[i][j] = rhs`, etc.). Read the parent expression, build a
+      // VecUpdate, and hand off to update_field_chain to write the
+      // updated vector back to its root. The Var-base case is handled
+      // by the dedicated `is_vector_base` branch below.
       if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
           lhs->value->kind != ExprKind::Var && lhs->idx_lo && !lhs->idx_hi) {
         ValueId base_v = lower_expr(lhs->value);
         SType base_t = value_ty_for(base_v);
         if (base_t.k == SKind::Vector) {
           ValueId updated = emit_vec_update(base_v, base_t, lhs->idx_lo, rhs);
-          return update_field_chain(lhs->value, updated);
-        }
-      }
-      // Field-of-Index assignment: x.field[i] = rhs. Read the
-      // current vector value via lowering the Field receiver,
-      // build a VecUpdate, then write back via update_field_chain.
-      if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
-          lhs->value->kind == ExprKind::Field && lhs->idx_lo && !lhs->idx_hi) {
-        ValueId vec_v = lower_expr(lhs->value);
-        SType vec_ty = value_ty_for(vec_v);
-        if (vec_ty.k == SKind::Vector) {
-          ValueId updated = emit_vec_update(vec_v, vec_ty, lhs->idx_lo, rhs);
           return update_field_chain(lhs->value, updated);
         }
       }
