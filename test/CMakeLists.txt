@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_stack_struct
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/stack_struct.sail
+    -DEXPECT=30\n20\n10
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/stack_struct
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_nested_field_lhs
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>

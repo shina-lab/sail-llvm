@@ -2164,6 +2164,28 @@ private:
           }
           return kInvalidValue;
         }
+        // Field-of-Index assignment: x.field[i] = rhs. Read the
+        // current vector value via lowering the Field receiver,
+        // build a VecUpdate, then write back via update_field_chain.
+        if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
+            lhs->value->kind == ExprKind::Field && lhs->idx_lo && !lhs->idx_hi) {
+          ValueId vec_v = lower_expr(lhs->value);
+          SType vec_ty = value_ty_for(vec_v);
+          if (vec_ty.k == SKind::Vector) {
+            ValueId idx = lower_expr(lhs->idx_lo);
+            idx = coerce(idx, st(SKind::FInt, 64));
+            SType elem_ty = (vec_ty.elems && vec_ty.n_elems > 0)
+                                ? vec_ty.elems[0]
+                                : st(SKind::FInt, 64);
+            ValueId new_elem = coerce(rhs, elem_ty);
+            SInstr upd;
+            upd.k = IKind::VecUpdate;
+            upd.ty = vec_ty;
+            upd.args = {vec_v, idx, new_elem};
+            ValueId updated = emit(std::move(upd));
+            return update_field_chain(lhs->value, updated);
+          }
+        }
         // Index assignment: x[i] = rhs for vector-typed bases. We
         // pre-check the base type because the bitvector slice path
         // below also matches Index LHS but expects FBits.
