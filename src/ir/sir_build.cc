@@ -1703,6 +1703,33 @@ private:
           return emit_const_int(0);
         }
         // Bitvector built-ins lowered inline.
+        // bool_bit / bit_bool: Sail prelude mapping between bool and
+        // bits(1). Inlined at the SIR level so we don't need a runtime
+        // helper. bool_bit(true) = 0b1, bool_bit(false) = 0b0;
+        // bit_bool(0b1) = true, bit_bool(0b0) = false.
+        if ((name == "bool_bit" || name == "bool_to_bit") &&
+            e->n_children == 1) {
+          ValueId v = lower_expr(e->children[0]);
+          v = coerce(v, st(SKind::Bool));
+          // ZExt bool -> bits(1).
+          SInstr z;
+          z.k = IKind::ZExt;
+          z.ty = st(SKind::FBits, 1);
+          z.args = {v};
+          return emit(std::move(z));
+        }
+        if ((name == "bit_bool" || name == "bit_to_bool") &&
+            e->n_children == 1) {
+          ValueId v = lower_expr(e->children[0]);
+          // bits(1) is already an i1 in our SIR; just compare against 1.
+          SType vt = value_ty_for(v);
+          ValueId one = emit_const_int(1, vt.width ? vt.width : 1);
+          SInstr cmp;
+          cmp.k = IKind::ICmpEq;
+          cmp.ty = st(SKind::Bool);
+          cmp.args = {v, one};
+          return emit(std::move(cmp));
+        }
         // Mk_<bitfield>: synthetic constructor that just wraps a bits
         // value. Identity at SIR level — the bitfield IS its underlying
         // bits(N) representation.
