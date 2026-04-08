@@ -4212,21 +4212,12 @@ private:
                               ? fdit->second->n_params
                               : fn->n_children;
               u32 implicit_n = 0;
-              const TypeNode *first_non_implicit_tn = nullptr;
-              {
-                const TypeNode *sig_tn = fn_sig_node(alt_id);
-                if (sig_tn && sig_tn->kind == TypeNodeKind::Fn &&
-                    sig_tn->n_children == 1 && sig_tn->children[0] &&
-                    sig_tn->children[0]->kind == TypeNodeKind::Tuple) {
-                  const TypeNode *tup = sig_tn->children[0];
-                  for (u32 k = 0; k < tup->n_children && tup->children[k];
-                       k++) {
-                    if (tup->children[k]->kind == TypeNodeKind::Implicit) {
-                      implicit_n++;
-                    } else if (!first_non_implicit_tn) {
-                      first_non_implicit_tn = tup->children[k];
-                    }
-                  }
+              if (const TypeNode *sig_tn = fn_sig_node(alt_id)) {
+                for (u32 k = 0;; k++) {
+                  const TypeNode *pk = sig_param_node(sig_tn, k);
+                  if (!pk || pk->kind != TypeNodeKind::Implicit)
+                    break;
+                  implicit_n++;
                 }
               }
               // Two valid arity shapes:
@@ -4270,7 +4261,6 @@ private:
               }
               if (!param_matches)
                 continue;
-              (void)first_non_implicit_tn;
               callee_name = Symbol{alt_id};
               break;
             }
