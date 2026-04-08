@@ -114,6 +114,21 @@ private:
     return p;
   }
 
+  // Build a TypeNodeKind::Fn with a single argument type and the given
+  // result type. Used by parse_type_arrow (for the surface `A -> B`)
+  // and parse_val (for the `LhsTy <-> RhsTy` mapping form). The
+  // returned node's source range is borrowed from `arg`.
+  TypeNode *make_fn_type_node(TypeNode *arg, TypeNode *result) {
+    TypeNode *fn = arena_.make<TypeNode>();
+    fn->kind = TypeNodeKind::Fn;
+    fn->n_children = 1;
+    TypeNode *params[1] = {arg};
+    fn->children = arena_.copy_array<TypeNode *>(params, 1);
+    fn->result = result;
+    fn->range = arg->range;
+    return fn;
+  }
+
   // Build a Constructor pattern with the given callee name and child
   // patterns, arena-copying the child list. Used by `::` cons-pattern
   // lowering and by list-literal pattern desugaring.
@@ -1239,17 +1254,8 @@ private:
     // to a forward function type LhsTy -> RhsTy so the rest of the
     // pipeline (which lowers mappings as match-dispatched functions)
     // sees a regular signature. Backward direction is a follow-up.
-    if (consume(TokKind::BiArrow)) {
-      TypeNode *rhs = parse_type();
-      TypeNode *fn = arena_.make<TypeNode>();
-      fn->kind = TypeNodeKind::Fn;
-      fn->n_children = 1;
-      TypeNode *params[1] = {ty};
-      fn->children = arena_.copy_array<TypeNode *>(params, 1);
-      fn->result = rhs;
-      fn->range = ty->range;
-      ty = fn;
-    }
+    if (consume(TokKind::BiArrow))
+      ty = make_fn_type_node(ty, parse_type());
     if (scheme)
       scheme->body = ty;
     Decl *d = make_decl(DeclKind::ValSpec);
@@ -1435,15 +1441,7 @@ private:
     TypeNode *t = parse_type_app();
     if (consume(TokKind::Arrow)) {
       // Optional effect set: -> ty effect { ... } — we ignore.
-      TypeNode *ret = parse_type_arrow();
-      TypeNode *fn = arena_.make<TypeNode>();
-      fn->kind = TypeNodeKind::Fn;
-      fn->n_children = 1;
-      TypeNode *params[1] = {t};
-      fn->children = arena_.copy_array<TypeNode *>(params, 1);
-      fn->result = ret;
-      fn->range = t->range;
-      return fn;
+      return make_fn_type_node(t, parse_type_arrow());
     }
     return t;
   }
