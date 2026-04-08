@@ -1461,15 +1461,10 @@ private:
   }
 
   // Same as emit_op, but for opcodes that don't yield a result value
-  // (Ret / Store / terminators). The instruction is appended directly;
-  // no fresh ValueId is allocated.
+  // (Ret / Store / terminators). emit() already skips fresh() for those
+  // kinds, so the only difference here is the discarded return.
   void emit_void(IKind k, SType ty, std::vector<ValueId> args) {
-    SInstr i;
-    i.k = k;
-    i.ty = ty;
-    i.args = std::move(args);
-    i.loc = cur_loc_;
-    cur_->instrs.push_back(std::move(i));
+    (void)emit_op(k, ty, std::move(args));
   }
 
   ValueId emit_const_int(i64 v, u32 width = 64) {
