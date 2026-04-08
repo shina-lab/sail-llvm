@@ -1110,13 +1110,31 @@ private:
       if (p->inner)
         bind_pattern(p->inner, t);
       break;
-    case PatKind::Struct:
-      for (u32 i = 0; i < p->n_fields; i++)
+    case PatKind::Struct: {
+      // For a real struct'd-Tuple scrutinee type, look each field up
+      // by name and bind to the declared field type.
+      const StructInfo *si = nullptr;
+      if (t && t->kind == TypeKind::Tuple && t->struct_name_id != 0) {
+        auto sit = out_->structs.find(t->struct_name_id);
+        if (sit != out_->structs.end())
+          si = &sit->second;
+      }
+      auto field_ty = [&](u32 fname_id) -> Type * {
+        if (!si)
+          return unknown();
+        auto it = si->field_index.find(fname_id);
+        if (it == si->field_index.end() || it->second >= si->field_types.size())
+          return unknown();
+        return si->field_types[it->second];
+      };
+      for (u32 i = 0; i < p->n_fields; i++) {
         if (p->fields[i].pat)
-          bind_pattern(p->fields[i].pat, unknown());
+          bind_pattern(p->fields[i].pat, field_ty(p->fields[i].name.id));
         else if (p->fields[i].name.valid())
-          locals_[p->fields[i].name.id] = unknown();
+          locals_[p->fields[i].name.id] = field_ty(p->fields[i].name.id);
+      }
       break;
+    }
     default:
       break;
     }
