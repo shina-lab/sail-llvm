@@ -1869,8 +1869,7 @@ private:
     SInstr i;
     i.k = IKind::Br;
     i.int_val = i64(target);
-    i.loc = cur_loc_;
-    cur_->instrs.push_back(std::move(i));
+    emit(std::move(i));
   }
 
   void emit_cond_br(ValueId cond, u32 bb_then, u32 bb_else) {
@@ -1882,16 +1881,16 @@ private:
     i.args = {cond};
     i.int_val = i64(bb_then);
     i.int_val2 = i64(bb_else);
-    i.loc = cur_loc_;
-    cur_->instrs.push_back(std::move(i));
+    emit(std::move(i));
   }
 
   void emit_label(u32 bb) {
+    // Labels are pure structure; the codegen attaches no debug info to
+    // them. Don't route through emit() so the loc auto-stamp doesn't
+    // attach a fake !dbg ref.
     SInstr i;
     i.k = IKind::Label;
     i.int_val = i64(bb);
-    // Labels are pure structure; the codegen attaches no debug info to
-    // them, so leaving loc invalid is fine and avoids fake !dbg refs.
     cur_->instrs.push_back(std::move(i));
   }
 
