@@ -125,6 +125,46 @@ public:
       if (signature_is_concrete(fd)) enqueue_spec_from_signature(fd);
     }
     drain_worklist();
+    // If any register declared an initializer, emit a
+    // `sail_register_init` function that performs the stores. The
+    // C runtime calls this before sail_main(), and a weak no-op
+    // definition exists in rt_main.c so it links even if the SIR
+    // builder doesn't emit one.
+    if (!prog_.register_init.empty()) emit_register_init();
+  }
+
+  void emit_register_init() {
+    SFunction f;
+    f.name = interner_.intern("sail_register_init");
+    f.return_ty = st(SKind::Unit);
+    out_->functions.push_back(f);
+    cur_ = &out_->functions.back();
+    locals_.clear();
+    mutables_.clear();
+    typevar_bindings_.clear();
+    cur_in_overload_id_ = 0;
+    for (const auto &kv : prog_.register_init) {
+      uint32_t reg_id = kv.first;
+      Expr *init = kv.second;
+      auto rty_it = prog_.registers.find(reg_id);
+      if (rty_it == prog_.registers.end()) continue;
+      SType rty = lower_type_into(out_, rty_it->second);
+      if (rty.k == SKind::Unit) rty = st(SKind::FInt, 64);
+      expected_ty_stack_.push_back(rty);
+      ValueId v = lower_expr(init);
+      expected_ty_stack_.pop_back();
+      v = coerce(v, rty);
+      SInstr st_;
+      st_.k = IKind::RegStore;
+      st_.ty = rty;
+      st_.args = {v};
+      st_.str_val = Symbol{reg_id};
+      cur_->instrs.push_back(std::move(st_));
+    }
+    SInstr ret;
+    ret.k = IKind::Ret;
+    ret.ty = st(SKind::Unit);
+    cur_->instrs.push_back(std::move(ret));
   }
 
   // A signature is "concrete" if every parameter and the return type

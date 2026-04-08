@@ -491,6 +491,7 @@ private:
             d->type ? lower_type_node(d->type, arena_, out_) : unknown();
         out_->globals[d->name.id] = rt;
         out_->registers[d->name.id] = rt;
+        if (d->expr) out_->register_init[d->name.id] = d->expr;
         break;
       }
       case DeclKind::Overload: {
