@@ -1293,6 +1293,78 @@ private:
     cur_->instrs.push_back(std::move(i));
   }
 
+  // Number of bits in a BitsLit literal's source text (`0x12` -> 8,
+  // `0b1010` -> 4). Returns 0 for anything unrecognised.
+  uint32_t bits_lit_width(Symbol text_sym) const {
+    std::string text(interner_.str(text_sym));
+    if (text.size() < 2 || text[0] != '0') return 0;
+    uint32_t w = 0;
+    if (text[1] == 'x' || text[1] == 'X') {
+      for (size_t i = 2; i < text.size(); i++) {
+        char c = text[i];
+        if (c == '_') continue;
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+            (c >= 'A' && c <= 'F'))
+          w += 4;
+      }
+      return w;
+    }
+    if (text[1] == 'b' || text[1] == 'B') {
+      for (size_t i = 2; i < text.size(); i++) {
+        char c = text[i];
+        if (c == '_') continue;
+        if (c == '0' || c == '1') w += 1;
+      }
+      return w;
+    }
+    return 0;
+  }
+
+  // Width of a sub-pattern inside a BitsConcat. Returns 0 if the
+  // width can't be determined statically — in which case the concat
+  // can't be laid out and the whole match falls back to "no match".
+  uint32_t concat_child_width(Pattern *p) const {
+    if (!p) return 0;
+    switch (p->kind) {
+      case PatKind::BitsLit: return bits_lit_width(p->name);
+      case PatKind::Typed: {
+        if (p->ty && (p->ty->kind == TypeNodeKind::Bits ||
+                      p->ty->kind == TypeNodeKind::Bit)) {
+          if (p->ty->bits_width > 0) return uint32_t(p->ty->bits_width);
+          if (p->ty->kind == TypeNodeKind::Bit) return 1;
+        }
+        return concat_child_width(p->inner);
+      }
+      case PatKind::As:
+        return concat_child_width(p->inner);
+      default:
+        return 0;
+    }
+  }
+
+  // Extract a (width)-bit slice out of a bitvector scrutinee. The
+  // slice runs from bit `lo` up through `lo + width - 1`.
+  ValueId emit_bits_slice(ValueId scrut, SType scrut_ty, uint32_t lo,
+                          uint32_t width) {
+    uint32_t total = scrut_ty.width ? scrut_ty.width : 64;
+    // Shift right by `lo`, then truncate to `width`.
+    ValueId shifted = scrut;
+    if (lo > 0) {
+      ValueId shamt = emit_const_int(int64_t(lo), total);
+      SInstr sh;
+      sh.k = IKind::LShr;
+      sh.ty = scrut_ty;
+      sh.args = {scrut, shamt};
+      shifted = emit(std::move(sh));
+    }
+    if (width == total) return shifted;
+    SInstr tr;
+    tr.k = IKind::Trunc;
+    tr.ty = st(SKind::FBits, width);
+    tr.args = {shifted};
+    return emit(std::move(tr));
+  }
+
   // Returns an i1 ValueId that's true iff the scrutinee matches the
   // given pattern. Wildcards / vars always match. Sub-patterns of a
   // tuple are tested element-by-element and ANDed.
@@ -1511,7 +1583,9 @@ private:
         return acc;
       }
       case PatKind::Typed:
-        // (pat : ty) — same match as the inner pattern.
+        // (pat : ty) — same match as the inner pattern, but if the
+        // inner is a bare Var the type annotation gives us no extra
+        // constraint at all.
         return p->inner ? test_pattern(p->inner, scrut, scrut_ty)
                         : emit_const_int(1, 1);
       case PatKind::As:
@@ -1519,6 +1593,40 @@ private:
         // bind_pattern_locals afterwards.
         return p->inner ? test_pattern(p->inner, scrut, scrut_ty)
                         : emit_const_int(1, 1);
+      case PatKind::BitsConcat: {
+        // p0 @ p1 @ ... @ pN on a bitvector scrutinee. Each child has
+        // a known static width; walk left-to-right laying them out
+        // with the first child occupying the HIGH bits (Sail dec
+        // order). For each child, extract its slice from the
+        // scrutinee and recursively test_pattern the child against
+        // that slice, ANDing all results.
+        if (scrut_ty.k != SKind::FBits) return emit_const_int(0, 1);
+        uint32_t total = scrut_ty.width;
+        std::vector<uint32_t> widths(p->n_children, 0);
+        uint32_t sum = 0;
+        for (uint32_t i = 0; i < p->n_children; i++) {
+          widths[i] = concat_child_width(p->children[i]);
+          sum += widths[i];
+        }
+        if (sum == 0 || sum > total) return emit_const_int(0, 1);
+        ValueId acc = emit_const_int(1, 1);
+        uint32_t consumed = 0;
+        for (uint32_t i = 0; i < p->n_children; i++) {
+          uint32_t w = widths[i];
+          if (w == 0) return emit_const_int(0, 1);
+          uint32_t lo = total - consumed - w;
+          ValueId slice = emit_bits_slice(scrut, scrut_ty, lo, w);
+          SType sty = st(SKind::FBits, w);
+          ValueId sub = test_pattern(p->children[i], slice, sty);
+          SInstr andit;
+          andit.k = IKind::And;
+          andit.ty = st(SKind::Bool);
+          andit.args = {acc, sub};
+          acc = emit(std::move(andit));
+          consumed += w;
+        }
+        return acc;
+      }
       default:
         return emit_const_int(0, 1);
     }
@@ -1623,6 +1731,29 @@ private:
       for (uint32_t i = 0; i < p->n_children; i++) {
         ValueId zero = emit_const_int(0);
         bind_pattern_locals(p->children[i], zero, st(SKind::FInt, 64));
+      }
+    }
+    if (p->kind == PatKind::BitsConcat) {
+      // Bind each sub-pattern's Vars to the corresponding slice. The
+      // layout mirrors test_pattern: first child is the high bits,
+      // last child is the low bits.
+      if (scrut_ty.k != SKind::FBits) return;
+      uint32_t total = scrut_ty.width;
+      std::vector<uint32_t> widths(p->n_children, 0);
+      uint32_t sum = 0;
+      for (uint32_t i = 0; i < p->n_children; i++) {
+        widths[i] = concat_child_width(p->children[i]);
+        sum += widths[i];
+      }
+      if (sum == 0 || sum > total) return;
+      uint32_t consumed = 0;
+      for (uint32_t i = 0; i < p->n_children; i++) {
+        uint32_t w = widths[i];
+        if (w == 0) return;
+        uint32_t lo = total - consumed - w;
+        ValueId slice = emit_bits_slice(scrut, scrut_ty, lo, w);
+        bind_pattern_locals(p->children[i], slice, st(SKind::FBits, w));
+        consumed += w;
       }
     }
   }

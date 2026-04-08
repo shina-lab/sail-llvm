@@ -92,6 +92,7 @@ enum class PatKind : uint8_t {
   Struct,        // struct { f = pat, ... }
   As,            // pat as name
   Typed,         // (pat : ty)
+  BitsConcat,    // p1 @ p2 @ ... @ pN on bits(N)
 };
 
 struct Pattern;

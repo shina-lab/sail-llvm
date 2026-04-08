@@ -835,8 +835,12 @@ private:
         break;
       case PatKind::Tuple:
       case PatKind::Constructor:
+      case PatKind::BitsConcat:
         for (uint32_t i = 0; i < p->n_children; i++)
           bind_pattern(p->children[i], unknown());
+        break;
+      case PatKind::Typed:
+        if (p->inner) bind_pattern(p->inner, t);
         break;
       case PatKind::Struct:
         for (uint32_t i = 0; i < p->n_fields; i++)

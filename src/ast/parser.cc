@@ -1933,9 +1933,69 @@ private:
     return block;
   }
 
+  // Wrap `inner` in a PatKind::Typed pattern if the next tokens are
+  // `: <type>` AND a `@` follows after the type. Used by concat
+  // pattern parsing so `x : bits(5) @ y : bits(3)` sees each child
+  // as a typed sub-pattern without interfering with callers
+  // (parse_stmt, parse_function non-clause params) that handle
+  // `: ty` themselves.
+  Pattern *maybe_typed_for_concat(Pattern *inner, SourceLoc start) {
+    if (!at(TokKind::Colon)) return inner;
+    size_t saved = pos_;
+    advance();  // colon
+    TypeNode *ty = parse_type();
+    if (!at(TokKind::At)) {
+      pos_ = saved;  // backtrack — this `:` belongs to a caller.
+      return inner;
+    }
+    Pattern *t = arena_.make<Pattern>();
+    t->kind = PatKind::Typed;
+    t->inner = inner;
+    t->ty = ty;
+    t->range = SourceRange{start, peek().loc};
+    return t;
+  }
+
+  // Parse a concat sub-pattern: atom followed by an optional `: ty`.
+  // Used after the first `@` has been seen, so the type annotation
+  // unconditionally belongs to this sub-pattern.
+  Pattern *parse_concat_child() {
+    SourceLoc start = peek().loc;
+    Pattern *p = parse_pattern_atom();
+    if (p && consume(TokKind::Colon)) {
+      TypeNode *ty = parse_type();
+      Pattern *t = arena_.make<Pattern>();
+      t->kind = PatKind::Typed;
+      t->inner = p;
+      t->ty = ty;
+      t->range = SourceRange{start, peek().loc};
+      return t;
+    }
+    return p;
+  }
+
   Pattern *parse_pattern() {
     SourceLoc start = peek().loc;
     Pattern *p = parse_pattern_atom();
+    // Bitvector concat: p1 @ p2 @ ... @ pN. The first child may
+    // carry a `: ty` annotation too, but only recognise it as
+    // pattern-local when a `@` follows — otherwise the `:` belongs
+    // to the caller's parameter/let binding type suffix.
+    if (p) p = maybe_typed_for_concat(p, start);
+    if (p && at(TokKind::At)) {
+      std::vector<Pattern *> kids;
+      kids.push_back(p);
+      while (consume(TokKind::At)) {
+        Pattern *c = parse_concat_child();
+        if (c) kids.push_back(c);
+      }
+      Pattern *cat = arena_.make<Pattern>();
+      cat->kind = PatKind::BitsConcat;
+      cat->n_children = uint32_t(kids.size());
+      cat->children = arena_.copy_array(kids.data(), kids.size());
+      cat->range = SourceRange{start, peek().loc};
+      p = cat;
+    }
     // pat as name
     if (p && consume(TokKind::Kw_as)) {
       if (at(TokKind::Ident)) {
