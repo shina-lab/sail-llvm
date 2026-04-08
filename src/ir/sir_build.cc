@@ -302,13 +302,9 @@ private:
   // Recursively encode an SType so two structurally distinct types
   // never share a key (and so two identical types always do).
   void append_type_key(std::string &s, const SType &p) {
-    s += std::to_string(int(p.k));
-    s += ":";
-    s += std::to_string(p.width);
+    s += std::format("{}:{}", int(p.k), p.width);
     if (p.k == SKind::Tuple) {
-      s += ":";
-      s += std::to_string(p.struct_name_id);
-      s += "[";
+      s += std::format(":{}[", p.struct_name_id);
       for (u32 i = 0; i < p.n_elems; i++) {
         if (i)
           s += ",";
@@ -324,8 +320,7 @@ private:
       // The union name id is the only structural disambiguator we
       // need: variants and their payloads come from the SModule
       // registry, and a single union name maps to exactly one layout.
-      s += "U";
-      s += std::to_string(p.struct_name_id);
+      s += std::format("U{}", p.struct_name_id);
     }
   }
 
@@ -349,16 +344,16 @@ private:
       s += "b";
       break;
     case SKind::FInt:
-      s += "i" + std::to_string(p.width);
+      s += std::format("i{}", p.width);
       break;
     case SKind::FBits:
-      s += "B" + std::to_string(p.width);
+      s += std::format("B{}", p.width);
       break;
     case SKind::Str:
       s += "s";
       break;
     case SKind::Vector:
-      s += "V" + std::to_string(p.width) + "x";
+      s += std::format("V{}x", p.width);
       if (p.n_elems > 0 && p.elems)
         append_mangle(s, p.elems[0]);
       else
@@ -366,9 +361,8 @@ private:
       break;
     case SKind::Tuple:
       s += "T";
-      if (p.struct_name_id) {
-        s += "n" + std::to_string(p.struct_name_id);
-      }
+      if (p.struct_name_id)
+        s += std::format("n{}", p.struct_name_id);
       s += std::to_string(p.n_elems);
       // Recursively encode element types so two structurally distinct
       // anonymous tuples with the same arity don't collide.
@@ -385,7 +379,7 @@ private:
       }
       break;
     case SKind::Union:
-      s += "U" + std::to_string(p.struct_name_id);
+      s += std::format("U{}", p.struct_name_id);
       break;
     case SKind::List:
       s += "L";
