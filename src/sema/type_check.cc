@@ -26,6 +26,7 @@
 #include <unordered_set>
 
 #include "support/bits_lit.h"
+#include "support/const_binop.h"
 
 namespace sail {
 
@@ -278,63 +279,6 @@ public:
           return false;
         return apply_const_binop(n, a, b, out_val);
       }
-    }
-    return false;
-  }
-
-  // Apply one of the standard arith / bitwise / shift operators (Sail's
-  // spelling) to two already-evaluated integer constants. Returns false
-  // for unrecognised ops or for divide / modulo by zero. Pulled out of
-  // eval_const_expr so the caller stays a single recursive walker over
-  // the expression tree instead of a giant if/else binop chain.
-  static bool apply_const_binop(std::string_view op, i64 a, i64 b, i64 *out) {
-    if (op == "+") {
-      *out = a + b;
-      return true;
-    }
-    if (op == "-") {
-      *out = a - b;
-      return true;
-    }
-    if (op == "*") {
-      *out = a * b;
-      return true;
-    }
-    if (op == "/") {
-      if (b == 0)
-        return false;
-      *out = a / b;
-      return true;
-    }
-    if (op == "%") {
-      if (b == 0)
-        return false;
-      *out = a % b;
-      return true;
-    }
-    if (op == "&") {
-      *out = a & b;
-      return true;
-    }
-    if (op == "|") {
-      *out = a | b;
-      return true;
-    }
-    if (op == "^") {
-      *out = a ^ b;
-      return true;
-    }
-    if (op == "<<") {
-      *out = a << b;
-      return true;
-    }
-    if (op == ">>") {
-      *out = i64(u64(a) >> b);
-      return true;
-    }
-    if (op == ">>>") {
-      *out = a >> b;
-      return true;
     }
     return false;
   }

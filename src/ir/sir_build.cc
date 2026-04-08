@@ -17,6 +17,7 @@
 
 #include "ir/sir_specialize.h"
 #include "support/bits_lit.h"
+#include "support/const_binop.h"
 
 namespace sail {
 
@@ -535,23 +536,12 @@ private:
       return false;
     }
     if (e->kind == ExprKind::Call && e->n_children == 2) {
-      std::string_view op = interner_.str(e->name);
-      if (op != "+" && op != "-" && op != "*" && op != "/")
-        return false;
       i64 l = 0, r = 0;
       if (!eval_const_int_expr(e->children[0], &l))
         return false;
       if (!eval_const_int_expr(e->children[1], &r))
         return false;
-      if (op == "+")
-        *out = l + r;
-      else if (op == "-")
-        *out = l - r;
-      else if (op == "*")
-        *out = l * r;
-      else if (op == "/")
-        *out = (r != 0) ? l / r : 0;
-      return true;
+      return apply_const_binop(interner_.str(e->name), l, r, out);
     }
     return false;
   }
