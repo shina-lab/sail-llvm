@@ -23,15 +23,38 @@ extern uint8_t fault_pending;
 extern int64_t fault_vector;
 extern int64_t system_state; /* SysRunning = 0, SysHalted = ... */
 extern uint64_t GPR[16];
+extern uint8_t SegCache[]; /* [6 x { i64, i32, i4, i1, i64, i1, i1, i1, i1 }],
+                              32 bytes per slot. seg_limit is i32 at offset 8.
+                              seg_present is i1 at offset 24. */
+
+/* Set every segment cache entry to a permissive real-mode default
+ * (limit = 0xFFFFFFFF, present = 1, base = 0). Without this, the
+ * SegCache global zero-init from sail_register_init leaves
+ * seg_limit = 0, and any memory access via write_mem_ref /
+ * read_mem_ref throws #GP at the check_seg_limit gate. */
+static void seg_cache_real_mode_init(void) {
+  for (int i = 0; i < 6; i++) {
+    uint8_t *slot = &SegCache[i * 32];
+    /* offset 0..7: seg_base = 0 */
+    memset(slot + 0, 0, 8);
+    /* offset 8..11: seg_limit = 0xFFFFFFFF */
+    *(uint32_t *)(slot + 8) = 0xFFFFFFFFu;
+    /* offset 24: seg_present = 1 */
+    slot[24] = 1;
+  }
+}
 
 int main(int argc, char **argv) {
   sail_x86_host_init();
   sail_register_init();
   enable_features_all();
+  seg_cache_real_mode_init();
 
   /* Park a small program at 0x1000 that exercises ALU imm8 ops,
-   * MODRM reg-to-reg MOV/ADD, plus a 5-iteration counted loop
-   * using DEC + JNZ to test EFLAGS-driven conditional branches:
+   * MODRM reg-to-reg MOV/ADD, a memory store via MODRM, plus a
+   * 5-iteration counted loop using DEC + JNZ to test EFLAGS-driven
+   * conditional branches. BX is pre-set to 0x2000 so the memory
+   * store lands in a known scratch slot:
    *   b0 10      mov al, 0x10        ; AL = 0x10
    *   04 05      add al, 0x05        ; AL = 0x15
    *   2c 03      sub al, 0x03        ; AL = 0x12
