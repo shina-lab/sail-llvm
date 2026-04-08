@@ -553,6 +553,10 @@ private:
         for (uint32_t i = 0; i < fd->n_params && i < params.size(); i++) {
           if (fd->params[i]->name == body->name) return params[i];
         }
+        // Register read.
+        auto rit = prog_.registers.find(body->name.id);
+        if (rit != prog_.registers.end())
+          return lower_type_into(out_, rit->second);
         return st(SKind::Unit);
       }
       case ExprKind::Block: {
@@ -567,6 +571,38 @@ private:
       }
       case ExprKind::Let:
         return infer_body_return_type(body->body, params, fd, depth + 1);
+      case ExprKind::Match: {
+        // Walk the match arms and return the first non-Unit body type.
+        // Used by read_gpr / write_gpr / etc whose body is a single
+        // `match os { 8 => ..., 16 => ..., ... }` dispatch and whose
+        // declared return type is the polymorphic `bits('os)`.
+        for (uint32_t i = 0; i < body->n_arms; i++) {
+          SType t = infer_body_return_type(body->arms[i].body, params, fd,
+                                           depth + 1);
+          if (t.k != SKind::Unit) return t;
+        }
+        return st(SKind::Unit);
+      }
+      case ExprKind::Index: {
+        // For `vec[i]` where vec is a vector parameter, return the
+        // element type. For `bv[hi..lo]` slice on a bitvector
+        // parameter, return FBits with the literal slice width when
+        // both endpoints are int literals.
+        SType base = infer_body_return_type(body->value, params, fd,
+                                            depth + 1);
+        if (body->idx_lo && body->idx_lo->kind == ExprKind::IntLit &&
+            body->idx_hi && body->idx_hi->kind == ExprKind::IntLit &&
+            base.k == SKind::FBits) {
+          int64_t hi = body->idx_lo->int_val;
+          int64_t lo = body->idx_hi->int_val;
+          if (hi >= lo)
+            return st(SKind::FBits, uint32_t(hi - lo + 1));
+        }
+        if (base.k == SKind::Vector && base.elems && base.n_elems > 0) {
+          return base.elems[0];
+        }
+        return st(SKind::Unit);
+      }
       case ExprKind::Call: {
         // Built-in arithmetic or comparison: result type matches the
         // first arg's type (which may itself be a parameter).
@@ -2427,13 +2463,33 @@ private:
               const Type *fn = fit->second;
               if (fn->n_children == 0) continue;
               SType pty = lower_type_into(out_, fn->children[0]);
-              // For tuple-shaped param sigs, peek at the first element.
+              // For tuple-shaped param sigs, walk past any leading
+              // Unknown elements — those come from `implicit('n)`
+              // params lowering to TypeKind::Unknown — and peek at
+              // the first source-visible param. Without this skip,
+              // every overload alternative whose first param is
+              // implicit appears identical (Unknown), and the
+              // picker falls back to the first alternative
+              // regardless of which one actually matches the
+              // call's first arg.
               if (pty.k == SKind::Tuple && pty.n_elems > 0) {
-                pty = pty.elems[0];
+                uint32_t off = 0;
+                while (off < pty.n_elems && pty.elems[off].k == SKind::Unit)
+                  off++;
+                if (off < pty.n_elems) pty = pty.elems[off];
+                else pty = pty.elems[0];
               }
               if (pty.k == first_arg_ty.k &&
                   (pty.width == 0 || first_arg_ty.width == 0 ||
                    pty.width == first_arg_ty.width)) {
+                // Tuple-typed args (structs like GPRRef vs MemRef)
+                // additionally need their struct_name_id to match.
+                if (pty.k == SKind::Tuple &&
+                    pty.struct_name_id != first_arg_ty.struct_name_id &&
+                    pty.struct_name_id != 0 &&
+                    first_arg_ty.struct_name_id != 0) {
+                  continue;
+                }
                 pick = alt_id;
                 break;
               }
