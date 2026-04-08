@@ -121,8 +121,8 @@ private:
     llvm::GlobalVariable *gv = nullptr;
     std::string bytes;
   };
-  std::unordered_map<uint32_t, StrEntry> str_pool_;
-  uint32_t next_str_ = 0;
+  std::unordered_map<u32, StrEntry> str_pool_;
+  u32 next_str_ = 0;
 
   // mangled-name → llvm::Function for everything we've created so far
   // (Sail-defined functions, externs, and auto-declared callees).
@@ -149,24 +149,24 @@ private:
         return llvm::Type::getInt1Ty(*ctx_);
       case SKind::FInt:
       case SKind::FBits: {
-        uint32_t w = t.width ? t.width : 64;
+        u32 w = t.width ? t.width : 64;
         if (w > 65535) w = 64;
         return llvm::IntegerType::get(*ctx_, w);
       }
       case SKind::Str:
         return llvm::PointerType::get(*ctx_, 0);
       case SKind::Vector: {
-        uint32_t n = t.width ? t.width : 1;
+        u32 n = t.width ? t.width : 1;
         SType e = (t.elems && t.n_elems > 0) ? t.elems[0] : st(SKind::FInt, 64);
         e = value_sty(e);
         return llvm::ArrayType::get(llvm_type(e, /*for_value=*/true), n);
       }
       case SKind::Tuple: {
-        uint32_t n = t.n_elems;
+        u32 n = t.n_elems;
         if (n > 256) n = 0;
         std::vector<llvm::Type *> fields;
         fields.reserve(n);
-        for (uint32_t i = 0; i < n; i++) {
+        for (u32 i = 0; i < n; i++) {
           SType e = t.elems[i];
           e = value_sty(e);
           fields.push_back(llvm_type(e, /*for_value=*/true));
@@ -203,20 +203,20 @@ private:
   // ill-defined infinite size — Sail programs that need self-recursive
   // unions must indirect through a list/vector — but the type machinery
   // at least won't loop.
-  llvm::StructType *union_storage_type(uint32_t union_name_id) {
+  llvm::StructType *union_storage_type(u32 union_name_id) {
     auto it = union_storage_cache_.find(union_name_id);
     if (it != union_storage_cache_.end()) return it->second;
     std::string name = "sail.union." + std::to_string(union_name_id);
     llvm::StructType *st_ty = llvm::StructType::create(*ctx_, name);
     union_storage_cache_[union_name_id] = st_ty;
     auto info_it = module_.union_info.find(union_name_id);
-    uint64_t max_bytes = 0;
+    u64 max_bytes = 0;
     if (info_it != module_.union_info.end()) {
       const llvm::DataLayout &dl = mod_->getDataLayout();
       for (const auto &variant : info_it->second) {
         llvm::StructType *vt = variant_payload_type(variant);
         if (!vt || vt->isOpaque()) continue;
-        uint64_t sz = dl.getTypeAllocSize(vt).getFixedValue();
+        u64 sz = dl.getTypeAllocSize(vt).getFixedValue();
         if (sz > max_bytes) max_bytes = sz;
       }
     }
@@ -243,7 +243,7 @@ private:
     return llvm::StructType::get(*ctx_, ll_fields);
   }
 
-  std::unordered_map<uint32_t, llvm::StructType *> union_storage_cache_;
+  std::unordered_map<u32, llvm::StructType *> union_storage_cache_;
 
   // Value-position substitution: Unit has no SSA representation, so
   // we pretend it's an i64 whenever a concrete value type is required.
@@ -259,7 +259,7 @@ private:
     return llvm_type(value_sty(t), /*for_value=*/true);
   }
 
-  static uint32_t type_width(SType t) {
+  static u32 type_width(SType t) {
     switch (t.k) {
       case SKind::Bool: return 1;
       case SKind::FBits:
@@ -314,8 +314,8 @@ private:
   // Look up the per-variant payload field list for a union value.
   // Shared by UnionMake and UnionGetField, which both need to index
   // into SModule::union_info by (union name id, variant tag).
-  const std::vector<SType> *lookup_variant_fields(uint32_t union_name_id,
-                                                  int64_t variant_tag) {
+  const std::vector<SType> *lookup_variant_fields(u32 union_name_id,
+                                                  i64 variant_tag) {
     auto it = module_.union_info.find(union_name_id);
     if (it == module_.union_info.end()) return nullptr;
     if (size_t(variant_tag) >= it->second.size()) return nullptr;
@@ -496,7 +496,7 @@ private:
     }
 
     // Pre-create LLVM blocks for every Label so forward branches resolve.
-    std::unordered_map<int64_t, llvm::BasicBlock *> blocks;
+    std::unordered_map<i64, llvm::BasicBlock *> blocks;
     for (const auto &ins : fn.instrs) {
       if (ins.k == IKind::Label && !blocks.count(ins.int_val)) {
         blocks[ins.int_val] = llvm::BasicBlock::Create(
@@ -547,14 +547,14 @@ private:
 
   void emit_instr(llvm::IRBuilder<> &b, const SFunction &fn,
                   const SInstr &i,
-                  std::unordered_map<int64_t, llvm::BasicBlock *> &blocks) {
+                  std::unordered_map<i64, llvm::BasicBlock *> &blocks) {
     (void)fn;
     switch (i.k) {
       case IKind::ConstInt: {
         llvm::Type *ty = value_llvm_type(i.ty);
         unsigned w = ty->isIntegerTy() ? ty->getIntegerBitWidth() : 64;
         value_map_[i.result] = llvm::ConstantInt::get(
-            llvm::IntegerType::get(*ctx_, w), (uint64_t)i.int_val,
+            llvm::IntegerType::get(*ctx_, w), (u64)i.int_val,
             /*IsSigned=*/true);
         break;
       }
@@ -583,7 +583,7 @@ private:
       case IKind::SDiv: case IKind::SRem: case IKind::Shl:
       case IKind::LShr: case IKind::AShr: case IKind::And:
       case IKind::Or: case IKind::Xor: {
-        uint32_t w = type_width(i.ty);
+        u32 w = type_width(i.ty);
         if (w == 0) w = 64;
         llvm::Type *ity = llvm::IntegerType::get(*ctx_, w);
         llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
@@ -613,9 +613,9 @@ private:
       case IKind::ICmpUGt: case IKind::ICmpUGe: {
         SType ta = sty_for(i.args[0]);
         SType tb = sty_for(i.args[1]);
-        uint32_t wa = type_width(ta);
-        uint32_t wb = type_width(tb);
-        uint32_t w = wa > wb ? wa : wb;
+        u32 wa = type_width(ta);
+        u32 wb = type_width(tb);
+        u32 w = wa > wb ? wa : wb;
         if (w == 0) w = 64;
         llvm::Type *ity = llvm::IntegerType::get(*ctx_, w);
         llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
@@ -724,8 +724,8 @@ private:
         src_ty = value_sty(src_ty);
         SType dst_ty = i.ty;
         dst_ty = value_sty(dst_ty);
-        uint32_t sw = type_width(src_ty);
-        uint32_t dw = type_width(dst_ty);
+        u32 sw = type_width(src_ty);
+        u32 dw = type_width(dst_ty);
         llvm::Type *dt = llvm_type(dst_ty, /*for_value=*/true);
         if (sw == 0 || dw == 0) {
           value_map_[i.result] = llvm::Constant::getNullValue(dt);
@@ -796,7 +796,7 @@ private:
         }
         auto *st_ty = llvm::cast<llvm::StructType>(tty);
         llvm::Value *agg = llvm::UndefValue::get(st_ty);
-        for (uint32_t k = 0; k < i.args.size(); k++) {
+        for (u32 k = 0; k < i.args.size(); k++) {
           if (k >= st_ty->getNumElements()) break;
           llvm::Type *ft = st_ty->getElementType(k);
           llvm::Value *v = val_for(i.args[k], ft);
@@ -856,7 +856,7 @@ private:
         auto *arr_ty = llvm::cast<llvm::ArrayType>(vec_ty_llvm);
         llvm::Type *et = arr_ty->getElementType();
         llvm::Value *agg = llvm::UndefValue::get(arr_ty);
-        for (uint32_t k = 0; k < i.args.size(); k++) {
+        for (u32 k = 0; k < i.args.size(); k++) {
           if (k >= arr_ty->getNumElements()) break;
           llvm::Value *v = val_for(i.args[k], et);
           if (et->isIntegerTy()) {
@@ -913,7 +913,7 @@ private:
         llvm::Type *i64 = llvm::Type::getInt64Ty(*ctx_);
         // Store the tag at field 0.
         llvm::Value *tag_ptr = b.CreateStructGEP(storage, slot, 0);
-        b.CreateStore(llvm::ConstantInt::get(i64, (uint64_t)i.int_val), tag_ptr);
+        b.CreateStore(llvm::ConstantInt::get(i64, (u64)i.int_val), tag_ptr);
         // Build the variant's payload struct value (or skip if it's a
         // nullary variant).
         const std::vector<SType> *variant_fields =
@@ -921,7 +921,7 @@ private:
         if (variant_fields && !variant_fields->empty()) {
           llvm::StructType *vt = variant_payload_type(*variant_fields);
           llvm::Value *agg = llvm::UndefValue::get(vt);
-          for (uint32_t k = 0; k < i.args.size() && k < vt->getNumElements();
+          for (u32 k = 0; k < i.args.size() && k < vt->getNumElements();
                k++) {
             llvm::Type *ft = vt->getElementType(k);
             llvm::Value *v = val_for(i.args[k], ft);

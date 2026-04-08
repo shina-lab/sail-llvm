@@ -16,7 +16,7 @@ static const char *level_str(DiagLevel l) {
 void DiagEngine::print_all() const {
   for (const auto &d : diags_) {
     if (d.loc.valid()) {
-      uint32_t line = 0, col = 0;
+      u32 line = 0, col = 0;
       sm_->loc_to_line_col(d.loc, &line, &col);
       std::fprintf(stderr, "%s:%u:%u: %s: %s\n",
                    sm_->path(d.loc.file()).c_str(), line, col,

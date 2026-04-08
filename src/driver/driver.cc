@@ -96,9 +96,9 @@ int run_driver(const DriverOptions &opts) {
   }
 
   // Load files.
-  std::vector<uint32_t> file_ids;
+  std::vector<u32> file_ids;
   for (const auto &p : resolved_inputs) {
-    uint32_t id = sm.load_file(p);
+    u32 id = sm.load_file(p);
     if (!id) {
       std::fprintf(stderr, "sailc: cannot read '%s'\n", p.c_str());
       return 1;
@@ -110,7 +110,7 @@ int run_driver(const DriverOptions &opts) {
   std::vector<std::vector<Token>> token_streams(file_ids.size());
   std::mutex diag_mtx;
   oneapi::tbb::parallel_for_each(
-      file_ids.begin(), file_ids.end(), [&](uint32_t fid) {
+      file_ids.begin(), file_ids.end(), [&](u32 fid) {
         DiagEngine local(&sm);
         auto toks = lex_file(sm, fid, interner, local);
         size_t idx = size_t(fid - 1);
@@ -133,7 +133,7 @@ int run_driver(const DriverOptions &opts) {
   oneapi::tbb::parallel_for(
       size_t(0), file_ids.size(), [&](size_t i) {
         DiagEngine local(&sm);
-        uint32_t fid = file_ids[i];
+        u32 fid = file_ids[i];
         files[i] = parse_file(token_streams[fid - 1], fid, *ast_arenas[i],
                               interner, local);
         std::lock_guard<std::mutex> lk(diag_mtx);

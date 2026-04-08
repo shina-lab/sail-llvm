@@ -26,10 +26,10 @@ SType lower_type_into(SModule *out, const Type *t) {
     case TypeKind::Int: return st(SKind::FInt, 64);
     case TypeKind::String: return st(SKind::Str);
     case TypeKind::Bits:
-      return st(SKind::FBits, uint32_t(t->width ? t->width : 64));
+      return st(SKind::FBits, u32(t->width ? t->width : 64));
     case TypeKind::Tuple: {
       std::vector<SType> elems;
-      for (uint32_t i = 0; i < t->n_children; i++)
+      for (u32 i = 0; i < t->n_children; i++)
         elems.push_back(lower_type_into(out, t->children[i]));
       SType st_t = out->make_tuple_ty(std::move(elems));
       st_t.struct_name_id = t->struct_name_id;
@@ -38,7 +38,7 @@ SType lower_type_into(SModule *out, const Type *t) {
     case TypeKind::Vector: {
       SType s;
       s.k = SKind::Vector;
-      s.width = uint32_t(t->width);
+      s.width = u32(t->width);
       if (t->n_children > 0 && t->children[0]) {
         std::vector<SType> elems;
         elems.push_back(lower_type_into(out, t->children[0]));
@@ -198,7 +198,7 @@ public:
     typevar_bindings_.clear();
     cur_in_overload_id_ = 0;
     for (const auto &kv : prog_.register_init) {
-      uint32_t reg_id = kv.first;
+      u32 reg_id = kv.first;
       Expr *init = kv.second;
       auto rty_it = prog_.registers.find(reg_id);
       if (rty_it == prog_.registers.end()) continue;
@@ -232,7 +232,7 @@ public:
       return false;
     }
     const Type *fnt = it->second;
-    for (uint32_t i = 0; i < fnt->n_children; i++) {
+    for (u32 i = 0; i < fnt->n_children; i++) {
       if (!fnt->children[i] || fnt->children[i]->kind == TypeKind::Unknown)
         return false;
     }
@@ -250,10 +250,10 @@ private:
 
   SFunction *cur_ = nullptr;
   // Local name -> ValueId. Updated as the function body is walked.
-  std::unordered_map<uint32_t, ValueId> locals_;
+  std::unordered_map<u32, ValueId> locals_;
 
   // Monomorphisation: name id -> FunDef* (for callee lookup).
-  std::unordered_map<uint32_t, FunDef *> funcs_by_name_;
+  std::unordered_map<u32, FunDef *> funcs_by_name_;
   // Set of FunDef name ids whose body can let an exception escape.
   // Computed by compute_may_throw() before we lower any specialization.
   // Functions in this set get their return type rewritten from `T` to
@@ -261,7 +261,7 @@ private:
   // value passed to `throw`); each call site to such a function gets
   // an inline status check + branch that either propagates the error
   // tuple back or hands the payload to the nearest enclosing catch.
-  std::unordered_set<uint32_t> may_throw_funcs_;
+  std::unordered_set<u32> may_throw_funcs_;
   // The original (user-declared) return type of the function being
   // lowered. While inside a may-throw function this is the unwrapped
   // T, not the wrapped {T, payload, status} tuple — used by `throw`
@@ -276,7 +276,7 @@ private:
   // empty, in-flight exceptions inline a full error-return tuple at
   // the throw site.
   struct ExnLanding {
-    uint32_t handler_bb;
+    u32 handler_bb;
     ValueId payload_slot;  // alloca pointer
   };
   std::vector<ExnLanding> exn_landing_stack_;
@@ -301,7 +301,7 @@ private:
       s += ":";
       s += std::to_string(p.struct_name_id);
       s += "[";
-      for (uint32_t i = 0; i < p.n_elems; i++) {
+      for (u32 i = 0; i < p.n_elems; i++) {
         if (i) s += ",";
         append_type_key(s, p.elems[i]);
       }
@@ -321,7 +321,7 @@ private:
 
   // Compute a stable string key from a function name + parameter types.
   // Same key => same specialization.
-  std::string spec_key(uint32_t name_id, const std::vector<SType> &params) {
+  std::string spec_key(u32 name_id, const std::vector<SType> &params) {
     std::string s = std::to_string(name_id);
     for (const SType &p : params) {
       s += "|";
@@ -354,7 +354,7 @@ private:
           // For small tuples include each element; for larger structs
           // the struct_name_id already disambiguates.
           s += "$";
-          for (uint32_t i = 0; i < p.n_elems; i++) {
+          for (u32 i = 0; i < p.n_elems; i++) {
             append_mangle(s, p.elems[i]);
             s += "_";
           }
@@ -398,7 +398,7 @@ private:
   // visible positions, then propagate may-throw to fixpoint over the
   // call graph.
   void walk_throws_collect(Expr *e, bool &direct,
-                           std::unordered_set<uint32_t> &calls) {
+                           std::unordered_set<u32> &calls) {
     if (!e) return;
     switch (e->kind) {
       case ExprKind::Throw:
@@ -412,7 +412,7 @@ private:
         if (!consumes) walk_throws_collect(e->body, direct, calls);
         // Catch arms themselves can re-throw or call may-throw fns;
         // those escapes do leave the surrounding Try.
-        for (uint32_t i = 0; i < e->n_arms; i++) {
+        for (u32 i = 0; i < e->n_arms; i++) {
           walk_throws_collect(e->arms[i].guard, direct, calls);
           walk_throws_collect(e->arms[i].body, direct, calls);
         }
@@ -425,18 +425,18 @@ private:
       default:
         break;
     }
-    for (uint32_t i = 0; i < e->n_children; i++)
+    for (u32 i = 0; i < e->n_children; i++)
       walk_throws_collect(e->children[i], direct, calls);
     walk_throws_collect(e->cond, direct, calls);
     walk_throws_collect(e->then_e, direct, calls);
     walk_throws_collect(e->else_e, direct, calls);
     walk_throws_collect(e->value, direct, calls);
     walk_throws_collect(e->body, direct, calls);
-    for (uint32_t i = 0; i < e->n_arms; i++) {
+    for (u32 i = 0; i < e->n_arms; i++) {
       walk_throws_collect(e->arms[i].guard, direct, calls);
       walk_throws_collect(e->arms[i].body, direct, calls);
     }
-    for (uint32_t i = 0; i < e->n_fields; i++)
+    for (u32 i = 0; i < e->n_fields; i++)
       walk_throws_collect(e->fields[i].value, direct, calls);
     walk_throws_collect(e->idx_lo, direct, calls);
     walk_throws_collect(e->idx_hi, direct, calls);
@@ -448,9 +448,9 @@ private:
   void compute_may_throw() {
     struct Info {
       bool direct = false;
-      std::unordered_set<uint32_t> calls;
+      std::unordered_set<u32> calls;
     };
-    std::unordered_map<uint32_t, Info> info;
+    std::unordered_map<u32, Info> info;
     info.reserve(prog_.functions.size());
     for (FunDef *fd : prog_.functions) {
       Info &i = info[fd->name.id];
@@ -462,7 +462,7 @@ private:
       changed = false;
       for (const auto &kv : info) {
         if (may_throw_funcs_.count(kv.first)) continue;
-        for (uint32_t callee : kv.second.calls) {
+        for (u32 callee : kv.second.calls) {
           if (may_throw_funcs_.count(callee)) {
             may_throw_funcs_.insert(kv.first);
             changed = true;
@@ -483,7 +483,7 @@ private:
     if (it != prog_.globals.end() && it->second &&
         it->second->kind == TypeKind::Fn) {
       const Type *fnt = it->second;
-      for (uint32_t i = 0; i < fnt->n_children; i++) {
+      for (u32 i = 0; i < fnt->n_children; i++) {
         SType pty = lower_type_into(out_, fnt->children[i]);
         if (pty.k == SKind::Unit) continue;
         params.push_back(pty);
@@ -503,7 +503,7 @@ private:
         params[0].n_elems == fd->n_params) {
       SType outer = params[0];
       params.clear();
-      for (uint32_t i = 0; i < outer.n_elems; i++) {
+      for (u32 i = 0; i < outer.n_elems; i++) {
         SType e = outer.elems[i];
         // Promote Unit elements to i64 placeholders so the LLVM
         // function signature has no `void` parameters.
@@ -564,7 +564,7 @@ private:
       case ExprKind::BitsLit: return st(SKind::FBits, 0);
       case ExprKind::Var: {
         // Look up the parameter index by name.
-        for (uint32_t i = 0; i < fd->n_params && i < params.size(); i++) {
+        for (u32 i = 0; i < fd->n_params && i < params.size(); i++) {
           if (fd->params[i]->name == body->name) return params[i];
         }
         // Register read.
@@ -590,7 +590,7 @@ private:
         // Used by read_gpr / write_gpr / etc whose body is a single
         // `match os { 8 => ..., 16 => ..., ... }` dispatch and whose
         // declared return type is the polymorphic `bits('os)`.
-        for (uint32_t i = 0; i < body->n_arms; i++) {
+        for (u32 i = 0; i < body->n_arms; i++) {
           SType t = infer_body_return_type(body->arms[i].body, params, fd,
                                            depth + 1);
           if (t.k != SKind::Unit) return t;
@@ -607,10 +607,10 @@ private:
         if (body->idx_lo && body->idx_lo->kind == ExprKind::IntLit &&
             body->idx_hi && body->idx_hi->kind == ExprKind::IntLit &&
             base.k == SKind::FBits) {
-          int64_t hi = body->idx_lo->int_val;
-          int64_t lo = body->idx_hi->int_val;
+          i64 hi = body->idx_lo->int_val;
+          i64 lo = body->idx_hi->int_val;
           if (hi >= lo)
-            return st(SKind::FBits, uint32_t(hi - lo + 1));
+            return st(SKind::FBits, u32(hi - lo + 1));
         }
         if (base.k == SKind::Vector && base.elems && base.n_elems > 0) {
           return base.elems[0];
@@ -672,7 +672,7 @@ private:
         return infer_expr_type(e->else_e);
       }
       case ExprKind::Match: {
-        for (uint32_t i = 0; i < e->n_arms; i++) {
+        for (u32 i = 0; i < e->n_arms; i++) {
           SType t = infer_expr_type(e->arms[i].body);
           if (t.k != SKind::Unit) return t;
         }
@@ -709,10 +709,10 @@ private:
         // Bitfield field: produce a slice-width FBits.
         auto bf = prog_.bitfield_field.find(e->name.id);
         if (bf != prog_.bitfield_field.end()) {
-          int32_t hi, lo;
-          uint32_t total_w;
+          i32 hi, lo;
+          u32 total_w;
           std::tie(hi, lo, total_w) = bf->second;
-          return st(SKind::FBits, uint32_t(hi - lo + 1));
+          return st(SKind::FBits, u32(hi - lo + 1));
         }
         return st(SKind::Unit);
       }
@@ -732,7 +732,7 @@ private:
         // SIR Tuple shape instead of falling through to the
         // declared (possibly polymorphic-default) type.
         std::vector<SType> elems;
-        for (uint32_t i = 0; i < e->n_children; i++) {
+        for (u32 i = 0; i < e->n_children; i++) {
           elems.push_back(infer_expr_type(e->children[i]));
         }
         if (elems.empty()) return st(SKind::Unit);
@@ -769,7 +769,7 @@ private:
           git->second->kind == TypeKind::Fn) {
         const Type *fnt = git->second;
         if (cur_->param_tys.size() == fnt->n_children) {
-          for (uint32_t i = 0; i < fnt->n_children; i++) {
+          for (u32 i = 0; i < fnt->n_children; i++) {
             SType decl = lower_type_into(out_, fnt->children[i]);
             if (decl.k == SKind::Tuple && decl.struct_name_id != 0 &&
                 cur_->param_tys[i].k == SKind::Tuple &&
@@ -789,7 +789,7 @@ private:
     // back through the overload).
     cur_in_overload_id_ = 0;
     for (const auto &kv : prog_.overloads) {
-      for (uint32_t alt : kv.second) {
+      for (u32 alt : kv.second) {
         if (alt == fd->name.id) {
           cur_in_overload_id_ = kv.first;
           break;
@@ -807,7 +807,7 @@ private:
       auto sit = prog_.fn_signature_node.find(fd->name.id);
       if (sit != prog_.fn_signature_node.end()) sig = sit->second;
     }
-    auto sig_param = [&](uint32_t i) -> const TypeNode * {
+    auto sig_param = [&](u32 i) -> const TypeNode * {
       if (sig && sig->kind == TypeNodeKind::Fn) {
         // The parser stores `(A, B) -> C` as Fn{children=[Tuple{A,B}],
         // result=C}, i.e. always exactly one child holding a Tuple.
@@ -825,7 +825,7 @@ private:
     // For each fd source param, walk its type annotation and bind any
     // referenced 'n / 'm / etc. to the corresponding width from the
     // SIR-level param type.
-    for (uint32_t i = 0; i < fd->n_params; i++) {
+    for (u32 i = 0; i < fd->n_params; i++) {
       const TypeNode *tn = sig_param(i);
       if (!tn) tn = fd->params[i]->ty;
       if (tn) {
@@ -838,7 +838,7 @@ private:
             i < params[0].n_elems) {
           pty = params[0].elems[i];
         } else if (fd->n_params > params.size()) {
-          uint32_t implicit_n = uint32_t(fd->n_params - params.size());
+          u32 implicit_n = u32(fd->n_params - params.size());
           if (i >= implicit_n && (i - implicit_n) < params.size())
             pty = params[i - implicit_n];
           else
@@ -870,7 +870,7 @@ private:
     // First, allocate spec-parameter ValueIds (0..n_params-1). These
     // become the LLVM function parameters.
     std::vector<ValueId> param_vals(params.size());
-    for (uint32_t i = 0; i < params.size(); i++)
+    for (u32 i = 0; i < params.size(); i++)
       param_vals[i] = cur_->fresh();
     // Sail function signatures `(A, B) -> C` are represented in our
     // type system as a single Tuple{A, B} parameter, but the function
@@ -884,11 +884,11 @@ private:
         params[0].struct_name_id == 0 &&
         fd->n_params == params[0].n_elems) {
       const SType &outer = params[0];
-      for (uint32_t i = 0; i < fd->n_params; i++) {
+      for (u32 i = 0; i < fd->n_params; i++) {
         SInstr ext;
         ext.k = IKind::TupleField;
         ext.args = {param_vals[0]};
-        ext.int_val = int64_t(i);
+        ext.int_val = i64(i);
         ext.ty = (i < outer.n_elems) ? outer.elems[i] : st(SKind::FInt, 64);
         ValueId v = emit(std::move(ext));
         if (fd->params[i]->name.valid())
@@ -898,11 +898,11 @@ private:
       // Bind source-level parameters. When fd has more params than the
       // spec — e.g. Sail's `implicit('n)` first parameter — bind the
       // leading implicit ones to constant 0 first.
-      uint32_t implicit_n =
+      u32 implicit_n =
           (fd->n_params > params.size())
-              ? uint32_t(fd->n_params - params.size())
+              ? u32(fd->n_params - params.size())
               : 0;
-      for (uint32_t i = 0; i < implicit_n; i++) {
+      for (u32 i = 0; i < implicit_n; i++) {
         // Implicit numeric parameters (`implicit('n)`) carry the
         // concrete value of the type variable at runtime. Look up
         // the typevar binding (populated by the param/return type
@@ -910,7 +910,7 @@ private:
         // here was a real bug — sail-x86's `phys_read(n, addr)`
         // ended up calling `__read_mem(addr, 0)`, so the host
         // returned 0 bytes and the decoder fetched garbage.
-        int64_t v_int = 0;
+        i64 v_int = 0;
         const TypeNode *pt = sig_param(i);
         if (!pt) pt = fd->params[i]->ty;
         if (pt && pt->kind == TypeNodeKind::Implicit && pt->width_nexp &&
@@ -923,8 +923,8 @@ private:
         if (fd->params[i]->name.valid())
           locals_[fd->params[i]->name.id] = v;
       }
-      for (uint32_t i = 0; i < params.size(); i++) {
-        uint32_t fd_idx = implicit_n + i;
+      for (u32 i = 0; i < params.size(); i++) {
+        u32 fd_idx = implicit_n + i;
         if (fd_idx < fd->n_params && fd->params[fd_idx]->name.valid())
           locals_[fd->params[fd_idx]->name.id] = param_vals[i];
       }
@@ -966,7 +966,7 @@ private:
           // keep that, not let body-inference downgrade it back to
           // i64.
           bool has_default = false;
-          for (uint32_t i = 0; i < cur_->return_ty.n_elems; i++) {
+          for (u32 i = 0; i < cur_->return_ty.n_elems; i++) {
             const SType &de = cur_->return_ty.elems[i];
             if (de.k == SKind::Unit || (de.k == SKind::FInt && de.width == 0) ||
                 (de.k == SKind::FBits && de.width == 0)) {
@@ -975,7 +975,7 @@ private:
             }
           }
           if (has_default) {
-            for (uint32_t i = 0; i < actual.n_elems; i++) {
+            for (u32 i = 0; i < actual.n_elems; i++) {
               if (actual.elems[i].k != cur_->return_ty.elems[i].k ||
                   actual.elems[i].width != cur_->return_ty.elems[i].width) {
                 cur_->return_ty = actual;
@@ -1046,17 +1046,17 @@ private:
   // an operator overload's alternatives, this stores the overload
   // name id so the binop dispatch knows to keep the built-in
   // lowering instead of recursing through the overload set.
-  uint32_t cur_in_overload_id_ = 0;
+  u32 cur_in_overload_id_ = 0;
   // Cache: operator name id -> whether at least one of its overload
   // alternatives is a user-defined function (not a val-only stub).
   // Avoids re-walking prog_.overloads on every binop.
-  std::unordered_map<uint32_t, bool> overload_has_user_alt_;
+  std::unordered_map<u32, bool> overload_has_user_alt_;
 
   // Type variable bindings for the current specialization. When a
   // function's parameter is `bits('n)` and the spec is built with
   // FBits(8), 'n is bound to 8 here. References to 'n in expression
   // position lower to that constant.
-  std::unordered_map<uint32_t, int64_t> typevar_bindings_;
+  std::unordered_map<u32, i64> typevar_bindings_;
 
   // Try to evaluate a numeric type expression to a constant int
   // given a set of typevar bindings. Returns true on success and
@@ -1069,7 +1069,7 @@ private:
   //   'n + k / k + 'n
   //   'n - k
   //   2 ^ 'n        ->  pow2(binding['n])
-  bool eval_nexp(const NExp *n, int64_t *out) {
+  bool eval_nexp(const NExp *n, i64 *out) {
     if (!n) return false;
     switch (n->kind) {
       case NExpKind::Const: *out = n->int_val; return true;
@@ -1081,38 +1081,38 @@ private:
         return true;
       }
       case NExpKind::Add: {
-        int64_t a, b;
+        i64 a, b;
         if (!eval_nexp(n->l, &a) || !eval_nexp(n->r, &b)) return false;
         *out = a + b;
         return true;
       }
       case NExpKind::Sub: {
-        int64_t a, b;
+        i64 a, b;
         if (!eval_nexp(n->l, &a) || !eval_nexp(n->r, &b)) return false;
         *out = a - b;
         return true;
       }
       case NExpKind::Mul: {
-        int64_t a, b;
+        i64 a, b;
         if (!eval_nexp(n->l, &a) || !eval_nexp(n->r, &b)) return false;
         *out = a * b;
         return true;
       }
       case NExpKind::Neg: {
-        int64_t a;
+        i64 a;
         if (!eval_nexp(n->l, &a)) return false;
         *out = -a;
         return true;
       }
       case NExpKind::Pow2: {
-        int64_t a;
+        i64 a;
         if (!eval_nexp(n->l, &a)) return false;
         if (a < 0 || a >= 63) return false;
-        *out = int64_t(1) << a;
+        *out = i64(1) << a;
         return true;
       }
       case NExpKind::Times2: {
-        int64_t a;
+        i64 a;
         if (!eval_nexp(n->l, &a)) return false;
         *out = a * 2;
         return true;
@@ -1132,12 +1132,12 @@ private:
       if (tn->width_nexp && tn->width_nexp->kind == NExpKind::Var &&
           tn->width_nexp->name.valid()) {
         if (sty.k == SKind::FBits || sty.k == SKind::FInt) {
-          typevar_bindings_[tn->width_nexp->name.id] = int64_t(sty.width);
+          typevar_bindings_[tn->width_nexp->name.id] = i64(sty.width);
         }
       }
     }
     if (tn->kind == TypeNodeKind::Tuple && sty.k == SKind::Tuple) {
-      for (uint32_t i = 0;
+      for (u32 i = 0;
            i < tn->n_children && i < sty.n_elems; i++) {
         bind_typevars(tn->children[i], sty.elems[i]);
       }
@@ -1146,7 +1146,7 @@ private:
       // The vector's length nexp could itself be a typevar.
       if (tn->width_nexp && tn->width_nexp->kind == NExpKind::Var &&
           tn->width_nexp->name.valid()) {
-        typevar_bindings_[tn->width_nexp->name.id] = int64_t(sty.width);
+        typevar_bindings_[tn->width_nexp->name.id] = i64(sty.width);
       }
     }
   }
@@ -1157,7 +1157,7 @@ private:
     ValueId slot;
     SType ty;
   };
-  std::unordered_map<uint32_t, MutableSlot> mutables_;
+  std::unordered_map<u32, MutableSlot> mutables_;
 
   // Look up the SIR type of a previously-emitted ValueId. We walk the
   // current function's instruction list backward — fine because most
@@ -1165,7 +1165,7 @@ private:
   SType value_ty_for(ValueId v) {
     if (v == kInvalidValue) return st(SKind::Unit);
     // Parameters are 0..n_params-1 and have known types.
-    if (v < uint32_t(cur_->param_tys.size())) return cur_->param_tys[v];
+    if (v < u32(cur_->param_tys.size())) return cur_->param_tys[v];
     for (auto it = cur_->instrs.rbegin(); it != cur_->instrs.rend(); ++it) {
       if (it->result == v) return it->ty;
     }
@@ -1207,7 +1207,7 @@ private:
     cur_->instrs.push_back(std::move(i));
   }
 
-  ValueId emit_const_int(int64_t v, uint32_t width = 64) {
+  ValueId emit_const_int(i64 v, u32 width = 64) {
     SInstr i;
     i.k = IKind::ConstInt;
     i.ty = st(SKind::FInt, width);
@@ -1230,7 +1230,7 @@ private:
       case SKind::Tuple: {
         std::vector<ValueId> args;
         args.reserve(ty.n_elems);
-        for (uint32_t i = 0; i < ty.n_elems; i++) {
+        for (u32 i = 0; i < ty.n_elems; i++) {
           SType et = ty.elems[i];
           if (et.k == SKind::Unit) et = st(SKind::FInt, 64);
           args.push_back(emit_zero_of(et));
@@ -1271,7 +1271,7 @@ private:
   // sext / trunc instructions as needed. Used by operator lowering to
   // make mixed-width operands match.
   ValueId coerce(ValueId v, SType target) {
-    auto width_of = [](SType s) -> uint32_t {
+    auto width_of = [](SType s) -> u32 {
       switch (s.k) {
         case SKind::Bool: return 1;
         case SKind::FBits:
@@ -1279,7 +1279,7 @@ private:
         default: return 0;
       }
     };
-    uint32_t tw = width_of(target);
+    u32 tw = width_of(target);
     // If the source value is missing or its SIR type doesn't fit a
     // numeric LLVM type (Unit, Tuple, Str, ...), produce a fresh zero
     // of the target type. This keeps coerce safe to call from any
@@ -1287,7 +1287,7 @@ private:
     // references when sema couldn't infer a useful type for the
     // upstream expression.
     if (v == kInvalidValue) {
-      uint32_t w = tw ? tw : 64;
+      u32 w = tw ? tw : 64;
       return emit_const_int(0, w);
     }
     SType src = value_ty_for(v);
@@ -1299,9 +1299,9 @@ private:
                               src.k == SKind::Union || src.k == SKind::List)) {
       return v;
     }
-    uint32_t sw = width_of(src);
+    u32 sw = width_of(src);
     if (sw == 0) {
-      uint32_t w = tw ? tw : 64;
+      u32 w = tw ? tw : 64;
       return emit_const_int(0, w);
     }
     if (tw == 0 || sw == tw) return v;
@@ -1335,7 +1335,7 @@ private:
   ValueId update_field_chain(Expr *lhs, ValueId new_val) {
     if (!lhs) return kInvalidValue;
     if (lhs->kind == ExprKind::Var) {
-      uint32_t base_id = lhs->name.id;
+      u32 base_id = lhs->name.id;
       if (prog_.registers.find(base_id) != prog_.registers.end()) {
         SType rty = lower_type_into(out_, prog_.registers.at(base_id));
         ValueId v = coerce(new_val, rty);
@@ -1364,14 +1364,14 @@ private:
       const StructInfo &si = si_it->second;
       auto fi = si.field_index.find(lhs->name.id);
       if (fi == si.field_index.end()) return kInvalidValue;
-      uint32_t fidx = fi->second;
+      u32 fidx = fi->second;
       std::vector<ValueId> vals(si.field_names.size(), kInvalidValue);
       std::vector<SType> elem_tys;
-      for (uint32_t i = 0; i < si.field_names.size(); i++) {
+      for (u32 i = 0; i < si.field_names.size(); i++) {
         SInstr ext;
         ext.k = IKind::TupleField;
         ext.args = {parent_val};
-        ext.int_val = int64_t(i);
+        ext.int_val = i64(i);
         ext.ty = (i < parent_ty.n_elems) ? parent_ty.elems[i]
                                          : st(SKind::FInt, 64);
         vals[i] = emit(std::move(ext));
@@ -1415,8 +1415,8 @@ private:
   // Both `bv[hi..lo]` (idx_hi populated) and `bv[i]` (idx_hi null) are
   // supported; the latter yields hi == lo == i. Returns false if the
   // bounds aren't both int literals.
-  bool parse_slice_bounds(Expr *idx_lo_e, Expr *idx_hi_e, int64_t *hi_out,
-                          int64_t *lo_out) {
+  bool parse_slice_bounds(Expr *idx_lo_e, Expr *idx_hi_e, i64 *hi_out,
+                          i64 *lo_out) {
     if (!idx_lo_e || idx_lo_e->kind != ExprKind::IntLit) return false;
     if (idx_hi_e && idx_hi_e->kind == ExprKind::IntLit) {
       *hi_out = idx_lo_e->int_val;
@@ -1449,24 +1449,24 @@ private:
   // assignment path: bv[i]=v, bv[hi..lo]=v, r.field=v (when field is a
   // bitfield), V[i][hi..lo]=v.
   ValueId splice_bits(ValueId base_val, SType base_ty, ValueId rhs,
-                      int64_t lo, int64_t hi) {
-    uint32_t total_w = base_ty.width;
-    uint32_t slice_w = uint32_t(hi - lo + 1);
-    uint64_t mask = (slice_w >= 64) ? ~uint64_t(0)
-                                    : ((uint64_t(1) << slice_w) - 1);
-    uint64_t shifted_mask = mask << lo;
-    uint64_t cleared_mask = ~shifted_mask;
-    ValueId cm = emit_const_int(int64_t(cleared_mask), total_w);
+                      i64 lo, i64 hi) {
+    u32 total_w = base_ty.width;
+    u32 slice_w = u32(hi - lo + 1);
+    u64 mask = (slice_w >= 64) ? ~u64(0)
+                                    : ((u64(1) << slice_w) - 1);
+    u64 shifted_mask = mask << lo;
+    u64 cleared_mask = ~shifted_mask;
+    ValueId cm = emit_const_int(i64(cleared_mask), total_w);
     ValueId cleared = emit_op(IKind::And, base_ty, {base_val, cm});
     ValueId rhs_w = coerce(rhs, base_ty);
-    ValueId mc = emit_const_int(int64_t(mask), total_w);
+    ValueId mc = emit_const_int(i64(mask), total_w);
     ValueId masked = emit_op(IKind::And, base_ty, {rhs_w, mc});
     ValueId shamt = emit_const_int(lo, total_w);
     ValueId shifted = emit_op(IKind::Shl, base_ty, {masked, shamt});
     return emit_op(IKind::Or, base_ty, {cleared, shifted});
   }
 
-  ValueId emit_reg_load(uint32_t reg_id, SType ty) {
+  ValueId emit_reg_load(u32 reg_id, SType ty) {
     SInstr i;
     i.k = IKind::RegLoad;
     i.ty = ty;
@@ -1474,7 +1474,7 @@ private:
     return emit(std::move(i));
   }
 
-  void emit_reg_store(uint32_t reg_id, SType ty, ValueId v) {
+  void emit_reg_store(u32 reg_id, SType ty, ValueId v) {
     SInstr i;
     i.k = IKind::RegStore;
     i.ty = ty;
@@ -1492,13 +1492,13 @@ private:
   struct VarSink {
     bool ok = false;
     enum Kind { kReg, kMut, kImm } kind = kImm;
-    uint32_t base_id = 0;
+    u32 base_id = 0;
     ValueId value = kInvalidValue;
     SType ty;
     ValueId mut_slot = kInvalidValue;  // only valid when kind == kMut
   };
 
-  VarSink load_var_sink(uint32_t base_id) {
+  VarSink load_var_sink(u32 base_id) {
     VarSink s;
     s.base_id = base_id;
     if (prog_.registers.find(base_id) != prog_.registers.end()) {
@@ -1554,38 +1554,38 @@ private:
     return emit_op(IKind::Load, ty, {ptr});
   }
 
-  void emit_br(uint32_t target) {
+  void emit_br(u32 target) {
     SInstr i;
     i.k = IKind::Br;
-    i.int_val = int64_t(target);
+    i.int_val = i64(target);
     cur_->instrs.push_back(std::move(i));
   }
 
-  void emit_cond_br(ValueId cond, uint32_t bb_then, uint32_t bb_else) {
+  void emit_cond_br(ValueId cond, u32 bb_then, u32 bb_else) {
     // Always coerce the condition to i1 — the lower_expr that produced
     // it may have given us an i64 (Bool inferred as Int permissively).
     cond = coerce(cond, st(SKind::Bool));
     SInstr i;
     i.k = IKind::CondBr;
     i.args = {cond};
-    i.int_val = int64_t(bb_then);
-    i.int_val2 = int64_t(bb_else);
+    i.int_val = i64(bb_then);
+    i.int_val2 = i64(bb_else);
     cur_->instrs.push_back(std::move(i));
   }
 
-  void emit_label(uint32_t bb) {
+  void emit_label(u32 bb) {
     SInstr i;
     i.k = IKind::Label;
-    i.int_val = int64_t(bb);
+    i.int_val = i64(bb);
     cur_->instrs.push_back(std::move(i));
   }
 
   // Number of bits in a BitsLit literal's source text (`0x12` -> 8,
   // `0b1010` -> 4). Returns 0 for anything unrecognised.
-  uint32_t bits_lit_width(Symbol text_sym) const {
+  u32 bits_lit_width(Symbol text_sym) const {
     std::string text(interner_.str(text_sym));
     if (text.size() < 2 || text[0] != '0') return 0;
-    uint32_t w = 0;
+    u32 w = 0;
     if (text[1] == 'x' || text[1] == 'X') {
       for (size_t i = 2; i < text.size(); i++) {
         char c = text[i];
@@ -1610,14 +1610,14 @@ private:
   // Width of a sub-pattern inside a BitsConcat. Returns 0 if the
   // width can't be determined statically — in which case the concat
   // can't be laid out and the whole match falls back to "no match".
-  uint32_t concat_child_width(Pattern *p) const {
+  u32 concat_child_width(Pattern *p) const {
     if (!p) return 0;
     switch (p->kind) {
       case PatKind::BitsLit: return bits_lit_width(p->name);
       case PatKind::Typed: {
         if (p->ty && (p->ty->kind == TypeNodeKind::Bits ||
                       p->ty->kind == TypeNodeKind::Bit)) {
-          if (p->ty->bits_width > 0) return uint32_t(p->ty->bits_width);
+          if (p->ty->bits_width > 0) return u32(p->ty->bits_width);
           if (p->ty->kind == TypeNodeKind::Bit) return 1;
         }
         return concat_child_width(p->inner);
@@ -1631,13 +1631,13 @@ private:
 
   // Extract a (width)-bit slice out of a bitvector scrutinee. The
   // slice runs from bit `lo` up through `lo + width - 1`.
-  ValueId emit_bits_slice(ValueId scrut, SType scrut_ty, uint32_t lo,
-                          uint32_t width) {
-    uint32_t total = scrut_ty.width ? scrut_ty.width : 64;
+  ValueId emit_bits_slice(ValueId scrut, SType scrut_ty, u32 lo,
+                          u32 width) {
+    u32 total = scrut_ty.width ? scrut_ty.width : 64;
     // Shift right by `lo`, then truncate to `width`.
     ValueId shifted = scrut;
     if (lo > 0) {
-      ValueId shamt = emit_const_int(int64_t(lo), total);
+      ValueId shamt = emit_const_int(i64(lo), total);
       shifted = emit_op(IKind::LShr, scrut_ty, {scrut, shamt});
     }
     if (width == total) return shifted;
@@ -1659,7 +1659,7 @@ private:
         // registries before falling back to the catch-all bind.
         auto eit = prog_.enum_variant_value.find(p->name.id);
         if (eit != prog_.enum_variant_value.end()) {
-          uint32_t w = scrut_ty.width ? scrut_ty.width : 64;
+          u32 w = scrut_ty.width ? scrut_ty.width : 64;
           ValueId k = emit_const_int(eit->second, w);
           return emit_op(IKind::ICmpEq, st(SKind::Bool), {scrut, k});
         }
@@ -1683,7 +1683,7 @@ private:
             scrut_ty.k != SKind::Bool) {
           return emit_const_int(0, 1);
         }
-        uint32_t w = scrut_ty.width ? scrut_ty.width
+        u32 w = scrut_ty.width ? scrut_ty.width
                                     : (scrut_ty.k == SKind::Bool ? 1 : 64);
         ValueId k = emit_const_int(p->int_val, w);
         ValueId s = coerce(scrut, scrut_ty);
@@ -1770,7 +1770,7 @@ private:
         // Enum variant pattern: compare scrutinee against the variant tag.
         auto eit = prog_.enum_variant_value.find(p->name.id);
         if (eit != prog_.enum_variant_value.end() && p->n_children == 0) {
-          uint32_t w = scrut_ty.width ? scrut_ty.width : 64;
+          u32 w = scrut_ty.width ? scrut_ty.width : 64;
           ValueId k = emit_const_int(eit->second, w);
           return emit_op(IKind::ICmpEq, st(SKind::Bool), {scrut, k});
         }
@@ -1798,15 +1798,15 @@ private:
               size_t(uvr->second.tag) < uinfo_it->second.size()) {
             payload = &uinfo_it->second[size_t(uvr->second.tag)];
           }
-          for (uint32_t i = 0; i < p->n_children; i++) {
+          for (u32 i = 0; i < p->n_children; i++) {
             SType ety = (payload && i < payload->size())
                             ? (*payload)[i]
                             : st(SKind::FInt, 64);
             SInstr ext2;
             ext2.k = IKind::UnionGetField;
             ext2.args = {scrut};
-            ext2.int_val = int64_t(uvr->second.tag);
-            ext2.int_val2 = int64_t(i);
+            ext2.int_val = i64(uvr->second.tag);
+            ext2.int_val2 = i64(i);
             ext2.ty = ety;
             ValueId child = emit(std::move(ext2));
             ValueId sub = test_pattern(p->children[i], child, ety);
@@ -1819,14 +1819,14 @@ private:
       case PatKind::Tuple: {
         // AND together the per-element matches.
         ValueId acc = emit_const_int(1, 1);
-        for (uint32_t i = 0; i < p->n_children; i++) {
+        for (u32 i = 0; i < p->n_children; i++) {
           if (i >= scrut_ty.n_elems) break;
           // Extract scrut[i].
           SType ety = scrut_ty.elems[i];
           SInstr ext;
           ext.k = IKind::TupleField;
           ext.args = {scrut};
-          ext.int_val = int64_t(i);
+          ext.int_val = i64(i);
           ext.ty = ety;
           ValueId child = emit(std::move(ext));
           ValueId child_cond = test_pattern(p->children[i], child, ety);
@@ -1845,16 +1845,16 @@ private:
         if (sit == prog_.structs.end()) return emit_const_int(1, 1);
         const StructInfo &si = sit->second;
         ValueId acc = emit_const_int(1, 1);
-        for (uint32_t i = 0; i < p->n_fields; i++) {
+        for (u32 i = 0; i < p->n_fields; i++) {
           auto fi = si.field_index.find(p->fields[i].name.id);
           if (fi == si.field_index.end()) continue;
-          uint32_t idx = fi->second;
+          u32 idx = fi->second;
           SType ety = (idx < scrut_ty.n_elems) ? scrut_ty.elems[idx]
                                                : st(SKind::FInt, 64);
           SInstr ext;
           ext.k = IKind::TupleField;
           ext.args = {scrut};
-          ext.int_val = int64_t(idx);
+          ext.int_val = i64(idx);
           ext.ty = ety;
           ValueId child = emit(std::move(ext));
           ValueId child_cond =
@@ -1882,20 +1882,20 @@ private:
         // scrutinee and recursively test_pattern the child against
         // that slice, ANDing all results.
         if (scrut_ty.k != SKind::FBits) return emit_const_int(0, 1);
-        uint32_t total = scrut_ty.width;
-        std::vector<uint32_t> widths(p->n_children, 0);
-        uint32_t sum = 0;
-        for (uint32_t i = 0; i < p->n_children; i++) {
+        u32 total = scrut_ty.width;
+        std::vector<u32> widths(p->n_children, 0);
+        u32 sum = 0;
+        for (u32 i = 0; i < p->n_children; i++) {
           widths[i] = concat_child_width(p->children[i]);
           sum += widths[i];
         }
         if (sum == 0 || sum > total) return emit_const_int(0, 1);
         ValueId acc = emit_const_int(1, 1);
-        uint32_t consumed = 0;
-        for (uint32_t i = 0; i < p->n_children; i++) {
-          uint32_t w = widths[i];
+        u32 consumed = 0;
+        for (u32 i = 0; i < p->n_children; i++) {
+          u32 w = widths[i];
           if (w == 0) return emit_const_int(0, 1);
-          uint32_t lo = total - consumed - w;
+          u32 lo = total - consumed - w;
           ValueId slice = emit_bits_slice(scrut, scrut_ty, lo, w);
           SType sty = st(SKind::FBits, w);
           ValueId sub = test_pattern(p->children[i], slice, sty);
@@ -1928,13 +1928,13 @@ private:
       return;
     }
     if (p->kind == PatKind::Tuple) {
-      for (uint32_t i = 0; i < p->n_children; i++) {
+      for (u32 i = 0; i < p->n_children; i++) {
         if (i >= scrut_ty.n_elems) break;
         SType ety = scrut_ty.elems[i];
         SInstr ext;
         ext.k = IKind::TupleField;
         ext.args = {scrut};
-        ext.int_val = int64_t(i);
+        ext.int_val = i64(i);
         ext.ty = ety;
         ValueId child = emit(std::move(ext));
         bind_pattern_locals(p->children[i], child, ety);
@@ -1976,15 +1976,15 @@ private:
             size_t(uvr->second.tag) < uinfo_it->second.size()) {
           payload = &uinfo_it->second[size_t(uvr->second.tag)];
         }
-        for (uint32_t i = 0; i < p->n_children; i++) {
+        for (u32 i = 0; i < p->n_children; i++) {
           SType ety = (payload && i < payload->size())
                           ? (*payload)[i]
                           : st(SKind::FInt, 64);
           SInstr ext;
           ext.k = IKind::UnionGetField;
           ext.args = {scrut};
-          ext.int_val = int64_t(uvr->second.tag);
-          ext.int_val2 = int64_t(i);
+          ext.int_val = i64(uvr->second.tag);
+          ext.int_val2 = i64(i);
           ext.ty = ety;
           ValueId child = emit(std::move(ext));
           bind_pattern_locals(p->children[i], child, ety);
@@ -1992,7 +1992,7 @@ private:
       } else {
         // Extraction isn't possible (scrut isn't a union value).
         // Bind each sub-pattern to a fresh zero so the body can lower.
-        for (uint32_t i = 0; i < p->n_children; i++) {
+        for (u32 i = 0; i < p->n_children; i++) {
           ValueId zero = emit_const_int(0);
           bind_pattern_locals(p->children[i], zero, st(SKind::FInt, 64));
         }
@@ -2003,16 +2003,16 @@ private:
         auto sit = prog_.structs.find(scrut_ty.struct_name_id);
         if (sit != prog_.structs.end()) {
           const StructInfo &si = sit->second;
-          for (uint32_t i = 0; i < p->n_fields; i++) {
+          for (u32 i = 0; i < p->n_fields; i++) {
             auto fi = si.field_index.find(p->fields[i].name.id);
             if (fi == si.field_index.end()) continue;
-            uint32_t idx = fi->second;
+            u32 idx = fi->second;
             SType ety = (idx < scrut_ty.n_elems) ? scrut_ty.elems[idx]
                                                  : st(SKind::FInt, 64);
             SInstr ext;
             ext.k = IKind::TupleField;
             ext.args = {scrut};
-            ext.int_val = int64_t(idx);
+            ext.int_val = i64(idx);
             ext.ty = ety;
             ValueId child = emit(std::move(ext));
             bind_pattern_locals(p->fields[i].pat, child, ety);
@@ -2029,7 +2029,7 @@ private:
     }
     if (p->kind == PatKind::Tuple && scrut_ty.k != SKind::Tuple) {
       // Same fallback for tuple patterns where the scrut isn't a tuple.
-      for (uint32_t i = 0; i < p->n_children; i++) {
+      for (u32 i = 0; i < p->n_children; i++) {
         ValueId zero = emit_const_int(0);
         bind_pattern_locals(p->children[i], zero, st(SKind::FInt, 64));
       }
@@ -2039,19 +2039,19 @@ private:
       // layout mirrors test_pattern: first child is the high bits,
       // last child is the low bits.
       if (scrut_ty.k != SKind::FBits) return;
-      uint32_t total = scrut_ty.width;
-      std::vector<uint32_t> widths(p->n_children, 0);
-      uint32_t sum = 0;
-      for (uint32_t i = 0; i < p->n_children; i++) {
+      u32 total = scrut_ty.width;
+      std::vector<u32> widths(p->n_children, 0);
+      u32 sum = 0;
+      for (u32 i = 0; i < p->n_children; i++) {
         widths[i] = concat_child_width(p->children[i]);
         sum += widths[i];
       }
       if (sum == 0 || sum > total) return;
-      uint32_t consumed = 0;
-      for (uint32_t i = 0; i < p->n_children; i++) {
-        uint32_t w = widths[i];
+      u32 consumed = 0;
+      for (u32 i = 0; i < p->n_children; i++) {
+        u32 w = widths[i];
         if (w == 0) return;
-        uint32_t lo = total - consumed - w;
+        u32 lo = total - consumed - w;
         ValueId slice = emit_bits_slice(scrut, scrut_ty, lo, w);
         bind_pattern_locals(p->children[i], slice, st(SKind::FBits, w));
         consumed += w;
@@ -2092,8 +2092,8 @@ private:
       case ExprKind::BitsLit: {
         // The parser stored the literal text in e->name (e.g., "0xff", "0b1010").
         std::string text(interner_.str(e->name));
-        uint32_t width = 0;
-        uint64_t value = 0;
+        u32 width = 0;
+        u64 value = 0;
         if (text.size() >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
           for (size_t i = 2; i < text.size(); i++) {
             char c = text[i];
@@ -2103,7 +2103,7 @@ private:
             else if (c >= 'a' && c <= 'f') d = 10 + c - 'a';
             else if (c >= 'A' && c <= 'F') d = 10 + c - 'A';
             else continue;
-            value = (value << 4) | uint64_t(d);
+            value = (value << 4) | u64(d);
             width += 4;
           }
         } else if (text.size() >= 2 && text[0] == '0' && (text[1] == 'b' || text[1] == 'B')) {
@@ -2111,7 +2111,7 @@ private:
             char c = text[i];
             if (c == '_') continue;
             if (c != '0' && c != '1') continue;
-            value = (value << 1) | uint64_t(c - '0');
+            value = (value << 1) | u64(c - '0');
             width += 1;
           }
         }
@@ -2121,7 +2121,7 @@ private:
         // only the SIR width changes. Avoids the trap where
         // \`scaled(0x4, 4)\` builds a bits(4) spec because the natural
         // width of \`0x4\` is 4 bits and no expected type was honoured.
-        uint32_t target_w = width;
+        u32 target_w = width;
         if (!expected_ty_stack_.empty()) {
           const SType &exp = expected_ty_stack_.back();
           if (exp.k == SKind::FBits && exp.width >= width) {
@@ -2131,7 +2131,7 @@ private:
         SInstr i;
         i.k = IKind::ConstInt;
         i.ty = st(SKind::FBits, target_w);
-        i.int_val = int64_t(value);
+        i.int_val = i64(value);
         return emit(std::move(i));
       }
       case ExprKind::Var: {
@@ -2199,7 +2199,7 @@ private:
       }
       case ExprKind::Block: {
         ValueId last = kInvalidValue;
-        for (uint32_t i = 0; i < e->n_children; i++) {
+        for (u32 i = 0; i < e->n_children; i++) {
           last = lower_expr(e->children[i]);
         }
         return last;
@@ -2274,9 +2274,9 @@ private:
           ValueId b = lower_expr(e->children[1]);
           SType ta = value_ty_for(a);
           SType tb = value_ty_for(b);
-          uint32_t wa = ta.k == SKind::FBits ? ta.width : 64;
-          uint32_t wb = tb.k == SKind::FBits ? tb.width : 64;
-          uint32_t wr = wa + wb;
+          u32 wa = ta.k == SKind::FBits ? ta.width : 64;
+          u32 wb = tb.k == SKind::FBits ? tb.width : 64;
+          u32 wr = wa + wb;
           // Zero-extend each operand to the result width.
           SInstr za;
           za.k = IKind::ZExt;
@@ -2289,7 +2289,7 @@ private:
           zb.args = {b};
           ValueId zb_v = emit(std::move(zb));
           // shamt = wb
-          ValueId shamt = emit_const_int(int64_t(wb), wr);
+          ValueId shamt = emit_const_int(i64(wb), wr);
           SInstr sh;
           sh.k = IKind::Shl;
           sh.ty = st(SKind::FBits, wr);
@@ -2311,7 +2311,7 @@ private:
             bool any_user = false;
             auto oit = prog_.overloads.find(e->name.id);
             if (oit != prog_.overloads.end()) {
-              for (uint32_t alt : oit->second) {
+              for (u32 alt : oit->second) {
                 if (funcs_by_name_.find(alt) != funcs_by_name_.end()) {
                   any_user = true;
                   break;
@@ -2367,9 +2367,9 @@ private:
           //   - Both Bool: Bool.
           SType ta = value_ty_for(a);
           SType tb = value_ty_for(b);
-          uint32_t wa = ta.width ? ta.width
+          u32 wa = ta.width ? ta.width
                                  : (ta.k == SKind::Bool ? 1 : 64);
-          uint32_t wb = tb.width ? tb.width
+          u32 wb = tb.width ? tb.width
                                  : (tb.k == SKind::Bool ? 1 : 64);
           SType rty;
           bool is_shift = (name == "<<" || name == ">>" || name == ">>>");
@@ -2443,9 +2443,9 @@ private:
           // so we don't lose information.
           SType ta = value_ty_for(a);
           SType tb = value_ty_for(b);
-          uint32_t wa = ta.width ? ta.width : (ta.k == SKind::Bool ? 1 : 64);
-          uint32_t wb = tb.width ? tb.width : (tb.k == SKind::Bool ? 1 : 64);
-          uint32_t w = wa > wb ? wa : wb;
+          u32 wa = ta.width ? ta.width : (ta.k == SKind::Bool ? 1 : 64);
+          u32 wb = tb.width ? tb.width : (tb.k == SKind::Bool ? 1 : 64);
+          u32 w = wa > wb ? wa : wb;
           SType common = (ta.k == SKind::FBits || tb.k == SKind::FBits)
                              ? st(SKind::FBits, w)
                              : st(SKind::FInt, w);
@@ -2480,7 +2480,7 @@ private:
           ValueId x = lower_expr(e->children[0]);
           SType xt = value_ty_for(x);
           // Bitwise complement is xor with all-ones at the same width.
-          uint32_t w = (xt.k == SKind::FBits) ? xt.width
+          u32 w = (xt.k == SKind::FBits) ? xt.width
                                               : (xt.k == SKind::Bool ? 1 : 64);
           SType rty = (xt.k == SKind::Bool) ? st(SKind::Bool)
                        : st(SKind::FBits, w);
@@ -2501,7 +2501,7 @@ private:
              name == "sail_assert" || name == "assert") &&
             prog_.union_variant_ref.find(e->name.id) ==
                 prog_.union_variant_ref.end()) {
-          for (uint32_t i = 0; i < e->n_children; i++)
+          for (u32 i = 0; i < e->n_children; i++)
             lower_expr(e->children[i]);
           return emit_const_int(0);
         }
@@ -2540,7 +2540,7 @@ private:
         if (name == "to_bits" && e->n_children == 2 &&
             e->children[0] &&
             e->children[0]->kind == ExprKind::IntLit) {
-          uint32_t w = uint32_t(e->children[0]->int_val);
+          u32 w = u32(e->children[0]->int_val);
           if (w == 0 || w > 64) w = 64;
           ValueId v = lower_expr(e->children[1]);
           // coerce to FBits(w).
@@ -2552,9 +2552,9 @@ private:
         if (name == "length" && e->n_children == 1) {
           ValueId v = lower_expr(e->children[0]);
           SType vt = value_ty_for(v);
-          int64_t len = 0;
-          if (vt.k == SKind::FBits) len = int64_t(vt.width);
-          else if (vt.k == SKind::Vector) len = int64_t(vt.width);
+          i64 len = 0;
+          if (vt.k == SKind::FBits) len = i64(vt.width);
+          else if (vt.k == SKind::Vector) len = i64(vt.width);
           return emit_const_int(len, 64);
         }
         if ((name == "unsigned" || name == "sail_unsigned") &&
@@ -2586,10 +2586,10 @@ private:
           // the explicit width.
           ValueId v = lower_expr(e->children[0]);
           SType vt = value_ty_for(v);
-          uint32_t target_w = 0;
+          u32 target_w = 0;
           if (e->n_children >= 2 && e->children[1] &&
               e->children[1]->kind == ExprKind::IntLit) {
-            target_w = uint32_t(e->children[1]->int_val);
+            target_w = u32(e->children[1]->int_val);
           }
           if (target_w == 0 && e->type) {
             SType tt = lower_type_into(out_, static_cast<Type *>(e->type));
@@ -2608,10 +2608,10 @@ private:
         if ((name == "truncate" || name == "sail_truncate") &&
             e->n_children >= 1) {
           ValueId v = lower_expr(e->children[0]);
-          uint32_t target_w = 0;
+          u32 target_w = 0;
           if (e->n_children >= 2 &&
               e->children[1]->kind == ExprKind::IntLit) {
-            target_w = uint32_t(e->children[1]->int_val);
+            target_w = u32(e->children[1]->int_val);
           }
           if (target_w > 0) {
             return emit_op(IKind::Trunc, st(SKind::FBits, target_w), {v});
@@ -2634,7 +2634,7 @@ private:
           }
           std::vector<ValueId> vals;
           vals.reserve(e->n_children);
-          for (uint32_t i = 0; i < e->n_children; i++) {
+          for (u32 i = 0; i < e->n_children; i++) {
             ValueId v = lower_expr(e->children[i]);
             // Coerce numeric payload fields to the variant's declared
             // SIR type so e.g. an int literal supplied for a bits(N)
@@ -2661,7 +2661,7 @@ private:
         // first arg SIR type. Falls back to the first alternative if
         // nothing matches. We rewrite e->name and re-enter the
         // funcs_by_name lookup below.
-        uint32_t resolved_id = e->name.id;
+        u32 resolved_id = e->name.id;
         {
           auto oit = prog_.overloads.find(e->name.id);
           if (oit != prog_.overloads.end() && !oit->second.empty()) {
@@ -2676,8 +2676,8 @@ private:
               // same value at the actual call.
               (void)v0;
             }
-            uint32_t pick = oit->second[0];
-            for (uint32_t alt_id : oit->second) {
+            u32 pick = oit->second[0];
+            for (u32 alt_id : oit->second) {
               auto fit = prog_.globals.find(alt_id);
               if (fit == prog_.globals.end() || !fit->second ||
                   fit->second->kind != TypeKind::Fn) continue;
@@ -2694,7 +2694,7 @@ private:
               // regardless of which one actually matches the
               // call's first arg.
               if (pty.k == SKind::Tuple && pty.n_elems > 0) {
-                uint32_t off = 0;
+                u32 off = 0;
                 while (off < pty.n_elems && pty.elems[off].k == SKind::Unit)
                   off++;
                 if (off < pty.n_elems) pty = pty.elems[off];
@@ -2738,7 +2738,7 @@ private:
             if (git != prog_.globals.end() && git->second &&
                 git->second->kind == TypeKind::Fn) {
               const Type *fnt = git->second;
-              for (uint32_t i = 0; i < fnt->n_children; i++) {
+              for (u32 i = 0; i < fnt->n_children; i++) {
                 const Type *cty = fnt->children[i];
                 SType pty = lower_type_into(out_, cty);
                 // For polymorphic-width Bits (\`bits('n)\` with no
@@ -2756,7 +2756,7 @@ private:
           }
           std::vector<ValueId> args;
           std::vector<SType> arg_tys;
-          for (uint32_t i = 0; i < e->n_children; i++) {
+          for (u32 i = 0; i < e->n_children; i++) {
             bool pushed = false;
             if (i < expected_param_tys.size()) {
               expected_ty_stack_.push_back(expected_param_tys[i]);
@@ -2815,7 +2815,7 @@ private:
             const TypeNode *fn_tn =
                 (sit != prog_.fn_signature_node.end()) ? sit->second : nullptr;
             if (fn_tn && fn_tn->kind == TypeNodeKind::Fn && fn_tn->result) {
-              auto sig_pi = [&](uint32_t i) -> const TypeNode * {
+              auto sig_pi = [&](u32 i) -> const TypeNode * {
                 if (fn_tn->n_children == 1 && fn_tn->children[0] &&
                     fn_tn->children[0]->kind == TypeNodeKind::Tuple) {
                   const TypeNode *t = fn_tn->children[0];
@@ -2823,7 +2823,7 @@ private:
                 }
                 return i < fn_tn->n_children ? fn_tn->children[i] : nullptr;
               };
-              std::unordered_map<uint32_t, int64_t> saved = typevar_bindings_;
+              std::unordered_map<u32, i64> saved = typevar_bindings_;
               typevar_bindings_.clear();
               bool any_bound = false;
               // Count source params (including implicits) so we can
@@ -2831,9 +2831,9 @@ private:
               // explicitly (`to_bits_truncate(3, x)`) or letting
               // them be derived from a typed arg (`to_bits_truncate(x)`
               // where x : bits(3)).
-              uint32_t source_n = 0;
-              for (uint32_t k = 0; sig_pi(k); k++) source_n++;
-              uint32_t implicit_off = 0;
+              u32 source_n = 0;
+              for (u32 k = 0; sig_pi(k); k++) source_n++;
+              u32 implicit_off = 0;
               if (e->n_children < source_n) {
                 // Implicits are stripped from the call args; skip
                 // them when matching args to source params.
@@ -2843,7 +2843,7 @@ private:
                   implicit_off++;
                 }
               }
-              for (uint32_t i = 0; i < e->n_children; i++) {
+              for (u32 i = 0; i < e->n_children; i++) {
                 const TypeNode *pt = sig_pi(i + implicit_off);
                 Expr *arg_e = e->children[i];
                 if (!pt) continue;
@@ -2892,16 +2892,16 @@ private:
                     return true;
                   }
                   if (tn->kind == TypeNodeKind::Bits && tn->width_nexp) {
-                    int64_t w = 0;
+                    i64 w = 0;
                     if (eval_nexp(tn->width_nexp, &w) && w > 0 &&
                         w <= 4096) {
-                      *out_st = st(SKind::FBits, uint32_t(w));
+                      *out_st = st(SKind::FBits, u32(w));
                       return true;
                     }
                     return false;
                   }
                   if (tn->kind == TypeNodeKind::Bits && tn->bits_width) {
-                    *out_st = st(SKind::FBits, uint32_t(tn->bits_width));
+                    *out_st = st(SKind::FBits, u32(tn->bits_width));
                     return true;
                   }
                   if (tn->kind == TypeNodeKind::Bool) {
@@ -2921,7 +2921,7 @@ private:
                            rt->n_children > 0 && rt->n_children <= 8) {
                   std::vector<SType> elems;
                   bool ok = true;
-                  for (uint32_t i = 0; i < rt->n_children; i++) {
+                  for (u32 i = 0; i < rt->n_children; i++) {
                     SType e_ty;
                     if (!eval_one(rt->children[i], &e_ty)) {
                       ok = false;
@@ -3060,8 +3060,8 @@ private:
             cmp.ty = st(SKind::Bool);
             cmp.args = {status, zero};
             ValueId cond = emit(std::move(cmp));
-            uint32_t bb_err = cur_->fresh_block();
-            uint32_t bb_cont = cur_->fresh_block();
+            u32 bb_err = cur_->fresh_block();
+            u32 bb_cont = cur_->fresh_block();
             emit_cond_br(cond, bb_err, bb_cont);
             emit_label(bb_err);
             if (!exn_landing_stack_.empty()) {
@@ -3094,7 +3094,7 @@ private:
           // Use the value-id's recorded type (more reliable than
           // peeking at the last instruction, which may be unrelated
           // for cached/let-bound values).
-          uint32_t width = 64;
+          u32 width = 64;
           SType at = value_ty_for(arg);
           if (at.k == SKind::FBits && at.width) width = at.width;
           // ZExt to i64.
@@ -3102,7 +3102,7 @@ private:
           if (width < 64) {
             zarg = emit_op(IKind::ZExt, st(SKind::FInt, 64), {arg});
           }
-          ValueId wval = emit_const_int(int64_t(width), 32);
+          ValueId wval = emit_const_int(i64(width), 32);
           SInstr c;
           c.k = IKind::Call;
           c.callee = interner_.intern("sail_print_bits");
@@ -3114,12 +3114,12 @@ private:
                   name == "bits_str") && e->n_children == 1) {
           ValueId arg = lower_expr(e->children[0]);
           SType vt = value_ty_for(arg);
-          uint32_t width = (vt.k == SKind::FBits && vt.width) ? vt.width : 64;
+          u32 width = (vt.k == SKind::FBits && vt.width) ? vt.width : 64;
           ValueId zarg = arg;
           if (vt.k == SKind::FBits && width < 64) {
             zarg = emit_op(IKind::ZExt, st(SKind::FInt, 64), {arg});
           }
-          ValueId wval = emit_const_int(int64_t(width), 32);
+          ValueId wval = emit_const_int(i64(width), 32);
           SInstr c;
           c.k = IKind::Call;
           c.callee = interner_.intern("sail_string_of_bits");
@@ -3151,7 +3151,7 @@ private:
           callee = e->name;
 
         std::vector<ValueId> args;
-        for (uint32_t i = 0; i < e->n_children; i++)
+        for (u32 i = 0; i < e->n_children; i++)
           args.push_back(lower_expr(e->children[i]));
         SInstr i;
         i.k = IKind::Call;
@@ -3189,7 +3189,7 @@ private:
           switch (let_ty->kind) {
             case TypeNodeKind::Bits:
               annotated_ty = st(SKind::FBits,
-                                uint32_t(let_ty->bits_width
+                                u32(let_ty->bits_width
                                              ? let_ty->bits_width
                                              : 64));
               break;
@@ -3237,13 +3237,13 @@ private:
         } else if (e->pat && e->pat->kind == PatKind::Tuple) {
           // let (a, b, ...) = e — extract each element by index.
           SType vty = value_ty_for(v);
-          for (uint32_t i = 0; i < e->pat->n_children; i++) {
+          for (u32 i = 0; i < e->pat->n_children; i++) {
             Pattern *cp = e->pat->children[i];
             if (!cp || !cp->name.valid()) continue;
             SInstr ext;
             ext.k = IKind::TupleField;
             ext.args = {v};
-            ext.int_val = int64_t(i);
+            ext.int_val = i64(i);
             ext.ty = (vty.k == SKind::Tuple && i < vty.n_elems)
                          ? vty.elems[i]
                          : st(SKind::FInt, 64);
@@ -3305,8 +3305,8 @@ private:
             ValueId base_val = sink.value;
             SType base_ty = sink.ty;
             if (base_ty.k != SKind::FBits) return kInvalidValue;
-            int32_t hi, lo;
-            uint32_t total_w;
+            i32 hi, lo;
+            u32 total_w;
             std::tie(hi, lo, total_w) = bf_it->second;
             (void)total_w;
             ValueId merged = splice_bits(base_val, base_ty, rhs, lo, hi);
@@ -3329,7 +3329,7 @@ private:
         // load + insertvalue + store.
         if (lhs && lhs->kind == ExprKind::Field && lhs->value &&
             lhs->value->kind == ExprKind::Var) {
-          uint32_t field_name_id = lhs->name.id;
+          u32 field_name_id = lhs->name.id;
           // Resolve the base value and its tuple type, plus a writeback
           // closure that stores an updated tuple value back to wherever
           // the base lives.
@@ -3345,15 +3345,15 @@ private:
           const StructInfo &si = si_it->second;
           auto fi = si.field_index.find(field_name_id);
           if (fi == si.field_index.end()) return kInvalidValue;
-          uint32_t fidx = fi->second;
+          u32 fidx = fi->second;
           // Extract every field, override the one being assigned.
           std::vector<ValueId> vals(si.field_names.size(), kInvalidValue);
           std::vector<SType> elem_tys;
-          for (uint32_t i = 0; i < si.field_names.size(); i++) {
+          for (u32 i = 0; i < si.field_names.size(); i++) {
             SInstr ext;
             ext.k = IKind::TupleField;
             ext.args = {base_val};
-            ext.int_val = int64_t(i);
+            ext.int_val = i64(i);
             ext.ty = (i < base_ty.n_elems) ? base_ty.elems[i]
                                            : st(SKind::FInt, 64);
             vals[i] = emit(std::move(ext));
@@ -3384,10 +3384,10 @@ private:
             lhs->idx_lo->kind == ExprKind::IntLit) {
           ValueId bv_v = lower_expr(lhs->value);
           SType bv_ty = value_ty_for(bv_v);
-          int64_t hi, lo;
+          i64 hi, lo;
           if (bv_ty.k == SKind::FBits &&
               parse_slice_bounds(lhs->idx_lo, lhs->idx_hi, &hi, &lo) &&
-              lo >= 0 && hi >= lo && hi < int64_t(bv_ty.width)) {
+              lo >= 0 && hi >= lo && hi < i64(bv_ty.width)) {
             ValueId merged = splice_bits(bv_v, bv_ty, rhs, lo, hi);
             return update_field_chain(lhs->value, merged);
           }
@@ -3423,7 +3423,7 @@ private:
         bool is_vector_base = false;
         if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
             lhs->value->kind == ExprKind::Var && lhs->idx_lo && !lhs->idx_hi) {
-          uint32_t bid = lhs->value->name.id;
+          u32 bid = lhs->value->name.id;
           if (prog_.registers.find(bid) != prog_.registers.end()) {
             SType bt = lower_type_into(out_, prog_.registers.at(bid));
             is_vector_base = (bt.k == SKind::Vector);
@@ -3460,10 +3460,10 @@ private:
             lhs->idx_lo->kind == ExprKind::IntLit) {
           ValueId base_val = lower_expr(lhs->value);
           SType base_ty = value_ty_for(base_val);
-          int64_t hi, lo;
+          i64 hi, lo;
           if (base_ty.k == SKind::FBits &&
               parse_slice_bounds(lhs->idx_lo, lhs->idx_hi, &hi, &lo) &&
-              lo >= 0 && hi >= lo && hi < int64_t(base_ty.width)) {
+              lo >= 0 && hi >= lo && hi < i64(base_ty.width)) {
             ValueId merged = splice_bits(base_val, base_ty, rhs, lo, hi);
             return update_field_chain(lhs->value, merged);
           }
@@ -3479,10 +3479,10 @@ private:
           ValueId base_val = sink.value;
           SType base_ty = sink.ty;
           if (base_ty.k != SKind::FBits) return kInvalidValue;
-          int64_t hi, lo;
+          i64 hi, lo;
           if (!parse_slice_bounds(lhs->idx_lo, lhs->idx_hi, &hi, &lo))
             return kInvalidValue;
-          if (lo < 0 || hi < lo || hi >= int64_t(base_ty.width))
+          if (lo < 0 || hi < lo || hi >= i64(base_ty.width))
             return kInvalidValue;
           ValueId merged = splice_bits(base_val, base_ty, rhs, lo, hi);
           store_var_sink(sink, merged, base_ty);
@@ -3509,8 +3509,8 @@ private:
           {
             auto oit = prog_.overloads.find(lhs->name.id);
             if (oit != prog_.overloads.end()) {
-              uint32_t want_arity = lhs->n_children + 1;
-              for (uint32_t alt_id : oit->second) {
+              u32 want_arity = lhs->n_children + 1;
+              for (u32 alt_id : oit->second) {
                 auto fit = prog_.globals.find(alt_id);
                 if (fit == prog_.globals.end() || !fit->second ||
                     fit->second->kind != TypeKind::Fn) continue;
@@ -3519,13 +3519,13 @@ private:
                 // use the FunDef directly when available so we see
                 // the original count (including implicit params).
                 auto fdit = funcs_by_name_.find(alt_id);
-                uint32_t src_n = (fdit != funcs_by_name_.end())
+                u32 src_n = (fdit != funcs_by_name_.end())
                                      ? fdit->second->n_params
                                      : fn->n_children;
                 // Setter must (a) have exactly want_arity source
                 // params after stripping all leading implicits and
                 // (b) return unit.
-                uint32_t implicit_n = 0;
+                u32 implicit_n = 0;
                 if (fdit != funcs_by_name_.end()) {
                   // Look up the val spec TypeNode to count implicit
                   // params. If we don't have it, assume 0.
@@ -3538,7 +3538,7 @@ private:
                       sit->second->children[0]->kind ==
                           TypeNodeKind::Tuple) {
                     const TypeNode *tup = sit->second->children[0];
-                    for (uint32_t k = 0; k < tup->n_children &&
+                    for (u32 k = 0; k < tup->n_children &&
                                          tup->children[k] &&
                                          tup->children[k]->kind ==
                                              TypeNodeKind::Implicit;
@@ -3547,7 +3547,7 @@ private:
                     }
                   }
                 }
-                uint32_t effective = src_n - implicit_n;
+                u32 effective = src_n - implicit_n;
                 if (effective != want_arity) continue;
                 // Return unit?
                 if (fn->result && fn->result->kind == TypeKind::Unit) {
@@ -3560,15 +3560,15 @@ private:
           // Synthesize a new Expr* for the setter call. The Expr
           // nodes leak (parser arena would be cleaner, but the SIR
           // builder doesn't own one) — fine, lowering is one-shot.
-          static thread_local uint64_t setter_seq = 0;
+          static thread_local u64 setter_seq = 0;
           char buf[40];
           std::snprintf(buf, sizeof(buf), "$setter_rhs_%llu",
                         (unsigned long long)(++setter_seq));
           Symbol rhs_sym = interner_.intern(buf);
           locals_[rhs_sym.id] = rhs;
-          uint32_t old_n = lhs->n_children;
+          u32 old_n = lhs->n_children;
           Expr **new_args = new Expr *[old_n + 1];
-          for (uint32_t i = 0; i < old_n; i++) new_args[i] = lhs->children[i];
+          for (u32 i = 0; i < old_n; i++) new_args[i] = lhs->children[i];
           Expr *rhs_var = new Expr();
           rhs_var->kind = ExprKind::Var;
           rhs_var->name = rhs_sym;
@@ -3588,7 +3588,7 @@ private:
       case ExprKind::Tuple: {
         std::vector<ValueId> vals;
         std::vector<SType> elem_tys;
-        for (uint32_t i = 0; i < e->n_children; i++) {
+        for (u32 i = 0; i < e->n_children; i++) {
           ValueId v = lower_expr(e->children[i]);
           vals.push_back(v);
           elem_tys.push_back(value_ty_for(v));
@@ -3600,7 +3600,7 @@ private:
         // [e1, e2, ...] vector literal — produces a fixed-size vector.
         std::vector<ValueId> vals;
         SType ety = st(SKind::FInt, 64);
-        for (uint32_t i = 0; i < e->n_children; i++) {
+        for (u32 i = 0; i < e->n_children; i++) {
           ValueId v = lower_expr(e->children[i]);
           vals.push_back(v);
           if (i == 0) ety = value_ty_for(v);
@@ -3619,7 +3619,7 @@ private:
       case ExprKind::StructLit: {
         // Use the surrounding expected type to find the struct, so the
         // field order matches the declaration regardless of source order.
-        uint32_t struct_id = 0;
+        u32 struct_id = 0;
         if (!expected_ty_stack_.empty() &&
             expected_ty_stack_.back().k == SKind::Tuple) {
           struct_id = expected_ty_stack_.back().struct_name_id;
@@ -3637,7 +3637,7 @@ private:
             const StructInfo &cand = kv.second;
             if (cand.field_names.size() != e->n_fields) continue;
             bool all_in = true;
-            for (uint32_t i = 0; i < e->n_fields; i++) {
+            for (u32 i = 0; i < e->n_fields; i++) {
               if (cand.field_index.find(e->fields[i].name.id) ==
                   cand.field_index.end()) {
                 all_in = false;
@@ -3655,7 +3655,7 @@ private:
           // Fall back: build an anonymous tuple in source order.
           std::vector<ValueId> vals;
           std::vector<SType> elem_tys;
-          for (uint32_t i = 0; i < e->n_fields; i++) {
+          for (u32 i = 0; i < e->n_fields; i++) {
             ValueId v = lower_expr(e->fields[i].value);
             vals.push_back(v);
             elem_tys.push_back(value_ty_for(v));
@@ -3669,10 +3669,10 @@ private:
         // right struct identity (instead of falling through to the
         // anonymous-tuple fallback).
         std::vector<ValueId> vals(si->field_names.size(), kInvalidValue);
-        for (uint32_t i = 0; i < e->n_fields; i++) {
+        for (u32 i = 0; i < e->n_fields; i++) {
           auto it = si->field_index.find(e->fields[i].name.id);
           if (it == si->field_index.end()) continue;
-          uint32_t fidx = it->second;
+          u32 fidx = it->second;
           SType expected = (fidx < si->field_types.size())
                                ? lower_type_into(out_, si->field_types[fidx])
                                : st(SKind::Unit);
@@ -3692,7 +3692,7 @@ private:
           if (etyp.k == SKind::Unit) etyp = st(SKind::FInt, 64);
           elem_tys.push_back(etyp);
           if (vals[i] == kInvalidValue) {
-            uint32_t w = etyp.width ? etyp.width : 64;
+            u32 w = etyp.width ? etyp.width : 64;
             vals[i] = emit_const_int(0, w);
           }
           vals[i] = coerce(vals[i], etyp);
@@ -3736,8 +3736,8 @@ private:
         // alloca to SSA registers post-lowering, so the payload flows
         // as a phi at the LLVM level despite the SIR using memory.
         ValueId payload_slot = emit_alloca(st(SKind::FInt, 64));
-        uint32_t bb_handler = cur_->fresh_block();
-        uint32_t bb_join = cur_->fresh_block();
+        u32 bb_handler = cur_->fresh_block();
+        u32 bb_join = cur_->fresh_block();
         exn_landing_stack_.push_back({bb_handler, payload_slot});
         ValueId bv = lower_expr(e->body);
         exn_landing_stack_.pop_back();
@@ -3747,7 +3747,7 @@ private:
         // dispatch is a follow-up; today's single test uses `_ =>`.
         emit_label(bb_handler);
         ValueId payload = emit_load(payload_slot, st(SKind::FInt, 64));
-        for (uint32_t i = 0; i < e->n_arms; i++) {
+        for (u32 i = 0; i < e->n_arms; i++) {
           MatchArm *a = &e->arms[i];
           if (a->pat) {
             bind_pattern_locals(a->pat, payload, st(SKind::FInt, 64));
@@ -3775,16 +3775,16 @@ private:
         // Extract every field, override the named ones.
         std::vector<ValueId> vals(si.field_names.size(), kInvalidValue);
         std::vector<SType> elem_tys;
-        for (uint32_t i = 0; i < si.field_names.size(); i++) {
+        for (u32 i = 0; i < si.field_names.size(); i++) {
           SInstr ext;
           ext.k = IKind::TupleField;
           ext.args = {base};
-          ext.int_val = int64_t(i);
+          ext.int_val = i64(i);
           ext.ty = (i < bt.n_elems) ? bt.elems[i] : st(SKind::FInt, 64);
           vals[i] = emit(std::move(ext));
           elem_tys.push_back(ext.ty);
         }
-        for (uint32_t i = 0; i < e->n_fields; i++) {
+        for (u32 i = 0; i < e->n_fields; i++) {
           auto fi = si.field_index.find(e->fields[i].name.id);
           if (fi == si.field_index.end()) continue;
           vals[fi->second] = lower_expr(e->fields[i].value);
@@ -3802,11 +3802,11 @@ private:
             ValueId v = lower_expr(e->value);
             SType vt = value_ty_for(v);
             if (vt.k == SKind::FBits) {
-              int32_t hi, lo;
-              uint32_t total_w;
+              i32 hi, lo;
+              u32 total_w;
               std::tie(hi, lo, total_w) = bf_it->second;
-              uint32_t result_w = uint32_t(hi - lo + 1);
-              ValueId shamt = emit_const_int(int64_t(lo), vt.width);
+              u32 result_w = u32(hi - lo + 1);
+              ValueId shamt = emit_const_int(i64(lo), vt.width);
               SInstr sh;
               sh.k = IKind::LShr;
               sh.ty = vt;
@@ -3837,11 +3837,11 @@ private:
           // a not-yet-registered field). Degrade to zero.
           return emit_const_int(0);
         }
-        uint32_t idx = fit->second;
+        u32 idx = fit->second;
         SInstr ext;
         ext.k = IKind::TupleField;
         ext.args = {v};
-        ext.int_val = int64_t(idx);
+        ext.int_val = i64(idx);
         ext.ty = (idx < vt.n_elems) ? vt.elems[idx] : st(SKind::FInt, 64);
         return emit(std::move(ext));
       }
@@ -3888,7 +3888,7 @@ private:
           return masked;
         }
         // Phase 3 only handles literal indices for correctness.
-        int64_t lo = 0, hi = 0;
+        i64 lo = 0, hi = 0;
         bool ok = false;
         if (e->idx_lo && e->idx_lo->kind == ExprKind::IntLit) {
           if (e->idx_hi && e->idx_hi->kind == ExprKind::IntLit) {
@@ -3905,7 +3905,7 @@ private:
           }
         }
         if (!ok || vt.k != SKind::FBits) return v;
-        uint32_t result_w = uint32_t(hi - lo + 1);
+        u32 result_w = u32(hi - lo + 1);
         // Shift right by lo
         ValueId shamt = emit_const_int(lo, vt.width);
         SInstr sh;
@@ -3930,7 +3930,7 @@ private:
         // non-Unit type. We DON'T lower them — that would emit
         // instructions before the scrutinee block.
         if (result_ty.k == SKind::Unit) {
-          for (uint32_t i = 0; i < e->n_arms; i++) {
+          for (u32 i = 0; i < e->n_arms; i++) {
             if (!e->arms[i].body) continue;
             SType arm_t = infer_expr_type(e->arms[i].body);
             if (arm_t.k != SKind::Unit) {
@@ -3947,7 +3947,7 @@ private:
         // already evaluated the polymorphic 'os to 8.
         auto tuple_has_default = [](const SType &t) {
           if (t.k != SKind::Tuple) return false;
-          for (uint32_t i = 0; i < t.n_elems; i++) {
+          for (u32 i = 0; i < t.n_elems; i++) {
             const SType &e = t.elems[i];
             if (e.k == SKind::Unit) return true;
             if (e.k == SKind::FBits && e.width == 0) return true;
@@ -3971,26 +3971,26 @@ private:
         SType scrut_ty = value_ty_for(scrut);
         ValueId slot = kInvalidValue;
         if (result_ty.k != SKind::Unit) slot = emit_alloca(result_ty);
-        uint32_t bb_join = cur_->fresh_block();
+        u32 bb_join = cur_->fresh_block();
         // Save locals_ so each arm starts with the same scope and
         // bindings introduced inside one arm don't leak into the
         // next — that would create cross-block SSA references that
         // violate dominance.
         auto saved_locals = locals_;
-        for (uint32_t i = 0; i < e->n_arms; i++) {
+        for (u32 i = 0; i < e->n_arms; i++) {
           MatchArm *a = &e->arms[i];
           Pattern *p = a->pat;
           if (!p) continue;
           locals_ = saved_locals;
-          uint32_t bb_arm = cur_->fresh_block();
-          uint32_t bb_next = cur_->fresh_block();
+          u32 bb_arm = cur_->fresh_block();
+          u32 bb_next = cur_->fresh_block();
           ValueId match_cond = test_pattern(p, scrut, scrut_ty);
           emit_cond_br(match_cond, bb_arm, bb_next);
           emit_label(bb_arm);
           bind_pattern_locals(p, scrut, scrut_ty);
           if (a->guard) {
             ValueId g = lower_expr(a->guard);
-            uint32_t bb_armbody = cur_->fresh_block();
+            u32 bb_armbody = cur_->fresh_block();
             emit_cond_br(g, bb_armbody, bb_next);
             emit_label(bb_armbody);
           }
@@ -4032,9 +4032,9 @@ private:
         emit_store(slot, lo, ity);
         ValueId step =
             e->iter_step ? lower_expr(e->iter_step) : emit_const_int(1);
-        uint32_t bb_cond = cur_->fresh_block();
-        uint32_t bb_body = cur_->fresh_block();
-        uint32_t bb_exit = cur_->fresh_block();
+        u32 bb_cond = cur_->fresh_block();
+        u32 bb_body = cur_->fresh_block();
+        u32 bb_exit = cur_->fresh_block();
         emit_br(bb_cond);
         emit_label(bb_cond);
         ValueId i_val = emit_load(slot, ity);
@@ -4064,9 +4064,9 @@ private:
         return kInvalidValue;
       }
       case ExprKind::While: {
-        uint32_t bb_cond = cur_->fresh_block();
-        uint32_t bb_body = cur_->fresh_block();
-        uint32_t bb_exit = cur_->fresh_block();
+        u32 bb_cond = cur_->fresh_block();
+        u32 bb_body = cur_->fresh_block();
+        u32 bb_exit = cur_->fresh_block();
         emit_br(bb_cond);
         emit_label(bb_cond);
         ValueId c = lower_expr(e->cond);
@@ -4079,8 +4079,8 @@ private:
       }
       case ExprKind::Repeat: {
         // repeat body until cond — body runs at least once.
-        uint32_t bb_body = cur_->fresh_block();
-        uint32_t bb_exit = cur_->fresh_block();
+        u32 bb_body = cur_->fresh_block();
+        u32 bb_exit = cur_->fresh_block();
         emit_br(bb_body);
         emit_label(bb_body);
         lower_expr(e->body);
@@ -4102,9 +4102,9 @@ private:
         SType result_ty = lower_type_into(out_, eat);
         ValueId cond = lower_expr(e->cond);
         cond = coerce(cond, st(SKind::Bool));
-        uint32_t bb_then = cur_->fresh_block();
-        uint32_t bb_else = cur_->fresh_block();
-        uint32_t bb_join = cur_->fresh_block();
+        u32 bb_then = cur_->fresh_block();
+        u32 bb_else = cur_->fresh_block();
+        u32 bb_join = cur_->fresh_block();
         emit_cond_br(cond, bb_then, bb_else);
         auto saved_locals = locals_;
         // Then block — lower the then-arm BEFORE deciding the slot

@@ -29,7 +29,7 @@ namespace {
 
 class Parser {
 public:
-  Parser(const std::vector<Token> &tokens, uint32_t file_id, Arena &arena,
+  Parser(const std::vector<Token> &tokens, u32 file_id, Arena &arena,
          Interner &interner, DiagEngine &diag)
       : toks_(tokens),
         file_id_(file_id),
@@ -46,14 +46,14 @@ public:
     }
     File f;
     f.file_id = file_id_;
-    f.n_decls = uint32_t(decls.size());
+    f.n_decls = u32(decls.size());
     f.decls = arena_.copy_array(decls.data(), decls.size());
     return f;
   }
 
 private:
   const std::vector<Token> &toks_;
-  uint32_t file_id_;
+  u32 file_id_;
   Arena &arena_;
   Interner &interner_;
   DiagEngine &diag_;
@@ -233,7 +233,7 @@ private:
       Decl *d = arena_.make<Decl>();
       d->kind = DeclKind::EnumDef;
       d->name = name;
-      d->n_enum_vars = uint32_t(vars.size());
+      d->n_enum_vars = u32(vars.size());
       EnumVariant *arr = arena_.make_array<EnumVariant>(vars.size());
       for (size_t i = 0; i < vars.size(); i++) arr[i] = vars[i];
       d->enum_vars = arr;
@@ -263,7 +263,7 @@ private:
     Decl *d = arena_.make<Decl>();
     d->kind = DeclKind::EnumDef;
     d->name = name;
-    d->n_enum_vars = uint32_t(vars.size());
+    d->n_enum_vars = u32(vars.size());
     EnumVariant *arr = arena_.make_array<EnumVariant>(vars.size());
     for (size_t i = 0; i < vars.size(); i++) arr[i] = vars[i];
     d->enum_vars = arr;
@@ -309,7 +309,7 @@ private:
     Decl *d = arena_.make<Decl>();
     d->kind = DeclKind::StructDef;
     d->name = name;
-    d->n_fields = uint32_t(fields.size());
+    d->n_fields = u32(fields.size());
     StructField *arr = arena_.make_array<StructField>(fields.size());
     for (size_t i = 0; i < fields.size(); i++) arr[i] = fields[i];
     d->fields = arr;
@@ -373,7 +373,7 @@ private:
     Decl *d = arena_.make<Decl>();
     d->kind = DeclKind::UnionDef;
     d->name = name;
-    d->n_union_vars = uint32_t(vars.size());
+    d->n_union_vars = u32(vars.size());
     UnionVariant *arr = arena_.make_array<UnionVariant>(vars.size());
     for (size_t i = 0; i < vars.size(); i++) arr[i] = vars[i];
     d->union_vars = arr;
@@ -436,7 +436,7 @@ private:
     Decl *d = arena_.make<Decl>();
     d->kind = DeclKind::Overload;
     d->name = overload_name;
-    d->bf_n_fields = uint32_t(alts.size());
+    d->bf_n_fields = u32(alts.size());
     if (!alts.empty()) {
       Symbol *na = arena_.make_array<Symbol>(alts.size());
       for (size_t i = 0; i < alts.size(); i++) na[i] = alts[i];
@@ -608,7 +608,7 @@ private:
     Expr *m = arena_.make<Expr>();
     m->kind = ExprKind::Match;
     m->body = scrut;
-    m->n_arms = uint32_t(arms.size());
+    m->n_arms = u32(arms.size());
     MatchArm *arr = arena_.make_array<MatchArm>(arms.size());
     for (size_t i = 0; i < arms.size(); i++) arr[i] = arms[i];
     m->arms = arr;
@@ -634,32 +634,32 @@ private:
       advance();
     }
     // Optional `: bits(N)` underlying type.
-    uint32_t width = 0;
+    u32 width = 0;
     if (consume(TokKind::Colon)) {
       TypeNode *t = parse_type();
       if (t && t->kind == TypeNodeKind::Bits) {
-        width = uint32_t(t->bits_width);
+        width = u32(t->bits_width);
       }
     }
     expect(TokKind::Equal);
     expect(TokKind::LBrace);
-    auto parse_int_lit = [&](int32_t *out) -> bool {
+    auto parse_int_lit = [&](i32 *out) -> bool {
       if (!at(TokKind::IntLit)) return false;
-      int64_t v = std::strtoll(
+      i64 v = std::strtoll(
           std::string(interner_.str(peek().value)).c_str(), nullptr, 0);
-      *out = int32_t(v);
+      *out = i32(v);
       advance();
       return true;
     };
     // Each field: ident : hi .. lo  (or ident : i for single bit).
     std::vector<Symbol> names;
-    std::vector<int32_t> his, los;
+    std::vector<i32> his, los;
     while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
       if (at(TokKind::Ident)) {
         Symbol fn = peek().value;
         advance();
         if (consume(TokKind::Colon)) {
-          int32_t hi = 0, lo = 0;
+          i32 hi = 0, lo = 0;
           if (parse_int_lit(&hi)) {
             // Two-token .. lookahead.
             if (at(TokKind::Dot) && peek(1).kind == TokKind::Dot) {
@@ -690,11 +690,11 @@ private:
     d->range = range_from(start);
     d->name = bf_name;
     d->bf_width = width ? width : 64;
-    d->bf_n_fields = uint32_t(names.size());
+    d->bf_n_fields = u32(names.size());
     if (!names.empty()) {
       Symbol *na = arena_.make_array<Symbol>(names.size());
-      int32_t *ha = arena_.make_array<int32_t>(names.size());
-      int32_t *la = arena_.make_array<int32_t>(names.size());
+      i32 *ha = arena_.make_array<i32>(names.size());
+      i32 *la = arena_.make_array<i32>(names.size());
       for (size_t i = 0; i < names.size(); i++) {
         na[i] = names[i];
         ha[i] = his[i];
@@ -882,7 +882,7 @@ private:
       } else {
         Pattern *tp = arena_.make<Pattern>();
         tp->kind = PatKind::Tuple;
-        tp->n_children = uint32_t(clause_arg_pats.size());
+        tp->n_children = u32(clause_arg_pats.size());
         tp->children = arena_.copy_array(clause_arg_pats.data(),
                                          clause_arg_pats.size());
         param_pat = tp;
@@ -891,7 +891,7 @@ private:
 
     FunDef *fd = arena_.make<FunDef>();
     fd->name = name;
-    fd->n_params = uint32_t(params.size());
+    fd->n_params = u32(params.size());
     fd->params = arena_.copy_array(params.data(), params.size());
     fd->return_ty = ret_ty;
     fd->body = body;
@@ -1014,7 +1014,7 @@ private:
       if (!got) break;
       qs.push_back(v);
     }
-    s->n_quants = uint32_t(qs.size());
+    s->n_quants = u32(qs.size());
     KindedVar *arr = arena_.make_array<KindedVar>(qs.size());
     for (size_t i = 0; i < qs.size(); i++) arr[i] = qs[i];
     s->quants = arr;
@@ -1307,7 +1307,7 @@ private:
           expect(TokKind::RParen);
           t->kind = TypeNodeKind::App;
           t->name = name;
-          t->n_children = uint32_t(args.size());
+          t->n_children = u32(args.size());
           t->children = arena_.copy_array(args.data(), args.size());
         } else {
           t->kind = TypeNodeKind::Named;
@@ -1320,7 +1320,7 @@ private:
         advance();
         // Heuristic: if first token is IntLit, it's a set.
         if (at(TokKind::IntLit)) {
-          std::vector<int64_t> vals;
+          std::vector<i64> vals;
           while (at(TokKind::IntLit)) {
             vals.push_back(std::strtoll(
                 std::string(interner_.str(peek().value)).c_str(), nullptr, 10));
@@ -1329,8 +1329,8 @@ private:
           }
           expect(TokKind::RBrace);
           t->kind = TypeNodeKind::Set;
-          t->n_set = uint32_t(vals.size());
-          t->set_vals = arena_.make_array<int64_t>(vals.size());
+          t->n_set = u32(vals.size());
+          t->set_vals = arena_.make_array<i64>(vals.size());
           for (size_t i = 0; i < vals.size(); i++) t->set_vals[i] = vals[i];
         } else {
           // Existential — Phase 2 skip body.
@@ -1360,7 +1360,7 @@ private:
           *t = *elems[0];
         } else {
           t->kind = TypeNodeKind::Tuple;
-          t->n_children = uint32_t(elems.size());
+          t->n_children = u32(elems.size());
           t->children = arena_.copy_array(elems.data(), elems.size());
         }
         break;
@@ -1578,7 +1578,7 @@ private:
         Expr *call = arena_.make<Expr>();
         call->kind = ExprKind::Call;
         call->name = e ? e->name : Symbol{};
-        call->n_children = uint32_t(args.size());
+        call->n_children = u32(args.size());
         call->children = arena_.copy_array(args.data(), args.size());
         call->range.begin = start;
         call->range.end = peek().loc;
@@ -1704,7 +1704,7 @@ private:
         expect(TokKind::RParen);
         Expr *e = arena_.make<Expr>();
         e->kind = ExprKind::Tuple;
-        e->n_children = uint32_t(elems.size());
+        e->n_children = u32(elems.size());
         e->children = arena_.copy_array(elems.data(), elems.size());
         e->range = range_from(start);
         return e;
@@ -1779,7 +1779,7 @@ private:
       expect(TokKind::RBracket);
       Expr *e = arena_.make<Expr>();
       e->kind = ExprKind::Vector;
-      e->n_children = uint32_t(elems.size());
+      e->n_children = u32(elems.size());
       e->children = arena_.copy_array(elems.data(), elems.size());
       e->range = range_from(start);
       return e;
@@ -1830,7 +1830,7 @@ private:
         Expr *e = arena_.make<Expr>();
         e->kind = ExprKind::StructUpdate;
         e->value = base;
-        e->n_fields = uint32_t(fields.size());
+        e->n_fields = u32(fields.size());
         StructFieldInit *arr = arena_.make_array<StructFieldInit>(fields.size());
         for (size_t i = 0; i < fields.size(); i++) arr[i] = fields[i];
         e->fields = arr;
@@ -1860,7 +1860,7 @@ private:
       expect(TokKind::RBrace);
       Expr *e = arena_.make<Expr>();
       e->kind = ExprKind::StructLit;
-      e->n_fields = uint32_t(fields.size());
+      e->n_fields = u32(fields.size());
       StructFieldInit *arr = arena_.make_array<StructFieldInit>(fields.size());
       for (size_t i = 0; i < fields.size(); i++) arr[i] = fields[i];
       e->fields = arr;
@@ -1884,7 +1884,7 @@ private:
       Expr *e = arena_.make<Expr>();
       e->kind = ExprKind::Match;
       e->body = scrut;
-      e->n_arms = uint32_t(arms.size());
+      e->n_arms = u32(arms.size());
       MatchArm *arr = arena_.make_array<MatchArm>(arms.size());
       for (size_t i = 0; i < arms.size(); i++) arr[i] = arms[i];
       e->arms = arr;
@@ -1917,7 +1917,7 @@ private:
       Expr *e = arena_.make<Expr>();
       e->kind = ExprKind::Try;
       e->body = body;
-      e->n_arms = uint32_t(arms.size());
+      e->n_arms = u32(arms.size());
       MatchArm *arr = arena_.make_array<MatchArm>(arms.size());
       for (size_t i = 0; i < arms.size(); i++) arr[i] = arms[i];
       e->arms = arr;
@@ -1936,7 +1936,7 @@ private:
       Expr *e = arena_.make<Expr>();
       e->kind = ExprKind::Call;
       e->name = interner_.intern("sail_assert");
-      e->n_children = uint32_t(args.size());
+      e->n_children = u32(args.size());
       e->children = arena_.copy_array(args.data(), args.size());
       e->range = range_from(start);
       return e;
@@ -2103,7 +2103,7 @@ private:
     expect(TokKind::RBrace);
     Expr *block = arena_.make<Expr>();
     block->kind = ExprKind::Block;
-    block->n_children = uint32_t(stmts.size());
+    block->n_children = u32(stmts.size());
     block->children = arena_.copy_array(stmts.data(), stmts.size());
     block->range = range_from(start);
     return block;
@@ -2167,7 +2167,7 @@ private:
       }
       Pattern *cat = arena_.make<Pattern>();
       cat->kind = PatKind::BitsConcat;
-      cat->n_children = uint32_t(kids.size());
+      cat->n_children = u32(kids.size());
       cat->children = arena_.copy_array(kids.data(), kids.size());
       cat->range = SourceRange{start, peek().loc};
       p = cat;
@@ -2228,7 +2228,7 @@ private:
         expect(TokKind::RParen);
         p->kind = PatKind::Constructor;
         p->name = n;
-        p->n_children = uint32_t(args.size());
+        p->n_children = u32(args.size());
         p->children = arena_.copy_array(args.data(), args.size());
       } else {
         p->kind = PatKind::Var;
@@ -2272,7 +2272,7 @@ private:
         return elems[0];
       }
       p->kind = PatKind::Tuple;
-      p->n_children = uint32_t(elems.size());
+      p->n_children = u32(elems.size());
       p->children = arena_.copy_array(elems.data(), elems.size());
     } else if (at(TokKind::LBracket) &&
                (peek(1).kind == TokKind::PipePipe ||
@@ -2341,7 +2341,7 @@ private:
       }
       expect(TokKind::RBrace);
       p->kind = PatKind::Struct;
-      p->n_fields = uint32_t(fs.size());
+      p->n_fields = u32(fs.size());
       StructPatField *arr = arena_.make_array<StructPatField>(fs.size());
       for (size_t i = 0; i < fs.size(); i++) arr[i] = fs[i];
       p->fields = arr;
@@ -2356,7 +2356,7 @@ private:
 
 }  // namespace
 
-File parse_file(const std::vector<Token> &tokens, uint32_t file_id,
+File parse_file(const std::vector<Token> &tokens, u32 file_id,
                 Arena &arena, Interner &interner, DiagEngine &diag) {
   Parser p(tokens, file_id, arena, interner, diag);
   return p.parse();

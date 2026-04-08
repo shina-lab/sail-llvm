@@ -56,9 +56,9 @@ Type *make_simple(Arena &a, TypeKind k) {
 // given StructInfo and whose struct_name_id remembers the originating
 // named type. Shared by TypeNodeKind::Named and TypeNodeKind::App, both
 // of which resolve a name against prog->structs.
-Type *lower_struct_as_tuple(const StructInfo &si, uint32_t name_id, Arena &a) {
+Type *lower_struct_as_tuple(const StructInfo &si, u32 name_id, Arena &a) {
   Type *t = make_simple(a, TypeKind::Tuple);
-  t->n_children = uint32_t(si.field_types.size());
+  t->n_children = u32(si.field_types.size());
   Type **kids = a.make_array<Type *>(si.field_types.size());
   for (size_t i = 0; i < si.field_types.size(); i++) kids[i] = si.field_types[i];
   t->children = kids;
@@ -90,7 +90,7 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
       Type *t = make_simple(a, TypeKind::Tuple);
       t->n_children = tn->n_children;
       Type **kids = a.make_array<Type *>(tn->n_children);
-      for (uint32_t i = 0; i < tn->n_children; i++)
+      for (u32 i = 0; i < tn->n_children; i++)
         kids[i] = lower_type_node(tn->children[i], a, prog);
       t->children = kids;
       return t;
@@ -99,7 +99,7 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
       Type *t = make_simple(a, TypeKind::Fn);
       t->n_children = tn->n_children;
       Type **kids = a.make_array<Type *>(tn->n_children);
-      for (uint32_t i = 0; i < tn->n_children; i++)
+      for (u32 i = 0; i < tn->n_children; i++)
         kids[i] = lower_type_node(tn->children[i], a, prog);
       t->children = kids;
       t->result = lower_type_node(tn->result, a, prog);
@@ -111,7 +111,7 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
       // element type. Length comes from the literal nexp constant if
       // available; otherwise default 0 (unknown).
       Type *t = make_simple(a, TypeKind::Vector);
-      int64_t len = 0;
+      i64 len = 0;
       if (tn->width_nexp && tn->width_nexp->kind == NExpKind::Const)
         len = tn->width_nexp->int_val;
       t->width = len;
@@ -198,7 +198,7 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
 
 Type *make_fn(Arena &a, std::vector<Type *> params, Type *ret) {
   Type *t = make_simple(a, TypeKind::Fn);
-  t->n_children = uint32_t(params.size());
+  t->n_children = u32(params.size());
   Type **kids = a.make_array<Type *>(params.size());
   for (size_t i = 0; i < params.size(); i++) kids[i] = params[i];
   t->children = kids;
@@ -224,7 +224,7 @@ public:
   // int / bits literals, references to other already-evaluated let
   // constants, and Call nodes for the standard arith / bitwise / shift
   // operators applied to other constants. Returns true on success.
-  bool eval_const_expr(const Expr *e, int64_t *out_val) {
+  bool eval_const_expr(const Expr *e, i64 *out_val) {
     if (!e) return false;
     if (e->kind == ExprKind::IntLit) {
       *out_val = e->int_val;
@@ -236,7 +236,7 @@ public:
     }
     if (e->kind == ExprKind::BitsLit) {
       std::string text(interner_.str(e->name));
-      int64_t v = 0;
+      i64 v = 0;
       if (text.size() >= 2 && text[0] == '0' &&
           (text[1] == 'x' || text[1] == 'X')) {
         for (size_t i = 2; i < text.size(); i++) {
@@ -247,7 +247,7 @@ public:
           else if (c >= 'a' && c <= 'f') dgt = 10 + c - 'a';
           else if (c >= 'A' && c <= 'F') dgt = 10 + c - 'A';
           else continue;
-          v = (v << 4) | int64_t(dgt);
+          v = (v << 4) | i64(dgt);
         }
       } else if (text.size() >= 2 && text[0] == '0' &&
                  (text[1] == 'b' || text[1] == 'B')) {
@@ -255,7 +255,7 @@ public:
           char c = text[i];
           if (c == '_') continue;
           if (c != '0' && c != '1') continue;
-          v = (v << 1) | int64_t(c - '0');
+          v = (v << 1) | i64(c - '0');
         }
       }
       *out_val = v;
@@ -274,13 +274,13 @@ public:
     if (e->kind == ExprKind::Call) {
       std::string n(interner_.str(e->name));
       if (e->n_children == 1 && (n == "neg" || n == "-")) {
-        int64_t a;
+        i64 a;
         if (!eval_const_expr(e->children[0], &a)) return false;
         *out_val = -a;
         return true;
       }
       if (e->n_children == 2) {
-        int64_t a, b;
+        i64 a, b;
         if (!eval_const_expr(e->children[0], &a)) return false;
         if (!eval_const_expr(e->children[1], &b)) return false;
         if (n == "+") { *out_val = a + b; return true; }
@@ -292,7 +292,7 @@ public:
         if (n == "|") { *out_val = a | b; return true; }
         if (n == "^") { *out_val = a ^ b; return true; }
         if (n == "<<") { *out_val = a << b; return true; }
-        if (n == ">>") { *out_val = int64_t(uint64_t(a) >> b); return true; }
+        if (n == ">>") { *out_val = i64(u64(a) >> b); return true; }
         if (n == ">>>") { *out_val = a >> b; return true; }
       }
     }
@@ -306,7 +306,7 @@ public:
     // even when they're declared later in the same file. Includes
     // RegisterDef so that registers are visible cross-file in pass 1b.
     for (const File &f : files) {
-      for (uint32_t i = 0; i < f.n_decls; i++) {
+      for (u32 i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
         if (d->kind == DeclKind::StructDef ||
             d->kind == DeclKind::UnionDef ||
@@ -322,7 +322,7 @@ public:
     // Pass 1b: register everything else (function signatures, vals, lets).
     // lower_type_node now sees the full struct registry.
     for (const File &f : files) {
-      for (uint32_t i = 0; i < f.n_decls; i++) {
+      for (u32 i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
         if (d->kind != DeclKind::StructDef &&
             d->kind != DeclKind::UnionDef &&
@@ -341,7 +341,7 @@ public:
     merge_clauses();
     // Pass 2: check function bodies (permissively).
     for (const File &f : files) {
-      for (uint32_t i = 0; i < f.n_decls; i++) {
+      for (u32 i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
         if (d->kind == DeclKind::FunDef) check_fundef(d->fun);
         else if (d->kind == DeclKind::Let && d->expr) {
@@ -363,8 +363,8 @@ public:
     // in source — a val spec, or unrelated decls, may sit between
     // them). We still preserve the order of clauses within a group as
     // they appeared in source so match dispatch follows author intent.
-    std::unordered_map<uint32_t, std::vector<size_t>> groups;
-    std::vector<uint32_t> order;
+    std::unordered_map<u32, std::vector<size_t>> groups;
+    std::vector<u32> order;
     bool any_clauses = false;
     for (size_t i = 0; i < out_->functions.size(); i++) {
       FunDef *fd = out_->functions[i];
@@ -380,7 +380,7 @@ public:
     if (!any_clauses) return;
     std::vector<FunDef *> merged;
     merged.reserve(out_->functions.size());
-    for (uint32_t nid : order) {
+    for (u32 nid : order) {
       const std::vector<size_t> &idxs = groups[nid];
       // Count clauses in this group. A lone non-clause FunDef stays
       // as-is. A mix of clause and non-clause with the same name
@@ -403,11 +403,11 @@ public:
         merged.push_back(out_->functions[idxs[0]]);
         continue;
       }
-      uint32_t arity = first->n_params;
+      u32 arity = first->n_params;
       // Build synthetic params. Pull types from the first clause that
       // has any, and the return type likewise.
       Param **ps = arity ? arena_.make_array<Param *>(arity) : nullptr;
-      for (uint32_t k = 0; k < arity; k++) {
+      for (u32 k = 0; k < arity; k++) {
         Param *p = arena_.make<Param>();
         std::string nm = "__clause_arg_" + std::to_string(k);
         Symbol s = interner_.intern(nm);
@@ -433,7 +433,7 @@ public:
         Expr *tup = arena_.make<Expr>();
         tup->kind = ExprKind::Tuple;
         Expr **kids = arena_.make_array<Expr *>(arity);
-        for (uint32_t k = 0; k < arity; k++) {
+        for (u32 k = 0; k < arity; k++) {
           Expr *v = arena_.make<Expr>();
           v->kind = ExprKind::Var;
           v->name = ps[k]->name;
@@ -477,7 +477,7 @@ public:
       m->kind = ExprKind::Match;
       m->body = scrut;
       m->arms = arms;
-      m->n_arms = uint32_t(arm_vec.size());
+      m->n_arms = u32(arm_vec.size());
 
       // Return type: first clause with an explicit return_ty wins,
       // else fall back to any existing ValSpec in globals.
@@ -500,7 +500,7 @@ public:
       // globals entry if it isn't already a real Fn — a prior val
       // spec's Fn type is authoritative for call-site resolution.
       std::vector<Type *> ptypes;
-      for (uint32_t k = 0; k < arity; k++)
+      for (u32 k = 0; k < arity; k++)
         ptypes.push_back(ps[k]->ty
                              ? lower_type_node(ps[k]->ty, arena_, out_)
                              : unknown());
@@ -521,11 +521,11 @@ private:
   DiagEngine &diag_;
   ElaboratedProgram *out_;
 
-  std::unordered_map<uint32_t, Type *> locals_;
+  std::unordered_map<u32, Type *> locals_;
   // Type names (struct, union, enum, alias). Same id-space as values
   // would be technically wrong in Sail but is fine for permissive
   // resolution at this stage.
-  std::unordered_set<uint32_t> type_names_;
+  std::unordered_set<u32> type_names_;
 
   void declare(const char *name, Type *ty) {
     Symbol s = interner_.intern(name);
@@ -537,7 +537,7 @@ private:
   Type *bool_t() { return make_simple(arena_, TypeKind::Bool); }
   Type *int_t() { return make_simple(arena_, TypeKind::Int); }
   Type *string_t() { return make_simple(arena_, TypeKind::String); }
-  Type *bits_t(int64_t w) {
+  Type *bits_t(i64 w) {
     Type *t = make_simple(arena_, TypeKind::Bits);
     t->width = w;
     return t;
@@ -650,7 +650,7 @@ private:
       case DeclKind::FunDef: {
         FunDef *fd = d->fun;
         std::vector<Type *> params;
-        for (uint32_t i = 0; i < fd->n_params; i++)
+        for (u32 i = 0; i < fd->n_params; i++)
           params.push_back(fd->params[i]->ty
                                ? lower_type_node(fd->params[i]->ty, arena_, out_)
                                : unknown());
@@ -679,12 +679,12 @@ private:
         // Record the declared bits width if the annotation is bits(N).
         if (d->type && d->type->kind == TypeNodeKind::Bits &&
             d->type->bits_width > 0 && d->name.valid()) {
-          out_->let_const_width[d->name.id] = uint32_t(d->type->bits_width);
+          out_->let_const_width[d->name.id] = u32(d->type->bits_width);
         }
         // Try to evaluate the initializer as a compile-time integer
         // constant so the SIR builder can inline references.
         if (d->expr && d->name.valid()) {
-          int64_t v;
+          i64 v;
           if (eval_const_expr(d->expr, &v)) {
             out_->let_const_value[d->name.id] = v;
           }
@@ -702,7 +702,7 @@ private:
         out_->globals[d->name.id] = unknown();
         StructInfo info;
         info.name = d->name;
-        for (uint32_t i = 0; i < d->n_fields; i++) {
+        for (u32 i = 0; i < d->n_fields; i++) {
           const StructField &f = d->fields[i];
           info.field_names.push_back(f.name);
           info.field_types.push_back(
@@ -732,29 +732,29 @@ private:
           }
         }
         UnionInfo &info = *info_ptr;
-        uint32_t base = uint32_t(info.variants.size());
-        for (uint32_t i = 0; i < d->n_union_vars; i++) {
+        u32 base = u32(info.variants.size());
+        for (u32 i = 0; i < d->n_union_vars; i++) {
           UnionVariantInfo vi;
           vi.name = d->union_vars[i].name;
           if (d->union_vars[i].ty) {
             // Payload type may be a tuple — flatten it.
             const TypeNode *pty = d->union_vars[i].ty;
             if (pty->kind == TypeNodeKind::Tuple) {
-              for (uint32_t j = 0; j < pty->n_children; j++)
+              for (u32 j = 0; j < pty->n_children; j++)
                 vi.payload_types.push_back(
                     lower_type_node(pty->children[j], arena_, out_));
             } else {
               vi.payload_types.push_back(lower_type_node(pty, arena_, out_));
             }
           }
-          uint32_t tag = base + i;
+          u32 tag = base + i;
           info.variants.push_back(vi);
-          info.variant_tag[vi.name.id] = int64_t(tag);
+          info.variant_tag[vi.name.id] = i64(tag);
           if (vi.payload_types.size() > info.max_payload)
-            info.max_payload = uint32_t(vi.payload_types.size());
+            info.max_payload = u32(vi.payload_types.size());
           out_->globals[vi.name.id] = unknown();
           out_->union_variant_ref[vi.name.id] =
-              {d->name.id, int64_t(tag), uint32_t(vi.payload_types.size())};
+              {d->name.id, i64(tag), u32(vi.payload_types.size())};
         }
         break;
       }
@@ -762,12 +762,12 @@ private:
         type_names_.insert(d->name.id);
         EnumInfo info;
         info.name = d->name;
-        for (uint32_t i = 0; i < d->n_enum_vars; i++) {
+        for (u32 i = 0; i < d->n_enum_vars; i++) {
           Symbol vn = d->enum_vars[i].name;
           info.variants.push_back(vn);
-          info.variant_tag[vn.id] = int64_t(i);
+          info.variant_tag[vn.id] = i64(i);
           out_->globals[vn.id] = make_simple(arena_, TypeKind::Int);
-          out_->enum_variant_value[vn.id] = int64_t(i);
+          out_->enum_variant_value[vn.id] = i64(i);
         }
         out_->enums[d->name.id] = std::move(info);
         break;
@@ -791,7 +791,7 @@ private:
           // GPR alternatives and route every B0 dispatch through the
           // memref setter, which has the wrong arg type.
           auto &alts = out_->overloads[d->name.id];
-          for (uint32_t i = 0; i < d->bf_n_fields; i++) {
+          for (u32 i = 0; i < d->bf_n_fields; i++) {
             alts.push_back(d->bf_field_names[i].id);
           }
         }
@@ -805,11 +805,11 @@ private:
         type_names_.insert(d->name.id);
         ElaboratedProgram::BitfieldInfo bi;
         bi.width = d->bf_width;
-        for (uint32_t i = 0; i < d->bf_n_fields; i++) {
+        for (u32 i = 0; i < d->bf_n_fields; i++) {
           bi.field_range[d->bf_field_names[i].id] =
               {d->bf_field_hi[i], d->bf_field_lo[i]};
         }
-        for (uint32_t i = 0; i < d->bf_n_fields; i++) {
+        for (u32 i = 0; i < d->bf_n_fields; i++) {
           out_->bitfield_field[d->bf_field_names[i].id] =
               std::make_tuple(d->bf_field_hi[i], d->bf_field_lo[i],
                               d->bf_width);
@@ -819,7 +819,7 @@ private:
         // type alias for the bitfield's name.
         TypeNode *tn = arena_.make<TypeNode>();
         tn->kind = TypeNodeKind::Bits;
-        tn->bits_width = int64_t(d->bf_width);
+        tn->bits_width = i64(d->bf_width);
         out_->type_aliases[d->name.id] = tn;
         // Mk_<name>: register the mangled-name id so the SIR builder
         // can identify the constructor at the call site.
@@ -829,7 +829,7 @@ private:
         // Also expose Mk_<name> as a global "function" so name lookups
         // resolve. The type is bits(N) -> bits(N).
         Type *bits_t = make_simple(arena_, TypeKind::Bits);
-        bits_t->width = int64_t(d->bf_width);
+        bits_t->width = i64(d->bf_width);
         Type *fn = make_simple(arena_, TypeKind::Fn);
         Type **kids = arena_.make_array<Type *>(1);
         kids[0] = bits_t;
@@ -849,7 +849,7 @@ private:
     Type *fn = nullptr;
     auto it = out_->globals.find(fd->name.id);
     if (it != out_->globals.end()) fn = it->second;
-    for (uint32_t i = 0; i < fd->n_params; i++) {
+    for (u32 i = 0; i < fd->n_params; i++) {
       Type *pt = unknown();
       if (fn && fn->kind == TypeKind::Fn && i < fn->n_children)
         pt = fn->children[i];
@@ -870,14 +870,14 @@ private:
       case PatKind::Tuple:
       case PatKind::Constructor:
       case PatKind::BitsConcat:
-        for (uint32_t i = 0; i < p->n_children; i++)
+        for (u32 i = 0; i < p->n_children; i++)
           bind_pattern(p->children[i], unknown());
         break;
       case PatKind::Typed:
         if (p->inner) bind_pattern(p->inner, t);
         break;
       case PatKind::Struct:
-        for (uint32_t i = 0; i < p->n_fields; i++)
+        for (u32 i = 0; i < p->n_fields; i++)
           if (p->fields[i].pat) bind_pattern(p->fields[i].pat, unknown());
           else if (p->fields[i].name.valid())
             locals_[p->fields[i].name.id] = unknown();
@@ -912,7 +912,7 @@ private:
       }
       case ExprKind::Block: {
         Type *last = unit_t();
-        for (uint32_t i = 0; i < e->n_children; i++)
+        for (u32 i = 0; i < e->n_children; i++)
           last = check_expr(e->children[i]);
         t = last;
         break;
@@ -921,7 +921,7 @@ private:
         Type *fnt = nullptr;
         auto git = out_->globals.find(e->name.id);
         if (git != out_->globals.end()) fnt = git->second;
-        for (uint32_t i = 0; i < e->n_children; i++) check_expr(e->children[i]);
+        for (u32 i = 0; i < e->n_children; i++) check_expr(e->children[i]);
         if (fnt && fnt->kind == TypeKind::Fn) t = fnt->result;
         else t = unknown();
         break;
@@ -942,10 +942,10 @@ private:
       }
       case ExprKind::Tuple: {
         std::vector<Type *> elems;
-        for (uint32_t i = 0; i < e->n_children; i++)
+        for (u32 i = 0; i < e->n_children; i++)
           elems.push_back(check_expr(e->children[i]));
         Type *tt = make_simple(arena_, TypeKind::Tuple);
-        tt->n_children = uint32_t(elems.size());
+        tt->n_children = u32(elems.size());
         Type **kids = arena_.make_array<Type *>(elems.size());
         for (size_t i = 0; i < elems.size(); i++) kids[i] = elems[i];
         tt->children = kids;
@@ -967,7 +967,7 @@ private:
         break;
       case ExprKind::Try:
         check_expr(e->body);
-        for (uint32_t i = 0; i < e->n_arms; i++) {
+        for (u32 i = 0; i < e->n_arms; i++) {
           MatchArm *a = &e->arms[i];
           if (a->pat) bind_pattern(a->pat, unknown());
           if (a->guard) check_expr(a->guard);
@@ -977,7 +977,7 @@ private:
         break;
       case ExprKind::Match: {
         check_expr(e->body);  // scrutinee stored in body
-        for (uint32_t i = 0; i < e->n_arms; i++) {
+        for (u32 i = 0; i < e->n_arms; i++) {
           MatchArm *a = &e->arms[i];
           if (a->pat) bind_pattern(a->pat, unknown());
           if (a->guard) check_expr(a->guard);
@@ -987,14 +987,14 @@ private:
         break;
       }
       case ExprKind::StructLit: {
-        for (uint32_t i = 0; i < e->n_fields; i++)
+        for (u32 i = 0; i < e->n_fields; i++)
           check_expr(e->fields[i].value);
         t = unknown();
         break;
       }
       case ExprKind::StructUpdate: {
         check_expr(e->value);  // base
-        for (uint32_t i = 0; i < e->n_fields; i++)
+        for (u32 i = 0; i < e->n_fields; i++)
           check_expr(e->fields[i].value);
         t = unknown();
         break;
@@ -1022,7 +1022,7 @@ private:
         break;
       case ExprKind::Vector:
       case ExprKind::List:
-        for (uint32_t i = 0; i < e->n_children; i++) check_expr(e->children[i]);
+        for (u32 i = 0; i < e->n_children; i++) check_expr(e->children[i]);
         t = unknown();
         break;
       case ExprKind::Cons:
@@ -1030,7 +1030,7 @@ private:
       case ExprKind::Deref:
       case ExprKind::Sizeof:
         if (e->value) check_expr(e->value);
-        for (uint32_t i = 0; i < e->n_children; i++) check_expr(e->children[i]);
+        for (u32 i = 0; i < e->n_children; i++) check_expr(e->children[i]);
         t = unknown();
         break;
     }

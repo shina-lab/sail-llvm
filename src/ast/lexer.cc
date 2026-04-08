@@ -196,7 +196,7 @@ const KwEntry kKeywords[] = {
 
 class Lexer {
 public:
-  Lexer(const std::string &src, uint32_t file_id, Interner &interner,
+  Lexer(const std::string &src, u32 file_id, Interner &interner,
         DiagEngine &diag)
       : src_(src), file_(file_id), interner_(interner), diag_(diag) {}
 
@@ -217,7 +217,7 @@ public:
 
 private:
   const std::string &src_;
-  uint32_t file_;
+  u32 file_;
   Interner &interner_;
   DiagEngine &diag_;
   size_t cur_ = 0;
@@ -266,7 +266,7 @@ private:
     Token t;
     t.kind = k;
     t.loc = SourceLoc::make(file_, tok_start_);
-    t.length = uint32_t(cur_ - tok_start_);
+    t.length = u32(cur_ - tok_start_);
     t.value = val;
     out_.push_back(t);
   }
@@ -514,7 +514,7 @@ private:
 
 }  // namespace
 
-std::vector<Token> lex_file(const SourceManager &sm, uint32_t file_id,
+std::vector<Token> lex_file(const SourceManager &sm, u32 file_id,
                             Interner &interner, DiagEngine &diag) {
   Lexer lex(sm.text(file_id), file_id, interner, diag);
   return lex.run();

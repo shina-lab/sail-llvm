@@ -19,7 +19,7 @@ struct StructInfo {
   // Fields in declaration order. The map gives O(1) lookup by name.
   std::vector<Symbol> field_names;
   std::vector<Type *> field_types;
-  std::unordered_map<uint32_t, uint32_t> field_index;
+  std::unordered_map<u32, u32> field_index;
 };
 
 // Enum information: variant name -> integer tag value.
@@ -27,7 +27,7 @@ struct EnumInfo {
   Symbol name;
   std::vector<Symbol> variants;
   // variant name id -> tag value (0..N-1)
-  std::unordered_map<uint32_t, int64_t> variant_tag;
+  std::unordered_map<u32, i64> variant_tag;
 };
 
 // Union information: variants and their payload types.
@@ -41,82 +41,82 @@ struct UnionVariantInfo {
 struct UnionInfo {
   Symbol name;
   std::vector<UnionVariantInfo> variants;
-  std::unordered_map<uint32_t, int64_t> variant_tag;  // variant id -> tag
+  std::unordered_map<u32, i64> variant_tag;  // variant id -> tag
   // Maximum payload arity across all variants — used to size the
   // common runtime layout.
-  uint32_t max_payload = 0;
+  u32 max_payload = 0;
 };
 
 struct ElaboratedProgram {
   // function name -> Type* (Fn type)
-  std::unordered_map<uint32_t, Type *> globals;
+  std::unordered_map<u32, Type *> globals;
   // function name -> FunDef* (for codegen iteration)
   std::vector<FunDef *> functions;
   // Registered struct definitions, keyed by struct name id.
-  std::unordered_map<uint32_t, StructInfo> structs;
+  std::unordered_map<u32, StructInfo> structs;
   // Registered enum definitions, keyed by enum name id.
-  std::unordered_map<uint32_t, EnumInfo> enums;
+  std::unordered_map<u32, EnumInfo> enums;
   // For each enum variant name, the value to substitute when it
   // appears in expression position. Lets the SIR builder lower
   // `Red` (enum variant) as a ConstInt of the right tag.
-  std::unordered_map<uint32_t, int64_t> enum_variant_value;
+  std::unordered_map<u32, i64> enum_variant_value;
   // Registered union definitions, keyed by union name id.
-  std::unordered_map<uint32_t, UnionInfo> unions;
+  std::unordered_map<u32, UnionInfo> unions;
   // variant name id -> (union name id, tag, payload arity)
   struct UnionVariantRef {
-    uint32_t union_id;
-    int64_t tag;
-    uint32_t arity;
+    u32 union_id;
+    i64 tag;
+    u32 arity;
   };
-  std::unordered_map<uint32_t, UnionVariantRef> union_variant_ref;
+  std::unordered_map<u32, UnionVariantRef> union_variant_ref;
   // Type aliases: alias name id -> the AST TypeNode it expands to. We
   // store the TypeNode rather than the lowered Type so the resolution
   // happens lazily through lower_type_node, which has access to the
   // full registry by the time it's called from a use site.
-  std::unordered_map<uint32_t, TypeNode *> type_aliases;
+  std::unordered_map<u32, TypeNode *> type_aliases;
   // Registers: name id -> declared type. Become LLVM globals.
-  std::unordered_map<uint32_t, Type *> registers;
+  std::unordered_map<u32, Type *> registers;
   // Optional initializer expression for a register. The SIR builder
   // emits a sail_register_init() function that runs all of these
   // before main. Ordered list (declaration order) so an init that
   // references another register reads its already-stored value.
-  std::vector<std::pair<uint32_t, Expr *>> register_init;
+  std::vector<std::pair<u32, Expr *>> register_init;
   // Bitfields: name id -> field name id -> (hi, lo) bit range, plus
   // the underlying bits(N) width. Used by the SIR builder to lower
   // Mk_<name>(bv) constructors and field-as-slice accessors.
   struct BitfieldInfo {
-    uint32_t width = 0;
-    std::unordered_map<uint32_t, std::pair<int32_t, int32_t>> field_range;
+    u32 width = 0;
+    std::unordered_map<u32, std::pair<i32, i32>> field_range;
   };
-  std::unordered_map<uint32_t, BitfieldInfo> bitfields;
+  std::unordered_map<u32, BitfieldInfo> bitfields;
   // Mk_<name> mangled-name id -> bitfield name id, so the call site
   // can find the underlying width and treat the call as identity.
-  std::unordered_map<uint32_t, uint32_t> bitfield_mk;
+  std::unordered_map<u32, u32> bitfield_mk;
   // Global field name id -> (hi, lo, width). Built from every
   // bitfield's field declarations. Used by Field lowering on a
   // bitfield-typed receiver — the receiver's SIR type is just
   // FBits(N), so we look up the field by its (assumed unique) name.
-  std::unordered_map<uint32_t, std::tuple<int32_t, int32_t, uint32_t>>
+  std::unordered_map<u32, std::tuple<i32, i32, u32>>
       bitfield_field;
   // Overload sets: name id -> ordered list of alternative function
   // name ids. Resolution at the call site picks the first alt whose
   // arity matches and whose first param type matches the call's first
   // arg SIR type (good enough for the common Sail overload patterns).
-  std::unordered_map<uint32_t, std::vector<uint32_t>> overloads;
+  std::unordered_map<u32, std::vector<u32>> overloads;
   // ValSpec / FunDef name id -> the original TypeNode for the
   // function's signature. Stored so the SIR builder can introspect
   // implicit-numeric parameters (`implicit('n)`) — the lowered
   // sema Type loses the typevar name, but the AST node still has
   // it as `width_nexp`. Used by build_specialization to bind the
   // implicit param to the typevar's concrete value at the spec.
-  std::unordered_map<uint32_t, const TypeNode *> fn_signature_node;
+  std::unordered_map<u32, const TypeNode *> fn_signature_node;
   // Top-level `let` constants whose initializer is a simple integer
   // literal: name id -> value. Used by Var lowering to inline the
   // constant rather than emitting a load.
-  std::unordered_map<uint32_t, int64_t> let_const_value;
+  std::unordered_map<u32, i64> let_const_value;
   // Width annotation for the same constants when they were declared
   // with a `bits(N)` type. 0 means int (no specific width).
-  std::unordered_map<uint32_t, uint32_t> let_const_width;
+  std::unordered_map<u32, u32> let_const_width;
 };
 
 void type_check(const std::vector<File> &files, Arena &type_arena,

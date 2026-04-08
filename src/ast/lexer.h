@@ -13,7 +13,7 @@ namespace sail {
 // Lex a single Sail source file into a token vector. The terminator is an
 // Eof token. Comments and whitespace are skipped. Errors are reported to
 // `diag`.
-std::vector<Token> lex_file(const SourceManager &sm, uint32_t file_id,
+std::vector<Token> lex_file(const SourceManager &sm, u32 file_id,
                             Interner &interner, DiagEngine &diag);
 
 }  // namespace sail

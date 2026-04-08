@@ -15,37 +15,37 @@ namespace sail {
 // instruction set with basic blocks, phis, switches, etc. For Phase 1
 // we only need straight-line statements.
 
-enum class SKind : uint8_t {
+enum class SKind : u8 {
   Unit, Bool, FBits, FInt, Str, Tuple, Vector, Union, List,
 };
 
 struct SType {
   SKind k = SKind::Unit;
-  uint32_t width = 0;  // FBits/FInt width in bits, Vector length
+  u32 width = 0;  // FBits/FInt width in bits, Vector length
   // For Tuple: pointer to a heap-allocated array of element types,
   // owned by the SModule. n_elems is the count.
   // For Vector: elems[0] is the element type; n_elems is unused (use width).
   const SType *elems = nullptr;
-  uint32_t n_elems = 0;
+  u32 n_elems = 0;
   // For Tuple: optional name of the originating Sail struct (Symbol id),
   // 0 if it's an anonymous tuple. Used by Field access to find the
   // field index via the sema StructInfo registry.
   // For Union: name id of the originating Sail union — used to look up
   // the per-variant payload layout in SModule::union_info.
-  uint32_t struct_name_id = 0;
+  u32 struct_name_id = 0;
 };
 
-inline SType st(SKind k, uint32_t w = 0) {
+inline SType st(SKind k, u32 w = 0) {
   SType t;
   t.k = k;
   t.width = w;
   return t;
 }
 
-using ValueId = uint32_t;
+using ValueId = u32;
 constexpr ValueId kInvalidValue = 0xffffffff;
 
-enum class IKind : uint8_t {
+enum class IKind : u8 {
   ConstInt,        // result := constant int
   ConstStr,        // result := constant string ptr (interned text)
   ConstBool,
@@ -109,13 +109,13 @@ struct SInstr {
   // Operands
   std::vector<ValueId> args;
   // Payload
-  int64_t int_val = 0;
-  int64_t int_val2 = 0;
+  i64 int_val = 0;
+  i64 int_val2 = 0;
   bool bool_val = false;
   Symbol str_val;        // ConstStr (interned)
   Symbol callee;         // Call
   // Phi predecessor block ids paired with args
-  std::vector<int64_t> phi_blocks;
+  std::vector<i64> phi_blocks;
 };
 
 struct SFunction {
@@ -126,11 +126,11 @@ struct SFunction {
   // to the function's entry block where mem2reg expects them).
   std::vector<SInstr> entry_allocas;
   std::vector<SInstr> instrs;
-  uint32_t next_value = 0;
-  uint32_t next_block = 0;  // basic block id counter
+  u32 next_value = 0;
+  u32 next_block = 0;  // basic block id counter
 
   ValueId fresh() { return next_value++; }
-  uint32_t fresh_block() { return next_block++; }
+  u32 fresh_block() { return next_block++; }
 };
 
 struct SModule {
@@ -159,7 +159,7 @@ struct SModule {
     SType t;
     t.k = SKind::Tuple;
     t.elems = tuple_element_pool.back().data();
-    t.n_elems = uint32_t(tuple_element_pool.back().size());
+    t.n_elems = u32(tuple_element_pool.back().size());
     return t;
   }
 
@@ -170,9 +170,9 @@ struct SModule {
   // Populated by the SIR builder the first time it lowers a union
   // type, and consumed by codegen to compute the storage size and
   // bitcast targets for UnionMake / UnionGetField.
-  std::unordered_map<uint32_t, std::vector<std::vector<SType>>> union_info;
+  std::unordered_map<u32, std::vector<std::vector<SType>>> union_info;
 
-  SType make_union_ty(uint32_t union_name_id) {
+  SType make_union_ty(u32 union_name_id) {
     SType t;
     t.k = SKind::Union;
     t.struct_name_id = union_name_id;

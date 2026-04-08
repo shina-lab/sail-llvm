@@ -9,7 +9,7 @@
 
 namespace sail {
 
-enum class TokKind : uint8_t {
+enum class TokKind : u8 {
   Eof,
 
   // Literals
@@ -137,7 +137,7 @@ enum class TokKind : uint8_t {
 struct Token {
   TokKind kind = TokKind::Eof;
   SourceLoc loc;
-  uint32_t length = 0;
+  u32 length = 0;
   // Payload: for Ident/TypeVar/InfixOp/StringLit, the interned name.
   // For IntLit/BitsLit, the literal as text (interned).
   Symbol value;

@@ -9,11 +9,13 @@
 #include <unordered_map>
 #include <vector>
 
+#include "support/types.h"
+
 namespace sail {
 
 // 32-bit interned identifier id. 0 = invalid.
 struct Symbol {
-  uint32_t id = 0;
+  u32 id = 0;
   bool valid() const { return id != 0; }
   bool operator==(Symbol o) const { return id == o.id; }
   bool operator!=(Symbol o) const { return id != o.id; }
@@ -34,7 +36,7 @@ private:
   mutable std::mutex mu_;
   // deque so push_back doesn't invalidate references to existing strings.
   std::deque<std::string> strings_;
-  std::unordered_map<std::string, uint32_t> map_;
+  std::unordered_map<std::string, u32> map_;
 };
 
 }  // namespace sail
