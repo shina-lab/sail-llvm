@@ -1952,6 +1952,41 @@ private:
     }
   }
 
+  // Walk a BitsConcat pattern's children, calling `visit(child, slice,
+  // width)` once per sub-pattern with the corresponding bit slice from
+  // `scrut`. Returns false (without calling `visit`) if the scrutinee
+  // isn't an FBits, if any child has an unknown / zero width, or if
+  // the children's widths sum to more than the scrutinee width. The
+  // first child occupies the high bits, mirroring Sail's `dec` order.
+  // Used by test_pattern (which ANDs the per-slice tests) and
+  // bind_pattern_locals (which only needs the slice → recursive bind).
+  template <typename Visit>
+  bool walk_concat_slices(Pattern *p, ValueId scrut, SType scrut_ty,
+                          Visit visit) {
+    if (scrut_ty.k != SKind::FBits)
+      return false;
+    u32 total = scrut_ty.width;
+    std::vector<u32> widths(p->n_children, 0);
+    u32 sum = 0;
+    for (u32 i = 0; i < p->n_children; i++) {
+      widths[i] = concat_child_width(p->children[i]);
+      if (widths[i] == 0)
+        return false;
+      sum += widths[i];
+    }
+    if (sum == 0 || sum > total)
+      return false;
+    u32 consumed = 0;
+    for (u32 i = 0; i < p->n_children; i++) {
+      u32 w = widths[i];
+      u32 lo = total - consumed - w;
+      ValueId slice = emit_bits_slice(scrut, scrut_ty, lo, w);
+      visit(p->children[i], slice, w);
+      consumed += w;
+    }
+    return true;
+  }
+
   // Extract a (width)-bit slice out of a bitvector scrutinee. The
   // slice runs from bit `lo` up through `lo + width - 1`.
   ValueId emit_bits_slice(ValueId scrut, SType scrut_ty, u32 lo, u32 width) {
@@ -2205,37 +2240,17 @@ private:
       return acc;
     }
     case PatKind::BitsConcat: {
-      // p0 @ p1 @ ... @ pN on a bitvector scrutinee. Each child has
-      // a known static width; walk left-to-right laying them out
-      // with the first child occupying the HIGH bits (Sail dec
-      // order). For each child, extract its slice from the
-      // scrutinee and recursively test_pattern the child against
-      // that slice, ANDing all results.
-      if (scrut_ty.k != SKind::FBits)
-        return emit_const_int(0, 1);
-      u32 total = scrut_ty.width;
-      std::vector<u32> widths(p->n_children, 0);
-      u32 sum = 0;
-      for (u32 i = 0; i < p->n_children; i++) {
-        widths[i] = concat_child_width(p->children[i]);
-        sum += widths[i];
-      }
-      if (sum == 0 || sum > total)
-        return emit_const_int(0, 1);
+      // p0 @ p1 @ ... @ pN on a bitvector scrutinee. The first child
+      // occupies the high bits (Sail dec order); walk_concat_slices
+      // hands us each child's slice and width, and we AND every
+      // sub-pattern's match into the running result.
       ValueId acc = emit_const_int(1, 1);
-      u32 consumed = 0;
-      for (u32 i = 0; i < p->n_children; i++) {
-        u32 w = widths[i];
-        if (w == 0)
-          return emit_const_int(0, 1);
-        u32 lo = total - consumed - w;
-        ValueId slice = emit_bits_slice(scrut, scrut_ty, lo, w);
-        SType sty = st(SKind::FBits, w);
-        ValueId sub = test_pattern(p->children[i], slice, sty);
-        acc = emit_bool_op(IKind::And, acc, sub);
-        consumed += w;
-      }
-      return acc;
+      bool ok = walk_concat_slices(
+          p, scrut, scrut_ty, [&](Pattern *child, ValueId slice, u32 w) {
+            ValueId sub = test_pattern(child, slice, st(SKind::FBits, w));
+            acc = emit_bool_op(IKind::And, acc, sub);
+          });
+      return ok ? acc : emit_const_int(0, 1);
     }
     default:
       return emit_const_int(0, 1);
@@ -2381,27 +2396,10 @@ private:
       // Bind each sub-pattern's Vars to the corresponding slice. The
       // layout mirrors test_pattern: first child is the high bits,
       // last child is the low bits.
-      if (scrut_ty.k != SKind::FBits)
-        return;
-      u32 total = scrut_ty.width;
-      std::vector<u32> widths(p->n_children, 0);
-      u32 sum = 0;
-      for (u32 i = 0; i < p->n_children; i++) {
-        widths[i] = concat_child_width(p->children[i]);
-        sum += widths[i];
-      }
-      if (sum == 0 || sum > total)
-        return;
-      u32 consumed = 0;
-      for (u32 i = 0; i < p->n_children; i++) {
-        u32 w = widths[i];
-        if (w == 0)
-          return;
-        u32 lo = total - consumed - w;
-        ValueId slice = emit_bits_slice(scrut, scrut_ty, lo, w);
-        bind_pattern_locals(p->children[i], slice, st(SKind::FBits, w));
-        consumed += w;
-      }
+      walk_concat_slices(
+          p, scrut, scrut_ty, [&](Pattern *child, ValueId slice, u32 w) {
+            bind_pattern_locals(child, slice, st(SKind::FBits, w));
+          });
     }
   }
 
