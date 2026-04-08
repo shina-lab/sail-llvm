@@ -116,11 +116,7 @@ int run_driver(const DriverOptions &opts) {
         size_t idx = size_t(fid - 1);
         token_streams[idx] = std::move(toks);
         std::lock_guard<std::mutex> lk(diag_mtx);
-        for (const auto &d : local.diags()) {
-          if (d.level == DiagLevel::Error) diag.error(d.loc, d.message);
-          else if (d.level == DiagLevel::Warning) diag.warning(d.loc, d.message);
-          else diag.note(d.loc, d.message);
-        }
+        diag.absorb(local);
       });
 
   if (diag.has_errors()) {
@@ -141,11 +137,7 @@ int run_driver(const DriverOptions &opts) {
         files[i] = parse_file(token_streams[fid - 1], fid, *ast_arenas[i],
                               interner, local);
         std::lock_guard<std::mutex> lk(diag_mtx);
-        for (const auto &d : local.diags()) {
-          if (d.level == DiagLevel::Error) diag.error(d.loc, d.message);
-          else if (d.level == DiagLevel::Warning) diag.warning(d.loc, d.message);
-          else diag.note(d.loc, d.message);
-        }
+        diag.absorb(local);
       });
   if (diag.has_errors()) {
     diag.print_all();

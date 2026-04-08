@@ -45,6 +45,13 @@ public:
 
   void print_all() const;
 
+  // Append every diagnostic from `other` into this engine, preserving
+  // level. Used by the driver to fan results from per-file worker
+  // DiagEngines back into the global one under a mutex.
+  void absorb(const DiagEngine &other) {
+    for (const auto &d : other.diags_) diags_.push_back(d);
+  }
+
   const std::vector<Diagnostic> &diags() const { return diags_; }
 
 private:
