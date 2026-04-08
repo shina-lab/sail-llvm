@@ -2837,10 +2837,8 @@ private:
           // before codegen sees a width mismatch.
           if (expected_tys && i < expected_tys->size()) {
             const SType &want = (*expected_tys)[i];
-            if (want.k == SKind::FBits || want.k == SKind::FInt ||
-                want.k == SKind::Bool) {
+            if (is_int_like(want.k))
               v = coerce(v, want);
-            }
           }
           vals.push_back(v);
         }
