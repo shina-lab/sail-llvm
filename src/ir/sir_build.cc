@@ -877,6 +877,27 @@ private:
       ValueId new_parent = emit(std::move(mk));
       return update_field_chain(parent, new_parent);
     }
+    if (lhs->kind == ExprKind::Index && lhs->value && lhs->idx_lo &&
+        !lhs->idx_hi) {
+      // vec[i] = new_val: read the parent vector, build a VecUpdate
+      // with the new element, and recurse on the parent.
+      Expr *parent = lhs->value;
+      ValueId parent_val = lower_expr(parent);
+      SType parent_ty = value_ty_for(parent_val);
+      if (parent_ty.k != SKind::Vector) return kInvalidValue;
+      ValueId idx = lower_expr(lhs->idx_lo);
+      idx = coerce(idx, st(SKind::FInt, 64));
+      SType elem_ty = (parent_ty.elems && parent_ty.n_elems > 0)
+                          ? parent_ty.elems[0]
+                          : st(SKind::FInt, 64);
+      ValueId new_elem = coerce(new_val, elem_ty);
+      SInstr upd;
+      upd.k = IKind::VecUpdate;
+      upd.ty = parent_ty;
+      upd.args = {parent_val, idx, new_elem};
+      ValueId updated = emit(std::move(upd));
+      return update_field_chain(parent, updated);
+    }
     return kInvalidValue;
   }
 
@@ -2240,12 +2261,13 @@ private:
             return kInvalidValue;
           }
         }
-        // Nested field assignment: x.a.b...f = rhs. update_field_chain
-        // walks the Field chain, building the updated value at every
-        // level via extract+insertvalue+rebuild, and finally writes
-        // the outermost result to the root Var.
+        // General Field LHS chain: any Field whose receiver is itself
+        // a Field or an Index. Delegate to update_field_chain which
+        // walks the chain, builds new values at every level, and
+        // writes the outermost result to the root Var.
         if (lhs && lhs->kind == ExprKind::Field && lhs->value &&
-            lhs->value->kind == ExprKind::Field) {
+            (lhs->value->kind == ExprKind::Field ||
+             lhs->value->kind == ExprKind::Index)) {
           return update_field_chain(lhs, rhs);
         }
         // Field assignment: x.f = rhs. Currently only supports a Var
