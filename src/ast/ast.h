@@ -2,7 +2,6 @@
 #define SAIL_AST_AST_H
 
 #include <cstdint>
-#include <span>
 
 #include "support/arena.h"
 #include "support/intern.h"
