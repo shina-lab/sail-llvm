@@ -2287,6 +2287,11 @@ private:
             std::string base(interner_.str(callee_fd->name));
             mangled = mangle_spec(base, arg_tys);
             enqueue_spec(callee_fd, arg_tys, ret_ty, mangled);
+            // enqueue_spec wraps may-throw return types to
+            // {T, payload, status}. Re-read so the local matches
+            // what the eventual specialization actually returns.
+            auto rit2 = spec_return_ty_.find(mangled);
+            if (rit2 != spec_return_ty_.end()) ret_ty = rit2->second;
           }
           SInstr c;
           c.k = IKind::Call;
