@@ -56,7 +56,7 @@ execute_process(
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "sail_x86_smoke binary failed (rc=${rc})")
 endif()
-if(NOT out MATCHES "system_state=1, AL=0x2, BL=0x4")
+if(NOT out MATCHES "system_state=1, AL=0x5, BL=0x0")
   message(FATAL_ERROR "sail_x86_smoke unexpected output:\n${out}")
 endif()
 message(STATUS "sail_x86_smoke OK: ${out}")

@@ -29,24 +29,32 @@ int main(int argc, char **argv) {
   sail_register_init();
   enable_features_all();
 
-  /* Park a small ALU program at 0x1000 that exercises every
-   * `OP AL, imm8` opcode, a MODRM-encoded reg-to-reg MOV, a
-   * MODRM-encoded reg-to-reg ADD, plus a tail of NOPs and HLT:
+  /* Park a small program at 0x1000 that exercises ALU imm8 ops,
+   * MODRM reg-to-reg MOV/ADD, plus a 5-iteration counted loop
+   * using DEC + JNZ to test EFLAGS-driven conditional branches:
    *   b0 10      mov al, 0x10        ; AL = 0x10
    *   04 05      add al, 0x05        ; AL = 0x15
    *   2c 03      sub al, 0x03        ; AL = 0x12
    *   24 0f      and al, 0x0f        ; AL = 0x02
    *   0c 80      or  al, 0x80        ; AL = 0x82
    *   34 80      xor al, 0x80        ; AL = 0x02
-   *   88 c3      mov bl, al          ; BL = 0x02 (MODRM: mod=11 reg=AL rm=BL)
-   *   00 c3      add bl, al          ; BL = 0x04 (MODRM: ADD r/m8, r8)
-   *   90 90 ...  NOPs (filler)
+   *   88 c3      mov bl, al          ; BL = 0x02 (MODRM)
+   *   00 c3      add bl, al          ; BL = 0x04 (MODRM ADD)
+   *   b0 00      mov al, 0x00        ; AL = 0
+   *   b3 05      mov bl, 0x05        ; BL = 5 (loop counter)
+   * loop:
+   *   04 01      add al, 0x01        ; AL++
+   *   fe cb      dec bl              ; BL--
+   *   75 fa      jnz loop            ; loop while BL != 0
+   *   90 ...     NOPs
    *   f4         hlt
+   * Final: AL = 5 (incremented 5 times), BL = 0.
    */
   uint8_t *ram = sail_x86_host_ram();
   static const uint8_t prog[] = {
-      0xb0, 0x10, 0x04, 0x05, 0x2c, 0x03, 0x24, 0x0f,
-      0x0c, 0x80, 0x34, 0x80, 0x88, 0xc3, 0x00, 0xc3,
+      0xb0, 0x10, 0x04, 0x05, 0x2c, 0x03, 0x24, 0x0f, 0x0c,
+      0x80, 0x34, 0x80, 0x88, 0xc3, 0x00, 0xc3, 0xb0, 0x00,
+      0xb3, 0x05, 0x04, 0x01, 0xfe, 0xcb, 0x75, 0xfa,
   };
   for (size_t i = 0; i < sizeof(prog); i++)
     ram[0x1000 + i] = prog[i];
