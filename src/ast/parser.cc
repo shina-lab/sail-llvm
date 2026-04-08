@@ -845,59 +845,49 @@ private:
         break;
     }
     expect(TokKind::RBrace);
-    // Synthesize the parameter and the match scrutinee.
+    // Synthesize a single-parameter match function: the forward
+    // direction takes lhs_ty → rhs_ty and dispatches on `arms`. The
+    // backwards direction (synthesised below when every clause flipped
+    // successfully) is the same shape with arg/return types swapped
+    // and `back_arms` instead.
     Symbol arg_name = interner_.intern("__map_arg");
-    Param *p = arena_.make<Param>();
-    p->name = arg_name;
-    p->ty = lhs_ty;
-    Param **ps = arena_.make_array<Param *>(1);
-    ps[0] = p;
-    Expr *scrut = make_expr(ExprKind::Var);
-    scrut->name = arg_name;
-    Expr *m = make_expr(ExprKind::Match);
-    m->body = scrut;
-    m->n_arms = u32(arms.size());
-    m->arms = arena_.copy_vec(arms);
-    FunDef *fd = arena_.make<FunDef>();
-    fd->name = name;
-    fd->n_params = 1;
-    fd->params = ps;
-    fd->return_ty = rhs_ty;
-    fd->body = m;
-    Decl *d = make_decl(DeclKind::FunDef);
-    d->name = name;
-    d->fun = fd;
-    d->range = range_from(start);
+    auto build_match_fn = [&](Symbol fn_name, TypeNode *arg_ty,
+                              TypeNode *ret_ty,
+                              const std::vector<MatchArm> &arm_list) -> Decl * {
+      Param *p = arena_.make<Param>();
+      p->name = arg_name;
+      p->ty = arg_ty;
+      Param **ps = arena_.make_array<Param *>(1);
+      ps[0] = p;
+      Expr *scrut = make_expr(ExprKind::Var);
+      scrut->name = arg_name;
+      Expr *m = make_expr(ExprKind::Match);
+      m->body = scrut;
+      m->n_arms = u32(arm_list.size());
+      m->arms = arena_.copy_vec(arm_list);
+      FunDef *fd = arena_.make<FunDef>();
+      fd->name = fn_name;
+      fd->n_params = 1;
+      fd->params = ps;
+      fd->return_ty = ret_ty;
+      fd->body = m;
+      Decl *d = make_decl(DeclKind::FunDef);
+      d->name = fn_name;
+      d->fun = fd;
+      d->range = range_from(start);
+      return d;
+    };
+    Decl *d = build_match_fn(name, lhs_ty, rhs_ty, arms);
     // Synthesize the backwards function `<name>_backwards : RhsTy -> LhsTy`
     // when every clause flipped successfully and we have both type
     // annotations to populate the signature. Sail's convention is the
     // `_backwards` suffix; assemblers and pretty-printers call into it
     // directly when they need the reverse direction.
     if (back_ok && !back_arms.empty() && lhs_ty && rhs_ty) {
-      std::string back_name = std::string(interner_.str(name)) + "_backwards";
-      Symbol bname = interner_.intern(back_name);
-      Param *bp_param = arena_.make<Param>();
-      bp_param->name = arg_name;
-      bp_param->ty = rhs_ty;
-      Param **bps = arena_.make_array<Param *>(1);
-      bps[0] = bp_param;
-      Expr *bscrut = make_expr(ExprKind::Var);
-      bscrut->name = arg_name;
-      Expr *bm = make_expr(ExprKind::Match);
-      bm->body = bscrut;
-      bm->n_arms = u32(back_arms.size());
-      bm->arms = arena_.copy_vec(back_arms);
-      FunDef *bfd = arena_.make<FunDef>();
-      bfd->name = bname;
-      bfd->n_params = 1;
-      bfd->params = bps;
-      bfd->return_ty = lhs_ty;
-      bfd->body = bm;
-      Decl *bd = make_decl(DeclKind::FunDef);
-      bd->name = bname;
-      bd->fun = bfd;
-      bd->range = range_from(start);
-      pending_decls_.push_back(bd);
+      Symbol bname =
+          interner_.intern(std::string(interner_.str(name)) + "_backwards");
+      pending_decls_.push_back(
+          build_match_fn(bname, rhs_ty, lhs_ty, back_arms));
     }
     return d;
   }
@@ -970,17 +960,9 @@ private:
     d->bf_width = width ? width : 64;
     d->bf_n_fields = u32(names.size());
     if (!names.empty()) {
-      Symbol *na = arena_.make_array<Symbol>(names.size());
-      i32 *ha = arena_.make_array<i32>(names.size());
-      i32 *la = arena_.make_array<i32>(names.size());
-      for (size_t i = 0; i < names.size(); i++) {
-        na[i] = names[i];
-        ha[i] = his[i];
-        la[i] = los[i];
-      }
-      d->bf_field_names = na;
-      d->bf_field_hi = ha;
-      d->bf_field_lo = la;
+      d->bf_field_names = arena_.copy_vec(names);
+      d->bf_field_hi = arena_.copy_vec(his);
+      d->bf_field_lo = arena_.copy_vec(los);
     }
     return d;
   }
