@@ -3852,16 +3852,13 @@ private:
         }
       } else if (e->pat && e->pat->kind == PatKind::Tuple) {
         // let (a, b, ...) = e — extract each element by index.
+        // Defer to bind_pattern_locals so nested patterns like
+        // `let ((a, b), c) = ...` recurse correctly. The inline
+        // loop only handled simple Var children and silently
+        // dropped any nested tuple, leaving the inner names
+        // unbound (and reading them returned const 0).
         SType vty = value_ty_for(v);
-        for (u32 i = 0; i < e->pat->n_children; i++) {
-          Pattern *cp = e->pat->children[i];
-          if (!cp || !cp->name.valid())
-            continue;
-          SType ety = (vty.k == SKind::Tuple && i < vty.n_elems)
-                          ? vty.elems[i]
-                          : st(SKind::FInt, 64);
-          locals_[cp->name.id] = emit_tuple_field(v, i, ety);
-        }
+        bind_pattern_locals(e->pat, v, vty);
       }
       if (e->body)
         return lower_expr(e->body);
