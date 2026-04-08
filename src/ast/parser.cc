@@ -1616,11 +1616,13 @@ private:
         break;
       }
       if (n == "range") {
+        // Phase 2 doesn't model range bounds; we still need to drain
+        // the two nexp arguments so the closing ')' lines up.
         expect(TokKind::LParen);
         t->kind = TypeNodeKind::Range;
-        t->range_lo = parse_nexp();
+        parse_nexp();
         expect(TokKind::Comma);
-        t->range_hi = parse_nexp();
+        parse_nexp();
         expect(TokKind::RParen);
         break;
       }

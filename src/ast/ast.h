@@ -77,9 +77,6 @@ struct TypeNode {
   // Bits/Vector: width nexp + literal width fast path
   NExp *width_nexp = nullptr;
   i64 bits_width = 0;
-  // Range payload
-  NExp *range_lo = nullptr;
-  NExp *range_hi = nullptr;
   // Vector element
   TypeNode *elem = nullptr;
   // For function types: associated effects (Phase 2 ignores).
