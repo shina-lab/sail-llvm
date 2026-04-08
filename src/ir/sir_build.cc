@@ -736,12 +736,7 @@ private:
     // `implicit('n)` info that the FunDef's source params lose when
     // the function body omits explicit types like
     // `function phys_read(n, addr) = ...`.
-    const TypeNode *sig = nullptr;
-    {
-      auto sit = prog_.fn_signature_node.find(fd->name.id);
-      if (sit != prog_.fn_signature_node.end())
-        sig = sit->second;
-    }
+    const TypeNode *sig = fn_sig_node(fd->name.id);
     auto sig_param = [&](u32 i) { return sig_param_node(sig, i); };
     // Bind type variables that appear in parameter type annotations.
     // For each fd source param, walk its type annotation and bind any
@@ -1156,6 +1151,16 @@ private:
     auto it = prog_.globals.find(name_id);
     if (it == prog_.globals.end() || !it->second ||
         it->second->kind != TypeKind::Fn)
+      return nullptr;
+    return it->second;
+  }
+
+  // Look up a name's val-spec TypeNode (the AST node sema preserved
+  // for polymorphic-bits / implicit-numeric introspection). Returns
+  // nullptr when the name has no signature node registered.
+  const TypeNode *fn_sig_node(u32 name_id) const {
+    auto it = prog_.fn_signature_node.find(name_id);
+    if (it == prog_.fn_signature_node.end())
       return nullptr;
     return it->second;
   }
@@ -2557,10 +2562,9 @@ private:
         if (!let_e->value || let_e->value->kind != ExprKind::Call)
           return false;
         // Form 1: let x = setty_call
-        auto sit = prog_.fn_signature_node.find(let_e->value->name.id);
-        if (sit != prog_.fn_signature_node.end() && sit->second &&
-            sit->second->kind == TypeNodeKind::Fn && sit->second->result) {
-          const TypeNode *rt = sit->second->result;
+        const TypeNode *sig_tn = fn_sig_node(let_e->value->name.id);
+        if (sig_tn && sig_tn->kind == TypeNodeKind::Fn && sig_tn->result) {
+          const TypeNode *rt = sig_tn->result;
           if (rt->kind == TypeNodeKind::Set && rt->set_vals && rt->n_set > 0) {
             ValueId xv = lower_expr(let_e->value);
             xv = coerce(xv, st(SKind::FInt, 64));
@@ -3160,9 +3164,7 @@ private:
                 callee_has_poly_param = true;
             }
           }
-          auto sit0 = prog_.fn_signature_node.find(callee_fd->name.id);
-          if (sit0 != prog_.fn_signature_node.end() && sit0->second) {
-            const TypeNode *fn_tn0 = sit0->second;
+          if (const TypeNode *fn_tn0 = fn_sig_node(callee_fd->name.id)) {
             auto walk_param = [&](const TypeNode *p) {
               if (!p)
                 return;
@@ -3435,9 +3437,7 @@ private:
         SType lit_ret_ty = st(SKind::Unit);
         bool has_lit_ret = false;
         {
-          auto sit = prog_.fn_signature_node.find(callee_fd->name.id);
-          const TypeNode *fn_tn =
-              (sit != prog_.fn_signature_node.end()) ? sit->second : nullptr;
+          const TypeNode *fn_tn = fn_sig_node(callee_fd->name.id);
           if (fn_tn && fn_tn->kind == TypeNodeKind::Fn && fn_tn->result) {
             auto sig_pi = [&](u32 i) { return sig_param_node(fn_tn, i); };
             std::unordered_map<u32, i64> saved = typevar_bindings_;
@@ -3842,10 +3842,9 @@ private:
       // the set values straight off the callee's val spec TypeNode.
       std::vector<i64> bind_set;
       if (e->value && e->value->kind == ExprKind::Call) {
-        auto sit = prog_.fn_signature_node.find(e->value->name.id);
-        if (sit != prog_.fn_signature_node.end() && sit->second &&
-            sit->second->kind == TypeNodeKind::Fn && sit->second->result) {
-          const TypeNode *rt = sit->second->result;
+        const TypeNode *sig_tn = fn_sig_node(e->value->name.id);
+        if (sig_tn && sig_tn->kind == TypeNodeKind::Fn && sig_tn->result) {
+          const TypeNode *rt = sig_tn->result;
           if (rt->kind == TypeNodeKind::Set && rt->set_vals) {
             for (u32 si = 0; si < rt->n_set; si++)
               bind_set.push_back(rt->set_vals[si]);
@@ -4154,12 +4153,11 @@ private:
               u32 implicit_n = 0;
               const TypeNode *first_non_implicit_tn = nullptr;
               {
-                auto sit = prog_.fn_signature_node.find(alt_id);
-                if (sit != prog_.fn_signature_node.end() && sit->second &&
-                    sit->second->kind == TypeNodeKind::Fn &&
-                    sit->second->n_children == 1 && sit->second->children[0] &&
-                    sit->second->children[0]->kind == TypeNodeKind::Tuple) {
-                  const TypeNode *tup = sit->second->children[0];
+                const TypeNode *sig_tn = fn_sig_node(alt_id);
+                if (sig_tn && sig_tn->kind == TypeNodeKind::Fn &&
+                    sig_tn->n_children == 1 && sig_tn->children[0] &&
+                    sig_tn->children[0]->kind == TypeNodeKind::Tuple) {
+                  const TypeNode *tup = sig_tn->children[0];
                   for (u32 k = 0; k < tup->n_children && tup->children[k];
                        k++) {
                     if (tup->children[k]->kind == TypeNodeKind::Implicit) {
