@@ -978,10 +978,10 @@ private:
       case PatKind::Wildcard:
         return emit_const_int(1, 1);
       case PatKind::Var: {
-        // The parser produces Var for any uppercase identifier, but
-        // some of those are actually nullary enum variants. Check the
-        // enum registry: if the name matches a variant, treat it as a
-        // constructor pattern (compare scrut to the variant's tag).
+        // The parser produces Var for any bare identifier in pattern
+        // position. Some of those are actually nullary enum or union
+        // variants used without parens. Disambiguate by checking the
+        // registries before falling back to the catch-all bind.
         auto eit = prog_.enum_variant_value.find(p->name.id);
         if (eit != prog_.enum_variant_value.end()) {
           uint32_t w = scrut_ty.width ? scrut_ty.width : 64;
@@ -990,6 +990,23 @@ private:
           cmp.k = IKind::ICmpEq;
           cmp.ty = st(SKind::Bool);
           cmp.args = {scrut, k};
+          return emit(std::move(cmp));
+        }
+        auto uvr = prog_.union_variant_ref.find(p->name.id);
+        if (uvr != prog_.union_variant_ref.end() &&
+            uvr->second.arity == 0 && scrut_ty.k == SKind::Tuple) {
+          // Nullary union variant: just compare the tag (field 0).
+          SInstr ext;
+          ext.k = IKind::TupleField;
+          ext.args = {scrut};
+          ext.int_val = 0;
+          ext.ty = st(SKind::FInt, 64);
+          ValueId tag = emit(std::move(ext));
+          ValueId k = emit_const_int(uvr->second.tag);
+          SInstr cmp;
+          cmp.k = IKind::ICmpEq;
+          cmp.ty = st(SKind::Bool);
+          cmp.args = {tag, k};
           return emit(std::move(cmp));
         }
         return emit_const_int(1, 1);
@@ -1180,9 +1197,15 @@ private:
   void bind_pattern_locals(Pattern *p, ValueId scrut, SType scrut_ty) {
     if (!p) return;
     if (p->kind == PatKind::Var && p->name.valid()) {
-      // Don't bind enum variants — those are constants, not bindings.
-      if (prog_.enum_variant_value.find(p->name.id) ==
-          prog_.enum_variant_value.end()) {
+      // Don't bind enum or nullary union variants — those are
+      // constructor patterns mis-parsed as Vars, not bindings.
+      bool is_enum_variant =
+          prog_.enum_variant_value.find(p->name.id) !=
+          prog_.enum_variant_value.end();
+      auto uvr = prog_.union_variant_ref.find(p->name.id);
+      bool is_nullary_union =
+          (uvr != prog_.union_variant_ref.end() && uvr->second.arity == 0);
+      if (!is_enum_variant && !is_nullary_union) {
         locals_[p->name.id] = scrut;
       }
       return;
