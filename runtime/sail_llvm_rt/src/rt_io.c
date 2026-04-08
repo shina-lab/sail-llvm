@@ -1,38 +1,40 @@
 #include "sail_rt.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-const char *sail_dec_str(long long n) {
-  char buf[32];
-  int len = snprintf(buf, sizeof(buf), "%lld", n);
-  char *out = (char *)malloc(len + 1);
-  memcpy(out, buf, len + 1);
+/* Heap-allocate a printf-formatted string. The result is owned by the
+ * caller; Sail's runtime currently leaks these (lifetime tied to program
+ * end), matching the existing sail_dec_str / sail_string_of_bits /
+ * sail_hex_str behaviour. */
+static const char *vsail_strdup_format(const char *fmt, ...) {
+  char buf[64];
+  va_list ap;
+  va_start(ap, fmt);
+  int len = vsnprintf(buf, sizeof(buf), fmt, ap);
+  va_end(ap);
+  if (len < 0) len = 0;
+  char *out = (char *)malloc((size_t)len + 1);
+  memcpy(out, buf, (size_t)len + 1);
   return out;
+}
+
+const char *sail_dec_str(long long n) {
+  return vsail_strdup_format("%lld", n);
 }
 
 const char *sail_string_of_bits(unsigned long long val, int width) {
   /* Match sail_print_bits format: 0xNN with width-padded hex digits. */
   int hex_digits = (width + 3) / 4;
-  char buf[64];
-  int len = snprintf(buf, sizeof(buf), "0x%0*llX", hex_digits, val);
-  char *out = (char *)malloc(len + 1);
-  memcpy(out, buf, len + 1);
-  return out;
+  return vsail_strdup_format("0x%0*llX", hex_digits, val);
 }
 
 const char *sail_hex_str(long long n) {
-  char buf[32];
   /* Sail's hex_str prints "0x" prefix and lowercase hex with no padding. */
-  int len;
-  if (n < 0) {
-    len = snprintf(buf, sizeof(buf), "-0x%llx", -n);
-  } else {
-    len = snprintf(buf, sizeof(buf), "0x%llx", n);
-  }
-  char *out = (char *)malloc(len + 1);
-  memcpy(out, buf, len + 1);
-  return out;
+  if (n < 0)
+    return vsail_strdup_format("-0x%llx", -n);
+  return vsail_strdup_format("0x%llx", n);
 }
 
 int sail_string_eq(const char *a, const char *b) {
