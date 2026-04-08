@@ -486,11 +486,8 @@ private:
       if (lookup_cmp_op(n))
         return st(SKind::Bool);
       // Look up declared return type.
-      auto git = prog_.globals.find(body->name.id);
-      if (git != prog_.globals.end() && git->second &&
-          git->second->kind == TypeKind::Fn) {
-        return lower_type_into(out_, git->second->result);
-      }
+      if (const Type *fnt = fn_global(body->name.id))
+        return lower_type_into(out_, fnt->result);
       // Overload set: walk every alternative and return the first
       // alt with a non-Unit declared return. Without this,
       // \`function read_memref_val(os, m) = read_mem(m)\` would
@@ -502,11 +499,10 @@ private:
       auto oit = prog_.overloads.find(body->name.id);
       if (oit != prog_.overloads.end()) {
         for (u32 alt_id : oit->second) {
-          auto fit = prog_.globals.find(alt_id);
-          if (fit == prog_.globals.end() || !fit->second ||
-              fit->second->kind != TypeKind::Fn || !fit->second->result)
+          const Type *fnt = fn_global(alt_id);
+          if (!fnt || !fnt->result)
             continue;
-          SType t = lower_type_into(out_, fit->second->result);
+          SType t = lower_type_into(out_, fnt->result);
           if (t.k != SKind::Unit)
             return t;
         }
@@ -644,11 +640,8 @@ private:
         return st(SKind::Bool);
       // User function: peek at the declared return type if it's
       // concrete.
-      auto git = prog_.globals.find(e->name.id);
-      if (git != prog_.globals.end() && git->second &&
-          git->second->kind == TypeKind::Fn) {
-        return lower_type_into(out_, git->second->result);
-      }
+      if (const Type *fnt = fn_global(e->name.id))
+        return lower_type_into(out_, fnt->result);
       return st(SKind::Unit);
     }
     case ExprKind::Field: {
@@ -701,20 +694,14 @@ private:
     // the function's declared signature, so the body sees `b : Builder`
     // as a struct'd Tuple even if the call-site arg type lost the
     // struct name through the spec key.
-    {
-      auto git = prog_.globals.find(fd->name.id);
-      if (git != prog_.globals.end() && git->second &&
-          git->second->kind == TypeKind::Fn) {
-        const Type *fnt = git->second;
-        if (cur_->param_tys.size() == fnt->n_children) {
-          for (u32 i = 0; i < fnt->n_children; i++) {
-            SType decl = lower_type_into(out_, fnt->children[i]);
-            if (decl.k == SKind::Tuple && decl.struct_name_id != 0 &&
-                cur_->param_tys[i].k == SKind::Tuple &&
-                cur_->param_tys[i].struct_name_id == 0) {
-              cur_->param_tys[i].struct_name_id = decl.struct_name_id;
-            }
-          }
+    if (const Type *fnt = fn_global(fd->name.id);
+        fnt && cur_->param_tys.size() == fnt->n_children) {
+      for (u32 i = 0; i < fnt->n_children; i++) {
+        SType decl = lower_type_into(out_, fnt->children[i]);
+        if (decl.k == SKind::Tuple && decl.struct_name_id != 0 &&
+            cur_->param_tys[i].k == SKind::Tuple &&
+            cur_->param_tys[i].struct_name_id == 0) {
+          cur_->param_tys[i].struct_name_id = decl.struct_name_id;
         }
       }
     }
@@ -1159,6 +1146,18 @@ private:
     if (it == prog_.registers.end())
       return st(SKind::Unit);
     return lower_type_into(out_, it->second);
+  }
+
+  // Look up a name in the global scope; return its sema Fn type if it
+  // is one, otherwise nullptr. Wraps the
+  //   prog_.globals.find(...) ... ->second ... TypeKind::Fn
+  // chain that several call sites repeat.
+  const Type *fn_global(u32 name_id) const {
+    auto it = prog_.globals.find(name_id);
+    if (it == prog_.globals.end() || !it->second ||
+        it->second->kind != TypeKind::Fn)
+      return nullptr;
+    return it->second;
   }
 
   SType value_ty_for(ValueId v) {
@@ -3032,12 +3031,8 @@ private:
           }
           u32 pick = oit->second[0];
           for (u32 alt_id : oit->second) {
-            auto fit = prog_.globals.find(alt_id);
-            if (fit == prog_.globals.end() || !fit->second ||
-                fit->second->kind != TypeKind::Fn)
-              continue;
-            const Type *fn = fit->second;
-            if (fn->n_children == 0)
+            const Type *fn = fn_global(alt_id);
+            if (!fn || fn->n_children == 0)
               continue;
             // The parser stores f(A,B)->C as Fn{[Tuple{A,B}], C}
             // but f(A)->C as Fn{[A], C} (no tuple wrapper for
@@ -3153,10 +3148,7 @@ private:
         // to plain (T -> U) functions don't get duplicated for free.
         bool callee_has_poly_param = false;
         {
-          auto git0 = prog_.globals.find(callee_fd->name.id);
-          if (git0 != prog_.globals.end() && git0->second &&
-              git0->second->kind == TypeKind::Fn) {
-            const Type *fnt0 = git0->second;
+          if (const Type *fnt0 = fn_global(callee_fd->name.id)) {
             for (u32 ci = 0; ci < fnt0->n_children && !callee_has_poly_param;
                  ci++) {
               const Type *pt = fnt0->children[ci];
@@ -3367,25 +3359,20 @@ private:
         // an anonymous tuple key and field accesses in the spec body
         // can't find the struct registry).
         std::vector<SType> expected_param_tys;
-        {
-          auto git = prog_.globals.find(callee_fd->name.id);
-          if (git != prog_.globals.end() && git->second &&
-              git->second->kind == TypeKind::Fn) {
-            const Type *fnt = git->second;
-            for (u32 i = 0; i < fnt->n_children; i++) {
-              const Type *cty = fnt->children[i];
-              SType pty = lower_type_into(out_, cty);
-              // For polymorphic-width Bits (\`bits('n)\` with no
-              // concrete width on the source TypeNode), don't push
-              // the i64-default-widened version as the expected
-              // type — it would force every BitsLit arg up to
-              // bits(64) and break specialization on the natural
-              // literal width.
-              if (cty && cty->kind == TypeKind::Bits && cty->width == 0) {
-                pty = st(SKind::Unit); // sentinel: no expected
-              }
-              expected_param_tys.push_back(pty);
+        if (const Type *fnt = fn_global(callee_fd->name.id)) {
+          for (u32 i = 0; i < fnt->n_children; i++) {
+            const Type *cty = fnt->children[i];
+            SType pty = lower_type_into(out_, cty);
+            // For polymorphic-width Bits (`bits('n)` with no
+            // concrete width on the source TypeNode), don't push
+            // the i64-default-widened version as the expected
+            // type — it would force every BitsLit arg up to
+            // bits(64) and break specialization on the natural
+            // literal width.
+            if (cty && cty->kind == TypeKind::Bits && cty->width == 0) {
+              pty = st(SKind::Unit); // sentinel: no expected
             }
+            expected_param_tys.push_back(pty);
           }
         }
         std::vector<ValueId> args;
@@ -3601,31 +3588,27 @@ private:
           //   1. Declared concrete return type from the signature
           //   2. Sema-inferred type on the call expression
           //   3. Body-shape inference from the function body
-          auto git = prog_.globals.find(callee_fd->name.id);
           // Use the declared return type ONLY if it's fully concrete.
           // For polymorphic returns (Bits with no width = typevar)
           // fall through to body inference, which will see the
           // call-site arg types and produce the right specialization
           // width.
-          bool decl_concrete = false;
-          if (git != prog_.globals.end() && git->second &&
-              git->second->kind == TypeKind::Fn && git->second->result &&
-              git->second->result->kind != TypeKind::Unknown) {
-            const Type *rt = git->second->result;
-            decl_concrete = !(rt->kind == TypeKind::Bits && rt->width == 0);
-          }
+          const Type *fnt = fn_global(callee_fd->name.id);
+          const Type *decl_rt =
+              (fnt && fnt->result && fnt->result->kind != TypeKind::Unknown)
+                  ? fnt->result
+                  : nullptr;
+          bool decl_concrete = decl_rt && !(decl_rt->kind == TypeKind::Bits &&
+                                            decl_rt->width == 0);
           // The sema-stored expression type is also concrete only if
           // it isn't a polymorphic-width Bits.
-          bool sema_concrete = false;
-          if (e->type) {
-            const Type *st = static_cast<Type *>(e->type);
-            if (st->kind != TypeKind::Unknown &&
-                !(st->kind == TypeKind::Bits && st->width == 0)) {
-              sema_concrete = true;
-            }
-          }
+          const Type *sema_t =
+              e->type ? static_cast<const Type *>(e->type) : nullptr;
+          bool sema_concrete =
+              sema_t && sema_t->kind != TypeKind::Unknown &&
+              !(sema_t->kind == TypeKind::Bits && sema_t->width == 0);
           if (decl_concrete) {
-            ret_ty = lower_type_into(out_, git->second->result);
+            ret_ty = lower_type_into(out_, decl_rt);
           } else if (sema_concrete) {
             ret_ty = sema_ty(e);
           } else {
@@ -3727,13 +3710,10 @@ private:
       // resolved every operator/builtin. Use lower_type_into so tuple
       // returns get a proper SType::Tuple instead of degrading to Unit.
       SType ret_ty = st(SKind::Unit);
-      auto git = prog_.globals.find(e->name.id);
-      if (git != prog_.globals.end() && git->second &&
-          git->second->kind == TypeKind::Fn) {
-        ret_ty = lower_type_into(out_, git->second->result);
-      } else {
+      if (const Type *fnt = fn_global(e->name.id))
+        ret_ty = lower_type_into(out_, fnt->result);
+      else
         ret_ty = sema_ty(e);
-      }
       // Last-ditch: look up the callee in the runtime extern table.
       // Compiler-builtin externs like `pow2` aren't in prog_.globals
       // (sema doesn't see them) and the call expression's e->type is
@@ -4162,11 +4142,9 @@ private:
               lhs_arg_tys.push_back(value_ty_for(av));
             }
             for (u32 alt_id : oit->second) {
-              auto fit = prog_.globals.find(alt_id);
-              if (fit == prog_.globals.end() || !fit->second ||
-                  fit->second->kind != TypeKind::Fn)
+              const Type *fn = fn_global(alt_id);
+              if (!fn)
                 continue;
-              const Type *fn = fit->second;
               auto fdit = funcs_by_name_.find(alt_id);
               u32 src_n = (fdit != funcs_by_name_.end())
                               ? fdit->second->n_params
@@ -4220,15 +4198,13 @@ private:
               // its second source param, while write_rm_val
               // expects an RM Union. Comparing every arg picks
               // write_rm_val correctly.
-              const Type *fnt = fit->second;
               auto src_param_at = [&](u32 i) -> const Type * {
-                if (fnt && fnt->n_children == 1 && fnt->children[0] &&
-                    fnt->children[0]->kind == TypeKind::Tuple) {
-                  const Type *tup = fnt->children[0];
+                if (fn && fn->n_children == 1 && fn->children[0] &&
+                    fn->children[0]->kind == TypeKind::Tuple) {
+                  const Type *tup = fn->children[0];
                   return i < tup->n_children ? tup->children[i] : nullptr;
                 }
-                return (fnt && i < fnt->n_children) ? fnt->children[i]
-                                                    : nullptr;
+                return (fn && i < fn->n_children) ? fn->children[i] : nullptr;
               };
               bool param_matches = true;
               for (u32 ai = 0; ai < lhs_arg_tys.size(); ai++) {
