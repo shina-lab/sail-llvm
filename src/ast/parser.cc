@@ -340,6 +340,64 @@ private:
   }
 
   // ---- Top-level decl ----
+  // Handle the conditional-compilation triplet `$ifdef NAME ... $else
+  // ... $endif`. We don't have a -D symbol table, so every $ifdef is
+  // treated as defined: the if-branch is left in place and parsed
+  // normally by subsequent parse_decl calls, while any $else branch is
+  // skipped token-by-token until its matching $endif. Stray $else /
+  // $endif at top level are consumed as no-ops so files that close an
+  // outer block at the top level keep parsing.
+  Decl *parse_ifdef_directive(SourceLoc start) {
+    if (consume(TokKind::HashIfdef)) {
+      // Eat the symbol name (an Ident produced by the lexer after the
+      // $ifdef token).
+      if (at(TokKind::Ident))
+        advance();
+      // The if-branch is included as-is. parse_file's main loop will
+      // consume the body as ordinary decls until it hits $else or
+      // $endif, both of which are handled by the cases below.
+      Decl *d = make_decl(DeclKind::Pragma);
+      d->range = range_from(start);
+      return d;
+    }
+    if (consume(TokKind::HashElse)) {
+      // We always took the if-branch, so the else-branch is dead.
+      // Skip tokens until we see the matching $endif (or EOF). Track
+      // nesting so an inner $ifdef ... $endif inside the else doesn't
+      // terminate us early.
+      int depth = 0;
+      while (!at(TokKind::Eof)) {
+        if (at(TokKind::HashIfdef)) {
+          depth++;
+          advance();
+          continue;
+        }
+        if (at(TokKind::HashEndif)) {
+          if (depth == 0) {
+            advance();
+            break;
+          }
+          depth--;
+          advance();
+          continue;
+        }
+        advance();
+      }
+      Decl *d = make_decl(DeclKind::Pragma);
+      d->range = range_from(start);
+      return d;
+    }
+    // Stray $endif at top level: consume and continue.
+    if (consume(TokKind::HashEndif)) {
+      Decl *d = make_decl(DeclKind::Pragma);
+      d->range = range_from(start);
+      return d;
+    }
+    // Shouldn't get here, but be defensive.
+    advance();
+    return nullptr;
+  }
+
   Decl *parse_decl() {
     SourceLoc start = peek().loc;
     switch (peek().kind) {
@@ -381,6 +439,16 @@ private:
       return parse_include(start);
     case TokKind::HashOption:
       return parse_option(start);
+    case TokKind::HashIfdef:
+    case TokKind::HashEndif:
+    case TokKind::HashElse:
+      // Conditional compilation directives. We don't track a `-D`
+      // symbol table yet, so the simple semantics is: every $ifdef
+      // is treated as defined (the if-branch is parsed inline) and
+      // any $else branch is skipped through to its $endif. $endif
+      // tokens at top level are no-ops. The directive itself emits
+      // a no-op Pragma decl so callers see one Decl per directive.
+      return parse_ifdef_directive(start);
     case TokKind::Kw_pure:
       // `pure val ...` style — skip pure and recurse.
       advance();
@@ -685,6 +753,9 @@ private:
     case TokKind::Kw_end:
     case TokKind::HashInclude:
     case TokKind::HashOption:
+    case TokKind::HashIfdef:
+    case TokKind::HashEndif:
+    case TokKind::HashElse:
       return true;
     default:
       return false;
