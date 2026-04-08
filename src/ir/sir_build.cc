@@ -1284,9 +1284,15 @@ private:
   // pattern used for every direct Call site.
   ValueId emit_call(std::string_view callee, SType ret_ty,
                     std::vector<ValueId> args) {
+    return emit_call(interner_.intern(callee), ret_ty, std::move(args));
+  }
+
+  // Same, but the callee Symbol is already interned (e.g. e->name from
+  // a parsed Call expression).
+  ValueId emit_call(Symbol callee, SType ret_ty, std::vector<ValueId> args) {
     SInstr c;
     c.k = IKind::Call;
-    c.callee = interner_.intern(callee);
+    c.callee = callee;
     c.ty = ret_ty;
     c.args = std::move(args);
     return emit(std::move(c));
@@ -1455,19 +1461,10 @@ private:
       std::vector<ValueId> coerced_elems;
       coerced_elems.reserve(src.n_elems);
       for (u32 i = 0; i < src.n_elems; i++) {
-        SInstr ext;
-        ext.k = IKind::TupleField;
-        ext.args = {v};
-        ext.int_val = i64(i);
-        ext.ty = src.elems[i];
-        ValueId fv = emit(std::move(ext));
+        ValueId fv = emit_tuple_field(v, i, src.elems[i]);
         coerced_elems.push_back(coerce(fv, target.elems[i]));
       }
-      SInstr mk;
-      mk.k = IKind::MakeTuple;
-      mk.ty = target;
-      mk.args = std::move(coerced_elems);
-      return emit(std::move(mk));
+      return emit_op(IKind::MakeTuple, target, std::move(coerced_elems));
     }
     // Non-numeric source/target (Str, Tuple, Vector) — pass through if
     // the kinds match. Otherwise we can't represent the conversion at
@@ -3271,24 +3268,20 @@ private:
       std::vector<ValueId> args;
       for (u32 i = 0; i < e->n_children; i++)
         args.push_back(lower_expr(e->children[i]));
-      SInstr i;
-      i.k = IKind::Call;
-      i.callee = callee;
-      i.args = std::move(args);
       // Prefer the callee's declared signature for the result type;
       // fall back to sema's inferred expression type. The signature is
       // authoritative because sema's permissive elaborator may not have
       // resolved every operator/builtin. Use lower_type_into so tuple
       // returns get a proper SType::Tuple instead of degrading to Unit.
-      i.ty = st(SKind::Unit);
+      SType ret_ty = st(SKind::Unit);
       auto git = prog_.globals.find(e->name.id);
       if (git != prog_.globals.end() && git->second &&
           git->second->kind == TypeKind::Fn) {
-        i.ty = lower_type_into(out_, git->second->result);
+        ret_ty = lower_type_into(out_, git->second->result);
       } else if (e->type) {
-        i.ty = lower_type_into(out_, static_cast<Type *>(e->type));
+        ret_ty = lower_type_into(out_, static_cast<Type *>(e->type));
       }
-      return emit(std::move(i));
+      return emit_call(callee, ret_ty, std::move(args));
     }
     case ExprKind::Let: {
       // bool_val is set by the parser to mark `var` (mutable) bindings.
