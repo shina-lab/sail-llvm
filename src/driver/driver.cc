@@ -217,12 +217,10 @@ int run_driver(const DriverOptions &opts) {
     return 1;
   }
 
-  // Decide partition count. --emit-obj forces one partition so the user
-  // gets exactly one .o, matching the previous single-file UX.
-  unsigned partitions = 1;
-  if (!opts.emit_obj) {
-    partitions = std::max(1u, std::thread::hardware_concurrency());
-  }
+  // Decide partition count. Both --emit-obj and the link path use the
+  // same parallel codegen — for --emit-obj we merge the partitions back
+  // into one relocatable object via `ld -r` after codegen finishes.
+  unsigned partitions = std::max(1u, std::thread::hardware_concurrency());
 
   // ---- Split the module into N partitions ----
   // SplitModule's callback hands us independent llvm::Modules but they
@@ -327,14 +325,28 @@ int run_driver(const DriverOptions &opts) {
   }
 
   if (opts.emit_obj) {
-    // Single partition was forced above, so obj_paths[0] is the result.
-    // Move it to the requested output path.
-    if (!obj_paths.empty() && obj_paths[0] != out) {
+    // Merge the partitions into a single relocatable object file via
+    // `ld -r`. The merge is sequential but cheap relative to codegen,
+    // so the user still gets the wall-clock win from parallel MC
+    // emission while seeing exactly one .o on disk.
+    if (obj_paths.size() == 1) {
       std::remove(out.c_str());
-      if (std::rename(obj_paths[0].c_str(), out.c_str()) != 0) {
+      if (obj_paths[0] != out &&
+          std::rename(obj_paths[0].c_str(), out.c_str()) != 0) {
         std::fprintf(stderr, "sailc: cannot move object file to '%s'\n",
                      out.c_str());
         return 1;
+      }
+    } else {
+      std::vector<std::string> ld_cmd{"ld", "-r", "-o", out};
+      for (const auto &p : obj_paths) ld_cmd.push_back(p);
+      int rc = run_command(ld_cmd, opts.verbose);
+      if (rc != 0) {
+        std::fprintf(stderr, "sailc: ld -r merge failed\n");
+        return 1;
+      }
+      if (!opts.verbose) {
+        for (const auto &p : obj_paths) std::remove(p.c_str());
       }
     }
     return 0;
