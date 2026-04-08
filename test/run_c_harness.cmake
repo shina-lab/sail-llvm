@@ -1,5 +1,7 @@
-# Compile a sail-x86 source file with sailc, link it with a C harness
-# that calls a specific function and verifies its return values.
+# Compile a Sail source file with sailc, link it with a C harness that
+# calls a specific function and verifies its return values. Used by
+# tests where the expected output is asserted in C rather than via an
+# // EXPECT: block on stdout.
 
 execute_process(
   COMMAND ${SAILC} --emit-ll -o ${OUT}.ll ${SRC}

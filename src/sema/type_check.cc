@@ -261,9 +261,8 @@ private:
 
   void install_builtins() {
     // Sail standard library names that real specs reference but aren't
-    // declared in the spec source itself. We list the common ones used by
-    // sail-x86. Each is registered with type Unknown — Phase 3 will give
-    // them precise polymorphic schemes.
+    // declared in the spec source itself. Each is registered with type
+    // Unknown — Phase 3 will give them precise polymorphic schemes.
     static const char *const kNames[] = {
         // Constants and constructors
         "true", "false", "Some", "None", "Cons", "Nil", "Ok", "Err",
