@@ -1325,6 +1325,40 @@ private:
     return emit(std::move(i));
   }
 
+  // Same as emit_const_int but produces an FBits-typed constant of the
+  // given width — used by literal lowering paths that pin a numeric
+  // literal to a bitvector type instead of a default i64.
+  ValueId emit_const_bits(i64 v, u32 width) {
+    SInstr i;
+    i.k = IKind::ConstInt;
+    i.ty = st(SKind::FBits, width);
+    i.int_val = v;
+    return emit(std::move(i));
+  }
+
+  ValueId emit_const_bool(bool v) {
+    SInstr i;
+    i.k = IKind::ConstBool;
+    i.ty = st(SKind::Bool);
+    i.bool_val = v;
+    return emit(std::move(i));
+  }
+
+  ValueId emit_const_unit() {
+    SInstr i;
+    i.k = IKind::ConstUnit;
+    i.ty = st(SKind::Unit);
+    return emit(std::move(i));
+  }
+
+  ValueId emit_const_str(Symbol s) {
+    SInstr i;
+    i.k = IKind::ConstStr;
+    i.ty = st(SKind::Str);
+    i.str_val = s;
+    return emit(std::move(i));
+  }
+
   // Build a zero value of the given SIR type. Used by may-throw
   // functions on the error-return path: the {T, status} return tuple
   // still needs a well-typed first element even when no real value
@@ -1349,11 +1383,7 @@ private:
       return emit_op(IKind::MakeTuple, ty, std::move(args));
     }
     case SKind::Str: {
-      SInstr s;
-      s.k = IKind::ConstStr;
-      s.ty = st(SKind::Str);
-      s.str_val = interner_.intern("");
-      return emit(std::move(s));
+      return emit_const_str(interner_.intern(""));
     }
     case SKind::Unit:
     default:
@@ -2103,25 +2133,12 @@ private:
     case ExprKind::IntLit:
       return emit_const_int(e->int_val);
     case ExprKind::StringLit: {
-      SInstr i;
-      i.k = IKind::ConstStr;
-      i.ty = st(SKind::Str);
-      i.str_val = e->name;
-      return emit(std::move(i));
+      return emit_const_str(e->name);
     }
-    case ExprKind::BoolLit: {
-      SInstr i;
-      i.k = IKind::ConstBool;
-      i.ty = st(SKind::Bool);
-      i.bool_val = e->bool_val;
-      return emit(std::move(i));
-    }
-    case ExprKind::UnitLit: {
-      SInstr i;
-      i.k = IKind::ConstUnit;
-      i.ty = st(SKind::Unit);
-      return emit(std::move(i));
-    }
+    case ExprKind::BoolLit:
+      return emit_const_bool(e->bool_val);
+    case ExprKind::UnitLit:
+      return emit_const_unit();
     case ExprKind::BitsLit: {
       // The parser stored the literal text in e->name (e.g., "0xff", "0b1010").
       std::string text(interner_.str(e->name));
@@ -2171,11 +2188,7 @@ private:
           target_w = exp.width;
         }
       }
-      SInstr i;
-      i.k = IKind::ConstInt;
-      i.ty = st(SKind::FBits, target_w);
-      i.int_val = i64(value);
-      return emit(std::move(i));
+      return emit_const_bits(i64(value), target_w);
     }
     case ExprKind::Var: {
       // Mutable read: load from the slot.
@@ -2203,11 +2216,7 @@ private:
       if (lit != prog_.let_const_value.end()) {
         auto wit = prog_.let_const_width.find(e->name.id);
         if (wit != prog_.let_const_width.end() && wit->second > 0) {
-          SInstr i;
-          i.k = IKind::ConstInt;
-          i.ty = st(SKind::FBits, wit->second);
-          i.int_val = lit->second;
-          return emit(std::move(i));
+          return emit_const_bits(lit->second, wit->second);
         }
         return emit_const_int(lit->second);
       }
