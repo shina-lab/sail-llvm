@@ -2779,18 +2779,20 @@ private:
            name == "sign_extend" || name == "sail_sign_extend") &&
           e->n_children >= 1) {
         bool is_sign = (name == "sign_extend" || name == "sail_sign_extend");
-        // Sail accepts both `zero_extend(bv)` (with implicit width
-        // from context) and `zero_extend(bv, n)` where n is an
-        // int literal target width. The value is the FIRST arg
-        // unless we have a single arg (where the value is also the
-        // first/last). When the second arg is an int literal, take
-        // the explicit width.
-        ValueId v = lower_expr(e->children[0]);
+        // The Sail prelude declares
+        //   zero_extend : (implicit('m), bits('n)) -> bits('m)
+        // so the bitvector value is always the LAST argument. The
+        // optional leading argument is the explicit target width
+        // (an int expression that fills the implicit('m) slot).
+        // Recognise both `zero_extend(value)` and
+        // `zero_extend(width, value)` shapes.
+        Expr *val_child = e->children[e->n_children - 1];
+        Expr *width_child = (e->n_children >= 2) ? e->children[0] : nullptr;
+        ValueId v = lower_expr(val_child);
         SType vt = value_ty_for(v);
         u32 target_w = 0;
-        if (e->n_children >= 2 && e->children[1] &&
-            e->children[1]->kind == ExprKind::IntLit) {
-          target_w = u32(e->children[1]->int_val);
+        if (width_child && width_child->kind == ExprKind::IntLit) {
+          target_w = u32(width_child->int_val);
         }
         if (target_w == 0 && e->type) {
           SType tt = lower_type_into(out_, static_cast<Type *>(e->type));

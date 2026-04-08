@@ -17,7 +17,7 @@ function set_flags(result : bits(16), carry : bits(1)) -> unit = {
 }
 
 function adc(a : bits(16), b : bits(16)) -> bits(16) = {
-  let s : bits(17) = zero_extend(a, 17) + zero_extend(b, 17);
+  let s : bits(17) = zero_extend(17, a) + zero_extend(17, b);
   set_flags(s[15..0], s[16..16]);
   s[15..0]
 }

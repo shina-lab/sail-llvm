@@ -1,7 +1,8 @@
 // to_bits / zero_extend / sign_extend with explicit target widths.
 // to_bits was not a builtin (linker error). zero_extend / sign_extend
-// were taking the LAST arg as the value, so the explicit-width form
-// `zero_extend(bv, n)` evaluated `n` as the value.
+// take the explicit width as the FIRST argument (Sail prelude is
+// `(implicit('m), bits('n)) -> bits('m)`); the bitvector value is
+// the LAST argument.
 
 default Order dec
 
@@ -10,13 +11,13 @@ function main() = {
   print_bits(v);
   let w = to_bits(16, 0xabcd);
   print_bits(w);
-  let z = zero_extend(0x1f : bits(8), 16);
+  let z = zero_extend(16, 0x1f : bits(8));
   print_bits(z);
-  let s = sign_extend(0xff : bits(8), 16);
+  let s = sign_extend(16, 0xff : bits(8));
   print_bits(s);
-  let z2 = zero_extend(0x80 : bits(8), 16);
+  let z2 = zero_extend(16, 0x80 : bits(8));
   print_bits(z2);
-  let s2 = sign_extend(0x80 : bits(8), 16);
+  let s2 = sign_extend(16, 0x80 : bits(8));
   print_bits(s2)
 }
 
