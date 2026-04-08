@@ -2307,8 +2307,149 @@ private:
       return emit_const_int(0);
     }
     case ExprKind::Block: {
+      // Body-replication on a Set-typed let. When a statement-form
+      // `let x = f(...)` produces a Set-typed value, we replicate the
+      // remaining children of the block once per set value, with x
+      // bound to a literal in each replica. The runtime dispatches on
+      // the actual f(...) value via a cascaded if-eq chain. Required
+      // so polymorphic-width helper bodies like sail-x86's
+      //   match col {
+      //     1 => {
+      //       let os = opsize(pfx);
+      //       let (reg, dest) = fetch_modrm(pfx);
+      //       exec_alu_rm_reg(alu_op, dest, reg, os)
+      //     },
+      //   }
+      // see a literal width at the call to exec_alu_rm_reg / exec_mul
+      // / etc., instead of letting the case-split-on-bounded-set
+      // collapse the result through a slot and call the wide spec.
+      // Replicate the rest of `e` per concrete value of `os`. Used by
+      // both shapes:
+      //   1. `let os = opsize(pfx); ...` — replicate keying on the
+      //      callee's Set return type.
+      //   2. inside a helper whose os param is already in
+      //      int_var_set_, `let x = v(os, dest); exec_mul(x)` —
+      //      replicate keying on the existing int_var_set_[os].
+      auto run_replication = [&](u32 i, u32 dispatch_var_id, ValueId xv,
+                                 const std::vector<i64> &vals,
+                                 u32 binding_name_id, bool bind_let_value) {
+        u32 nv = u32(vals.size());
+        u32 bb_join = cur_->fresh_block();
+        bool had_local = locals_.count(binding_name_id) != 0;
+        ValueId saved_local =
+            had_local ? locals_[binding_name_id] : kInvalidValue;
+        bool had_set = int_var_set_.count(binding_name_id) != 0;
+        std::vector<i64> saved_set =
+            had_set ? int_var_set_[binding_name_id] : std::vector<i64>{};
+        bool had_dispatch_set = dispatch_var_id != binding_name_id &&
+                                int_var_set_.count(dispatch_var_id) != 0;
+        std::vector<i64> saved_dispatch_set =
+            had_dispatch_set ? int_var_set_[dispatch_var_id]
+                             : std::vector<i64>{};
+        for (u32 k = 0; k < nv; k++) {
+          bool last = (k + 1 == nv);
+          u32 bb_match = cur_->fresh_block();
+          u32 bb_next = last ? bb_match : cur_->fresh_block();
+          if (!last) {
+            ValueId vlit = emit_const_int(vals[k], 64);
+            ValueId cmp = emit_bool_op(IKind::ICmpEq, xv, vlit);
+            emit_cond_br(cmp, bb_match, bb_next);
+          } else {
+            emit_br(bb_match);
+          }
+          emit_label(bb_match);
+          if (bind_let_value) {
+            // Replica is a `let x = setty_call`: bind x to a
+            // constant for this branch.
+            locals_[binding_name_id] = emit_const_int(vals[k], 64);
+            int_var_set_[binding_name_id] = {vals[k]};
+          } else {
+            // Replica is keyed on an existing in-set var: narrow
+            // its set to the chosen value for this branch.
+            int_var_set_[dispatch_var_id] = {vals[k]};
+            locals_[dispatch_var_id] = emit_const_int(vals[k], 64);
+          }
+          // Lower the rest of the block. Side-effects only — the
+          // result is discarded.
+          for (u32 j = i; j < e->n_children; j++)
+            lower_expr(e->children[j]);
+          emit_br(bb_join);
+          if (!last)
+            emit_label(bb_next);
+        }
+        emit_label(bb_join);
+        // Restore the bindings we overwrote.
+        if (had_local)
+          locals_[binding_name_id] = saved_local;
+        else
+          locals_.erase(binding_name_id);
+        if (had_set)
+          int_var_set_[binding_name_id] = std::move(saved_set);
+        else
+          int_var_set_.erase(binding_name_id);
+        if (had_dispatch_set)
+          int_var_set_[dispatch_var_id] = std::move(saved_dispatch_set);
+        else if (dispatch_var_id != binding_name_id)
+          int_var_set_.erase(dispatch_var_id);
+      };
+      auto try_replicate_let = [&](u32 i) -> bool {
+        Expr *let_e = e->children[i];
+        if (!let_e || let_e->kind != ExprKind::Let)
+          return false;
+        if (let_e->bool_val) // is_var
+          return false;
+        if (let_e->body)
+          return false; // expression-form let-in handles itself
+        if (!let_e->pat || let_e->pat->kind != PatKind::Var ||
+            !let_e->pat->name.valid())
+          return false;
+        if (!let_e->value || let_e->value->kind != ExprKind::Call)
+          return false;
+        // Form 1: let x = setty_call
+        auto sit = prog_.fn_signature_node.find(let_e->value->name.id);
+        if (sit != prog_.fn_signature_node.end() && sit->second &&
+            sit->second->kind == TypeNodeKind::Fn && sit->second->result) {
+          const TypeNode *rt = sit->second->result;
+          if (rt->kind == TypeNodeKind::Set && rt->set_vals && rt->n_set > 0) {
+            ValueId xv = lower_expr(let_e->value);
+            xv = coerce(xv, st(SKind::FInt, 64));
+            std::vector<i64> vals;
+            vals.reserve(rt->n_set);
+            for (u32 si = 0; si < rt->n_set; si++)
+              vals.push_back(rt->set_vals[si]);
+            run_replication(i + 1, let_e->pat->name.id, xv, vals,
+                            let_e->pat->name.id, /*bind_let_value=*/true);
+            return true;
+          }
+        }
+        // Form 2: let x = call(args) where some arg references an
+        // in-int_var_set_ Var with > 1 values. Replicate keying on
+        // that var so subsequent uses of x see a concrete-width
+        // value.
+        Expr *call = let_e->value;
+        for (u32 ai = 0; ai < call->n_children; ai++) {
+          Expr *a = call->children[ai];
+          if (!a || a->kind != ExprKind::Var)
+            continue;
+          auto vit = int_var_set_.find(a->name.id);
+          if (vit == int_var_set_.end() || vit->second.size() <= 1)
+            continue;
+          // Use the runtime value of the var as the dispatch key.
+          ValueId xv = lower_expr(a);
+          xv = coerce(xv, st(SKind::FInt, 64));
+          std::vector<i64> vals = vit->second;
+          run_replication(i, a->name.id, xv, vals, a->name.id,
+                          /*bind_let_value=*/false);
+          return true;
+        }
+        return false;
+      };
       ValueId last = kInvalidValue;
       for (u32 i = 0; i < e->n_children; i++) {
+        if (try_replicate_let(i)) {
+          // The replica handled the rest of the block.
+          return kInvalidValue;
+        }
         last = lower_expr(e->children[i]);
       }
       return last;
