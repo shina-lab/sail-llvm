@@ -15,6 +15,7 @@ extern void enable_features_all(void);
 extern void step(void);
 
 extern void sail_x86_host_init(void);
+extern uint8_t *sail_x86_host_ram(void);
 
 extern uint64_t RIP;
 
@@ -23,15 +24,20 @@ int main(int argc, char **argv) {
   sail_register_init();
   enable_features_all();
 
-  /* Park RIP somewhere in low ram. Empty memory decodes as
-   * `add [eax],al` (00 00), which exercises the fetch path, the
-   * decoder, the ALU, and the memory writeback. */
-  RIP = 0;
+  /* Park 4 single-byte NOPs at physical address 0x1000 and aim
+   * RIP at them. Each step() should advance RIP by exactly 1. */
+  uint8_t *ram = sail_x86_host_ram();
+  for (int i = 0; i < 16; i++) ram[0x1000 + i] = 0x90;  /* NOP */
+  RIP = 0x1000;
 
   long max_steps = (argc > 1) ? atol(argv[1]) : 4;
+  uint64_t start_rip = RIP;
   for (long i = 0; i < max_steps; i++) {
     step();
   }
-  printf("ran %ld steps, final RIP=0x%lx\n", max_steps, (unsigned long)RIP);
+  uint64_t end_rip = RIP;
+  printf("ran %ld steps, RIP 0x%lx -> 0x%lx (+%ld)\n",
+         max_steps, (unsigned long)start_rip,
+         (unsigned long)end_rip, (long)(end_rip - start_rip));
   return 0;
 }

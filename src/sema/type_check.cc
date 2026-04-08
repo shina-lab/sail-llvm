@@ -152,9 +152,37 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
       }
       return make_simple(a, TypeKind::Unknown);
     }
+    case TypeNodeKind::App: {
+      // Polymorphic type application like `option(int)`. We currently
+      // ignore the type arguments and resolve the constructor by name
+      // — `option(int)` and `option(qword)` both share the single
+      // monomorphic `option` UnionInfo registered in install_builtins.
+      // This loses information for aggregate-payload uses but is
+      // correct for every scalar use found in sail-x86.
+      if (prog && tn->name.valid()) {
+        auto uit = prog->unions.find(tn->name.id);
+        if (uit != prog->unions.end()) {
+          Type *t = make_simple(a, TypeKind::Union);
+          t->struct_name_id = tn->name.id;
+          return t;
+        }
+        auto sit = prog->structs.find(tn->name.id);
+        if (sit != prog->structs.end()) {
+          const StructInfo &si = sit->second;
+          Type *t = make_simple(a, TypeKind::Tuple);
+          t->n_children = uint32_t(si.field_types.size());
+          Type **kids = a.make_array<Type *>(si.field_types.size());
+          for (size_t i = 0; i < si.field_types.size(); i++)
+            kids[i] = si.field_types[i];
+          t->children = kids;
+          t->struct_name_id = tn->name.id;
+          return t;
+        }
+      }
+      return make_simple(a, TypeKind::Unknown);
+    }
     case TypeNodeKind::Var:
     case TypeNodeKind::Implicit:
-    case TypeNodeKind::App:
       return make_simple(a, TypeKind::Unknown);
   }
   return make_simple(a, TypeKind::Unknown);
@@ -400,6 +428,40 @@ private:
         "&&", "||", "!", "~",
     };
     for (const char *n : kOps) declare(n, unknown());
+
+    // Inject the prelude `option` union so that `register r : option(...)`,
+    // `match m { Some(v) => ..., None() => ... }`, and value-position
+    // `Some(x)` / `None()` all see a real tagged-union type rather than
+    // falling through to Unknown (which silently degrades to a flat i64
+    // and corrupts both the storage layout and the match dispatch).
+    // Sail's prelude defines this as
+    //   union option ('a : Type) = { Some : 'a, None : unit }
+    // Our type system has no polymorphic unions yet — register a single
+    // monomorphic copy with an i64 payload, which covers every scalar
+    // `option(T)` where T is at most 64 bits (qword/word/dword/int/
+    // ranges/enums). Aggregate-payload uses still need a real
+    // instantiation pass, tracked separately.
+    {
+      Symbol opt_name = interner_.intern("option");
+      type_names_.insert(opt_name.id);
+      UnionInfo info;
+      info.name = opt_name;
+      Symbol some_n = interner_.intern("Some");
+      Symbol none_n = interner_.intern("None");
+      UnionVariantInfo some_v;
+      some_v.name = some_n;
+      some_v.payload_types.push_back(make_simple(arena_, TypeKind::Int));
+      info.variants.push_back(some_v);
+      info.variant_tag[some_n.id] = 0;
+      UnionVariantInfo none_v;
+      none_v.name = none_n;
+      info.variants.push_back(none_v);
+      info.variant_tag[none_n.id] = 1;
+      info.max_payload = 1;
+      out_->unions[opt_name.id] = std::move(info);
+      out_->union_variant_ref[some_n.id] = {opt_name.id, 0, 1};
+      out_->union_variant_ref[none_n.id] = {opt_name.id, 1, 0};
+    }
   }
 
   void register_decl(const Decl *d) {
