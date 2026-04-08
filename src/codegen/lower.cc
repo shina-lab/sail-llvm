@@ -202,21 +202,15 @@ private:
     // Pick the first instruction with a valid loc as the function's
     // declaration line. Fall back to entry allocas, then to (1, 1) of
     // the compile unit's file.
-    SourceLoc decl_loc;
-    for (const auto &i : fn.entry_allocas) {
-      if (i.loc.valid()) {
-        decl_loc = i.loc;
-        break;
-      }
-    }
-    if (!decl_loc.valid()) {
-      for (const auto &i : fn.instrs) {
-        if (i.loc.valid()) {
-          decl_loc = i.loc;
-          break;
-        }
-      }
-    }
+    auto first_loc = [](const std::vector<SInstr> &v) -> SourceLoc {
+      for (const auto &i : v)
+        if (i.loc.valid())
+          return i.loc;
+      return {};
+    };
+    SourceLoc decl_loc = first_loc(fn.entry_allocas);
+    if (!decl_loc.valid())
+      decl_loc = first_loc(fn.instrs);
     llvm::DIFile *file = nullptr;
     u32 line = 1;
     if (decl_loc.valid()) {
