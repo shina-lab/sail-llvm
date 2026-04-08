@@ -748,6 +748,26 @@ private:
         cmp.args = {scrut, k};
         return emit(std::move(cmp));
       }
+      case PatKind::StringLit: {
+        // Compare via runtime sail_string_eq.
+        if (scrut_ty.k != SKind::Str) return emit_const_int(0, 1);
+        Expr tmp{};
+        tmp.kind = ExprKind::StringLit;
+        tmp.name = p->name;
+        ValueId k = lower_expr(&tmp);
+        SInstr c;
+        c.k = IKind::Call;
+        c.callee = interner_.intern("sail_string_eq");
+        c.ty = st(SKind::FInt, 32);
+        c.args = {scrut, k};
+        ValueId raw = emit(std::move(c));
+        ValueId zero = emit_const_int(0, 32);
+        SInstr cmp;
+        cmp.k = IKind::ICmpNe;
+        cmp.ty = st(SKind::Bool);
+        cmp.args = {raw, zero};
+        return emit(std::move(cmp));
+      }
       case PatKind::BoolLit: {
         if (scrut_ty.k != SKind::FInt && scrut_ty.k != SKind::FBits &&
             scrut_ty.k != SKind::Bool) {

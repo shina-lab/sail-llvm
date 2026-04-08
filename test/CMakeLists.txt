@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_string_match
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/string_match.sail
+    -DEXPECT=1\n2\n0\n99
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/string_match
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_op_overload
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
