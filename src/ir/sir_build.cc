@@ -1386,19 +1386,30 @@ private:
                                  : (tb.k == SKind::Bool ? 1 : 64);
           SType rty;
           bool is_shift = (name == "<<" || name == ">>" || name == ">>>");
-          if (is_shift && ta.k == SKind::FBits) {
+          // Result type follows the LHS for shifts and any mixed-kind
+          // operation: the LHS dictates the kind (FBits / FInt) and
+          // the RHS is coerced to match. This preserves modular wrap
+          // semantics for bits(N) op int and the existing int-wins
+          // semantics for int op bits(N) (the latter common in
+          // sail-x86 prelude where hex literals mask integer
+          // instruction encodings).
+          if (is_shift) {
+            rty = (ta.k == SKind::FBits) ? st(SKind::FBits, wa)
+                                         : st(SKind::FInt, wa);
+          } else if (ta.k == SKind::FBits && tb.k == SKind::FBits) {
+            rty = st(SKind::FBits, wa > wb ? wa : wb);
+          } else if (ta.k == SKind::FBits) {
+            // bits(N) op int: bits(N) with modular wrap.
             rty = st(SKind::FBits, wa);
-          } else if (is_shift && ta.k == SKind::FInt) {
-            rty = st(SKind::FInt, wa);
+          } else if (tb.k == SKind::FBits && ta.k == SKind::FInt) {
+            // int op bits(N): keep the int kind so a (instr & 0xfff)
+            // pattern returns an int (the masking literal is just a
+            // bits-shaped constant). The bits operand is widened.
+            rty = st(SKind::FInt, wa > wb ? wa : wb);
+          } else if (ta.k == SKind::Bool && tb.k == SKind::Bool) {
+            rty = st(SKind::Bool);
           } else {
-            uint32_t w = wa > wb ? wa : wb;
-            if (ta.k == SKind::FBits || tb.k == SKind::FBits) {
-              rty = st(SKind::FBits, w);
-            } else if (ta.k == SKind::Bool && tb.k == SKind::Bool) {
-              rty = st(SKind::Bool);
-            } else {
-              rty = st(SKind::FInt, w);
-            }
+            rty = st(SKind::FInt, wa > wb ? wa : wb);
           }
           // Coerce both operands to match rty so LLVM accepts the binop.
           a = coerce(a, rty);
