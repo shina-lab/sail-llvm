@@ -40,16 +40,18 @@ if(NOT rc EQUAL 0)
   message(FATAL_ERROR "clang link failed (rc=${rc})")
 endif()
 
-# 4. Run the binary for 4 steps over the NOP block. Each NOP is one
-# byte, so RIP must advance by exactly 4 if fetch+decode work.
+# 4. Run the binary for 80 steps over the program: mov al,0x05;
+# add al,0x03; <NOP filler>; hlt. After all the NOPs the model
+# should hit HLT, set system_state to 1 (SysHalted) and leave
+# AL=0x08 from the ADD's writeback.
 execute_process(
-  COMMAND ${BIN} 4
+  COMMAND ${BIN} 80
   OUTPUT_VARIABLE out
   RESULT_VARIABLE rc)
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "sail_x86_smoke binary failed (rc=${rc})")
 endif()
-if(NOT out MATCHES "ran 4 steps, RIP 0x1000 -> 0x1004 \\(\\+4\\)")
+if(NOT out MATCHES "system_state=1, AL=0x8")
   message(FATAL_ERROR "sail_x86_smoke unexpected output:\n${out}")
 endif()
 message(STATUS "sail_x86_smoke OK: ${out}")

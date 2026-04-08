@@ -22,18 +22,31 @@ extern uint64_t RIP;
 extern uint8_t fault_pending;
 extern int64_t fault_vector;
 extern int64_t system_state; /* SysRunning = 0, SysHalted = ... */
+extern uint64_t GPR[16];
 
 int main(int argc, char **argv) {
   sail_x86_host_init();
   sail_register_init();
   enable_features_all();
 
-  /* Park 256 single-byte NOPs at physical address 0x1000, then a
-   * HLT, and aim RIP at them. Each step() should advance RIP by
-   * exactly 1 byte until it reaches the HLT. */
+  /* Park a small program at 0x1000:
+   *   b0 05      mov al, 0x05
+   *   04 03      add al, 0x03
+   *   90 90 ...  NOPs (filler)
+   *   f4         hlt
+   *
+   * After execution we expect:
+   *   - GPR[0] low byte = 0x08 (5 + 3)
+   *   - system_state = SysHalted (1)
+   *   - RIP parked at the HLT
+   */
   uint8_t *ram = sail_x86_host_ram();
-  for (int i = 0; i < 256; i++) ram[0x1000 + i] = 0x90;  /* NOP */
-  ram[0x1000 + 256] = 0xF4;  /* HLT */
+  ram[0x1000] = 0xb0;
+  ram[0x1001] = 0x05;
+  ram[0x1002] = 0x04;
+  ram[0x1003] = 0x03;
+  for (int i = 4; i < 64; i++) ram[0x1000 + i] = 0x90;  /* NOP */
+  ram[0x1000 + 64] = 0xf4;  /* HLT */
   RIP = 0x1000;
 
   if (getenv("SAIL_X86_TRACE")) sail_x86_host_trace = 1;
@@ -52,9 +65,9 @@ int main(int argc, char **argv) {
     }
   }
   uint64_t end_rip = RIP;
-  printf("ran %ld steps, RIP 0x%lx -> 0x%lx (+%ld), system_state=%ld\n",
+  printf("ran %ld steps, RIP 0x%lx -> 0x%lx (+%ld), system_state=%ld, AL=0x%lx\n",
          ran, (unsigned long)start_rip,
          (unsigned long)end_rip, (long)(end_rip - start_rip),
-         (long)system_state);
+         (long)system_state, (unsigned long)(GPR[0] & 0xff));
   return 0;
 }
