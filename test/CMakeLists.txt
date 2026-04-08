@@ -74,6 +74,19 @@ add_test(NAME sir_dump_locs
     -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/list.sail
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_dump_sir_locs.cmake)
 
+# DIBuilder scaffolding test: invokes sailc --emit-ll on a simple file
+# and asserts the LLVM IR carries a DICompileUnit, the Debug Info /
+# Dwarf Version module flags, the sailc producer string, and a DIFile
+# referencing the input source. Catches regressions where the codegen
+# layer's debug-info setup is lost or its file_for() cache breaks.
+add_test(NAME di_scaffold
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/hello.sail
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/di_scaffold.ll
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_di_scaffold.cmake)
+
 # Sail-x86 smoke test (Phase 3 seed). Compiles the full sail-x86
 # project with sailc, links it with host_externals.c (memory-backed
 # read/write_mem + no-op stubs for ports/MSRs/IRQs) plus the
