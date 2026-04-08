@@ -21,6 +21,7 @@ extern int sail_x86_host_trace;
 extern uint64_t RIP;
 extern uint8_t fault_pending;
 extern int64_t fault_vector;
+extern int64_t system_state; /* SysRunning = 0, SysHalted = ... */
 
 int main(int argc, char **argv) {
   sail_x86_host_init();
@@ -51,8 +52,9 @@ int main(int argc, char **argv) {
     }
   }
   uint64_t end_rip = RIP;
-  printf("ran %ld steps, RIP 0x%lx -> 0x%lx (+%ld)\n",
+  printf("ran %ld steps, RIP 0x%lx -> 0x%lx (+%ld), system_state=%ld\n",
          ran, (unsigned long)start_rip,
-         (unsigned long)end_rip, (long)(end_rip - start_rip));
+         (unsigned long)end_rip, (long)(end_rip - start_rip),
+         (long)system_state);
   return 0;
 }
