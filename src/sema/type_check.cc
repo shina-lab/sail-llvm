@@ -52,6 +52,20 @@ Type *make_simple(Arena &a, TypeKind k) {
   return t;
 }
 
+// Build a TypeKind::Tuple whose children are the field types of the
+// given StructInfo and whose struct_name_id remembers the originating
+// named type. Shared by TypeNodeKind::Named and TypeNodeKind::App, both
+// of which resolve a name against prog->structs.
+Type *lower_struct_as_tuple(const StructInfo &si, uint32_t name_id, Arena &a) {
+  Type *t = make_simple(a, TypeKind::Tuple);
+  t->n_children = uint32_t(si.field_types.size());
+  Type **kids = a.make_array<Type *>(si.field_types.size());
+  for (size_t i = 0; i < si.field_types.size(); i++) kids[i] = si.field_types[i];
+  t->children = kids;
+  t->struct_name_id = name_id;
+  return t;
+}
+
 Type *lower_type_node(const TypeNode *tn, Arena &a,
                       const ElaboratedProgram *prog = nullptr) {
   if (!tn) return make_simple(a, TypeKind::Unknown);
@@ -132,15 +146,7 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
         }
         auto it = prog->structs.find(tn->name.id);
         if (it != prog->structs.end()) {
-          const StructInfo &si = it->second;
-          Type *t = make_simple(a, TypeKind::Tuple);
-          t->n_children = uint32_t(si.field_types.size());
-          Type **kids = a.make_array<Type *>(si.field_types.size());
-          for (size_t i = 0; i < si.field_types.size(); i++)
-            kids[i] = si.field_types[i];
-          t->children = kids;
-          t->struct_name_id = tn->name.id;
-          return t;
+          return lower_struct_as_tuple(it->second, tn->name.id, a);
         }
         auto uit = prog->unions.find(tn->name.id);
         if (uit != prog->unions.end()) {
@@ -178,15 +184,7 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
         }
         auto sit = prog->structs.find(tn->name.id);
         if (sit != prog->structs.end()) {
-          const StructInfo &si = sit->second;
-          Type *t = make_simple(a, TypeKind::Tuple);
-          t->n_children = uint32_t(si.field_types.size());
-          Type **kids = a.make_array<Type *>(si.field_types.size());
-          for (size_t i = 0; i < si.field_types.size(); i++)
-            kids[i] = si.field_types[i];
-          t->children = kids;
-          t->struct_name_id = tn->name.id;
-          return t;
+          return lower_struct_as_tuple(sit->second, tn->name.id, a);
         }
       }
       return make_simple(a, TypeKind::Unknown);
