@@ -529,9 +529,30 @@ private:
 
   Decl *parse_enum(SourceLoc start) {
     expect(TokKind::Kw_enum);
+    // `enum clause name = Variant` adds a single variant to a
+    // pre-declared scattered enum. Same shape as union clause —
+    // sema's register_decl appends to any existing EnumInfo.
+    bool is_clause = consume(TokKind::Kw_clause);
     Symbol name = expect_decl_name("enum");
     if (!name.valid())
       return nullptr;
+    if (is_clause) {
+      expect(TokKind::Equal);
+      Symbol var_name;
+      if (at(TokKind::Ident)) {
+        var_name = peek().value;
+        advance();
+      }
+      Decl *d = make_decl(DeclKind::EnumDef);
+      d->name = name;
+      d->n_enum_vars = 1;
+      EnumVariant *vs = arena_.make_array<EnumVariant>(1);
+      vs[0].name = var_name;
+      d->enum_vars = vs;
+      d->is_clause = true;
+      d->range = range_from(start);
+      return d;
+    }
     expect(TokKind::Equal);
     // Two accepted syntaxes:
     //   enum Color = { Red, Green, Blue }    (brace + comma)
@@ -823,9 +844,23 @@ private:
       d->range = range_from(start);
       return d;
     }
-    // Other scattered kinds (enum/mapping): parse the name and drop
-    // the body. Phase 2 doesn't merge enum or mapping clauses yet.
-    if (at(TokKind::Kw_enum) || at(TokKind::Kw_mapping)) {
+    // `scattered enum name` — same shape as scattered union, emit
+    // an empty EnumDef shell that later `enum clause` decls extend.
+    if (consume(TokKind::Kw_enum)) {
+      Symbol ename;
+      if (at(TokKind::Ident)) {
+        ename = peek().value;
+        advance();
+      }
+      Decl *d = make_decl(DeclKind::EnumDef);
+      d->name = ename;
+      d->n_enum_vars = 0;
+      d->enum_vars = nullptr;
+      d->range = range_from(start);
+      return d;
+    }
+    // Other scattered kinds (mapping): parse the name and drop the body.
+    if (at(TokKind::Kw_mapping)) {
       advance();
     }
     if (at(TokKind::Ident))

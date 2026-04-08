@@ -933,16 +933,32 @@ private:
     }
     case DeclKind::EnumDef: {
       type_names_.insert(d->name.id);
-      EnumInfo info;
-      info.name = d->name;
+      // Append-or-create: scattered enum shells start as empty
+      // EnumInfo entries, and `enum clause` decls extend them with
+      // one variant each. Same shape as the UnionDef case above.
+      EnumInfo *info_ptr = nullptr;
+      {
+        auto it = out_->enums.find(d->name.id);
+        if (it != out_->enums.end()) {
+          info_ptr = &it->second;
+        } else {
+          EnumInfo fresh;
+          fresh.name = d->name;
+          auto &slot = out_->enums[d->name.id];
+          slot = std::move(fresh);
+          info_ptr = &slot;
+        }
+      }
+      EnumInfo &info = *info_ptr;
+      u32 base = u32(info.variants.size());
       for (u32 i = 0; i < d->n_enum_vars; i++) {
         Symbol vn = d->enum_vars[i].name;
+        i64 tag = i64(base + i);
         info.variants.push_back(vn);
-        info.variant_tag[vn.id] = i64(i);
+        info.variant_tag[vn.id] = tag;
         out_->globals[vn.id] = make_simple(arena_, TypeKind::Int);
-        out_->enum_variant_value[vn.id] = i64(i);
+        out_->enum_variant_value[vn.id] = tag;
       }
-      out_->enums[d->name.id] = std::move(info);
       break;
     }
     case DeclKind::RegisterDef: {
