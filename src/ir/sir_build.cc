@@ -1654,13 +1654,12 @@ private:
         else if (name == "print_bits" && e->n_children == 1) {
           // sail_print_bits(zext_to_i64(val), width)
           ValueId arg = lower_expr(e->children[0]);
-          // We need to know the width. Look at the argument's SInstr type
-          // by inspecting the last instruction emitted (best-effort).
+          // Use the value-id's recorded type (more reliable than
+          // peeking at the last instruction, which may be unrelated
+          // for cached/let-bound values).
           uint32_t width = 64;
-          if (!cur_->instrs.empty()) {
-            const SInstr &last = cur_->instrs.back();
-            if (last.ty.k == SKind::FBits) width = last.ty.width;
-          }
+          SType at = value_ty_for(arg);
+          if (at.k == SKind::FBits && at.width) width = at.width;
           // ZExt to i64.
           ValueId zarg = arg;
           if (width < 64) {
@@ -1778,11 +1777,11 @@ private:
         if (pat && pat->kind == PatKind::Typed && pat->inner) {
           pat = pat->inner;
         }
-        // For var bindings with a bits annotation, push the expected
-        // type so a literal initializer (e.g. 0) is widened to the
-        // declared bitvector width before being stored.
+        // Push the annotated type as expected so a literal initializer
+        // (e.g. 0xff for bits(8)) gets coerced to the declared width
+        // instead of inheriting whatever the literal's default width is.
         bool pushed_expected = false;
-        if (is_var && annotated_ty.k != SKind::Unit) {
+        if (annotated_ty.k != SKind::Unit) {
           expected_ty_stack_.push_back(annotated_ty);
           pushed_expected = true;
         }
@@ -1792,14 +1791,18 @@ private:
           if (is_var) {
             SType vty = annotated_ty.k != SKind::Unit ? annotated_ty
                                                       : value_ty_for(v);
-            // Coerce the initial value to the slot type so the store
-            // doesn't mix widths.
             ValueId v2 = coerce(v, vty);
             ValueId slot = emit_alloca(vty);
             emit_store(slot, v2, vty);
             mutables_[pat->name.id] = {slot, vty};
             locals_[pat->name.id] = slot;
           } else {
+            // Immutable let. If there's a type annotation, coerce the
+            // value to the declared type so subsequent reads see the
+            // right SIR width.
+            if (annotated_ty.k != SKind::Unit) {
+              v = coerce(v, annotated_ty);
+            }
             locals_[pat->name.id] = v;
           }
         } else if (e->pat && e->pat->kind == PatKind::Tuple) {

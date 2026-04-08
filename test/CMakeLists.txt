@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_let_bits_width
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/let_bits_width.sail
+    -DEXPECT=0xFF\n0xFFFF\n0xFFFFFFFF\n0xFFFFFFFFFFFFFFFF\n0x42\n0x0042\n0x00000042
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/let_bits_width
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_neg_pattern
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
