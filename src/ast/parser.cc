@@ -1927,14 +1927,12 @@ private:
       if (prec < min_prec)
         break;
       TokKind op = peek().kind;
-      SourceLoc op_loc = peek().loc;
       advance();
       // `::` is right-associative so `1 :: 2 :: nil` parses as
       // Cons(1, Cons(2, nil)). Every other op is left-associative
       // and recurses with prec + 1.
       int next_min = (op == TokKind::ColonColon) ? prec : prec + 1;
       Expr *rhs = parse_expr_binop(next_min);
-      (void)op_loc;
       lhs = make_call(interner_.intern(infix_name(op)), {lhs, rhs},
                       {lhs->range.begin, peek().loc});
     }
