@@ -2424,6 +2424,32 @@ private:
           // time; the LLVM emitter looks it up via value_ty_[args[0]].
           return emit(std::move(va));
         }
+        // Dynamic single-bit access bv[i] on FBits: lower as
+        // trunc((bv >> i) & 1, 1). Used by popcount-style loops.
+        if (vt.k == SKind::FBits && e->idx_lo && !e->idx_hi &&
+            e->idx_lo->kind != ExprKind::IntLit) {
+          ValueId idx = lower_expr(e->idx_lo);
+          ValueId shamt = coerce(idx, vt);
+          SInstr sh;
+          sh.k = IKind::LShr;
+          sh.ty = vt;
+          sh.args = {v, shamt};
+          ValueId shifted = emit(std::move(sh));
+          ValueId one = emit_const_int(1, vt.width);
+          SInstr a;
+          a.k = IKind::And;
+          a.ty = vt;
+          a.args = {shifted, one};
+          ValueId masked = emit(std::move(a));
+          if (vt.width > 1) {
+            SInstr tr;
+            tr.k = IKind::Trunc;
+            tr.ty = st(SKind::FBits, 1);
+            tr.args = {masked};
+            return emit(std::move(tr));
+          }
+          return masked;
+        }
         // Phase 3 only handles literal indices for correctness.
         int64_t lo = 0, hi = 0;
         bool ok = false;

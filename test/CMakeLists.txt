@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_popcount
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/popcount.sail
+    -DEXPECT=8\n4\n0\n16\n24
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/popcount
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_mini_isa
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
