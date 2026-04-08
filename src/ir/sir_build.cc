@@ -72,16 +72,59 @@ SType lower_type_into(SModule *out, const Type *t) {
   }
 }
 
+// Arithmetic operator → SIR opcode lookup. Used both as the
+// is_known_arith_op predicate and as the dispatch table at the binop
+// emission site so the spelling lives in one place.
+struct ArithEntry {
+  std::string_view name;
+  IKind k;
+};
+constexpr ArithEntry kArithOps[] = {
+    {"+", IKind::Add},   {"-", IKind::Sub},    {"*", IKind::Mul},
+    {"/", IKind::SDiv},  {"%", IKind::SRem},   {"&", IKind::And},
+    {"|", IKind::Or},    {"^", IKind::Xor},    {"<<", IKind::Shl},
+    {">>", IKind::LShr}, {">>>", IKind::AShr},
+};
+
+// Comparison operator → SIR opcode lookup. Several Sail spellings can
+// share an LLVM predicate (e.g. "<" / "<_s" both lower to ICmpSLt).
+struct CmpEntry {
+  std::string_view name;
+  IKind k;
+};
+constexpr CmpEntry kCmpOps[] = {
+    {"==", IKind::ICmpEq},   {"!=", IKind::ICmpNe},
+    {"<", IKind::ICmpSLt},   {"<=", IKind::ICmpSLe},
+    {">", IKind::ICmpSGt},   {">=", IKind::ICmpSGe},
+    {"<_s", IKind::ICmpSLt}, {"<=_s", IKind::ICmpSLe},
+    {">_s", IKind::ICmpSGt}, {">=_s", IKind::ICmpSGe},
+    {"<_u", IKind::ICmpULt}, {"<=_u", IKind::ICmpULe},
+    {">_u", IKind::ICmpUGt}, {">=_u", IKind::ICmpUGe},
+};
+
 bool is_known_arith_op(const std::string &name) {
-  return name == "+" || name == "-" || name == "*" || name == "/" ||
-         name == "%" || name == "&" || name == "|" || name == "^" ||
-         name == "<<" || name == ">>" || name == ">>>";
+  for (const auto &e : kArithOps)
+    if (e.name == name)
+      return true;
+  return false;
 }
 bool is_known_cmp_op(const std::string &name) {
-  return name == "==" || name == "!=" || name == "<" || name == "<=" ||
-         name == ">" || name == ">=" || name == "<_s" || name == "<=_s" ||
-         name == ">_s" || name == ">=_s" || name == "<_u" || name == "<=_u" ||
-         name == ">_u" || name == ">=_u";
+  for (const auto &e : kCmpOps)
+    if (e.name == name)
+      return true;
+  return false;
+}
+IKind arith_op_kind(const std::string &name) {
+  for (const auto &e : kArithOps)
+    if (e.name == name)
+      return e.k;
+  return IKind::Add; // unreachable: caller guards with is_known_arith_op.
+}
+IKind cmp_op_kind(const std::string &name) {
+  for (const auto &e : kCmpOps)
+    if (e.name == name)
+      return e.k;
+  return IKind::ICmpEq; // unreachable: caller guards with is_known_cmp_op.
 }
 
 class Builder {
@@ -2479,32 +2522,7 @@ private:
         // Coerce both operands to match rty so LLVM accepts the binop.
         a = coerce(a, rty);
         b = coerce(b, rty);
-        SInstr i;
-        i.ty = rty;
-        if (name == "+")
-          i.k = IKind::Add;
-        else if (name == "-")
-          i.k = IKind::Sub;
-        else if (name == "*")
-          i.k = IKind::Mul;
-        else if (name == "/")
-          i.k = IKind::SDiv;
-        else if (name == "%")
-          i.k = IKind::SRem;
-        else if (name == "&")
-          i.k = IKind::And;
-        else if (name == "|")
-          i.k = IKind::Or;
-        else if (name == "^")
-          i.k = IKind::Xor;
-        else if (name == "<<")
-          i.k = IKind::Shl;
-        else if (name == ">>")
-          i.k = IKind::LShr;
-        else if (name == ">>>")
-          i.k = IKind::AShr;
-        i.args = {a, b};
-        return emit(std::move(i));
+        return emit_op(arith_op_kind(name), rty, {a, b});
       }
       if (is_known_cmp_op(name) && e->n_children == 2) {
         ValueId a = lower_expr(e->children[0]);
@@ -2536,30 +2554,7 @@ private:
                            : st(SKind::FInt, w);
         a = coerce(a, common);
         b = coerce(b, common);
-        SInstr i;
-        i.ty = st(SKind::Bool);
-        if (name == "==")
-          i.k = IKind::ICmpEq;
-        else if (name == "!=")
-          i.k = IKind::ICmpNe;
-        else if (name == "<" || name == "<_s")
-          i.k = IKind::ICmpSLt;
-        else if (name == "<=" || name == "<=_s")
-          i.k = IKind::ICmpSLe;
-        else if (name == ">" || name == ">_s")
-          i.k = IKind::ICmpSGt;
-        else if (name == ">=" || name == ">=_s")
-          i.k = IKind::ICmpSGe;
-        else if (name == "<_u")
-          i.k = IKind::ICmpULt;
-        else if (name == "<=_u")
-          i.k = IKind::ICmpULe;
-        else if (name == ">_u")
-          i.k = IKind::ICmpUGt;
-        else if (name == ">=_u")
-          i.k = IKind::ICmpUGe;
-        i.args = {a, b};
-        return emit(std::move(i));
+        return emit_op(cmp_op_kind(name), st(SKind::Bool), {a, b});
       }
       // Unary built-ins
       if (name == "neg" && e->n_children == 1) {
