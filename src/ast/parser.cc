@@ -121,6 +121,19 @@ private:
     return d;
   }
 
+  // If the next token is '(', advance past it and every token up to
+  // the matching ')'. Used by decl heads (struct / union / scattered)
+  // to drop a type-parameter or kind-constraint list whose contents we
+  // don't yet model. The body is consumed without bracket nesting,
+  // matching the pre-existing inline loops at every call site.
+  void skip_paren_group() {
+    if (!consume(TokKind::LParen))
+      return;
+    while (!at(TokKind::RParen) && !at(TokKind::Eof))
+      advance();
+    expect(TokKind::RParen);
+  }
+
   // Advance past bracket-balanced tokens, tracking `()`, `[]`, and `{}`
   // depth. At each token, if `depth == 0` and `stop()` returns true,
   // return without consuming it. If `stop_on_unbalanced_close` is true,
@@ -242,16 +255,7 @@ private:
     Symbol name = peek().value;
     advance();
     // Optional type parameters: type T('n) or type T('n : Int) = ...
-    if (consume(TokKind::LParen)) {
-      while (!at(TokKind::RParen) && !at(TokKind::Eof)) {
-        // Skip until ')'
-        if (at(TokKind::Comma))
-          advance();
-        else
-          advance();
-      }
-      expect(TokKind::RParen);
-    }
+    skip_paren_group();
     expect(TokKind::Equal);
     TypeNode *t = parse_type();
     Decl *d = make_decl(DeclKind::TypeAlias);
@@ -330,11 +334,7 @@ private:
     Symbol name = peek().value;
     advance();
     // Optional type parameters
-    if (consume(TokKind::LParen)) {
-      while (!at(TokKind::RParen) && !at(TokKind::Eof))
-        advance();
-      expect(TokKind::RParen);
-    }
+    skip_paren_group();
     // Optional constraint after parameters: struct T(...), 'n > 0 = {...}
     if (consume(TokKind::Comma)) {
       while (!at(TokKind::Eof) && !at(TokKind::Equal))
@@ -399,11 +399,7 @@ private:
       d->range = range_from(start);
       return d;
     }
-    if (consume(TokKind::LParen)) {
-      while (!at(TokKind::RParen) && !at(TokKind::Eof))
-        advance();
-      expect(TokKind::RParen);
-    }
+    skip_paren_group();
     expect(TokKind::Equal);
     expect(TokKind::LBrace);
     std::vector<UnionVariant> vars;
@@ -559,11 +555,7 @@ private:
         advance();
       }
       // Optional type parameter list: `scattered union X ('a : Type)`.
-      if (consume(TokKind::LParen)) {
-        while (!at(TokKind::RParen) && !at(TokKind::Eof))
-          advance();
-        expect(TokKind::RParen);
-      }
+      skip_paren_group();
       Decl *d = make_decl(DeclKind::UnionDef);
       d->name = uname;
       d->n_union_vars = 0;
