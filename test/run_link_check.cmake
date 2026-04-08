@@ -10,9 +10,11 @@ if(NOT rc EQUAL 0)
   message(FATAL_ERROR "sailc --emit-ll failed (rc=${rc})")
 endif()
 
-# Compile to object.
+# Compile to object. -O2 (rather than -O0) so the optimisation pipeline
+# actually runs over the IR — that's the strict sanity check that the old
+# codegen_sail_x86_project test used to provide.
 execute_process(
-  COMMAND llc -O0 -filetype=obj -relocation-model=pic -o ${OUT}.o ${OUT}.ll
+  COMMAND llc -O2 -filetype=obj -relocation-model=pic -o ${OUT}.o ${OUT}.ll
   RESULT_VARIABLE rc
 )
 if(NOT rc EQUAL 0)

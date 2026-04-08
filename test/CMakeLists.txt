@@ -86,20 +86,12 @@ if(EXISTS /home/ruiu/sail-x86/model)
   # sailc-compiled code from external C without having to match LLVM
   # struct layout on the C side.
   add_e2e_test(struct_call EXTRA_C struct_call.c RUNNER run_x86_call.cmake)
-  # Phase 3 milestone: end-to-end LLVM IR generation for the entire
-  # 25k-line sail-x86 spec, validated by llc.
-  add_test(
-    NAME codegen_sail_x86_project
-    COMMAND ${CMAKE_COMMAND}
-      -DSAILC=$<TARGET_FILE:sailc>
-      -DSRC=/home/ruiu/sail-x86/model/x86.sail_project
-      -DOUT=${CMAKE_CURRENT_BINARY_DIR}/sail_x86_full.ll
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_codegen_check.cmake
-  )
-  # Final pipeline check: sailc + llc + clang link (with auto-stubs
-  # for the ~200 undefined platform/builtin symbols sail-x86 expects
-  # from its emu-shared/ harness) and then runs the binary. Proves
-  # the generated IR makes it through every step of the toolchain.
+  # Phase 3 milestone: end-to-end pipeline check on the full 25k-line
+  # sail-x86 spec. sailc + llc -O2 + clang link (with auto-stubs for
+  # the ~200 undefined platform/builtin symbols sail-x86 expects from
+  # its emu-shared/ harness) and then runs the binary. -O2 makes llc
+  # exercise the full optimisation pipeline, which is the strict IR
+  # sanity check the old standalone codegen_sail_x86_project provided.
   add_test(
     NAME link_sail_x86_project
     COMMAND ${CMAKE_COMMAND}
