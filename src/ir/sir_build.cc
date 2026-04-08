@@ -1575,14 +1575,8 @@ private:
       SType parent_ty = value_ty_for(parent_val);
       if (parent_ty.k != SKind::Vector)
         return kInvalidValue;
-      ValueId idx = lower_expr(lhs->idx_lo);
-      idx = coerce(idx, st(SKind::FInt, 64));
-      SType elem_ty = (parent_ty.elems && parent_ty.n_elems > 0)
-                          ? parent_ty.elems[0]
-                          : st(SKind::FInt, 64);
-      ValueId new_elem = coerce(new_val, elem_ty);
       ValueId updated =
-          emit_op(IKind::VecUpdate, parent_ty, {parent_val, idx, new_elem});
+          emit_vec_update(parent_val, parent_ty, lhs->idx_lo, new_val);
       return update_field_chain(parent, updated);
     }
     return kInvalidValue;

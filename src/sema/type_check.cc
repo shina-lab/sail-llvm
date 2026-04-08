@@ -762,8 +762,6 @@ private:
         "gt_bits",
         "lteq_bits",
         "gteq_bits",
-        "tdiv_int",
-        "tmod_int",
         "neg",
         // Vectors / lists
         "head",
