@@ -1255,10 +1255,8 @@ private:
     // Optional `= extern-annotation`.
     if (consume(TokKind::Equal)) {
       // Optional purity / implicit / "impure" keyword spelled as ident.
-      if (consume(TokKind::Kw_pure)) {
-      }
-      if (consume(TokKind::Kw_implicit)) {
-      }
+      consume(TokKind::Kw_pure);
+      consume(TokKind::Kw_implicit);
       if (at(TokKind::Ident)) {
         std::string n(interner_.str(peek().value));
         if (n == "impure" || n == "monadic" || n == "barrier")
@@ -2152,15 +2150,13 @@ private:
       // foreach (i from lo to hi [by step]) body
       // also: foreach (i from lo downto hi)
       Expr *e = make_expr(ExprKind::Foreach);
-      bool full = false;
       if (consume(TokKind::LParen)) {
         if (at(TokKind::Ident)) {
           e->iter_name = peek().value;
           advance();
         }
-        if (consume(TokKind::Kw_from)) {
+        if (consume(TokKind::Kw_from))
           e->iter_lo = parse_expr();
-        }
         if (consume(TokKind::Kw_to)) {
           e->iter_hi = parse_expr();
         } else if (at(TokKind::Ident) &&
@@ -2169,16 +2165,12 @@ private:
           e->iter_hi = parse_expr();
           e->iter_downto = true;
         }
-        if (consume(TokKind::Kw_by)) {
+        if (consume(TokKind::Kw_by))
           e->iter_step = parse_expr();
-        }
         expect(TokKind::RParen);
-        full = true;
       }
-      Expr *body = parse_expr();
-      e->body = body;
+      e->body = parse_expr();
       e->range = range_from(start);
-      (void)full;
       return e;
     }
     if (consume(TokKind::Kw_while)) {
