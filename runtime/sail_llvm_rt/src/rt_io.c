@@ -25,6 +25,12 @@ const char *sail_hex_str(long long n) {
   return out;
 }
 
+int sail_string_eq(const char *a, const char *b) {
+  if (a == b) return 1;
+  if (!a || !b) return 0;
+  return strcmp(a, b) == 0;
+}
+
 const char *sail_string_concat(const char *a, const char *b) {
   size_t la = strlen(a), lb = strlen(b);
   char *out = (char *)malloc(la + lb + 1);

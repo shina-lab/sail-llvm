@@ -97,6 +97,8 @@ public:
                {st(SKind::Str), st(SKind::Str)});
     add_extern("sail_dec_str", st(SKind::Str), {st(SKind::FInt, 64)});
     add_extern("sail_hex_str", st(SKind::Str), {st(SKind::FInt, 64)});
+    add_extern("sail_string_eq", st(SKind::FInt, 32),
+               {st(SKind::Str), st(SKind::Str)});
 
     // Build a name -> FunDef map so Call lowering can find callees
     // without iterating prog_.functions linearly.
@@ -1071,6 +1073,25 @@ private:
         if (is_known_cmp_op(name) && e->n_children == 2) {
           ValueId a = lower_expr(e->children[0]);
           ValueId b = lower_expr(e->children[1]);
+          // String equality / inequality: dispatch to a runtime helper
+          // because the SSA values are pointers to NUL-terminated bytes.
+          if ((name == "==" || name == "!=") &&
+              (value_ty_for(a).k == SKind::Str ||
+               value_ty_for(b).k == SKind::Str)) {
+            SInstr c;
+            c.k = IKind::Call;
+            c.callee = interner_.intern("sail_string_eq");
+            c.ty = st(SKind::FInt, 32);
+            c.args = {a, b};
+            ValueId raw = emit(std::move(c));
+            // Compare the i32 result against 0 to get an i1.
+            ValueId zero = emit_const_int(0, 32);
+            SInstr cmp;
+            cmp.k = (name == "==") ? IKind::ICmpNe : IKind::ICmpEq;
+            cmp.ty = st(SKind::Bool);
+            cmp.args = {raw, zero};
+            return emit(std::move(cmp));
+          }
           // Coerce both operands to a common type. Pick the wider one
           // so we don't lose information.
           SType ta = value_ty_for(a);
