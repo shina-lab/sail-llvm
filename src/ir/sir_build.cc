@@ -577,6 +577,52 @@ private:
     return i < fn_tn->n_children ? fn_tn->children[i] : nullptr;
   }
 
+  // Same idea, but for the sema-lowered `Type *` shape: a function
+  // type is `Fn{[A, B], C}` for arity > 1 — except that sema also
+  // collapses `(A,B) -> C` to `Fn{[Tuple{A,B}], C}`. Returns nullptr
+  // for out-of-range / non-Fn inputs.
+  static const Type *sema_param_at(const Type *fn, u32 i) {
+    if (!fn || fn->kind != TypeKind::Fn)
+      return nullptr;
+    if (fn->n_children == 1 && fn->children[0] &&
+        fn->children[0]->kind == TypeKind::Tuple) {
+      const Type *t = fn->children[0];
+      return i < t->n_children ? t->children[i] : nullptr;
+    }
+    return i < fn->n_children ? fn->children[i] : nullptr;
+  }
+
+  // True iff a call-site arg of SIR type `aty` is compatible with a
+  // source-level parameter declared as sema `Type *pt`. Used by both
+  // overload-set resolution paths to compare lowered call args
+  // against an alternative's declared param shapes. Polymorphic-width
+  // `bits('n)` accepts any concrete FBits, named-struct Tuple
+  // requires struct identity, and Union requires struct_name_id
+  // identity.
+  bool overload_arg_matches(const SType &aty, const Type *pt) {
+    if (!pt)
+      return false;
+    SType pty = lower_type_into(out_, pt);
+    if (pty.k == SKind::Unit)
+      return true; // Unknown declared type — accept.
+    if (pty.k != aty.k)
+      return false;
+    bool src_bits_polymorphic = pt->kind == TypeKind::Bits && pt->width == 0;
+    if (!src_bits_polymorphic &&
+        (pty.k == SKind::FBits || pty.k == SKind::FInt) && pty.width != 0 &&
+        aty.width != 0 && pty.width != aty.width) {
+      return false;
+    }
+    if (pty.k == SKind::Tuple && pty.struct_name_id != 0 &&
+        aty.struct_name_id != 0 && pty.struct_name_id != aty.struct_name_id) {
+      return false;
+    }
+    if (pty.k == SKind::Union && pty.struct_name_id != aty.struct_name_id) {
+      return false;
+    }
+    return true;
+  }
+
   // Lightweight type inference for an expression, used by Match
   // result-type determination so we can pre-allocate the merge slot
   // without committing to a specific arm body. Doesn't emit IR.
@@ -3040,18 +3086,6 @@ private:
             const Type *fn = fn_global(alt_id);
             if (!fn || fn->n_children == 0)
               continue;
-            // The parser stores f(A,B)->C as Fn{[Tuple{A,B}], C}
-            // but f(A)->C as Fn{[A], C} (no tuple wrapper for
-            // arity 1). Use a small helper that handles both
-            // shapes.
-            auto src_param_at = [&](u32 i) -> const Type * {
-              if (fn->n_children == 1 && fn->children[0] &&
-                  fn->children[0]->kind == TypeKind::Tuple) {
-                const Type *tup = fn->children[0];
-                return i < tup->n_children ? tup->children[i] : nullptr;
-              }
-              return i < fn->n_children ? fn->children[i] : nullptr;
-            };
             u32 src_n = 0;
             if (fn->n_children == 1 && fn->children[0] &&
                 fn->children[0]->kind == TypeKind::Tuple) {
@@ -3062,7 +3096,7 @@ private:
             // Implicit params lower to TypeKind::Unknown.
             u32 implicit_n = 0;
             for (u32 k = 0; k < src_n; k++) {
-              const Type *t = src_param_at(k);
+              const Type *t = sema_param_at(fn, k);
               if (t && t->kind == TypeKind::Unknown)
                 implicit_n++;
               else
@@ -3075,49 +3109,7 @@ private:
             bool all_match = true;
             for (u32 ai = 0; ai < arg_tys.size(); ai++) {
               u32 pi = elided ? (implicit_n + ai) : ai;
-              const Type *pt = src_param_at(pi);
-              if (!pt) {
-                all_match = false;
-                break;
-              }
-              SType pty = lower_type_into(out_, pt);
-              // Check whether the source Type's Bits had a literal
-              // width. lower_type_into defaults width=0 to 64,
-              // which would force the picker to compare an arg
-              // FBits 8 against a "default 64" — this is wrong for
-              // polymorphic `bits('n)` params, where any width
-              // should match.
-              bool src_bits_polymorphic =
-                  pt->kind == TypeKind::Bits && pt->width == 0;
-              const SType &aty = arg_tys[ai];
-              if (pty.k == SKind::Unit) {
-                continue; // Unknown declared type — accept.
-              }
-              if (pty.k != aty.k) {
-                all_match = false;
-                break;
-              }
-              // For Bits, the declared width has to match the
-              // call's arg width. Without this, an overload set
-              // like `show = {show_b8, show_b16, show_b32}` would
-              // pick show_b8 for every bits arg because all three
-              // have FBits-typed first params. Skip this check
-              // when the source param is polymorphic-width
-              // `bits('n)` — any concrete width matches.
-              if (!src_bits_polymorphic &&
-                  (pty.k == SKind::FBits || pty.k == SKind::FInt) &&
-                  pty.width != 0 && aty.width != 0 && pty.width != aty.width) {
-                all_match = false;
-                break;
-              }
-              if (pty.k == SKind::Tuple && pty.struct_name_id != 0 &&
-                  aty.struct_name_id != 0 &&
-                  pty.struct_name_id != aty.struct_name_id) {
-                all_match = false;
-                break;
-              }
-              if (pty.k == SKind::Union &&
-                  pty.struct_name_id != aty.struct_name_id) {
+              if (!overload_arg_matches(arg_tys[ai], sema_param_at(fn, pi))) {
                 all_match = false;
                 break;
               }
@@ -4198,49 +4190,11 @@ private:
               // its second source param, while write_rm_val
               // expects an RM Union. Comparing every arg picks
               // write_rm_val correctly.
-              auto src_param_at = [&](u32 i) -> const Type * {
-                if (fn && fn->n_children == 1 && fn->children[0] &&
-                    fn->children[0]->kind == TypeKind::Tuple) {
-                  const Type *tup = fn->children[0];
-                  return i < tup->n_children ? tup->children[i] : nullptr;
-                }
-                return (fn && i < fn->n_children) ? fn->children[i] : nullptr;
-              };
               bool param_matches = true;
               for (u32 ai = 0; ai < lhs_arg_tys.size(); ai++) {
                 u32 pi = elided_match ? (implicit_n + ai) : ai;
-                const Type *pt = src_param_at(pi);
-                if (!pt) {
-                  param_matches = false;
-                  break;
-                }
-                SType pty = lower_type_into(out_, pt);
-                bool src_bits_polymorphic =
-                    pt->kind == TypeKind::Bits && pt->width == 0;
-                const SType &aty = lhs_arg_tys[ai];
-                if (pty.k == SKind::Unit) {
-                  // Unknown declared type — accept.
-                  continue;
-                }
-                if (pty.k != aty.k) {
-                  param_matches = false;
-                  break;
-                }
-                if (!src_bits_polymorphic &&
-                    (pty.k == SKind::FBits || pty.k == SKind::FInt) &&
-                    pty.width != 0 && aty.width != 0 &&
-                    pty.width != aty.width) {
-                  param_matches = false;
-                  break;
-                }
-                if (pty.k == SKind::Tuple && pty.struct_name_id != 0 &&
-                    aty.struct_name_id != 0 &&
-                    pty.struct_name_id != aty.struct_name_id) {
-                  param_matches = false;
-                  break;
-                }
-                if (pty.k == SKind::Union &&
-                    pty.struct_name_id != aty.struct_name_id) {
+                if (!overload_arg_matches(lhs_arg_tys[ai],
+                                          sema_param_at(fn, pi))) {
                   param_matches = false;
                   break;
                 }
