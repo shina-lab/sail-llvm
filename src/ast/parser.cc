@@ -1449,6 +1449,7 @@ private:
       case TokKind::GtUnsigned:
       case TokKind::GeUnsigned: return 7;
       case TokKind::At: return 8;          // Sail concat
+      case TokKind::ColonColon: return 6;  // list cons (right-assoc)
       case TokKind::ShiftL:
       case TokKind::ShiftR:
       case TokKind::AShiftR: return 9;
@@ -1488,6 +1489,9 @@ private:
       case TokKind::Pipe: return "|";
       case TokKind::Caret: return "^";
       case TokKind::At: return "@";
+      // `::` desugars to Cons at parse time so the existing list
+      // builtin routing in sir_build picks it up unchanged.
+      case TokKind::ColonColon: return "Cons";
       case TokKind::ShiftL: return "<<";
       case TokKind::ShiftR: return ">>";
       case TokKind::AShiftR: return ">>>";
@@ -1505,7 +1509,11 @@ private:
       TokKind op = peek().kind;
       SourceLoc op_loc = peek().loc;
       advance();
-      Expr *rhs = parse_expr_binop(prec + 1);  // left-assoc
+      // `::` is right-associative so `1 :: 2 :: nil` parses as
+      // Cons(1, Cons(2, nil)). Every other op is left-associative
+      // and recurses with prec + 1.
+      int next_min = (op == TokKind::ColonColon) ? prec : prec + 1;
+      Expr *rhs = parse_expr_binop(next_min);
       Expr *call = arena_.make<Expr>();
       call->kind = ExprKind::Call;
       call->name = interner_.intern(infix_name(op));

@@ -1566,6 +1566,48 @@ private:
         return emit_op(IKind::ICmpEq, st(SKind::Bool), {scrut, k});
       }
       case PatKind::Constructor: {
+        // list(int) constructor patterns: Nil() / Cons(h, t) over an
+        // SKind::List scrutinee. Routes through the runtime helpers.
+        if (scrut_ty.k == SKind::List) {
+          std::string nm(interner_.str(p->name));
+          if ((nm == "Nil" || nm == "nil") && p->n_children == 0) {
+            SInstr ie;
+            ie.k = IKind::Call;
+            ie.ty = st(SKind::Bool);
+            ie.callee = interner_.intern("sail_list_is_empty");
+            ie.args = {scrut};
+            return emit(std::move(ie));
+          }
+          if (nm == "Cons" && p->n_children == 2) {
+            SInstr ie;
+            ie.k = IKind::Call;
+            ie.ty = st(SKind::Bool);
+            ie.callee = interner_.intern("sail_list_is_empty");
+            ie.args = {scrut};
+            ValueId empty = emit(std::move(ie));
+            ValueId notempty =
+                emit_op(IKind::Not, st(SKind::Bool), {empty});
+            SInstr hi;
+            hi.k = IKind::Call;
+            hi.ty = st(SKind::FInt, 64);
+            hi.callee = interner_.intern("sail_list_head");
+            hi.args = {scrut};
+            ValueId h = emit(std::move(hi));
+            SInstr ti;
+            ti.k = IKind::Call;
+            ti.ty = st(SKind::List);
+            ti.callee = interner_.intern("sail_list_tail");
+            ti.args = {scrut};
+            ValueId t_ = emit(std::move(ti));
+            ValueId hc =
+                test_pattern(p->children[0], h, st(SKind::FInt, 64));
+            ValueId tc =
+                test_pattern(p->children[1], t_, st(SKind::List));
+            ValueId acc =
+                emit_op(IKind::And, st(SKind::Bool), {notempty, hc});
+            return emit_op(IKind::And, st(SKind::Bool), {acc, tc});
+          }
+        }
         // Enum variant pattern: compare scrutinee against the variant tag.
         auto eit = prog_.enum_variant_value.find(p->name.id);
         if (eit != prog_.enum_variant_value.end() && p->n_children == 0) {
@@ -1740,6 +1782,30 @@ private:
       }
     }
     if (p->kind == PatKind::Constructor) {
+      // list(int) constructor: Cons(h, t) over an SKind::List
+      // scrutinee. Extract head/tail via the runtime helpers and
+      // recursively bind into the sub-patterns. Nil() binds nothing.
+      if (scrut_ty.k == SKind::List) {
+        std::string nm(interner_.str(p->name));
+        if (nm == "Cons" && p->n_children == 2) {
+          SInstr hi;
+          hi.k = IKind::Call;
+          hi.ty = st(SKind::FInt, 64);
+          hi.callee = interner_.intern("sail_list_head");
+          hi.args = {scrut};
+          ValueId h = emit(std::move(hi));
+          SInstr ti;
+          ti.k = IKind::Call;
+          ti.ty = st(SKind::List);
+          ti.callee = interner_.intern("sail_list_tail");
+          ti.args = {scrut};
+          ValueId t_ = emit(std::move(ti));
+          bind_pattern_locals(p->children[0], h, st(SKind::FInt, 64));
+          bind_pattern_locals(p->children[1], t_, st(SKind::List));
+          return;
+        }
+        if (nm == "Nil" || nm == "nil") return;
+      }
       // Union pattern: extract each payload field at the variant's
       // declared SIR type via UnionGetField.
       auto uvr = prog_.union_variant_ref.find(p->name.id);
