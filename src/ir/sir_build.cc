@@ -1952,6 +1952,37 @@ private:
     }
   }
 
+  // Walk a Constructor pattern's children against a union variant's
+  // declared payload, calling `visit(child, field_value, field_ty)`
+  // once per payload slot. Handles the `Pair((a,b))`-style explicit
+  // tuple wrapper by walking the inner Tuple's children when the
+  // wrapper's arity matches the variant's payload count. Polymorphic
+  // 'a payload (which lowers to Unit) is read back as i64 — its
+  // underlying storage is a plain integer / pointer slot.
+  template <typename Visit>
+  void walk_union_payload_fields(Pattern *p,
+                                 const ElaboratedProgram::UnionVariantRef &uvr,
+                                 ValueId scrut, Visit visit) {
+    const std::vector<SType> *payload =
+        union_variant_payload(uvr.union_id, uvr.tag);
+    Pattern *const *children = p->children;
+    u32 n_children = p->n_children;
+    if (n_children == 1 && p->children[0] &&
+        p->children[0]->kind == PatKind::Tuple && payload &&
+        p->children[0]->n_children == payload->size()) {
+      children = p->children[0]->children;
+      n_children = p->children[0]->n_children;
+    }
+    for (u32 i = 0; i < n_children; i++) {
+      SType ety = (payload && i < payload->size()) ? (*payload)[i]
+                                                   : st(SKind::FInt, 64);
+      if (ety.k == SKind::Unit)
+        ety = st(SKind::FInt, 64);
+      ValueId child = emit_union_get_field(scrut, uvr.tag, i, ety);
+      visit(children[i], child, ety);
+    }
+  }
+
   // Walk a BitsConcat pattern's children, calling `visit(child, slice,
   // width)` once per sub-pattern with the corresponding bit slice from
   // `scrut`. Returns false (without calling `visit`) if the scrutinee
@@ -2114,22 +2145,6 @@ private:
         // No sub-patterns: the tag check is the whole answer.
         if (p->n_children == 0)
           return tag_match;
-        // `Pair((a, b))` shape: the user wrapped the payload pattern
-        // in an explicit tuple. sema flattened the variant's tuple
-        // payload into N separate fields, so a 1-child Constructor
-        // pattern whose only child is a Tuple of N elements maps
-        // onto the same flat payload list. Walk the inner tuple's
-        // children rather than the wrapper.
-        const std::vector<SType> *payload =
-            union_variant_payload(uvr->union_id, uvr->tag);
-        Pattern *const *children = p->children;
-        u32 n_children = p->n_children;
-        if (n_children == 1 && p->children[0] &&
-            p->children[0]->kind == PatKind::Tuple && payload &&
-            p->children[0]->n_children == payload->size()) {
-          children = p->children[0]->children;
-          n_children = p->children[0]->n_children;
-        }
         // The payload sub-pattern tests can't run unconditionally:
         // emit_union_get_field at the variant's tag interprets
         // whatever bytes are in the payload as the variant's
@@ -2150,19 +2165,12 @@ private:
         emit_cond_br(tag_match, bb_check, bb_fail);
         emit_label(bb_check);
         ValueId sub_acc = emit_const_int(1, 1);
-        for (u32 i = 0; i < n_children; i++) {
-          SType ety = (payload && i < payload->size()) ? (*payload)[i]
-                                                       : st(SKind::FInt, 64);
-          // Polymorphic variant payload ('a) lowers to Unit; the actual
-          // i64 storage carries an int / pointer just fine, so re-read
-          // it as i64 here. Without this the bind site stores a Unit
-          // value and downstream loads return zero.
-          if (ety.k == SKind::Unit)
-            ety = st(SKind::FInt, 64);
-          ValueId child = emit_union_get_field(scrut, uvr->tag, i, ety);
-          ValueId sub = test_pattern(children[i], child, ety);
-          sub_acc = emit_bool_op(IKind::And, sub_acc, sub);
-        }
+        walk_union_payload_fields(
+            p, *uvr, scrut,
+            [&](Pattern *child, ValueId field_v, SType field_ty) {
+              ValueId sub = test_pattern(child, field_v, field_ty);
+              sub_acc = emit_bool_op(IKind::And, sub_acc, sub);
+            });
         emit_store(slot, sub_acc, st(SKind::Bool));
         emit_br(bb_join);
         emit_label(bb_fail);
@@ -2312,31 +2320,11 @@ private:
       // declared SIR type via UnionGetField.
       if (auto *uvr = union_variant_for(p->name.id);
           uvr && scrut_ty.k == SKind::Union) {
-        const std::vector<SType> *payload =
-            union_variant_payload(uvr->union_id, uvr->tag);
-        // Same `Pair((a, b))` unwrap as the test_pattern path: a
-        // 1-child Constructor whose only child is a Tuple of N
-        // elements maps onto the variant's flat N-element payload.
-        Pattern *const *children = p->children;
-        u32 n_children = p->n_children;
-        if (n_children == 1 && p->children[0] &&
-            p->children[0]->kind == PatKind::Tuple && payload &&
-            p->children[0]->n_children == payload->size()) {
-          children = p->children[0]->children;
-          n_children = p->children[0]->n_children;
-        }
-        for (u32 i = 0; i < n_children; i++) {
-          SType ety = (payload && i < payload->size()) ? (*payload)[i]
-                                                       : st(SKind::FInt, 64);
-          // See test_pattern's matching comment: a polymorphic 'a
-          // payload type lowers to Unit, but the underlying storage
-          // is a plain i64. Read it as such so the binding carries a
-          // real value instead of a vacuous Unit.
-          if (ety.k == SKind::Unit)
-            ety = st(SKind::FInt, 64);
-          ValueId child = emit_union_get_field(scrut, uvr->tag, i, ety);
-          bind_pattern_locals(children[i], child, ety);
-        }
+        walk_union_payload_fields(
+            p, *uvr, scrut,
+            [&](Pattern *child, ValueId field_v, SType field_ty) {
+              bind_pattern_locals(child, field_v, field_ty);
+            });
       } else {
         // Extraction isn't possible (scrut isn't a union value).
         // Bind each sub-pattern to a fresh zero so the body can lower.
