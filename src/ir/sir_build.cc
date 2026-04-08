@@ -4254,10 +4254,17 @@ private:
       return emit_op(IKind::VecLit, vt, vals);
     }
     case ExprKind::StructLit: {
-      // Use the surrounding expected type to find the struct, so the
-      // field order matches the declaration regardless of source order.
+      // Identify the struct so we can lay fields out in declaration
+      // order. Prefer sema's elaborated `e->type` (which already
+      // does the field-set lookup), then the surrounding expected
+      // type, then fall back to a fresh field-set walk.
       u32 struct_id = 0;
-      if (!expected_ty_stack_.empty() &&
+      if (e->type) {
+        const Type *eat = static_cast<const Type *>(e->type);
+        if (eat->kind == TypeKind::Tuple && eat->struct_name_id != 0)
+          struct_id = eat->struct_name_id;
+      }
+      if (!struct_id && !expected_ty_stack_.empty() &&
           expected_ty_stack_.back().k == SKind::Tuple) {
         struct_id = expected_ty_stack_.back().struct_name_id;
       }
@@ -4267,9 +4274,10 @@ private:
         if (it != prog_.structs.end())
           si = &it->second;
       }
-      // No surrounding expected type — try to identify the struct by
-      // its field set. Match the first registered struct whose field
-      // names exactly match (as a set) the literal's field names.
+      // Fallback: identify the struct by its field set. Sema usually
+      // already did this, but top-level register inits and similar
+      // contexts where sema doesn't walk the expression body still
+      // arrive here unannotated.
       if (!si) {
         for (const auto &kv : prog_.structs) {
           const StructInfo &cand = kv.second;
