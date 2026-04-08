@@ -1431,12 +1431,54 @@ private:
             return emit(std::move(mk));
           }
         }
+        // Overload resolution: if `name` is an overload set, pick the
+        // first alternative whose first param type matches the call's
+        // first arg SIR type. Falls back to the first alternative if
+        // nothing matches. We rewrite e->name and re-enter the
+        // funcs_by_name lookup below.
+        uint32_t resolved_id = e->name.id;
+        {
+          auto oit = prog_.overloads.find(e->name.id);
+          if (oit != prog_.overloads.end() && !oit->second.empty()) {
+            // Compute the first arg's SIR type by lowering it once.
+            // Walk the children to find a representative arg type.
+            SType first_arg_ty = st(SKind::Unit);
+            if (e->n_children > 0) {
+              ValueId v0 = lower_expr(e->children[0]);
+              first_arg_ty = value_ty_for(v0);
+              // Note: lower_expr emits instructions; we'll rely on
+              // value-numbering and let the chosen alternative use the
+              // same value at the actual call.
+              (void)v0;
+            }
+            uint32_t pick = oit->second[0];
+            for (uint32_t alt_id : oit->second) {
+              auto fit = prog_.globals.find(alt_id);
+              if (fit == prog_.globals.end() || !fit->second ||
+                  fit->second->kind != TypeKind::Fn) continue;
+              const Type *fn = fit->second;
+              if (fn->n_children == 0) continue;
+              SType pty = lower_type_into(out_, fn->children[0]);
+              // For tuple-shaped param sigs, peek at the first element.
+              if (pty.k == SKind::Tuple && pty.n_elems > 0) {
+                pty = pty.elems[0];
+              }
+              if (pty.k == first_arg_ty.k &&
+                  (pty.width == 0 || first_arg_ty.width == 0 ||
+                   pty.width == first_arg_ty.width)) {
+                pick = alt_id;
+                break;
+              }
+            }
+            resolved_id = pick;
+          }
+        }
         // User-defined function: specialize on the call-site arg types.
         // Lower the args, gather their concrete SIR types, look up or
         // build a specialization with that signature. Unit-typed args
         // are dropped so the LLVM function doesn't end up with a
         // void parameter.
-        auto user_it = funcs_by_name_.find(e->name.id);
+        auto user_it = funcs_by_name_.find(resolved_id);
         if (user_it != funcs_by_name_.end()) {
           FunDef *callee_fd = user_it->second;
           // Build a list of expected SIR types from the callee's

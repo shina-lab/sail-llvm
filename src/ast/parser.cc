@@ -361,20 +361,42 @@ private:
 
   Decl *parse_overload(SourceLoc start) {
     expect(TokKind::Kw_overload, "'overload'");
-    // overload name = { id1, id2, ... }  OR  overload op = {a, b, c}
     if (at(TokKind::Kw_operator)) advance();
-    // Skip the rest of the line up to a meaningful terminator.
-    int depth = 0;
-    while (!at(TokKind::Eof)) {
-      if (at(TokKind::LBrace)) depth++;
-      else if (at(TokKind::RBrace)) {
-        if (depth > 0) { depth--; advance(); if (depth == 0) break; continue; }
-        break;
-      } else if (depth == 0 && at_top_level_decl_start()) break;
+    Symbol overload_name{0};
+    if (at(TokKind::Ident)) {
+      overload_name = peek().value;
+      advance();
+    } else if (!at(TokKind::Equal)) {
+      // Operator overload: any non-`=` token (single or two-char) is
+      // accepted as the operator name. We use its source spelling so
+      // that distinct operators don't collide.
+      overload_name = interner_.intern(tok_kind_name(peek().kind));
       advance();
     }
+    expect(TokKind::Equal, "'='");
+    expect(TokKind::LBrace, "'{'");
+    std::vector<Symbol> alts;
+    while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+      if (at(TokKind::Ident)) {
+        alts.push_back(peek().value);
+        advance();
+      } else {
+        advance();
+      }
+      if (!consume(TokKind::Comma)) {
+        if (!at(TokKind::RBrace)) advance();
+      }
+    }
+    expect(TokKind::RBrace, "'}'");
     Decl *d = arena_.make<Decl>();
     d->kind = DeclKind::Overload;
+    d->name = overload_name;
+    d->bf_n_fields = uint32_t(alts.size());
+    if (!alts.empty()) {
+      Symbol *na = arena_.make_array<Symbol>(alts.size());
+      for (size_t i = 0; i < alts.size(); i++) na[i] = alts[i];
+      d->bf_field_names = na;  // reuse field for alt list
+    }
     d->range = range_from(start);
     return d;
   }

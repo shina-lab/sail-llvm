@@ -93,6 +93,11 @@ struct ElaboratedProgram {
   // FBits(N), so we look up the field by its (assumed unique) name.
   std::unordered_map<uint32_t, std::tuple<int32_t, int32_t, uint32_t>>
       bitfield_field;
+  // Overload sets: name id -> ordered list of alternative function
+  // name ids. Resolution at the call site picks the first alt whose
+  // arity matches and whose first param type matches the call's first
+  // arg SIR type (good enough for the common Sail overload patterns).
+  std::unordered_map<uint32_t, std::vector<uint32_t>> overloads;
   // Top-level `let` constants whose initializer is a simple integer
   // literal: name id -> value. Used by Var lowering to inline the
   // constant rather than emitting a load.

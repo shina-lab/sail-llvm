@@ -196,6 +196,7 @@ public:
             d->kind == DeclKind::EnumDef ||
             d->kind == DeclKind::TypeAlias ||
             d->kind == DeclKind::Bitfield ||
+            d->kind == DeclKind::Overload ||
             d->kind == DeclKind::RegisterDef) {
           register_decl(d);
         }
@@ -211,6 +212,7 @@ public:
             d->kind != DeclKind::EnumDef &&
             d->kind != DeclKind::TypeAlias &&
             d->kind != DeclKind::Bitfield &&
+            d->kind != DeclKind::Overload &&
             d->kind != DeclKind::RegisterDef) {
           register_decl(d);
         }
@@ -466,6 +468,16 @@ private:
             d->type ? lower_type_node(d->type, arena_, out_) : unknown();
         out_->globals[d->name.id] = rt;
         out_->registers[d->name.id] = rt;
+        break;
+      }
+      case DeclKind::Overload: {
+        if (d->name.valid() && d->bf_n_fields > 0 && d->bf_field_names) {
+          std::vector<uint32_t> alts;
+          for (uint32_t i = 0; i < d->bf_n_fields; i++) {
+            alts.push_back(d->bf_field_names[i].id);
+          }
+          out_->overloads[d->name.id] = std::move(alts);
+        }
         break;
       }
       case DeclKind::Bitfield: {
