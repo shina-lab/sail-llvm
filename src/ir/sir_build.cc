@@ -1150,6 +1150,17 @@ private:
     return lower_type_into(out_, static_cast<const Type *>(e->type));
   }
 
+  // Look up a register's declared type and lower it through the
+  // sema-Type → SIR-SType bridge. Returns Unit when the name isn't a
+  // register. Wraps the four sites that did the same prog_.registers
+  // lookup + lower_type_into pair inline.
+  SType register_ty(u32 reg_id) {
+    auto it = prog_.registers.find(reg_id);
+    if (it == prog_.registers.end())
+      return st(SKind::Unit);
+    return lower_type_into(out_, it->second);
+  }
+
   SType value_ty_for(ValueId v) {
     if (v == kInvalidValue)
       return st(SKind::Unit);
@@ -1527,8 +1538,7 @@ private:
       return kInvalidValue;
     if (lhs->kind == ExprKind::Var) {
       u32 base_id = lhs->name.id;
-      if (prog_.registers.find(base_id) != prog_.registers.end()) {
-        SType rty = lower_type_into(out_, prog_.registers.at(base_id));
+      if (SType rty = register_ty(base_id); rty.k != SKind::Unit) {
         ValueId v = coerce(new_val, rty);
         emit_reg_store(base_id, rty, v);
         return kInvalidValue;
@@ -1678,8 +1688,8 @@ private:
   VarSink load_var_sink(u32 base_id) {
     VarSink s;
     s.base_id = base_id;
-    if (prog_.registers.find(base_id) != prog_.registers.end()) {
-      s.ty = lower_type_into(out_, prog_.registers.at(base_id));
+    if (SType rty = register_ty(base_id); rty.k != SKind::Unit) {
+      s.ty = rty;
       s.value = emit_reg_load(base_id, s.ty);
       s.kind = VarSink::kReg;
       s.ok = true;
@@ -3958,7 +3968,7 @@ private:
           // Unit (couldn't infer a real type), substitute a zero of
           // the register's type so we don't end up with an LLVM
           // `store void` which is illegal.
-          SType rty = lower_type_into(out_, prog_.registers.at(lhs->name.id));
+          SType rty = register_ty(lhs->name.id);
           if (rty.k == SKind::Unit)
             rty = st(SKind::FInt, 64);
           ValueId rhs2 = rhs;
@@ -4039,8 +4049,7 @@ private:
       if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
           lhs->value->kind == ExprKind::Var && lhs->idx_lo && !lhs->idx_hi) {
         u32 bid = lhs->value->name.id;
-        if (prog_.registers.find(bid) != prog_.registers.end()) {
-          SType bt = lower_type_into(out_, prog_.registers.at(bid));
+        if (SType bt = register_ty(bid); bt.k != SKind::Unit) {
           is_vector_base = (bt.k == SKind::Vector);
         } else {
           auto mit = mutables_.find(bid);
@@ -4742,8 +4751,7 @@ private:
       //   3. surrounding expected type (only as a last-resort fallback,
       //      because the function-level expected type can leak into
       //      unrelated nested ifs and force the wrong slot type).
-      Type *eat = static_cast<Type *>(e->type);
-      SType result_ty = lower_type_into(out_, eat);
+      SType result_ty = sema_ty(e);
       ValueId cond = lower_expr(e->cond);
       cond = coerce(cond, st(SKind::Bool));
       u32 bb_then = cur_->fresh_block();
