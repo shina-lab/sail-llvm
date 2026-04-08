@@ -592,6 +592,18 @@ private:
     return i < fn->n_children ? fn->children[i] : nullptr;
   }
 
+  // Number of source-level parameters in a sema Fn type, with the
+  // same `(A,B) -> C` Tuple-unwrap convention sema_param_at uses.
+  static u32 sema_param_count(const Type *fn) {
+    if (!fn || fn->kind != TypeKind::Fn)
+      return 0;
+    if (fn->n_children == 1 && fn->children[0] &&
+        fn->children[0]->kind == TypeKind::Tuple) {
+      return fn->children[0]->n_children;
+    }
+    return fn->n_children;
+  }
+
   // True iff a call-site arg of SIR type `aty` is compatible with a
   // source-level parameter declared as sema `Type *pt`. Used by both
   // overload-set resolution paths to compare lowered call args
@@ -3091,13 +3103,7 @@ private:
             const Type *fn = fn_global(alt_id);
             if (!fn || fn->n_children == 0)
               continue;
-            u32 src_n = 0;
-            if (fn->n_children == 1 && fn->children[0] &&
-                fn->children[0]->kind == TypeKind::Tuple) {
-              src_n = fn->children[0]->n_children;
-            } else {
-              src_n = fn->n_children;
-            }
+            u32 src_n = sema_param_count(fn);
             // Implicit params lower to TypeKind::Unknown.
             u32 implicit_n = 0;
             for (u32 k = 0; k < src_n; k++) {
