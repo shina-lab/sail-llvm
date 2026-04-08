@@ -223,10 +223,8 @@ enum class DeclKind : u8 {
   Mapping,
   Bitfield,
   Overload,
-  Infix,
   Constraint,
   Fixity,
-  Operator,
 };
 
 struct Param {

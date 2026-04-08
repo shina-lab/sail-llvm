@@ -141,14 +141,10 @@ const char *decl_kind_str(DeclKind k) {
     return "Bitfield";
   case DeclKind::Overload:
     return "Overload";
-  case DeclKind::Infix:
-    return "Infix";
   case DeclKind::Constraint:
     return "Constraint";
   case DeclKind::Fixity:
     return "Fixity";
-  case DeclKind::Operator:
-    return "Operator";
   }
   return "?";
 }
