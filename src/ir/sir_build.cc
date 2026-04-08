@@ -1298,6 +1298,17 @@ private:
     return emit(std::move(c));
   }
 
+  // Build a UnionMake for the variant at (union_id, tag) carrying the
+  // given payload values. The result type is the union's SIR type.
+  ValueId emit_union_make(u32 union_id, i64 tag, std::vector<ValueId> args) {
+    SInstr mk;
+    mk.k = IKind::UnionMake;
+    mk.ty = out_->make_union_ty(union_id);
+    mk.int_val = tag;
+    mk.args = std::move(args);
+    return emit(std::move(mk));
+  }
+
   // Emit a UnionGetField extraction at (tag, field_idx) with the
   // declared element type. Used by both pattern testing and binding
   // sites — keeps the int_val/int_val2 encoding in one place.
@@ -2312,11 +2323,7 @@ private:
       // don't need to know variant byte sizes here.
       auto uvr = prog_.union_variant_ref.find(e->name.id);
       if (uvr != prog_.union_variant_ref.end() && uvr->second.arity == 0) {
-        SInstr mk;
-        mk.k = IKind::UnionMake;
-        mk.ty = out_->make_union_ty(uvr->second.union_id);
-        mk.int_val = uvr->second.tag;
-        return emit(std::move(mk));
+        return emit_union_make(uvr->second.union_id, uvr->second.tag, {});
       }
       // Type variable in expression position (`'n`, `'eb`, ...).
       // If the current spec bound this typevar to a width, return
@@ -2750,12 +2757,7 @@ private:
           }
           vals.push_back(v);
         }
-        SInstr mk;
-        mk.k = IKind::UnionMake;
-        mk.ty = out_->make_union_ty(uref.union_id);
-        mk.int_val = uref.tag;
-        mk.args = std::move(vals);
-        return emit(std::move(mk));
+        return emit_union_make(uref.union_id, uref.tag, std::move(vals));
       }
       // Overload resolution: walk every alternative and pick the
       // first one whose declared parameter list (after deciding
