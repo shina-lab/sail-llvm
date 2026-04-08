@@ -87,6 +87,17 @@ int emit_dump(const std::string &text, const std::string &out_path) {
   return 0;
 }
 
+// If `diag` accumulated errors, print them and return true; the caller
+// then propagates a failure exit code. Replaces the
+// `if (diag.has_errors()) { diag.print_all(); return 1; }` triple that
+// guards every pipeline stage.
+bool report_if_errors(DiagEngine &diag) {
+  if (!diag.has_errors())
+    return false;
+  diag.print_all();
+  return true;
+}
+
 } // namespace
 
 int run_driver(const DriverOptions &opts) {
@@ -140,10 +151,8 @@ int run_driver(const DriverOptions &opts) {
         diag.absorb(local);
       });
 
-  if (diag.has_errors()) {
-    diag.print_all();
+  if (report_if_errors(diag))
     return 1;
-  }
 
   // ---- Parallel parse ----
   // Each file gets its own arena so threads don't fight over allocations.
@@ -160,10 +169,8 @@ int run_driver(const DriverOptions &opts) {
     std::lock_guard<std::mutex> lk(diag_mtx);
     diag.absorb(local);
   });
-  if (diag.has_errors()) {
-    diag.print_all();
+  if (report_if_errors(diag))
     return 1;
-  }
 
   if (opts.parse_only) {
     diag.print_all();
@@ -178,10 +185,8 @@ int run_driver(const DriverOptions &opts) {
   // ---- Type check ----
   ElaboratedProgram prog;
   type_check(files, type_arena, interner, diag, &prog);
-  if (diag.has_errors()) {
-    diag.print_all();
+  if (report_if_errors(diag))
     return 1;
-  }
 
   if (opts.check_only) {
     diag.print_all(); // print warnings
@@ -196,10 +201,8 @@ int run_driver(const DriverOptions &opts) {
   // ---- Build SIR ----
   SModule module;
   build_sir(files, prog, interner, diag, &module);
-  if (diag.has_errors()) {
-    diag.print_all();
+  if (report_if_errors(diag))
     return 1;
-  }
 
   if (opts.dump_sir) {
     diag.print_all(); // print warnings
