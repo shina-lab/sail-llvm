@@ -121,6 +121,29 @@ private:
     return d;
   }
 
+  // Build a Call expression with the given callee name and arguments,
+  // arena-copying the argument list. Used by binop / unary lowering,
+  // list-literal Cons chains, and the assert / postfix-call sites.
+  Expr *make_call(Symbol callee, std::initializer_list<Expr *> args,
+                  SourceRange range) {
+    Expr *call = make_expr(ExprKind::Call);
+    call->name = callee;
+    call->n_children = u32(args.size());
+    call->children = arena_.copy_array(args.begin(), args.size());
+    call->range = range;
+    return call;
+  }
+
+  Expr *make_call(Symbol callee, const std::vector<Expr *> &args,
+                  SourceRange range) {
+    Expr *call = make_expr(ExprKind::Call);
+    call->name = callee;
+    call->n_children = u32(args.size());
+    call->children = arena_.copy_array(args.data(), args.size());
+    call->range = range;
+    return call;
+  }
+
   // Drain tokens until the matching close, tracking nesting of all
   // bracket pairs (`()`, `[]`, `{}`). The opening bracket must already
   // have been consumed by the caller; the matching `close` is consumed
@@ -1753,15 +1776,9 @@ private:
       // and recurses with prec + 1.
       int next_min = (op == TokKind::ColonColon) ? prec : prec + 1;
       Expr *rhs = parse_expr_binop(next_min);
-      Expr *call = make_expr(ExprKind::Call);
-      call->name = interner_.intern(infix_name(op));
-      Expr *args[2] = {lhs, rhs};
-      call->n_children = 2;
-      call->children = arena_.copy_array<Expr *>(args, 2);
-      call->range.begin = lhs->range.begin;
-      call->range.end = peek().loc;
       (void)op_loc;
-      lhs = call;
+      lhs = make_call(interner_.intern(infix_name(op)), {lhs, rhs},
+                      {lhs->range.begin, peek().loc});
     }
     return lhs;
   }
@@ -1772,15 +1789,9 @@ private:
       SourceLoc start = peek().loc;
       advance();
       Expr *operand = parse_expr_unary();
-      Expr *e = make_expr(ExprKind::Call);
-      e->name = interner_.intern(
+      Symbol name = interner_.intern(
           op == TokKind::Minus ? "neg" : (op == TokKind::Bang ? "not" : "~"));
-      Expr *args[1] = {operand};
-      e->n_children = 1;
-      e->children = arena_.copy_array<Expr *>(args, 1);
-      e->range.begin = start;
-      e->range.end = peek().loc;
-      return e;
+      return make_call(name, {operand}, {start, peek().loc});
     }
     return parse_expr_postfix();
   }
@@ -1799,13 +1810,7 @@ private:
             args.push_back(parse_expr());
         }
         expect(TokKind::RParen);
-        Expr *call = make_expr(ExprKind::Call);
-        call->name = e ? e->name : Symbol{};
-        call->n_children = u32(args.size());
-        call->children = arena_.copy_array(args.data(), args.size());
-        call->range.begin = start;
-        call->range.end = peek().loc;
-        e = call;
+        e = make_call(e ? e->name : Symbol{}, args, {start, peek().loc});
       } else if (at(TokKind::Dot) && peek(1).kind == TokKind::Ident) {
         advance(); // .
         Expr *f = make_expr(ExprKind::Field);
@@ -1983,19 +1988,11 @@ private:
           }
         }
         // Build Cons(e0, Cons(e1, ..., Cons(eN, Nil()))) from the right.
-        Expr *acc = make_expr(ExprKind::Call);
-        acc->name = interner_.intern("Nil");
-        acc->n_children = 0;
-        acc->range = range_from(start);
-        for (size_t i = elems.size(); i > 0; i--) {
-          Expr *cons = make_expr(ExprKind::Call);
-          cons->name = interner_.intern("Cons");
-          Expr *args[2] = {elems[i - 1], acc};
-          cons->n_children = 2;
-          cons->children = arena_.copy_array<Expr *>(args, 2);
-          cons->range = range_from(start);
-          acc = cons;
-        }
+        Symbol nil_sym = interner_.intern("Nil");
+        Symbol cons_sym = interner_.intern("Cons");
+        Expr *acc = make_call(nil_sym, {}, range_from(start));
+        for (size_t i = elems.size(); i > 0; i--)
+          acc = make_call(cons_sym, {elems[i - 1], acc}, range_from(start));
         return acc;
       }
       // Vector literal [e, e, ...]
@@ -2165,12 +2162,8 @@ private:
           args.push_back(parse_expr());
       }
       expect(TokKind::RParen);
-      Expr *e = make_expr(ExprKind::Call);
-      e->name = interner_.intern("sail_assert");
-      e->n_children = u32(args.size());
-      e->children = arena_.copy_array(args.data(), args.size());
-      e->range = range_from(start);
-      return e;
+      return make_call(interner_.intern("sail_assert"), args,
+                       range_from(start));
     }
     if (consume(TokKind::Kw_foreach)) {
       // foreach (i from lo to hi [by step]) body
