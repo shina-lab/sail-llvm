@@ -1085,6 +1085,16 @@ private:
         bind_pattern(p->inner, t);
       break;
     case PatKind::Tuple:
+      // For a real Tuple scrutinee type, bind each child to the
+      // corresponding element type instead of Unknown so subsequent
+      // reads of the bound names see real types.
+      for (u32 i = 0; i < p->n_children; i++) {
+        Type *ct = (t && t->kind == TypeKind::Tuple && i < t->n_children)
+                       ? t->children[i]
+                       : unknown();
+        bind_pattern(p->children[i], ct);
+      }
+      break;
     case PatKind::Constructor:
     case PatKind::BitsConcat:
       for (u32 i = 0; i < p->n_children; i++)
