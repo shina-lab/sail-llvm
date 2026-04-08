@@ -1,0 +1,19 @@
+// In-place vector element update on a register and a mutable local.
+// `mem[i] = ...` was previously dropped silently because Index was not
+// a recognised LHS form in the Assign lowering.
+
+default Order dec
+
+register mem : vector(8, dec, int)
+
+function main() = {
+  foreach (i from 0 to 7)
+    mem[i] = i * i;
+  foreach (i from 0 to 7)
+    print_int(mem[i]);
+  var local : vector(4, dec, int) = [10, 20, 30, 40];
+  local[0] = 100;
+  local[2] = local[1] + local[3];
+  foreach (i from 0 to 3)
+    print_int(local[i])
+}

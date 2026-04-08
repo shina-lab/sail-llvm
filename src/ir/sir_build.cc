@@ -1601,7 +1601,66 @@ private:
           }
           return kInvalidValue;
         }
-        // Other LHS forms (Index, Call setter) deferred.
+        // Index assignment: x[i] = rhs. Supports register and local
+        // vector bases. Lowers to load + alloca + GEP + element store +
+        // writeback. The index is evaluated to an i64.
+        if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
+            lhs->value->kind == ExprKind::Var && lhs->idx_lo && !lhs->idx_hi) {
+          uint32_t base_id = lhs->value->name.id;
+          ValueId base_val = kInvalidValue;
+          SType base_ty;
+          enum { kReg, kMut, kImm } sink_kind = kImm;
+          ValueId mut_slot = kInvalidValue;
+          if (prog_.registers.find(base_id) != prog_.registers.end()) {
+            base_ty = lower_type_into(out_, prog_.registers.at(base_id));
+            SInstr ld;
+            ld.k = IKind::RegLoad;
+            ld.ty = base_ty;
+            ld.str_val = Symbol{base_id};
+            base_val = emit(std::move(ld));
+            sink_kind = kReg;
+          } else {
+            auto mit = mutables_.find(base_id);
+            if (mit != mutables_.end()) {
+              base_ty = mit->second.ty;
+              base_val = emit_load(mit->second.slot, base_ty);
+              mut_slot = mit->second.slot;
+              sink_kind = kMut;
+            } else {
+              auto lit = locals_.find(base_id);
+              if (lit == locals_.end()) return kInvalidValue;
+              base_val = lit->second;
+              base_ty = value_ty_for(base_val);
+              sink_kind = kImm;
+            }
+          }
+          if (base_ty.k != SKind::Vector) return kInvalidValue;
+          ValueId idx_v = lower_expr(lhs->idx_lo);
+          idx_v = coerce(idx_v, st(SKind::FInt, 64));
+          SType elem_ty = (base_ty.elems && base_ty.n_elems > 0)
+                              ? base_ty.elems[0]
+                              : st(SKind::FInt, 64);
+          ValueId new_elem = coerce(rhs, elem_ty);
+          SInstr upd;
+          upd.k = IKind::VecUpdate;
+          upd.ty = base_ty;
+          upd.args = {base_val, idx_v, new_elem};
+          ValueId updated = emit(std::move(upd));
+          if (sink_kind == kReg) {
+            SInstr st_;
+            st_.k = IKind::RegStore;
+            st_.ty = base_ty;
+            st_.args = {updated};
+            st_.str_val = Symbol{base_id};
+            cur_->instrs.push_back(std::move(st_));
+          } else if (sink_kind == kMut) {
+            emit_store(mut_slot, updated, base_ty);
+          } else {
+            locals_[base_id] = updated;
+          }
+          return kInvalidValue;
+        }
+        // Other LHS forms (Call setter) deferred.
         return kInvalidValue;
       }
       case ExprKind::Tuple: {

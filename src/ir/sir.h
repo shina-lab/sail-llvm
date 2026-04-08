@@ -78,6 +78,10 @@ enum class IKind : uint8_t {
   // Vector literal: i.args = element values, i.ty = vector SType.
   // Lowered as a chain of insertvalue from undef.
   VecLit,
+  // Vector element update: result is a copy of args[0] (the vector)
+  // with element args[1] (the index) replaced by args[2]. Lowered
+  // via alloca + store + GEP + element store + load.
+  VecUpdate,
 };
 
 struct SInstr {

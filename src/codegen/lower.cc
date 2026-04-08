@@ -741,6 +741,48 @@ private:
                 ", ptr %" + std::to_string(n_ep) + "\n";
         break;
       }
+      case IKind::VecUpdate: {
+        // alloca, store, GEP to element, store new element, load full.
+        defer_result_realloc(i.result);
+        SType vec_ty = value_ty_for_emit(i.args[0]);
+        SType elem_ty = (vec_ty.elems && vec_ty.n_elems > 0)
+                            ? vec_ty.elems[0]
+                            : st(SKind::FInt, 64);
+        if (elem_ty.k == SKind::Unit) elem_ty = st(SKind::FInt, 64);
+        SType idx_ty = value_ty_for_emit(i.args[1]);
+        std::string idx_ref = widen_for_emit(i.args[1], idx_ty, 64);
+        std::string vec_text = llvm_type(vec_ty);
+        uint32_t n_slot = next_llvm_num_++;
+        out_ += "  %" + std::to_string(n_slot) + " = alloca " + vec_text +
+                "\n";
+        out_ += "  store " + vec_text + " " + val_ref(i.args[0]) +
+                ", ptr %" + std::to_string(n_slot) + "\n";
+        uint32_t n_ep = next_llvm_num_++;
+        out_ += "  %" + std::to_string(n_ep) + " = getelementptr " +
+                vec_text + ", ptr %" + std::to_string(n_slot) +
+                ", i64 0, i64 " + idx_ref + "\n";
+        // Store the new element. For numeric element types run the
+        // value through widen_for_emit so we don't store an i32 into
+        // an i64 slot. For aggregate elements (struct, tuple, string),
+        // use the value reference directly — widening would replace
+        // it with a literal 0 placeholder.
+        std::string new_ref;
+        if (elem_ty.k == SKind::FInt || elem_ty.k == SKind::FBits ||
+            elem_ty.k == SKind::Bool) {
+          uint32_t ew = type_width(elem_ty);
+          if (ew == 0) ew = 64;
+          SType new_src_ty = value_ty_for_emit(i.args[2]);
+          new_ref = widen_for_emit(i.args[2], new_src_ty, ew);
+        } else {
+          new_ref = val_ref(i.args[2]);
+        }
+        out_ += "  store " + llvm_type(elem_ty) + " " + new_ref +
+                ", ptr %" + std::to_string(n_ep) + "\n";
+        finalize_deferred_result();
+        out_ += "  " + val_ref(i.result) + " = load " + vec_text +
+                ", ptr %" + std::to_string(n_slot) + "\n";
+        break;
+      }
       case IKind::TupleField: {
         auto vt = value_ty_.find(i.args[0]);
         SType src_ty = vt != value_ty_.end() ? vt->second : st(SKind::Unit);
