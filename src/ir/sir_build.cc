@@ -2682,25 +2682,26 @@ private:
         mk.args = std::move(vals);
         return emit(std::move(mk));
       }
-      // Overload resolution: if `name` is an overload set, pick the
-      // first alternative whose first param type matches the call's
-      // first arg SIR type. Falls back to the first alternative if
-      // nothing matches. We rewrite e->name and re-enter the
-      // funcs_by_name lookup below.
+      // Overload resolution: walk every alternative and pick the
+      // first one whose declared parameter list (after deciding
+      // whether to elide leading implicit params) structurally
+      // matches *all* the call args' SIR types. Falls back to the
+      // first alternative if nothing matches. The full-arg walk
+      // matters for sail-x86's `v` overload, where read_gpr,
+      // read_gpr_ref and read_rm_val all share an int first arg
+      // (the explicit os) but differ on the second arg
+      // (gpr_idx int / GPRRef struct / RM Union).
       u32 resolved_id = e->name.id;
       {
         auto oit = prog_.overloads.find(e->name.id);
         if (oit != prog_.overloads.end() && !oit->second.empty()) {
-          // Compute the first arg's SIR type by lowering it once.
-          // Walk the children to find a representative arg type.
-          SType first_arg_ty = st(SKind::Unit);
-          if (e->n_children > 0) {
-            ValueId v0 = lower_expr(e->children[0]);
-            first_arg_ty = value_ty_for(v0);
-            // Note: lower_expr emits instructions; we'll rely on
-            // value-numbering and let the chosen alternative use the
-            // same value at the actual call.
-            (void)v0;
+          // Lower every arg once so we can read its SIR type for
+          // comparison. Value numbering keeps the lowering dup-free.
+          std::vector<SType> arg_tys;
+          arg_tys.reserve(e->n_children);
+          for (u32 ci = 0; ci < e->n_children; ci++) {
+            ValueId av = lower_expr(e->children[ci]);
+            arg_tys.push_back(value_ty_for(av));
           }
           u32 pick = oit->second[0];
           for (u32 alt_id : oit->second) {
@@ -2711,35 +2712,78 @@ private:
             const Type *fn = fit->second;
             if (fn->n_children == 0)
               continue;
-            SType pty = lower_type_into(out_, fn->children[0]);
-            // For tuple-shaped param sigs, walk past any leading
-            // Unknown elements — those come from `implicit('n)`
-            // params lowering to TypeKind::Unknown — and peek at
-            // the first source-visible param. Without this skip,
-            // every overload alternative whose first param is
-            // implicit appears identical (Unknown), and the
-            // picker falls back to the first alternative
-            // regardless of which one actually matches the
-            // call's first arg.
-            if (pty.k == SKind::Tuple && pty.n_elems > 0) {
-              u32 off = 0;
-              while (off < pty.n_elems && pty.elems[off].k == SKind::Unit)
-                off++;
-              if (off < pty.n_elems)
-                pty = pty.elems[off];
-              else
-                pty = pty.elems[0];
-            }
-            if (pty.k == first_arg_ty.k &&
-                (pty.width == 0 || first_arg_ty.width == 0 ||
-                 pty.width == first_arg_ty.width)) {
-              // Tuple-typed args (structs like GPRRef vs MemRef)
-              // additionally need their struct_name_id to match.
-              if (pty.k == SKind::Tuple &&
-                  pty.struct_name_id != first_arg_ty.struct_name_id &&
-                  pty.struct_name_id != 0 && first_arg_ty.struct_name_id != 0) {
-                continue;
+            // The parser stores f(A,B)->C as Fn{[Tuple{A,B}], C}
+            // but f(A)->C as Fn{[A], C} (no tuple wrapper for
+            // arity 1). Use a small helper that handles both
+            // shapes.
+            auto src_param_at = [&](u32 i) -> const Type * {
+              if (fn->n_children == 1 && fn->children[0] &&
+                  fn->children[0]->kind == TypeKind::Tuple) {
+                const Type *tup = fn->children[0];
+                return i < tup->n_children ? tup->children[i] : nullptr;
               }
+              return i < fn->n_children ? fn->children[i] : nullptr;
+            };
+            u32 src_n = 0;
+            if (fn->n_children == 1 && fn->children[0] &&
+                fn->children[0]->kind == TypeKind::Tuple) {
+              src_n = fn->children[0]->n_children;
+            } else {
+              src_n = fn->n_children;
+            }
+            // Implicit params lower to TypeKind::Unknown.
+            u32 implicit_n = 0;
+            for (u32 k = 0; k < src_n; k++) {
+              const Type *t = src_param_at(k);
+              if (t && t->kind == TypeKind::Unknown)
+                implicit_n++;
+              else
+                break;
+            }
+            bool elided = (src_n - implicit_n) == arg_tys.size();
+            bool explicit_match = src_n == arg_tys.size();
+            if (!elided && !explicit_match)
+              continue;
+            bool all_match = true;
+            for (u32 ai = 0; ai < arg_tys.size(); ai++) {
+              u32 pi = elided ? (implicit_n + ai) : ai;
+              const Type *pt = src_param_at(pi);
+              if (!pt) {
+                all_match = false;
+                break;
+              }
+              SType pty = lower_type_into(out_, pt);
+              const SType &aty = arg_tys[ai];
+              if (pty.k == SKind::Unit) {
+                continue; // Unknown declared type — accept.
+              }
+              if (pty.k != aty.k) {
+                all_match = false;
+                break;
+              }
+              // For Bits, the declared width has to match the
+              // call's arg width. Without this, an overload set
+              // like `show = {show_b8, show_b16, show_b32}` would
+              // pick show_b8 for every bits arg because all three
+              // have FBits-typed first params.
+              if ((pty.k == SKind::FBits || pty.k == SKind::FInt) &&
+                  pty.width != 0 && aty.width != 0 && pty.width != aty.width) {
+                all_match = false;
+                break;
+              }
+              if (pty.k == SKind::Tuple && pty.struct_name_id != 0 &&
+                  aty.struct_name_id != 0 &&
+                  pty.struct_name_id != aty.struct_name_id) {
+                all_match = false;
+                break;
+              }
+              if (pty.k == SKind::Union &&
+                  pty.struct_name_id != aty.struct_name_id) {
+                all_match = false;
+                break;
+              }
+            }
+            if (all_match) {
               pick = alt_id;
               break;
             }
@@ -3552,14 +3596,17 @@ private:
         Symbol callee_name = lhs->name;
         {
           auto oit = prog_.overloads.find(lhs->name.id);
-          if (oit != prog_.overloads.end() && lhs->n_children > 0) {
+          if (oit != prog_.overloads.end()) {
             u32 want_arity = lhs->n_children + 1;
-            // Compute the first lhs arg's SIR type. We lower it
-            // once and use the resulting ValueId both for the
-            // type check and the eventual synthesized call —
-            // value numbering keeps the dup-free.
-            ValueId first_v = lower_expr(lhs->children[0]);
-            SType first_ty = value_ty_for(first_v);
+            // Lower the lhs args once so we can read their SIR
+            // types for the param-match comparison. Value numbering
+            // keeps the lowering dup-free.
+            std::vector<SType> lhs_arg_tys;
+            lhs_arg_tys.reserve(lhs->n_children);
+            for (u32 ci = 0; ci < lhs->n_children; ci++) {
+              ValueId av = lower_expr(lhs->children[ci]);
+              lhs_arg_tys.push_back(value_ty_for(av));
+            }
             for (u32 alt_id : oit->second) {
               auto fit = prog_.globals.find(alt_id);
               if (fit == prog_.globals.end() || !fit->second ||
@@ -3589,52 +3636,85 @@ private:
                   }
                 }
               }
-              u32 effective = src_n - implicit_n;
-              if (effective != want_arity)
+              // Two valid arity shapes:
+              //   * implicit elided: src_n - implicit_n == want_arity
+              //   * implicit explicit: src_n              == want_arity
+              // The latter shows up in sail-x86 as
+              //   v(os, dest) = result      (3 explicit args incl 'os)
+              // where the implicit('os) is being supplied as a regular
+              // first arg.
+              bool elided_match = (src_n - implicit_n) == want_arity;
+              bool explicit_match = src_n == want_arity;
+              if (!elided_match && !explicit_match)
                 continue;
               if (!fn->result || fn->result->kind != TypeKind::Unit)
                 continue;
-              // First-arg type check: the alt's first non-implicit
-              // param must structurally match the call's first
-              // lhs arg. Without this, an overload set that
-              // contains both `write_gpr` (gpr_idx int) and
-              // `write_gpr_ref` (GPRRef struct) — both unit-ret,
-              // both arity-2 after stripping implicits — would
-              // pick the first match in the alts list, which for
-              // the merged sail-x86 `v` overload is the wrong one
-              // (write_gpr's int param doesn't match a GPRRef
-              // struct first arg).
-              bool param_matches = true;
-              if (first_non_implicit_tn) {
-                SType pty = lower_type_into(out_, [&]() -> Type * {
-                  // Lower from the val spec TypeNode via the
-                  // sema interface used at signature setup. The
-                  // helper above only sees the lowered Type
-                  // already; rebuild from the TypeNode for
-                  // accuracy.
-                  return nullptr;
-                }());
-                // Fallback: use prog_.globals to get the lowered
-                // Type for the alt and walk to the matching
-                // non-implicit element.
-                const Type *fnt = fit->second;
+              // Walk all lhs args and compare each against the
+              // corresponding source param (skipping leading
+              // implicit params in the elided shape). The match
+              // succeeds if every arg's SIR type structurally
+              // matches the param. Without this, an overload set
+              // like sail-x86's
+              //   overload v = {read_gpr, write_gpr,
+              //                 read_gpr_ref, write_gpr_ref,
+              //                 read_memref_val, write_memref_val,
+              //                 read_rm_val, write_rm_val}
+              // routes `v(os, dest) = result` (where dest is an RM
+              // Union) to write_gpr because both share an int
+              // first arg (the explicit os) and write_gpr appears
+              // first — but write_gpr expects an int gpr_idx as
+              // its second source param, while write_rm_val
+              // expects an RM Union. Comparing every arg picks
+              // write_rm_val correctly.
+              const Type *fnt = fit->second;
+              auto src_param_at = [&](u32 i) -> const Type * {
                 if (fnt && fnt->n_children == 1 && fnt->children[0] &&
                     fnt->children[0]->kind == TypeKind::Tuple) {
                   const Type *tup = fnt->children[0];
-                  if (implicit_n < tup->n_children) {
-                    pty = lower_type_into(out_, tup->children[implicit_n]);
-                  }
+                  return i < tup->n_children ? tup->children[i] : nullptr;
                 }
-                if (pty.k != first_ty.k) {
+                return (fnt && i < fnt->n_children) ? fnt->children[i]
+                                                    : nullptr;
+              };
+              bool param_matches = true;
+              for (u32 ai = 0; ai < lhs_arg_tys.size(); ai++) {
+                u32 pi = elided_match ? (implicit_n + ai) : ai;
+                const Type *pt = src_param_at(pi);
+                if (!pt) {
                   param_matches = false;
-                } else if (pty.k == SKind::Tuple && pty.struct_name_id != 0 &&
-                           first_ty.struct_name_id != 0 &&
-                           pty.struct_name_id != first_ty.struct_name_id) {
+                  break;
+                }
+                SType pty = lower_type_into(out_, pt);
+                const SType &aty = lhs_arg_tys[ai];
+                if (pty.k == SKind::Unit) {
+                  // Unknown declared type — accept.
+                  continue;
+                }
+                if (pty.k != aty.k) {
                   param_matches = false;
+                  break;
+                }
+                if ((pty.k == SKind::FBits || pty.k == SKind::FInt) &&
+                    pty.width != 0 && aty.width != 0 &&
+                    pty.width != aty.width) {
+                  param_matches = false;
+                  break;
+                }
+                if (pty.k == SKind::Tuple && pty.struct_name_id != 0 &&
+                    aty.struct_name_id != 0 &&
+                    pty.struct_name_id != aty.struct_name_id) {
+                  param_matches = false;
+                  break;
+                }
+                if (pty.k == SKind::Union &&
+                    pty.struct_name_id != aty.struct_name_id) {
+                  param_matches = false;
+                  break;
                 }
               }
               if (!param_matches)
                 continue;
+              (void)first_non_implicit_tn;
               callee_name = Symbol{alt_id};
               break;
             }
