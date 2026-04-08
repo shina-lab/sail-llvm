@@ -1290,6 +1290,20 @@ private:
     return emit(std::move(ext));
   }
 
+  // Emit a UnionGetField extraction at (tag, field_idx) with the
+  // declared element type. Used by both pattern testing and binding
+  // sites — keeps the int_val/int_val2 encoding in one place.
+  ValueId emit_union_get_field(ValueId union_val, i64 tag, u32 field_idx,
+                               SType ety) {
+    SInstr ext;
+    ext.k = IKind::UnionGetField;
+    ext.args = {union_val};
+    ext.int_val = tag;
+    ext.int_val2 = i64(field_idx);
+    ext.ty = ety;
+    return emit(std::move(ext));
+  }
+
   // Same as emit_op, but for opcodes that don't yield a result value
   // (Ret / Store / terminators). The instruction is appended directly;
   // no fresh ValueId is allocated.
@@ -1897,13 +1911,7 @@ private:
         for (u32 i = 0; i < p->n_children; i++) {
           SType ety = (payload && i < payload->size()) ? (*payload)[i]
                                                        : st(SKind::FInt, 64);
-          SInstr ext2;
-          ext2.k = IKind::UnionGetField;
-          ext2.args = {scrut};
-          ext2.int_val = i64(uvr->second.tag);
-          ext2.int_val2 = i64(i);
-          ext2.ty = ety;
-          ValueId child = emit(std::move(ext2));
+          ValueId child = emit_union_get_field(scrut, uvr->second.tag, i, ety);
           ValueId sub = test_pattern(p->children[i], child, ety);
           acc = emit_op(IKind::And, st(SKind::Bool), {acc, sub});
         }
@@ -2061,13 +2069,7 @@ private:
         for (u32 i = 0; i < p->n_children; i++) {
           SType ety = (payload && i < payload->size()) ? (*payload)[i]
                                                        : st(SKind::FInt, 64);
-          SInstr ext;
-          ext.k = IKind::UnionGetField;
-          ext.args = {scrut};
-          ext.int_val = i64(uvr->second.tag);
-          ext.int_val2 = i64(i);
-          ext.ty = ety;
-          ValueId child = emit(std::move(ext));
+          ValueId child = emit_union_get_field(scrut, uvr->second.tag, i, ety);
           bind_pattern_locals(p->children[i], child, ety);
         }
       } else {
