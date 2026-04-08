@@ -1142,11 +1142,7 @@ private:
         }
         v = coerce(result, user_ret_ty);
       }
-      ValueId zero_payload = emit_const_int(0, 64);
-      ValueId ok_status = emit_const_int(0, 64);
-      ValueId ok = emit_op(IKind::MakeTuple, cur_->return_ty,
-                           {v, zero_payload, ok_status});
-      emit_void(IKind::Ret, cur_->return_ty, {ok});
+      emit_throw_ok_return(v);
     }
     // Push the (possibly updated) return type back into the spec
     // cache so future call sites pick up the body-inferred type.
@@ -1520,6 +1516,21 @@ private:
     default:
       return emit_const_int(0, 64);
     }
+  }
+
+  // Emit a successful may-throw return: wraps `value` in the
+  // {value, 0, 0} tuple expected by the wrapped {T, payload, status}
+  // ABI, then Rets it. Used by build_specialization's body-fall-through
+  // path and by `return X` inside a may-throw function. Precondition:
+  // cur_->return_ty is the wrapped tuple and `value` already has the
+  // user's return type (the caller is responsible for any coerce or
+  // tuple-element extract).
+  void emit_throw_ok_return(ValueId value) {
+    ValueId zero_payload = emit_const_int(0, 64);
+    ValueId ok_status = emit_const_int(0, 64);
+    ValueId ok = emit_op(IKind::MakeTuple, cur_->return_ty,
+                         {value, zero_payload, ok_status});
+    emit_void(IKind::Ret, cur_->return_ty, {ok});
   }
 
   // Emit an inline error return from the current may-throw function:
@@ -3475,11 +3486,7 @@ private:
           }
           vv = coerce(v, cur_user_ret_ty_);
         }
-        ValueId zero_payload = emit_const_int(0, 64);
-        ValueId ok_status = emit_const_int(0, 64);
-        ValueId ok = emit_op(IKind::MakeTuple, cur_->return_ty,
-                             {vv, zero_payload, ok_status});
-        emit_void(IKind::Ret, cur_->return_ty, {ok});
+        emit_throw_ok_return(vv);
       } else {
         std::vector<ValueId> ret_args;
         if (v != kInvalidValue && cur_->return_ty.k != SKind::Unit)
