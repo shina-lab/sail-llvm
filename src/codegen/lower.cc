@@ -1180,8 +1180,7 @@ private:
       break;
     }
     case IKind::UnionTag: {
-      auto [storage, uv] = load_union_value(i.args[0]);
-      (void)storage;
+      llvm::Value *uv = load_union_value(i.args[0]).second;
       value_map_[i.result] = b.CreateExtractValue(uv, 0);
       break;
     }
