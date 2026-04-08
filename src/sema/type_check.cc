@@ -1015,8 +1015,8 @@ private:
                                                    d->bf_field_lo[i]};
       }
       for (u32 i = 0; i < d->bf_n_fields; i++) {
-        out_->bitfield_field[d->bf_field_names[i].id] =
-            std::make_tuple(d->bf_field_hi[i], d->bf_field_lo[i], d->bf_width);
+        out_->bitfield_field[d->bf_field_names[i].id] = {
+            d->bf_field_hi[i], d->bf_field_lo[i], d->bf_width};
       }
       out_->bitfields[d->name.id] = std::move(bi);
       // Create a TypeNode for bits(width) and register it as the

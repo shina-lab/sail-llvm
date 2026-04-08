@@ -607,10 +607,7 @@ private:
       // Bitfield field: produce a slice-width FBits.
       auto bf = prog_.bitfield_field.find(e->name.id);
       if (bf != prog_.bitfield_field.end()) {
-        i32 hi, lo;
-        u32 total_w;
-        std::tie(hi, lo, total_w) = bf->second;
-        return st(SKind::FBits, u32(hi - lo + 1));
+        return st(SKind::FBits, u32(bf->second.hi - bf->second.lo + 1));
       }
       return st(SKind::Unit);
     }
@@ -3673,10 +3670,7 @@ private:
           SType base_ty = sink.ty;
           if (base_ty.k != SKind::FBits)
             return kInvalidValue;
-          i32 hi, lo;
-          u32 total_w;
-          std::tie(hi, lo, total_w) = bf_it->second;
-          (void)total_w;
+          auto [hi, lo, _] = bf_it->second;
           ValueId merged = splice_bits(base_val, base_ty, rhs, lo, hi);
           store_var_sink(sink, merged, base_ty);
           return kInvalidValue;
@@ -4281,9 +4275,7 @@ private:
           ValueId v = lower_expr(e->value);
           SType vt = value_ty_for(v);
           if (vt.k == SKind::FBits) {
-            i32 hi, lo;
-            u32 total_w;
-            std::tie(hi, lo, total_w) = bf_it->second;
+            auto [hi, lo, _] = bf_it->second;
             u32 result_w = u32(hi - lo + 1);
             ValueId shamt = emit_const_int(i64(lo), vt.width);
             ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});

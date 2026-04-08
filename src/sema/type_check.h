@@ -86,11 +86,16 @@ struct ElaboratedProgram {
   // Mk_<name> mangled-name id -> bitfield name id, so the call site
   // can find the underlying width and treat the call as identity.
   std::unordered_map<u32, u32> bitfield_mk;
-  // Global field name id -> (hi, lo, width). Built from every
-  // bitfield's field declarations. Used by Field lowering on a
+  // Global field name id -> bit range and parent width. Built from
+  // every bitfield's field declarations. Used by Field lowering on a
   // bitfield-typed receiver — the receiver's SIR type is just
   // FBits(N), so we look up the field by its (assumed unique) name.
-  std::unordered_map<u32, std::tuple<i32, i32, u32>> bitfield_field;
+  struct BitfieldFieldRange {
+    i32 hi;
+    i32 lo;
+    u32 parent_width;
+  };
+  std::unordered_map<u32, BitfieldFieldRange> bitfield_field;
   // Overload sets: name id -> ordered list of alternative function
   // name ids. Resolution at the call site picks the first alt whose
   // arity matches and whose first param type matches the call's first
