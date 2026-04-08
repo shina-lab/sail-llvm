@@ -277,12 +277,9 @@ private:
     return f;
   }
 
-  // String literal pool: symbol id → owning GlobalVariable.
-  struct StrEntry {
-    llvm::GlobalVariable *gv = nullptr;
-    std::string bytes;
-  };
-  std::unordered_map<u32, StrEntry> str_pool_;
+  // String literal pool: symbol id → owning GlobalVariable. The byte
+  // contents live in the interner; we only track the LLVM global here.
+  std::unordered_map<u32, llvm::GlobalVariable *> str_pool_;
   u32 next_str_ = 0;
 
   // mangled-name → llvm::Function for everything we've created so far
@@ -638,20 +635,15 @@ private:
   void collect_strings() {
     for (const auto &fn : module_.functions) {
       for (const auto &i : fn.instrs) {
-        if (i.k == IKind::ConstStr && i.str_val.valid()) {
-          if (str_pool_.find(i.str_val.id) == str_pool_.end()) {
-            StrEntry e;
-            e.bytes = std::string(interner_.str(i.str_val));
-            str_pool_[i.str_val.id] = std::move(e);
-          }
-        }
+        if (i.k == IKind::ConstStr && i.str_val.valid())
+          str_pool_.try_emplace(i.str_val.id, nullptr);
       }
     }
   }
 
   void emit_string_globals() {
     for (auto &kv : str_pool_) {
-      std::string content = kv.second.bytes;
+      std::string content(interner_.str(Symbol{kv.first}));
       content.push_back('\0');
       auto *arr_ty = llvm::ArrayType::get(int_ty(8), content.size());
       auto *init = llvm::ConstantDataArray::getString(
@@ -662,7 +654,7 @@ private:
                                           llvm::GlobalValue::PrivateLinkage,
                                           init, name);
       gv->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
-      kv.second.gv = gv;
+      kv.second = gv;
     }
   }
 
@@ -874,7 +866,7 @@ private:
       }
       // Pointer to first byte of the global; in opaque-ptr LLVM the
       // global itself already has type ptr.
-      value_map_[i.result] = it->second.gv;
+      value_map_[i.result] = it->second;
       break;
     }
     case IKind::Add:
