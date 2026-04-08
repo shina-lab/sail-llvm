@@ -114,6 +114,13 @@ private:
     return p;
   }
 
+  // Same idea for top-level Decl nodes.
+  Decl *make_decl(DeclKind k) {
+    Decl *d = arena_.make<Decl>();
+    d->kind = k;
+    return d;
+  }
+
   // Advance past bracket-balanced tokens, tracking `()`, `[]`, and `{}`
   // depth. At each token, if `depth == 0` and `stop()` returns true,
   // return without consuming it. If `stop_on_unbalanced_close` is true,
@@ -194,8 +201,7 @@ private:
       advance();
       if (at(TokKind::Ident))
         advance();
-      Decl *d = arena_.make<Decl>();
-      d->kind = DeclKind::Pragma;
+      Decl *d = make_decl(DeclKind::Pragma);
       d->range = range_from(start);
       return d;
     }
@@ -208,8 +214,7 @@ private:
         advance();
         skip_balanced_until([&] { return at_top_level_decl_start(); },
                             /*stop_on_unbalanced_close=*/false);
-        Decl *d = arena_.make<Decl>();
-        d->kind = DeclKind::Pragma;
+        Decl *d = make_decl(DeclKind::Pragma);
         d->range = range_from(start);
         return d;
       }
@@ -249,8 +254,7 @@ private:
     }
     expect(TokKind::Equal);
     TypeNode *t = parse_type();
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::TypeAlias;
+    Decl *d = make_decl(DeclKind::TypeAlias);
     d->name = name;
     d->type = t;
     d->range = range_from(start);
@@ -281,8 +285,7 @@ private:
         if (!consume(TokKind::Pipe))
           break;
       }
-      Decl *d = arena_.make<Decl>();
-      d->kind = DeclKind::EnumDef;
+      Decl *d = make_decl(DeclKind::EnumDef);
       d->name = name;
       d->n_enum_vars = u32(vars.size());
       d->enum_vars = arena_.copy_vec(vars);
@@ -310,8 +313,7 @@ private:
         break;
     }
     expect(TokKind::RBrace);
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::EnumDef;
+    Decl *d = make_decl(DeclKind::EnumDef);
     d->name = name;
     d->n_enum_vars = u32(vars.size());
     d->enum_vars = arena_.copy_vec(vars);
@@ -357,8 +359,7 @@ private:
         break;
     }
     expect(TokKind::RBrace);
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::StructDef;
+    Decl *d = make_decl(DeclKind::StructDef);
     d->name = name;
     d->n_fields = u32(fields.size());
     d->fields = arena_.copy_vec(fields);
@@ -388,8 +389,7 @@ private:
       }
       if (consume(TokKind::Colon))
         v.ty = parse_type();
-      Decl *d = arena_.make<Decl>();
-      d->kind = DeclKind::UnionDef;
+      Decl *d = make_decl(DeclKind::UnionDef);
       d->name = name;
       d->n_union_vars = 1;
       UnionVariant *arr = arena_.make_array<UnionVariant>(1);
@@ -423,8 +423,7 @@ private:
         break;
     }
     expect(TokKind::RBrace);
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::UnionDef;
+    Decl *d = make_decl(DeclKind::UnionDef);
     d->name = name;
     d->n_union_vars = u32(vars.size());
     d->union_vars = arena_.copy_vec(vars);
@@ -446,8 +445,7 @@ private:
     Expr *init = nullptr;
     if (consume(TokKind::Equal))
       init = parse_expr();
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::RegisterDef;
+    Decl *d = make_decl(DeclKind::RegisterDef);
     d->name = name;
     d->type = ty;
     d->expr = init;
@@ -487,8 +485,7 @@ private:
       }
     }
     expect(TokKind::RBrace);
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::Overload;
+    Decl *d = make_decl(DeclKind::Overload);
     d->name = overload_name;
     d->bf_n_fields = u32(alts.size());
     if (!alts.empty()) {
@@ -546,8 +543,7 @@ private:
       // next top-level decl keyword.
       while (!at(TokKind::Eof) && !at_top_level_decl_start())
         advance();
-      Decl *d = arena_.make<Decl>();
-      d->kind = DeclKind::ValSpec;
+      Decl *d = make_decl(DeclKind::ValSpec);
       d->name = fname;
       d->type = ty;
       d->range = range_from(start);
@@ -568,8 +564,7 @@ private:
           advance();
         expect(TokKind::RParen);
       }
-      Decl *d = arena_.make<Decl>();
-      d->kind = DeclKind::UnionDef;
+      Decl *d = make_decl(DeclKind::UnionDef);
       d->name = uname;
       d->n_union_vars = 0;
       d->union_vars = nullptr;
@@ -586,8 +581,7 @@ private:
     // Skip until next decl
     while (!at(TokKind::Eof) && !at_top_level_decl_start())
       advance();
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::Scattered;
+    Decl *d = make_decl(DeclKind::Scattered);
     d->range = range_from(start);
     return d;
   }
@@ -600,8 +594,7 @@ private:
     // Skip the body — parse until a top-level keyword starts.
     skip_balanced_until([&] { return at_top_level_decl_start(); },
                         /*stop_on_unbalanced_close=*/false);
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::Clause;
+    Decl *d = make_decl(DeclKind::Clause);
     d->range = range_from(start);
     return d;
   }
@@ -700,8 +693,7 @@ private:
       // Couldn't find `=`. Bail out as a no-op decl.
       while (!at(TokKind::Eof) && !at_top_level_decl_start())
         advance();
-      Decl *d = arena_.make<Decl>();
-      d->kind = DeclKind::Mapping;
+      Decl *d = make_decl(DeclKind::Mapping);
       d->range = range_from(start);
       return d;
     }
@@ -759,8 +751,7 @@ private:
     fd->params = ps;
     fd->return_ty = rhs_ty;
     fd->body = m;
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::FunDef;
+    Decl *d = make_decl(DeclKind::FunDef);
     d->name = name;
     d->fun = fd;
     d->range = range_from(start);
@@ -789,8 +780,7 @@ private:
       bfd->params = bps;
       bfd->return_ty = lhs_ty;
       bfd->body = bm;
-      Decl *bd = arena_.make<Decl>();
-      bd->kind = DeclKind::FunDef;
+      Decl *bd = make_decl(DeclKind::FunDef);
       bd->name = bname;
       bd->fun = bfd;
       bd->range = range_from(start);
@@ -861,8 +851,7 @@ private:
       }
     }
     expect(TokKind::RBrace);
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::Bitfield;
+    Decl *d = make_decl(DeclKind::Bitfield);
     d->range = range_from(start);
     d->name = bf_name;
     d->bf_width = width ? width : 64;
@@ -892,8 +881,7 @@ private:
     // single non-decl-keyword token.
     if (!at(TokKind::Eof) && !at_top_level_decl_start())
       advance();
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::Fixity;
+    Decl *d = make_decl(DeclKind::Fixity);
     d->range = range_from(start);
     return d;
   }
@@ -903,8 +891,7 @@ private:
     // constraint <constraint> ;  — skip until next top-level
     while (!at(TokKind::Eof) && !at_top_level_decl_start())
       advance();
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::Constraint;
+    Decl *d = make_decl(DeclKind::Constraint);
     d->range = range_from(start);
     return d;
   }
@@ -924,8 +911,7 @@ private:
           advance();
       }
     }
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::Include;
+    Decl *d = make_decl(DeclKind::Include);
     d->range = range_from(start);
     return d;
   }
@@ -936,16 +922,14 @@ private:
     // approximate by skipping until the next top-level start.
     while (!at(TokKind::Eof) && !at_top_level_decl_start())
       advance();
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::Pragma;
+    Decl *d = make_decl(DeclKind::Pragma);
     d->range = range_from(start);
     return d;
   }
 
   Decl *parse_default(SourceLoc start) {
     expect(TokKind::Kw_default);
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::Default;
+    Decl *d = make_decl(DeclKind::Default);
     if (consume(TokKind::Kw_Order)) {
       if (consume(TokKind::Kw_dec))
         d->default_dec = true;
@@ -1089,8 +1073,7 @@ private:
     fd->clause_guard = clause_guard;
     fd->is_clause = is_clause;
 
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::FunDef;
+    Decl *d = make_decl(DeclKind::FunDef);
     d->name = name;
     d->fun = fd;
     d->range = range_from(start);
@@ -1185,8 +1168,7 @@ private:
     }
     if (scheme)
       scheme->body = ty;
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::ValSpec;
+    Decl *d = make_decl(DeclKind::ValSpec);
     d->name = name;
     d->type = ty;
     d->scheme = scheme;
@@ -1285,8 +1267,7 @@ private:
     }
     expect(TokKind::Equal);
     Expr *e = parse_expr();
-    Decl *d = arena_.make<Decl>();
-    d->kind = DeclKind::Let;
+    Decl *d = make_decl(DeclKind::Let);
     d->name = name;
     d->type = ty;
     d->expr = e;
