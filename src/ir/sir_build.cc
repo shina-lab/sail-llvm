@@ -4585,22 +4585,11 @@ private:
       // 1) sema's elaborated e->type (best when present),
       // 2) walk arm bodies via body inference for a better guess,
       // 3) surrounding expected type only as a last resort.
-      Type *eat = static_cast<Type *>(e->type);
-      SType result_ty = lower_type_into(out_, eat);
-      // Body-shape inference: walk arm bodies until one yields a
-      // non-Unit type. We DON'T lower them — that would emit
-      // instructions before the scrutinee block.
-      if (result_ty.k == SKind::Unit) {
-        for (u32 i = 0; i < e->n_arms; i++) {
-          if (!e->arms[i].body)
-            continue;
-          SType arm_t = infer_expr_type(e->arms[i].body);
-          if (arm_t.k != SKind::Unit) {
-            result_ty = arm_t;
-            break;
-          }
-        }
-      }
+      // `infer_expr_type` does both (1) and (2) in one call —
+      // its early-return uses sema's e->type when present, and the
+      // Match case in its switch walks arm bodies until one yields
+      // a non-Unit type.
+      SType result_ty = infer_expr_type(e);
       // If sema gave us a Tuple result with default-width elements
       // (Bits with width=0 widened to i64) and the surrounding
       // expected type is a more specific Tuple, prefer expected.
