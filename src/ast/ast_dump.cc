@@ -170,6 +170,32 @@ struct Dumper {
       out += "_";
   }
 
+  // Emit "<label>:\n" + an indented dump of `child`. Skips entirely
+  // when `child` is null. Used by dump_expr / dump_decl to avoid the
+  // 6-line indent/out/indent_++/dump/indent_-- boilerplate at every
+  // optional sub-tree slot.
+  void labeled_expr(const char *label, const Expr *child) {
+    if (!child)
+      return;
+    indent();
+    out += label;
+    out += ":\n";
+    indent_++;
+    dump_expr(child);
+    indent_--;
+  }
+
+  void labeled_pattern(const char *label, const Pattern *child) {
+    if (!child)
+      return;
+    indent();
+    out += label;
+    out += ":\n";
+    indent_++;
+    dump_pattern(child);
+    indent_--;
+  }
+
   void dump_type(const TypeNode *t) {
     if (!t) {
       out += "<null>";
@@ -296,48 +322,12 @@ struct Dumper {
     }
     out += "\n";
     indent_++;
-    if (e->cond) {
-      indent();
-      out += "cond:\n";
-      indent_++;
-      dump_expr(e->cond);
-      indent_--;
-    }
-    if (e->then_e) {
-      indent();
-      out += "then:\n";
-      indent_++;
-      dump_expr(e->then_e);
-      indent_--;
-    }
-    if (e->else_e) {
-      indent();
-      out += "else:\n";
-      indent_++;
-      dump_expr(e->else_e);
-      indent_--;
-    }
-    if (e->pat) {
-      indent();
-      out += "pat:\n";
-      indent_++;
-      dump_pattern(e->pat);
-      indent_--;
-    }
-    if (e->value) {
-      indent();
-      out += "value:\n";
-      indent_++;
-      dump_expr(e->value);
-      indent_--;
-    }
-    if (e->body) {
-      indent();
-      out += (e->kind == ExprKind::Match ? "scrut:\n" : "body:\n");
-      indent_++;
-      dump_expr(e->body);
-      indent_--;
-    }
+    labeled_expr("cond", e->cond);
+    labeled_expr("then", e->then_e);
+    labeled_expr("else", e->else_e);
+    labeled_pattern("pat", e->pat);
+    labeled_expr("value", e->value);
+    labeled_expr(e->kind == ExprKind::Match ? "scrut" : "body", e->body);
     if (e->ty) {
       indent();
       out += "ty: ";
@@ -360,30 +350,12 @@ struct Dumper {
       out += "arm:\n";
       indent_++;
       dump_pattern(e->arms[i].pat);
-      if (e->arms[i].guard) {
-        indent();
-        out += "guard:\n";
-        indent_++;
-        dump_expr(e->arms[i].guard);
-        indent_--;
-      }
+      labeled_expr("guard", e->arms[i].guard);
       dump_expr(e->arms[i].body);
       indent_--;
     }
-    if (e->iter_lo) {
-      indent();
-      out += "iter_lo:\n";
-      indent_++;
-      dump_expr(e->iter_lo);
-      indent_--;
-    }
-    if (e->iter_hi) {
-      indent();
-      out += "iter_hi:\n";
-      indent_++;
-      dump_expr(e->iter_hi);
-      indent_--;
-    }
+    labeled_expr("iter_lo", e->iter_lo);
+    labeled_expr("iter_hi", e->iter_hi);
     indent_--;
   }
 
@@ -484,35 +456,11 @@ struct Dumper {
         dump_type(f->return_ty);
         out += "\n";
       }
-      if (f->param_pat) {
-        indent();
-        out += "param_pat:\n";
-        indent_++;
-        dump_pattern(f->param_pat);
-        indent_--;
-      }
-      if (f->clause_guard) {
-        indent();
-        out += "clause_guard:\n";
-        indent_++;
-        dump_expr(f->clause_guard);
-        indent_--;
-      }
-      if (f->body) {
-        indent();
-        out += "body:\n";
-        indent_++;
-        dump_expr(f->body);
-        indent_--;
-      }
+      labeled_pattern("param_pat", f->param_pat);
+      labeled_expr("clause_guard", f->clause_guard);
+      labeled_expr("body", f->body);
     }
-    if (d->expr) {
-      indent();
-      out += "expr:\n";
-      indent_++;
-      dump_expr(d->expr);
-      indent_--;
-    }
+    labeled_expr("expr", d->expr);
     for (u32 i = 0; i < d->n_fields; i++) {
       indent();
       out += "field ";
