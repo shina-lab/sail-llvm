@@ -3,14 +3,41 @@
 # Strategy:
 #   1. Try find_package(LLVM 22 CONFIG) — picks up a system install or any
 #      directory the user has put on CMAKE_PREFIX_PATH / LLVM_DIR.
-#   2. If that fails, fall back to ExternalProject_Add: download the
-#      official llvmorg-22.1.3 source tarball, build it statically inside
-#      the current build directory, and link the resulting .a files.
+#   2. If that fails, download and build llvmorg-22.1.3 from source at
+#      *configure* time (so its installed LLVMConfig.cmake is available
+#      for find_package), and then use the same find_package path.
 #
 # Either way, this file defines a single interface target `sail::llvm`
-# that consumers add to target_link_libraries().
+# that consumers add to target_link_libraries(). The component list is
+# resolved via llvm_map_components_to_libnames so the static-link order
+# and transitive dependency closure are always correct.
 
 set(SAIL_LLVM_FALLBACK_VERSION 22.1.3)
+
+set(_sail_llvm_components
+  core support irreader bitwriter bitreader
+  analysis transformutils
+  target mc mcparser
+  x86codegen x86asmparser x86desc x86disassembler x86info
+  codegen asmprinter selectiondag
+  passes
+)
+
+function(_sail_define_llvm_target)
+  llvm_map_components_to_libnames(_sail_llvm_libs ${_sail_llvm_components})
+  add_library(sail_llvm INTERFACE)
+  target_include_directories(sail_llvm SYSTEM INTERFACE ${LLVM_INCLUDE_DIRS})
+  separate_arguments(_sail_llvm_defs NATIVE_COMMAND ${LLVM_DEFINITIONS})
+  target_compile_definitions(sail_llvm INTERFACE ${_sail_llvm_defs})
+  # Wrap the LLVM static libs in --start-group/--end-group so the linker
+  # can resolve back-references between archives (e.g. LLVMCore -> earlier
+  # libs that were already scanned). Without this, single-pass static
+  # linking fails because llvm_map_components_to_libnames orders components
+  # topologically but archive cross-references are not strictly DAG-shaped.
+  target_link_libraries(sail_llvm INTERFACE
+    -Wl,--start-group ${_sail_llvm_libs} -Wl,--end-group)
+  add_library(sail::llvm ALIAS sail_llvm)
+endfunction()
 
 # 1. System / user-pointed install --------------------------------------
 # LLVM ships an LLVMConfigVersion.cmake that only marks itself compatible
@@ -20,105 +47,115 @@ set(SAIL_LLVM_FALLBACK_VERSION 22.1.3)
 find_package(LLVM CONFIG QUIET)
 
 if(LLVM_FOUND AND NOT LLVM_PACKAGE_VERSION VERSION_LESS "22")
-  message(STATUS "sail: found LLVM ${LLVM_PACKAGE_VERSION} at ${LLVM_DIR}")
-
-  llvm_map_components_to_libnames(_sail_llvm_libs
-    core support irreader bitwriter bitreader
-    analysis transformutils
-    target mc mcparser
-    ${LLVM_TARGETS_TO_BUILD}
-    codegen asmprinter selectiondag
-    passes
-  )
-
-  add_library(sail_llvm INTERFACE)
-  target_include_directories(sail_llvm SYSTEM INTERFACE ${LLVM_INCLUDE_DIRS})
-  separate_arguments(_sail_llvm_defs NATIVE_COMMAND ${LLVM_DEFINITIONS})
-  target_compile_definitions(sail_llvm INTERFACE ${_sail_llvm_defs})
-  target_link_libraries(sail_llvm INTERFACE ${_sail_llvm_libs})
-  add_library(sail::llvm ALIAS sail_llvm)
+  message(STATUS "found LLVM ${LLVM_PACKAGE_VERSION} at ${LLVM_DIR}")
+  _sail_define_llvm_target()
   return()
 endif()
 
-# 2. Source-build fallback ----------------------------------------------
+# 2. Source-build fallback (configure-time) -----------------------------
 if(LLVM_FOUND)
   message(STATUS
-    "sail: found LLVM ${LLVM_PACKAGE_VERSION} but it is older than 22; "
+    "found LLVM ${LLVM_PACKAGE_VERSION} but it is older than 22; "
     "falling back to source build of llvmorg-${SAIL_LLVM_FALLBACK_VERSION}.")
 else()
   message(STATUS
-    "sail: LLVM 22 not found via find_package; falling back to building "
+    "LLVM 22 not found via find_package; falling back to building "
     "llvmorg-${SAIL_LLVM_FALLBACK_VERSION} from source. This is a one-time "
     "cost and gets cached under ${CMAKE_BINARY_DIR}/_deps/llvm.")
 endif()
 
-include(ExternalProject)
-set(_sail_llvm_prefix  ${CMAKE_BINARY_DIR}/_deps/llvm)
-set(_sail_llvm_install ${_sail_llvm_prefix}/install)
+# Forget any previous (incompatible) find_package result before retrying.
+unset(LLVM_FOUND)
+unset(LLVM_DIR CACHE)
+
+set(_sail_llvm_prefix    ${CMAKE_BINARY_DIR}/_deps/llvm)
+set(_sail_llvm_src       ${_sail_llvm_prefix}/src)
+set(_sail_llvm_build     ${_sail_llvm_prefix}/build)
+set(_sail_llvm_install   ${_sail_llvm_prefix}/install)
+set(_sail_llvm_tarball   ${_sail_llvm_prefix}/llvm-project-${SAIL_LLVM_FALLBACK_VERSION}.src.tar.xz)
 set(_sail_llvm_url
     "https://github.com/llvm/llvm-project/releases/download/llvmorg-${SAIL_LLVM_FALLBACK_VERSION}/llvm-project-${SAIL_LLVM_FALLBACK_VERSION}.src.tar.xz")
+set(_sail_llvm_cmake_dir ${_sail_llvm_install}/lib/cmake/llvm)
 
-# The static lib list we link against. Order matters for static linkers:
-# higher-level components first, support/demangle last. This list mirrors
-# the components requested via llvm_map_components_to_libnames in the
-# system path above.
-set(_sail_llvm_static_libs
-  LLVMPasses
-  LLVMCodeGen LLVMAsmPrinter LLVMSelectionDAG
-  LLVMScalarOpts LLVMInstCombine LLVMAggressiveInstCombine LLVMVectorize
-  LLVMipo LLVMFrontendOpenMP LLVMFrontendOffloading
-  LLVMX86CodeGen LLVMX86AsmParser LLVMX86Desc LLVMX86Disassembler LLVMX86Info
-  LLVMTarget LLVMGlobalISel
-  LLVMMCDisassembler LLVMMCParser LLVMMC
-  LLVMBitWriter LLVMBitReader LLVMBitstreamReader
-  LLVMIRReader LLVMAsmParser
-  LLVMTransformUtils LLVMAnalysis
-  LLVMObject LLVMTextAPI LLVMProfileData
-  LLVMCore LLVMRemarks LLVMBinaryFormat
-  LLVMTargetParser LLVMSupport LLVMDemangle
-)
-set(_sail_llvm_lib_files)
-foreach(_lib ${_sail_llvm_static_libs})
-  list(APPEND _sail_llvm_lib_files ${_sail_llvm_install}/lib/lib${_lib}.a)
-endforeach()
+file(MAKE_DIRECTORY ${_sail_llvm_prefix})
 
-ExternalProject_Add(sail_llvm_external
-  URL              ${_sail_llvm_url}
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-  PREFIX           ${_sail_llvm_prefix}
-  SOURCE_SUBDIR    llvm
-  CMAKE_ARGS
-    -DCMAKE_BUILD_TYPE=Release
-    -DCMAKE_INSTALL_PREFIX=${_sail_llvm_install}
-    -DLLVM_ENABLE_PROJECTS=
-    -DLLVM_TARGETS_TO_BUILD=host
-    -DLLVM_ENABLE_ASSERTIONS=OFF
-    -DLLVM_INCLUDE_TESTS=OFF
-    -DLLVM_INCLUDE_EXAMPLES=OFF
-    -DLLVM_INCLUDE_BENCHMARKS=OFF
-    -DLLVM_INCLUDE_DOCS=OFF
-    -DLLVM_BUILD_TOOLS=OFF
-    -DLLVM_BUILD_UTILS=OFF
-    -DLLVM_BUILD_LLVM_DYLIB=OFF
-    -DLLVM_LINK_LLVM_DYLIB=OFF
-    -DBUILD_SHARED_LIBS=OFF
-    -DLLVM_ENABLE_ZSTD=OFF
-    -DLLVM_ENABLE_LIBXML2=OFF
-    -DLLVM_ENABLE_TERMINFO=OFF
-    -DLLVM_ENABLE_LIBEDIT=OFF
-    -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
-    -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
-  BUILD_BYPRODUCTS ${_sail_llvm_lib_files}
-  INSTALL_DIR ${_sail_llvm_install}
-)
+# 2a. Download tarball if missing.
+if(NOT EXISTS ${_sail_llvm_tarball})
+  message(STATUS "downloading ${_sail_llvm_url}")
+  file(DOWNLOAD ${_sail_llvm_url} ${_sail_llvm_tarball}
+    SHOW_PROGRESS
+    STATUS _sail_dl_status)
+  list(GET _sail_dl_status 0 _sail_dl_code)
+  if(NOT _sail_dl_code EQUAL 0)
+    file(REMOVE ${_sail_llvm_tarball})
+    list(GET _sail_dl_status 1 _sail_dl_msg)
+    message(FATAL_ERROR "failed to download LLVM tarball: ${_sail_dl_msg}")
+  endif()
+endif()
 
-# Create an interface target that depends on the external build.
-add_library(sail_llvm INTERFACE)
-add_dependencies(sail_llvm sail_llvm_external)
-file(MAKE_DIRECTORY ${_sail_llvm_install}/include)
-target_include_directories(sail_llvm SYSTEM INTERFACE ${_sail_llvm_install}/include)
-target_link_libraries(sail_llvm INTERFACE
-  ${_sail_llvm_lib_files}
-  z pthread dl m
-)
-add_library(sail::llvm ALIAS sail_llvm)
+# 2b. Extract tarball if not yet extracted.
+set(_sail_llvm_src_root ${_sail_llvm_src}/llvm-project-${SAIL_LLVM_FALLBACK_VERSION}.src)
+if(NOT EXISTS ${_sail_llvm_src_root}/llvm/CMakeLists.txt)
+  message(STATUS "extracting LLVM source tarball")
+  file(MAKE_DIRECTORY ${_sail_llvm_src})
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} -E tar xJf ${_sail_llvm_tarball}
+    WORKING_DIRECTORY ${_sail_llvm_src}
+    RESULT_VARIABLE _sail_tar_rc)
+  if(NOT _sail_tar_rc EQUAL 0)
+    message(FATAL_ERROR "failed to extract LLVM tarball (rc=${_sail_tar_rc})")
+  endif()
+endif()
+
+# 2c. Configure + build + install if LLVMConfig.cmake is missing.
+if(NOT EXISTS ${_sail_llvm_cmake_dir}/LLVMConfig.cmake)
+  message(STATUS "configuring LLVM (this is slow on first build)")
+  file(MAKE_DIRECTORY ${_sail_llvm_build})
+  execute_process(
+    COMMAND ${CMAKE_COMMAND}
+      -G "${CMAKE_GENERATOR}"
+      -DCMAKE_BUILD_TYPE=Release
+      -DCMAKE_INSTALL_PREFIX=${_sail_llvm_install}
+      -DLLVM_ENABLE_PROJECTS=
+      -DLLVM_TARGETS_TO_BUILD=host
+      -DLLVM_ENABLE_ASSERTIONS=OFF
+      -DLLVM_INCLUDE_TESTS=OFF
+      -DLLVM_INCLUDE_EXAMPLES=OFF
+      -DLLVM_INCLUDE_BENCHMARKS=OFF
+      -DLLVM_INCLUDE_DOCS=OFF
+      -DLLVM_BUILD_TOOLS=OFF
+      -DLLVM_BUILD_UTILS=OFF
+      -DLLVM_BUILD_LLVM_DYLIB=OFF
+      -DLLVM_LINK_LLVM_DYLIB=OFF
+      -DBUILD_SHARED_LIBS=OFF
+      -DLLVM_ENABLE_ZSTD=OFF
+      -DLLVM_ENABLE_LIBXML2=OFF
+      -DLLVM_ENABLE_TERMINFO=OFF
+      -DLLVM_ENABLE_LIBEDIT=OFF
+      -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+      -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+      ${_sail_llvm_src_root}/llvm
+    WORKING_DIRECTORY ${_sail_llvm_build}
+    RESULT_VARIABLE _sail_cfg_rc)
+  if(NOT _sail_cfg_rc EQUAL 0)
+    message(FATAL_ERROR "LLVM configure failed (rc=${_sail_cfg_rc})")
+  endif()
+
+  message(STATUS "building+installing LLVM")
+  include(ProcessorCount)
+  ProcessorCount(_sail_jobs)
+  if(_sail_jobs EQUAL 0)
+    set(_sail_jobs 1)
+  endif()
+  execute_process(
+    COMMAND ${CMAKE_COMMAND} --build ${_sail_llvm_build} --target install --parallel ${_sail_jobs}
+    RESULT_VARIABLE _sail_build_rc)
+  if(NOT _sail_build_rc EQUAL 0)
+    message(FATAL_ERROR "LLVM build failed (rc=${_sail_build_rc})")
+  endif()
+endif()
+
+# 2d. Now consume it via the standard find_package/llvm_map_components path.
+find_package(LLVM CONFIG REQUIRED PATHS ${_sail_llvm_cmake_dir} NO_DEFAULT_PATH)
+message(STATUS "using built LLVM ${LLVM_PACKAGE_VERSION} at ${LLVM_DIR}")
+_sail_define_llvm_target()
