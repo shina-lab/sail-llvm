@@ -397,20 +397,23 @@ private:
     return false;
   }
 
+  // Advance cur_ while the supplied predicate accepts the current
+  // character. Used by every multi-character token-body scanner
+  // (identifiers, type vars, numbers, hex/bin literals, $-directives).
+  template <class Pred> void consume_while(Pred pred) {
+    while (cur_ < src_.size() && pred(src_[cur_]))
+      cur_++;
+  }
+
   void lex_one() {
     char c = src_[cur_];
     // Identifier / keyword.
     if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
       cur_++;
-      while (cur_ < src_.size()) {
-        char d = src_[cur_];
-        if (std::isalnum(static_cast<unsigned char>(d)) || d == '_' ||
-            d == '\'' || d == '#' || d == '?') {
-          cur_++;
-        } else {
-          break;
-        }
-      }
+      consume_while([](char d) {
+        return std::isalnum(static_cast<unsigned char>(d)) || d == '_' ||
+               d == '\'' || d == '#' || d == '?';
+      });
       std::string_view name(&src_[tok_start_], cur_ - tok_start_);
       if (name == "_") {
         emit(TokKind::Underscore);
@@ -427,14 +430,9 @@ private:
     // Type variable: 'name
     if (c == '\'') {
       cur_++;
-      while (cur_ < src_.size()) {
-        char d = src_[cur_];
-        if (std::isalnum(static_cast<unsigned char>(d)) || d == '_') {
-          cur_++;
-        } else {
-          break;
-        }
-      }
+      consume_while([](char d) {
+        return std::isalnum(static_cast<unsigned char>(d)) || d == '_';
+      });
       std::string_view name(&src_[tok_start_], cur_ - tok_start_);
       emit(TokKind::TypeVar, interner_.intern(name));
       return;
@@ -445,26 +443,16 @@ private:
       if (c == '0' && (peek(1) == 'x' || peek(1) == 'X' || peek(1) == 'b' ||
                        peek(1) == 'B')) {
         cur_ += 2;
-        while (cur_ < src_.size()) {
-          char d = src_[cur_];
-          if (std::isxdigit(static_cast<unsigned char>(d)) || d == '_') {
-            cur_++;
-          } else {
-            break;
-          }
-        }
+        consume_while([](char d) {
+          return std::isxdigit(static_cast<unsigned char>(d)) || d == '_';
+        });
         std::string_view name(&src_[tok_start_], cur_ - tok_start_);
         emit(TokKind::BitsLit, interner_.intern(name));
         return;
       }
-      while (cur_ < src_.size()) {
-        char d = src_[cur_];
-        if (std::isdigit(static_cast<unsigned char>(d)) || d == '_') {
-          cur_++;
-        } else {
-          break;
-        }
-      }
+      consume_while([](char d) {
+        return std::isdigit(static_cast<unsigned char>(d)) || d == '_';
+      });
       std::string_view name(&src_[tok_start_], cur_ - tok_start_);
       emit(TokKind::IntLit, interner_.intern(name));
       return;
@@ -514,11 +502,9 @@ private:
     // $-directives.
     if (c == '$') {
       cur_++;
-      while (cur_ < src_.size() &&
-             (std::isalnum(static_cast<unsigned char>(src_[cur_])) ||
-              src_[cur_] == '_')) {
-        cur_++;
-      }
+      consume_while([](char d) {
+        return std::isalnum(static_cast<unsigned char>(d)) || d == '_';
+      });
       std::string_view name(&src_[tok_start_], cur_ - tok_start_);
       if (name == "$include")
         emit(TokKind::HashInclude);
