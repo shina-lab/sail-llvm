@@ -74,7 +74,9 @@ bool is_known_arith_op(const std::string &name) {
 }
 bool is_known_cmp_op(const std::string &name) {
   return name == "==" || name == "!=" || name == "<" || name == "<=" ||
-         name == ">" || name == ">=";
+         name == ">" || name == ">=" || name == "<_s" || name == "<=_s" ||
+         name == ">_s" || name == ">=_s" || name == "<_u" || name == "<=_u" ||
+         name == ">_u" || name == ">=_u";
 }
 
 class Builder {
@@ -1424,10 +1426,14 @@ private:
           i.ty = st(SKind::Bool);
           if (name == "==") i.k = IKind::ICmpEq;
           else if (name == "!=") i.k = IKind::ICmpNe;
-          else if (name == "<") i.k = IKind::ICmpSLt;
-          else if (name == "<=") i.k = IKind::ICmpSLe;
-          else if (name == ">") i.k = IKind::ICmpSGt;
-          else if (name == ">=") i.k = IKind::ICmpSGe;
+          else if (name == "<" || name == "<_s") i.k = IKind::ICmpSLt;
+          else if (name == "<=" || name == "<=_s") i.k = IKind::ICmpSLe;
+          else if (name == ">" || name == ">_s") i.k = IKind::ICmpSGt;
+          else if (name == ">=" || name == ">=_s") i.k = IKind::ICmpSGe;
+          else if (name == "<_u") i.k = IKind::ICmpULt;
+          else if (name == "<=_u") i.k = IKind::ICmpULe;
+          else if (name == ">_u") i.k = IKind::ICmpUGt;
+          else if (name == ">=_u") i.k = IKind::ICmpUGe;
           i.args = {a, b};
           return emit(std::move(i));
         }
