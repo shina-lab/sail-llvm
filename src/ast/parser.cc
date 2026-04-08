@@ -1543,8 +1543,18 @@ private:
   TypeNode *parse_type_arrow() {
     TypeNode *t = parse_type_app();
     if (consume(TokKind::Arrow)) {
-      // Optional effect set: -> ty effect { ... } — we ignore.
-      return make_fn_type_node(t, parse_type_arrow());
+      TypeNode *result = parse_type_arrow();
+      // Optional effect set: `-> ty effect { rmem, wmem, ... }`. We
+      // don't track effects yet, so consume and discard. Some specs
+      // also write `pure` instead of an effect block.
+      if (at(TokKind::Ident) && interner_.str(peek().value) == "effect") {
+        advance();
+        if (at(TokKind::LBrace))
+          skip_braced();
+      } else {
+        consume(TokKind::Kw_pure);
+      }
+      return make_fn_type_node(t, result);
     }
     return t;
   }
