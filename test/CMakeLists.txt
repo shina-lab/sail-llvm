@@ -87,6 +87,19 @@ add_test(NAME di_scaffold
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/di_scaffold.ll
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_di_scaffold.cmake)
 
+# End-to-end debug-info test: compiles a sail file with --emit-obj,
+# runs llvm-dwarfdump --verify (catches malformed metadata), greps the
+# debug-line table for the input source name + multiple distinct lines,
+# and resolves sail_main back to the source via addr2line. The single
+# strongest signal that the whole DWARF pipeline is wired up correctly.
+add_test(NAME di_emit_obj
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/list.sail
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/di_emit_obj.o
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_di_emit_obj.cmake)
+
 # Sail-x86 smoke test (Phase 3 seed). Compiles the full sail-x86
 # project with sailc, links it with host_externals.c (memory-backed
 # read/write_mem + no-op stubs for ports/MSRs/IRQs) plus the

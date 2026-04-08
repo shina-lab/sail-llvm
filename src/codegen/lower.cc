@@ -165,6 +165,25 @@ private:
   // in Step 4. Reset on every emit_function entry.
   llvm::DISubprogram *cur_sp_ = nullptr;
 
+  // Set the IRBuilder's current debug location from a SourceLoc. Any
+  // llvm::Instruction the builder creates after this call inherits the
+  // resulting !dbg, including helper-emitted instructions inside
+  // coerce / cast / bitfield splice (which is the whole reason we use
+  // SetCurrentDebugLocation rather than per-result setDebugLoc).
+  // Clears the loc when the source loc is invalid or there's no
+  // active subprogram, so synthetic instructions don't accidentally
+  // inherit a stale location from the previous SInstr.
+  void set_builder_loc(llvm::IRBuilder<> &b, SourceLoc loc) {
+    if (!cur_sp_ || !loc.valid() || loc.file() == 0 ||
+        loc.file() > sm_.file_count()) {
+      b.SetCurrentDebugLocation(llvm::DebugLoc());
+      return;
+    }
+    u32 line = 0, col = 0;
+    sm_.loc_to_line_col(loc, &line, &col);
+    b.SetCurrentDebugLocation(llvm::DILocation::get(*ctx_, line, col, cur_sp_));
+  }
+
   // Cached i64 placeholder DIBasicType. Real per-parameter / per-local
   // DWARF type descriptors are Step 5; until then every type slot in a
   // DISubroutineType points at this one node.
@@ -753,13 +772,22 @@ private:
       }
     }
 
-    // Hoist entry-block allocas.
+    // Hoist entry-block allocas. Each alloca's loc was stamped at SIR
+    // build time (function-scope fallback when no surrounding source
+    // expression was active), so the resulting llvm::AllocaInst gets a
+    // !dbg pointing inside this function's DISubprogram. Without that
+    // the verifier rejects the alloca for "instruction in a debug-info
+    // function with no !dbg".
     for (const auto &a : fn.entry_allocas) {
+      set_builder_loc(b, a.loc);
       SType aty = value_sty(a.ty);
       llvm::Value *v = b.CreateAlloca(value_llvm_type(aty));
       value_map_[a.result] = v;
       sty_[a.result] = aty;
     }
+    // Reset between the alloca pass and the body so the first body
+    // instruction doesn't accidentally inherit the last alloca's loc.
+    set_builder_loc(b, SourceLoc{});
 
     // Pre-create LLVM blocks for every Label so forward branches resolve.
     std::unordered_map<i64, llvm::BasicBlock *> blocks;
@@ -789,6 +817,10 @@ private:
       }
       if (ins.result != kInvalidValue)
         sty_[ins.result] = ins.ty;
+      // Anchor the IRBuilder's debug location to this SInstr's loc so
+      // every llvm::Instruction created during emit_instr — including
+      // helper-emitted casts / coerces — inherits the right !dbg.
+      set_builder_loc(b, ins.loc);
       emit_instr(b, fn, ins, blocks);
       if (ins.k == IKind::Ret || ins.k == IKind::Br || ins.k == IKind::CondBr) {
         block_terminated = true;
