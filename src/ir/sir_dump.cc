@@ -169,6 +169,18 @@ void format_ty(std::string &out, const SType &t) {
   }
 }
 
+// Append a comma-separated rendering of a type span (extern params,
+// function param_tys). Caller supplies the surrounding brackets, since
+// extern signatures wrap them in `(...)` and the function header does
+// the same.
+void format_ty_list(std::string &out, const std::vector<SType> &tys) {
+  for (size_t i = 0; i < tys.size(); i++) {
+    if (i)
+      out += ", ";
+    format_ty(out, tys[i]);
+  }
+}
+
 void format_value(std::string &out, ValueId v) {
   if (v == kInvalidValue) {
     out += "_";
@@ -266,11 +278,7 @@ std::string sir_dump(const SModule &m, const Interner &interner) {
     out += "extern @";
     out += interner.str(e.name);
     out += " : (";
-    for (size_t i = 0; i < e.params.size(); i++) {
-      if (i)
-        out += ", ";
-      format_ty(out, e.params[i]);
-    }
+    format_ty_list(out, e.params);
     out += ") -> ";
     format_ty(out, e.ret);
     out += "\n";
@@ -288,11 +296,7 @@ std::string sir_dump(const SModule &m, const Interner &interner) {
     out += "function @";
     out += interner.str(f.name);
     out += "(";
-    for (size_t i = 0; i < f.param_tys.size(); i++) {
-      if (i)
-        out += ", ";
-      format_ty(out, f.param_tys[i]);
-    }
+    format_ty_list(out, f.param_tys);
     out += ") -> ";
     format_ty(out, f.return_ty);
     out += " {\n";
