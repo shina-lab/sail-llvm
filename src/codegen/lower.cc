@@ -158,7 +158,7 @@ private:
       case SKind::Vector: {
         uint32_t n = t.width ? t.width : 1;
         SType e = (t.elems && t.n_elems > 0) ? t.elems[0] : st(SKind::FInt, 64);
-        if (e.k == SKind::Unit) e = st(SKind::FInt, 64);
+        e = value_sty(e);
         return llvm::ArrayType::get(llvm_type(e, /*for_value=*/true), n);
       }
       case SKind::Tuple: {
@@ -168,7 +168,7 @@ private:
         fields.reserve(n);
         for (uint32_t i = 0; i < n; i++) {
           SType e = t.elems[i];
-          if (e.k == SKind::Unit) e = st(SKind::FInt, 64);
+          e = value_sty(e);
           fields.push_back(llvm_type(e, /*for_value=*/true));
         }
         return llvm::StructType::get(*ctx_, fields);
@@ -237,13 +237,27 @@ private:
     ll_fields.reserve(fields.size());
     for (const SType &f : fields) {
       SType ft = f;
-      if (ft.k == SKind::Unit) ft = st(SKind::FInt, 64);
+      ft = value_sty(ft);
       ll_fields.push_back(llvm_type(ft, /*for_value=*/true));
     }
     return llvm::StructType::get(*ctx_, ll_fields);
   }
 
   std::unordered_map<uint32_t, llvm::StructType *> union_storage_cache_;
+
+  // Value-position substitution: Unit has no SSA representation, so
+  // we pretend it's an i64 whenever a concrete value type is required.
+  static SType value_sty(SType t) {
+    return t.k == SKind::Unit ? st(SKind::FInt, 64) : t;
+  }
+
+  // Convenience: llvm_type() in value position, with the Unit→i64
+  // substitution already applied. Replaces the recurring pattern
+  //   llvm_type(i.ty.k == SKind::Unit ? st(SKind::FInt, 64) : i.ty,
+  //             /*for_value=*/true);
+  llvm::Type *value_llvm_type(SType t) {
+    return llvm_type(value_sty(t), /*for_value=*/true);
+  }
 
   static uint32_t type_width(SType t) {
     switch (t.k) {
@@ -343,7 +357,7 @@ private:
   void emit_register_globals() {
     for (const auto &r : module_.registers) {
       SType rt = r.ty;
-      if (rt.k == SKind::Unit) rt = st(SKind::FInt, 64);
+      rt = value_sty(rt);
       llvm::Type *ty = llvm_type(rt, /*for_value=*/true);
       auto *init = llvm::Constant::getNullValue(ty);
       new llvm::GlobalVariable(
@@ -432,7 +446,7 @@ private:
         // Coerce to the SIR-declared type if it differs (Unit→i64).
         SType pty = (i < fn.param_tys.size()) ? fn.param_tys[i]
                                               : st(SKind::FInt, 64);
-        if (pty.k == SKind::Unit) pty = st(SKind::FInt, 64);
+        pty = value_sty(pty);
         value_map_[vid] = &arg;
         sty_[vid] = pty;
         i++;
@@ -442,7 +456,7 @@ private:
     // Hoist entry-block allocas.
     for (const auto &a : fn.entry_allocas) {
       SType aty = a.ty;
-      if (aty.k == SKind::Unit) aty = st(SKind::FInt, 64);
+      aty = value_sty(aty);
       llvm::Value *v = b.CreateAlloca(llvm_type(aty, /*for_value=*/true));
       value_map_[a.result] = v;
       sty_[a.result] = aty;
@@ -504,10 +518,7 @@ private:
     (void)fn;
     switch (i.k) {
       case IKind::ConstInt: {
-        llvm::Type *ty = llvm_type(i.ty.k == SKind::Unit
-                                       ? st(SKind::FInt, 64)
-                                       : i.ty,
-                                   /*for_value=*/true);
+        llvm::Type *ty = value_llvm_type(i.ty);
         unsigned w = ty->isIntegerTy() ? ty->getIntegerBitWidth() : 64;
         value_map_[i.result] = llvm::ConstantInt::get(
             llvm::IntegerType::get(*ctx_, w), (uint64_t)i.int_val,
@@ -595,7 +606,7 @@ private:
       }
       case IKind::Neg: {
         SType ty = sty_for(i.args[0]);
-        if (ty.k == SKind::Unit) ty = st(SKind::FInt, 64);
+        ty = value_sty(ty);
         llvm::Type *ity = llvm_type(ty, /*for_value=*/true);
         llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
         value_map_[i.result] = b.CreateNeg(a);
@@ -624,7 +635,7 @@ private:
             // Varargs slot or unknown — pick the value's apparent type
             // from sty_, then promote i1→i32 to mimic C calling.
             SType at = sty_for(i.args[k]);
-            if (at.k == SKind::Unit) at = st(SKind::FInt, 64);
+            at = value_sty(at);
             want = llvm_type(at, /*for_value=*/true);
             if (want->isIntegerTy(1)) {
               want = llvm::Type::getInt32Ty(*ctx_);
@@ -677,9 +688,9 @@ private:
       case IKind::SExt:
       case IKind::Trunc: {
         SType src_ty = sty_for(i.args[0]);
-        if (src_ty.k == SKind::Unit) src_ty = st(SKind::FInt, 64);
+        src_ty = value_sty(src_ty);
         SType dst_ty = i.ty;
-        if (dst_ty.k == SKind::Unit) dst_ty = st(SKind::FInt, 64);
+        dst_ty = value_sty(dst_ty);
         uint32_t sw = type_width(src_ty);
         uint32_t dw = type_width(dst_ty);
         llvm::Type *dt = llvm_type(dst_ty, /*for_value=*/true);
@@ -710,7 +721,7 @@ private:
         // args[0] = ptr, args[1] = val.
         SType vty = sty_for(i.args[1]);
         if (vty.k == SKind::Unit) vty = i.ty;
-        if (vty.k == SKind::Unit) vty = st(SKind::FInt, 64);
+        vty = value_sty(vty);
         llvm::Type *vt = llvm_type(vty, /*for_value=*/true);
         llvm::Value *val = val_for(i.args[1], vt);
         if (is_int_kind(vty.k)) val = coerce_to(b, val, vt);
@@ -720,7 +731,7 @@ private:
       }
       case IKind::Load: {
         SType lty = i.ty;
-        if (lty.k == SKind::Unit) lty = st(SKind::FInt, 64);
+        lty = value_sty(lty);
         sty_[i.result] = lty;
         llvm::Type *lt = llvm_type(lty, /*for_value=*/true);
         llvm::Value *ptr = val_for(i.args[0], llvm::PointerType::get(*ctx_, 0));
@@ -769,10 +780,7 @@ private:
       case IKind::TupleField: {
         SType src_ty = sty_for(i.args[0]);
         if (src_ty.k != SKind::Tuple) {
-          llvm::Type *ft = llvm_type(i.ty.k == SKind::Unit
-                                         ? st(SKind::FInt, 64)
-                                         : i.ty,
-                                     /*for_value=*/true);
+          llvm::Type *ft = value_llvm_type(i.ty);
           value_map_[i.result] = llvm::Constant::getNullValue(ft);
           break;
         }
@@ -787,18 +795,12 @@ private:
         auto *gv = mod_->getNamedGlobal(rname);
         if (!gv) {
           // Should have been emitted already, but be defensive.
-          llvm::Type *t = llvm_type(i.ty.k == SKind::Unit
-                                        ? st(SKind::FInt, 64)
-                                        : i.ty,
-                                    /*for_value=*/true);
+          llvm::Type *t = value_llvm_type(i.ty);
           gv = new llvm::GlobalVariable(
               *mod_, t, false, llvm::GlobalValue::ExternalLinkage,
               llvm::Constant::getNullValue(t), rname);
         }
-        llvm::Type *lt = llvm_type(i.ty.k == SKind::Unit
-                                       ? st(SKind::FInt, 64)
-                                       : i.ty,
-                                   /*for_value=*/true);
+        llvm::Type *lt = value_llvm_type(i.ty);
         value_map_[i.result] = b.CreateLoad(lt, gv);
         break;
       }
@@ -839,7 +841,7 @@ private:
       case IKind::VecAccess: {
         SType vec_ty = sty_for(i.args[0]);
         SType elem_ty = i.ty;
-        if (elem_ty.k == SKind::Unit) elem_ty = st(SKind::FInt, 64);
+        elem_ty = value_sty(elem_ty);
         llvm::Type *vec_llvm = llvm_type(vec_ty);
         llvm::Type *elem_llvm = llvm_type(elem_ty, /*for_value=*/true);
         llvm::Type *i64 = llvm::Type::getInt64Ty(*ctx_);
@@ -860,7 +862,7 @@ private:
         SType elem_ty = (vec_ty.elems && vec_ty.n_elems > 0)
                             ? vec_ty.elems[0]
                             : st(SKind::FInt, 64);
-        if (elem_ty.k == SKind::Unit) elem_ty = st(SKind::FInt, 64);
+        elem_ty = value_sty(elem_ty);
         llvm::Type *vec_llvm = llvm_type(vec_ty);
         llvm::Type *elem_llvm = llvm_type(elem_ty, /*for_value=*/true);
         llvm::Type *i64 = llvm::Type::getInt64Ty(*ctx_);
@@ -964,10 +966,7 @@ private:
             size_t(i.int_val) < info_it->second.size()) {
           variant_fields = &info_it->second[size_t(i.int_val)];
         }
-        llvm::Type *result_ty = llvm_type(i.ty.k == SKind::Unit
-                                              ? st(SKind::FInt, 64)
-                                              : i.ty,
-                                          /*for_value=*/true);
+        llvm::Type *result_ty = value_llvm_type(i.ty);
         if (!variant_fields ||
             size_t(i.int_val2) >= variant_fields->size()) {
           value_map_[i.result] = llvm::Constant::getNullValue(result_ty);
