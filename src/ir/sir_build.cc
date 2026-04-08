@@ -2814,6 +2814,14 @@ private:
                 break;
               }
               SType pty = lower_type_into(out_, pt);
+              // Check whether the source Type's Bits had a literal
+              // width. lower_type_into defaults width=0 to 64,
+              // which would force the picker to compare an arg
+              // FBits 8 against a "default 64" — this is wrong for
+              // polymorphic `bits('n)` params, where any width
+              // should match.
+              bool src_bits_polymorphic =
+                  pt->kind == TypeKind::Bits && pt->width == 0;
               const SType &aty = arg_tys[ai];
               if (pty.k == SKind::Unit) {
                 continue; // Unknown declared type — accept.
@@ -2826,8 +2834,11 @@ private:
               // call's arg width. Without this, an overload set
               // like `show = {show_b8, show_b16, show_b32}` would
               // pick show_b8 for every bits arg because all three
-              // have FBits-typed first params.
-              if ((pty.k == SKind::FBits || pty.k == SKind::FInt) &&
+              // have FBits-typed first params. Skip this check
+              // when the source param is polymorphic-width
+              // `bits('n)` — any concrete width matches.
+              if (!src_bits_polymorphic &&
+                  (pty.k == SKind::FBits || pty.k == SKind::FInt) &&
                   pty.width != 0 && aty.width != 0 && pty.width != aty.width) {
                 all_match = false;
                 break;
@@ -3749,6 +3760,8 @@ private:
                   break;
                 }
                 SType pty = lower_type_into(out_, pt);
+                bool src_bits_polymorphic =
+                    pt->kind == TypeKind::Bits && pt->width == 0;
                 const SType &aty = lhs_arg_tys[ai];
                 if (pty.k == SKind::Unit) {
                   // Unknown declared type — accept.
@@ -3758,7 +3771,8 @@ private:
                   param_matches = false;
                   break;
                 }
-                if ((pty.k == SKind::FBits || pty.k == SKind::FInt) &&
+                if (!src_bits_polymorphic &&
+                    (pty.k == SKind::FBits || pty.k == SKind::FInt) &&
                     pty.width != 0 && aty.width != 0 &&
                     pty.width != aty.width) {
                   param_matches = false;
