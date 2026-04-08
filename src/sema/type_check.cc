@@ -1284,15 +1284,11 @@ private:
       t = unit_t();
       break;
     case ExprKind::Vector:
-    case ExprKind::List:
       for (u32 i = 0; i < e->n_children; i++)
         check_expr(e->children[i]);
       t = unknown();
       break;
-    case ExprKind::Cons:
-    case ExprKind::Ref:
     case ExprKind::Deref:
-    case ExprKind::Sizeof:
       if (e->value)
         check_expr(e->value);
       for (u32 i = 0; i < e->n_children; i++)

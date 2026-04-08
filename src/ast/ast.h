@@ -151,11 +151,7 @@ enum class ExprKind : u8 {
   While,
   Repeat,
   Vector,
-  List,
-  Cons,
-  Ref,   // ref x
   Deref, // *x
-  Sizeof,
 };
 
 struct StructFieldInit {
