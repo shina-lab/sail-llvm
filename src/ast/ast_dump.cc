@@ -233,6 +233,22 @@ struct Dumper {
     indent_--;
   }
 
+  // Emit a single "<label> <name>[ : <type>]\n" line at the current
+  // indent. Used by dump_decl for the param / field / variant loops,
+  // which all share the same "name plus optional type annotation"
+  // shape.
+  void named_type_line(const char *label, Symbol nm, const TypeNode *ty) {
+    indent();
+    out += label;
+    out += " ";
+    name(nm);
+    if (ty) {
+      out += " : ";
+      dump_type(ty);
+    }
+    out += "\n";
+  }
+
   void labeled_pattern(const char *label, const Pattern *child) {
     if (!child)
       return;
@@ -417,16 +433,8 @@ struct Dumper {
     }
     if (d->kind == DeclKind::FunDef && d->fun) {
       const FunDef *f = d->fun;
-      for (u32 i = 0; i < f->n_params; i++) {
-        indent();
-        out += "param ";
-        name(f->params[i]->name);
-        if (f->params[i]->ty) {
-          out += " : ";
-          dump_type(f->params[i]->ty);
-        }
-        out += "\n";
-      }
+      for (u32 i = 0; i < f->n_params; i++)
+        named_type_line("param", f->params[i]->name, f->params[i]->ty);
       if (f->return_ty) {
         indent();
         out += "return: ";
@@ -438,26 +446,10 @@ struct Dumper {
       labeled_expr("body", f->body);
     }
     labeled_expr("expr", d->expr);
-    for (u32 i = 0; i < d->n_fields; i++) {
-      indent();
-      out += "field ";
-      name(d->fields[i].name);
-      if (d->fields[i].ty) {
-        out += " : ";
-        dump_type(d->fields[i].ty);
-      }
-      out += "\n";
-    }
-    for (u32 i = 0; i < d->n_union_vars; i++) {
-      indent();
-      out += "variant ";
-      name(d->union_vars[i].name);
-      if (d->union_vars[i].ty) {
-        out += " : ";
-        dump_type(d->union_vars[i].ty);
-      }
-      out += "\n";
-    }
+    for (u32 i = 0; i < d->n_fields; i++)
+      named_type_line("field", d->fields[i].name, d->fields[i].ty);
+    for (u32 i = 0; i < d->n_union_vars; i++)
+      named_type_line("variant", d->union_vars[i].name, d->union_vars[i].ty);
     for (u32 i = 0; i < d->n_enum_vars; i++) {
       indent();
       out += "enum ";
