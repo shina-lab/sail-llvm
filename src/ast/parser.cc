@@ -971,6 +971,21 @@ private:
       scheme = parse_type_scheme();
     }
     TypeNode *ty = parse_type();
+    // Mapping val spec: `val name : LhsTy <-> RhsTy`. We collapse it
+    // to a forward function type LhsTy -> RhsTy so the rest of the
+    // pipeline (which lowers mappings as match-dispatched functions)
+    // sees a regular signature. Backward direction is a follow-up.
+    if (consume(TokKind::BiArrow)) {
+      TypeNode *rhs = parse_type();
+      TypeNode *fn = arena_.make<TypeNode>();
+      fn->kind = TypeNodeKind::Fn;
+      fn->n_children = 1;
+      TypeNode *params[1] = {ty};
+      fn->children = arena_.copy_array<TypeNode *>(params, 1);
+      fn->result = rhs;
+      fn->range = ty->range;
+      ty = fn;
+    }
     if (scheme) scheme->body = ty;
     Decl *d = arena_.make<Decl>();
     d->kind = DeclKind::ValSpec;
