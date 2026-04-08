@@ -1407,6 +1407,23 @@ private:
     emit_void(IKind::Ret, cur_->return_ty, {ok});
   }
 
+  // Route an in-flight exception payload to the right landing site:
+  // either the nearest enclosing `try` (store the payload into its
+  // alloca and branch to its handler block) or — if no `try` is
+  // active — inline an error return from the current may-throw
+  // function. The current basic block is left terminated either way.
+  // Used by the `throw` lowering and by call-site error checks on
+  // may-throw callees.
+  void emit_exception_propagation(ValueId payload) {
+    if (!exn_landing_stack_.empty()) {
+      const ExnLanding &l = exn_landing_stack_.back();
+      emit_store(l.payload_slot, payload, st(SKind::FInt, 64));
+      emit_br(l.handler_bb);
+    } else {
+      emit_error_return_inline(payload);
+    }
+  }
+
   // Emit an inline error return from the current may-throw function:
   // builds the {zero, payload, 1} tuple and Rets it. The current
   // basic block is left terminated; the caller should open a fresh
@@ -3659,13 +3676,7 @@ private:
           u32 bb_cont = cur_->fresh_block();
           emit_cond_br(cond, bb_err, bb_cont);
           emit_label(bb_err);
-          if (!exn_landing_stack_.empty()) {
-            const ExnLanding &l = exn_landing_stack_.back();
-            emit_store(l.payload_slot, callee_payload, st(SKind::FInt, 64));
-            emit_br(l.handler_bb);
-          } else {
-            emit_error_return_inline(callee_payload);
-          }
+          emit_exception_propagation(callee_payload);
           emit_label(bb_cont);
           return value;
         }
@@ -4426,13 +4437,7 @@ private:
       } else {
         payload = emit_const_int(0, 64);
       }
-      if (!exn_landing_stack_.empty()) {
-        const ExnLanding &l = exn_landing_stack_.back();
-        emit_store(l.payload_slot, payload, st(SKind::FInt, 64));
-        emit_br(l.handler_bb);
-      } else {
-        emit_error_return_inline(payload);
-      }
+      emit_exception_propagation(payload);
       // Open a fresh dead block so subsequent statements in the
       // enclosing Block don't try to insert into the now-terminated
       // current block. Codegen drops unreachable instructions.
