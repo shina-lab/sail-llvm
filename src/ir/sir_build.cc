@@ -2153,20 +2153,46 @@ private:
       if (uvr != prog_.union_variant_ref.end() && scrut_ty.k == SKind::Union) {
         ValueId tag = emit_op(IKind::UnionTag, st(SKind::FInt, 64), {scrut});
         ValueId k = emit_const_int(uvr->second.tag);
-        ValueId acc = emit_bool_op(IKind::ICmpEq, tag, k);
-        // Look up the variant's payload field types so each sub-pattern
-        // is tested against the value at its real declared type rather
-        // than a flat i64 slot.
+        ValueId tag_match = emit_bool_op(IKind::ICmpEq, tag, k);
+        // No sub-patterns: the tag check is the whole answer.
+        if (p->n_children == 0)
+          return tag_match;
+        // The payload sub-pattern tests can't run unconditionally:
+        // emit_union_get_field at the variant's tag interprets
+        // whatever bytes are in the payload as the variant's
+        // declared type, so a mismatched-tag scrutinee yields a
+        // garbage value. For string-payload variants the garbage
+        // is a bogus pointer, and downstream sail_string_eq calls
+        // dereference it and segfault.
+        //
+        // Guard the sub-pattern tests behind the tag check via a
+        // tiny CFG diamond: branch on tag_match into a "compute
+        // sub-pattern result" block (which loads payload fields
+        // and ANDs their tests) and a "tag mismatch" block (which
+        // returns false), then load both via a result alloca.
+        ValueId slot = emit_alloca(st(SKind::Bool));
+        u32 bb_check = cur_->fresh_block();
+        u32 bb_fail = cur_->fresh_block();
+        u32 bb_join = cur_->fresh_block();
+        emit_cond_br(tag_match, bb_check, bb_fail);
+        emit_label(bb_check);
         const std::vector<SType> *payload =
             union_variant_payload(uvr->second.union_id, uvr->second.tag);
+        ValueId sub_acc = emit_const_int(1, 1);
         for (u32 i = 0; i < p->n_children; i++) {
           SType ety = (payload && i < payload->size()) ? (*payload)[i]
                                                        : st(SKind::FInt, 64);
           ValueId child = emit_union_get_field(scrut, uvr->second.tag, i, ety);
           ValueId sub = test_pattern(p->children[i], child, ety);
-          acc = emit_bool_op(IKind::And, acc, sub);
+          sub_acc = emit_bool_op(IKind::And, sub_acc, sub);
         }
-        return acc;
+        emit_store(slot, sub_acc, st(SKind::Bool));
+        emit_br(bb_join);
+        emit_label(bb_fail);
+        emit_store(slot, emit_const_int(0, 1), st(SKind::Bool));
+        emit_br(bb_join);
+        emit_label(bb_join);
+        return emit_load(slot, st(SKind::Bool));
       }
       return emit_const_int(0, 1);
     }
