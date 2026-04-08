@@ -220,10 +220,7 @@ public:
       v = coerce(v, rty);
       emit_reg_store(reg_id, rty, v);
     }
-    SInstr ret;
-    ret.k = IKind::Ret;
-    ret.ty = st(SKind::Unit);
-    cur_->instrs.push_back(std::move(ret));
+    emit_void(IKind::Ret, st(SKind::Unit), {});
   }
 
   // A signature is "concrete" if every parameter and the return type
@@ -1041,13 +1038,11 @@ private:
           }
         }
       }
-      SInstr retI;
-      retI.k = IKind::Ret;
-      retI.ty = cur_->return_ty;
+      std::vector<ValueId> ret_args;
       if (cur_->return_ty.k != SKind::Unit && result != kInvalidValue) {
-        retI.args.push_back(result);
+        ret_args.push_back(result);
       }
-      cur_->instrs.push_back(std::move(retI));
+      emit_void(IKind::Ret, cur_->return_ty, std::move(ret_args));
     } else {
       // Success return: wrap the body's result in {value, 0, 0}.
       // Each `throw` and call-site error propagation inlines its
@@ -1072,11 +1067,8 @@ private:
       }
       ValueId zero_payload = emit_const_int(0, 64);
       ValueId ok_status = emit_const_int(0, 64);
-      SInstr mk;
-      mk.k = IKind::MakeTuple;
-      mk.ty = cur_->return_ty;
-      mk.args = {v, zero_payload, ok_status};
-      ValueId ok = emit(std::move(mk));
+      ValueId ok = emit_op(IKind::MakeTuple, cur_->return_ty,
+                           {v, zero_payload, ok_status});
       emit_void(IKind::Ret, cur_->return_ty, {ok});
     }
     // Push the (possibly updated) return type back into the spec
@@ -1366,11 +1358,8 @@ private:
   void emit_error_return_inline(ValueId payload) {
     ValueId zero_v = emit_zero_of(cur_user_ret_ty_);
     ValueId one = emit_const_int(1, 64);
-    SInstr mk;
-    mk.k = IKind::MakeTuple;
-    mk.ty = cur_->return_ty;
-    mk.args = {zero_v, payload, one};
-    ValueId err = emit(std::move(mk));
+    ValueId err =
+        emit_op(IKind::MakeTuple, cur_->return_ty, {zero_v, payload, one});
     emit_void(IKind::Ret, cur_->return_ty, {err});
   }
 
@@ -1490,11 +1479,7 @@ private:
       vals[fidx] = coerce(new_val, elem_tys[fidx]);
       SType tt = out_->make_tuple_ty(elem_tys);
       tt.struct_name_id = parent_ty.struct_name_id;
-      SInstr mk;
-      mk.k = IKind::MakeTuple;
-      mk.ty = tt;
-      mk.args = vals;
-      ValueId new_parent = emit(std::move(mk));
+      ValueId new_parent = emit_op(IKind::MakeTuple, tt, vals);
       return update_field_chain(parent, new_parent);
     }
     if (lhs->kind == ExprKind::Index && lhs->value && lhs->idx_lo &&
@@ -2321,16 +2306,8 @@ private:
         u32 wb = tb.k == SKind::FBits ? tb.width : 64;
         u32 wr = wa + wb;
         // Zero-extend each operand to the result width.
-        SInstr za;
-        za.k = IKind::ZExt;
-        za.ty = st(SKind::FBits, wr);
-        za.args = {a};
-        ValueId za_v = emit(std::move(za));
-        SInstr zb;
-        zb.k = IKind::ZExt;
-        zb.ty = st(SKind::FBits, wr);
-        zb.args = {b};
-        ValueId zb_v = emit(std::move(zb));
+        ValueId za_v = emit_op(IKind::ZExt, st(SKind::FBits, wr), {a});
+        ValueId zb_v = emit_op(IKind::ZExt, st(SKind::FBits, wr), {b});
         // shamt = wb
         ValueId shamt = emit_const_int(i64(wb), wr);
         SInstr sh;
@@ -3319,23 +3296,14 @@ private:
         }
         ValueId zero_payload = emit_const_int(0, 64);
         ValueId ok_status = emit_const_int(0, 64);
-        SInstr mk;
-        mk.k = IKind::MakeTuple;
-        mk.ty = cur_->return_ty;
-        mk.args = {vv, zero_payload, ok_status};
-        ValueId ok = emit(std::move(mk));
-        SInstr ret;
-        ret.k = IKind::Ret;
-        ret.ty = cur_->return_ty;
-        ret.args = {ok};
-        cur_->instrs.push_back(std::move(ret));
+        ValueId ok = emit_op(IKind::MakeTuple, cur_->return_ty,
+                             {vv, zero_payload, ok_status});
+        emit_void(IKind::Ret, cur_->return_ty, {ok});
       } else {
-        SInstr ret;
-        ret.k = IKind::Ret;
-        ret.ty = cur_->return_ty;
+        std::vector<ValueId> ret_args;
         if (v != kInvalidValue && cur_->return_ty.k != SKind::Unit)
-          ret.args.push_back(v);
-        cur_->instrs.push_back(std::move(ret));
+          ret_args.push_back(v);
+        emit_void(IKind::Ret, cur_->return_ty, std::move(ret_args));
       }
       // Open a fresh dead block so subsequent statements in the
       // enclosing Block don't try to insert into the now-terminated
@@ -3445,11 +3413,7 @@ private:
         vals[fidx] = new_val;
         SType tt = out_->make_tuple_ty(elem_tys);
         tt.struct_name_id = base_ty.struct_name_id;
-        SInstr mk;
-        mk.k = IKind::MakeTuple;
-        mk.ty = tt;
-        mk.args = vals;
-        ValueId updated = emit(std::move(mk));
+        ValueId updated = emit_op(IKind::MakeTuple, tt, vals);
         // Write back. For Imm sinks this rebinds the local to the
         // updated value, matching Sail's let-bound semantics for
         // in-place updates.
