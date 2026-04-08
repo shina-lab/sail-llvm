@@ -2408,6 +2408,29 @@ private:
             }
           }
         }
+        // Index assignment with a non-Var base: x[i][j] = rhs,
+        // s.field[i] = rhs, etc. Generalised path that hands the
+        // computation off to update_field_chain. The base may be
+        // Field, another Index, etc.
+        if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
+            lhs->value->kind != ExprKind::Var && lhs->idx_lo && !lhs->idx_hi) {
+          ValueId base_v = lower_expr(lhs->value);
+          SType base_t = value_ty_for(base_v);
+          if (base_t.k == SKind::Vector) {
+            ValueId idx = lower_expr(lhs->idx_lo);
+            idx = coerce(idx, st(SKind::FInt, 64));
+            SType elem_ty = (base_t.elems && base_t.n_elems > 0)
+                                ? base_t.elems[0]
+                                : st(SKind::FInt, 64);
+            ValueId new_elem = coerce(rhs, elem_ty);
+            SInstr upd;
+            upd.k = IKind::VecUpdate;
+            upd.ty = base_t;
+            upd.args = {base_v, idx, new_elem};
+            ValueId updated = emit(std::move(upd));
+            return update_field_chain(lhs->value, updated);
+          }
+        }
         // Field-of-Index assignment: x.field[i] = rhs. Read the
         // current vector value via lowering the Field receiver,
         // build a VecUpdate, then write back via update_field_chain.
