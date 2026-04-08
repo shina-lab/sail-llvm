@@ -405,6 +405,23 @@ public:
         }
       }
     }
+    // Pass 1a-redo: re-run StructDef registration to fix up forward
+    // references. After pass 1a runs once, every struct is in the
+    // registry — but a struct A whose field type referenced a forward-
+    // declared struct B got an empty Tuple type baked in (because B
+    // didn't yet exist when A was processed). Re-running register_decl
+    // on every StructDef overwrites the stale info with field types
+    // that resolve correctly the second time around. UnionDef / EnumDef
+    // aren't re-run because their register_decl path appends to the
+    // existing slot (to support clauses), and a second pass would
+    // duplicate variants.
+    for (const File &f : files) {
+      for (u32 i = 0; i < f.n_decls; i++) {
+        const Decl *d = f.decls[i];
+        if (d->kind == DeclKind::StructDef)
+          register_decl(d);
+      }
+    }
     // Pass 1b: register everything else (function signatures, vals, lets).
     // lower_type_node now sees the full struct registry.
     for (const File &f : files) {
