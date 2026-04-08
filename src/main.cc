@@ -9,13 +9,16 @@
 namespace {
 
 void print_usage() {
-  std::fprintf(stderr, "usage: sailc [options] <input.sail>...\n"
-                       "options:\n"
-                       "  -o <path>       output path\n"
-                       "  --emit-ll       emit LLVM IR text and stop\n"
-                       "  --emit-obj      emit object file and stop\n"
-                       "  --rt <lib>      path to libsail_llvm_rt.a (required for linking)\n"
-                       "  -v              verbose\n");
+  std::fprintf(
+      stderr,
+      "usage: sailc [options] <input.sail>...\n"
+      "options:\n"
+      "  -o <path>       output path\n"
+      "  --emit-ll       emit LLVM IR text and stop\n"
+      "  --emit-obj      emit object file and stop\n"
+      "  --dump-sir      print SIR text after build and stop\n"
+      "  --rt <lib>      path to libsail_llvm_rt.a (required for linking)\n"
+      "  -v              verbose\n");
 }
 
 } // namespace
@@ -34,6 +37,8 @@ int main(int argc, char **argv) {
       opts.check_only = true;
     } else if (a == "--parse-only") {
       opts.parse_only = true;
+    } else if (a == "--dump-sir") {
+      opts.dump_sir = true;
     } else if (a == "--rt" && i + 1 < argc) {
       opts.runtime_lib = argv[++i];
     } else if (a == "-v" || a == "--verbose") {

@@ -14,6 +14,7 @@ struct DriverOptions {
   bool link = true;        // run clang to link a final binary
   bool check_only = false; // parse + typecheck only, no codegen
   bool parse_only = false; // parse only, skip sema and codegen
+  bool dump_sir = false;   // print SIR after build_sir, then exit
   std::string runtime_lib; // path to libsail_llvm_rt.a
   bool verbose = false;
 };
