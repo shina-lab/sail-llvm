@@ -353,40 +353,42 @@ private:
     }
   }
 
+  // Create (or look up) an LLVM Function with the given mangled name
+  // and SIR signature. Idempotent: a second call with an already-known
+  // name returns the cached Function without touching the module.
+  // Shared by declare_externs / declare_functions / lazy_declare_callee.
+  llvm::Function *declare_fn(const std::string &name,
+                             const std::vector<SType> &param_tys,
+                             SType ret_ty) {
+    auto it = fn_table_.find(name);
+    if (it != fn_table_.end()) return it->second;
+    std::vector<llvm::Type *> params;
+    params.reserve(param_tys.size());
+    for (const SType &p : param_tys) {
+      params.push_back(llvm_type(p, /*for_value=*/true));
+    }
+    auto *fty = llvm::FunctionType::get(llvm_type(ret_ty), params,
+                                        /*isVarArg=*/false);
+    auto *fn = llvm::Function::Create(
+        fty, llvm::GlobalValue::ExternalLinkage, name, mod_.get());
+    fn_table_[name] = fn;
+    func_return_ty_[name] = ret_ty;
+    return fn;
+  }
+
   void declare_externs() {
     std::unordered_set<std::string> seen;
     for (const auto &e : module_.externs) {
       std::string en = std::string(interner_.str(e.name));
       if (!seen.insert(en).second) continue;
-      std::vector<llvm::Type *> params;
-      params.reserve(e.params.size());
-      for (const auto &p : e.params) {
-        params.push_back(llvm_type(p, /*for_value=*/true));
-      }
-      llvm::Type *ret_ty = llvm_type(e.ret);
-      auto *fty = llvm::FunctionType::get(ret_ty, params, /*isVarArg=*/false);
-      auto *fn = llvm::Function::Create(
-          fty, llvm::GlobalValue::ExternalLinkage, en, mod_.get());
-      fn_table_[en] = fn;
-      func_return_ty_[en] = e.ret;
+      declare_fn(en, e.params, e.ret);
     }
   }
 
   void declare_functions() {
     for (const auto &fn : module_.functions) {
-      std::string name = mangle_name(interner_.str(fn.name));
-      if (fn_table_.count(name)) continue;
-      std::vector<llvm::Type *> params;
-      params.reserve(fn.param_tys.size());
-      for (const auto &p : fn.param_tys) {
-        params.push_back(llvm_type(p, /*for_value=*/true));
-      }
-      llvm::Type *ret_ty = llvm_type(fn.return_ty);
-      auto *fty = llvm::FunctionType::get(ret_ty, params, /*isVarArg=*/false);
-      auto *llvm_fn = llvm::Function::Create(
-          fty, llvm::GlobalValue::ExternalLinkage, name, mod_.get());
-      fn_table_[name] = llvm_fn;
-      func_return_ty_[name] = fn.return_ty;
+      declare_fn(mangle_name(interner_.str(fn.name)), fn.param_tys,
+                 fn.return_ty);
     }
   }
 
@@ -402,21 +404,10 @@ private:
                                       const SInstr &call) {
     auto it = fn_table_.find(callee);
     if (it != fn_table_.end()) return it->second;
-    std::vector<llvm::Type *> params;
-    params.reserve(call.args.size());
-    for (ValueId a : call.args) {
-      SType at = sty_for(a);
-      if (at.k == SKind::Unit) at = st(SKind::FInt, 64);
-      params.push_back(llvm_type(at, /*for_value=*/true));
-    }
-    SType rt = call.ty;
-    llvm::Type *ret_ty = llvm_type(rt);
-    auto *fty = llvm::FunctionType::get(ret_ty, params, /*isVarArg=*/false);
-    auto *fn = llvm::Function::Create(
-        fty, llvm::GlobalValue::ExternalLinkage, callee, mod_.get());
-    fn_table_[callee] = fn;
-    if (rt.k != SKind::Unit) func_return_ty_[callee] = rt;
-    return fn;
+    std::vector<SType> param_tys;
+    param_tys.reserve(call.args.size());
+    for (ValueId a : call.args) param_tys.push_back(sty_for(a));
+    return declare_fn(callee, param_tys, call.ty);
   }
 
   // Function emission ------------------------------------------------------
