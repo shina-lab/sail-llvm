@@ -8,6 +8,8 @@ extern "C" {
 /* I/O */
 void sail_print_endline(const char *s);
 void sail_prerr_endline(const char *s);
+void sail_print(const char *s);
+void sail_prerr(const char *s);
 void sail_print_int(long long n);
 void sail_print_bits(unsigned long long val, int width);
 void sail_exit(int code);

@@ -89,6 +89,8 @@ public:
     // Externs the runtime always provides.
     add_extern("sail_print_endline", st(SKind::Unit), {st(SKind::Str)});
     add_extern("sail_prerr_endline", st(SKind::Unit), {st(SKind::Str)});
+    add_extern("sail_print", st(SKind::Unit), {st(SKind::Str)});
+    add_extern("sail_prerr", st(SKind::Unit), {st(SKind::Str)});
     add_extern("sail_print_int", st(SKind::Unit), {st(SKind::FInt, 64)});
     add_extern("sail_print_bits", st(SKind::Unit),
                {st(SKind::FInt, 64), st(SKind::FInt, 32)});
@@ -1788,6 +1790,10 @@ private:
           callee = interner_.intern("sail_print_endline");
         else if (name == "prerr_endline")
           callee = interner_.intern("sail_prerr_endline");
+        else if (name == "print")
+          callee = interner_.intern("sail_print");
+        else if (name == "prerr")
+          callee = interner_.intern("sail_prerr");
         else if (name == "print_int")
           callee = interner_.intern("sail_print_int");
         else if (name == "print_bits" && e->n_children == 1) {

@@ -55,6 +55,14 @@ void sail_print_endline(const char *s) {
   fputc('\n', stdout);
 }
 
+void sail_print(const char *s) {
+  fputs(s, stdout);
+}
+
+void sail_prerr(const char *s) {
+  fputs(s, stderr);
+}
+
 void sail_prerr_endline(const char *s) {
   fputs(s, stderr);
   fputc('\n', stderr);
