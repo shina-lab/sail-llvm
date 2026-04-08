@@ -1192,9 +1192,8 @@ private:
     // the function definition rather than rely on a separate val spec.
     // Parse and discard — sema picks up parameter / return types from
     // the explicit annotations on each Param.
-    if (at(TokKind::Kw_forall)) {
-      (void)parse_type_scheme();
-    }
+    if (at(TokKind::Kw_forall))
+      parse_type_scheme();
 
     // Optional parameter list. The form `function f x = ...` (single
     // identifier without parens) is also legal.
@@ -1350,10 +1349,8 @@ private:
     }
 
     expect(TokKind::Colon);
-    TypeScheme *scheme = nullptr;
-    if (at(TokKind::Kw_forall)) {
-      scheme = parse_type_scheme();
-    }
+    if (at(TokKind::Kw_forall))
+      parse_type_scheme();
     TypeNode *ty = parse_type();
     // Mapping val spec: `val name : LhsTy <-> RhsTy`. We collapse it
     // to a forward function type LhsTy -> RhsTy so the rest of the
@@ -1361,65 +1358,23 @@ private:
     // sees a regular signature. Backward direction is a follow-up.
     if (consume(TokKind::BiArrow))
       ty = make_fn_type_node(ty, parse_type());
-    if (scheme)
-      scheme->body = ty;
     Decl *d = make_decl(DeclKind::ValSpec);
     d->name = name;
     d->type = ty;
-    d->scheme = scheme;
     d->range = range_from(start);
     return d;
   }
 
-  TypeScheme *parse_type_scheme() {
+  // Phase 2 minimal: drain the tokens of a `forall ... .` type-scheme
+  // header. We don't model the quantifier list or constraints — sema
+  // hasn't grown a polymorphic-type pass yet — so the parsed nodes
+  // would just be discarded. The trailing '.' separator is consumed
+  // by this helper so the caller can continue with the body type.
+  void parse_type_scheme() {
     expect(TokKind::Kw_forall);
-    TypeScheme *s = arena_.make<TypeScheme>();
-    std::vector<KindedVar> qs;
-    // Parse quantifier list until '.' or ','.
-    while (!at(TokKind::Eof) && !at(TokKind::Dot) && !at(TokKind::Comma)) {
-      KindedVar v;
-      bool got = false;
-      if (at(TokKind::TypeVar)) {
-        v.name = peek().value;
-        advance();
-        got = true;
-      } else if (consume(TokKind::LParen)) {
-        if (at(TokKind::TypeVar)) {
-          v.name = peek().value;
-          advance();
-        }
-        if (consume(TokKind::Colon)) {
-          if (at(TokKind::Ident)) {
-            std::string k(interner_.str(peek().value));
-            if (k == "Int")
-              v.kind = 1;
-            else if (k == "Bool")
-              v.kind = 2;
-            else if (k == "Order")
-              v.kind = 3;
-            else
-              v.kind = 0;
-            advance();
-          }
-        }
-        expect(TokKind::RParen);
-        got = true;
-      }
-      if (!got)
-        break;
-      qs.push_back(v);
-    }
-    s->n_quants = u32(qs.size());
-    s->quants = arena_.copy_vec(qs);
-    if (consume(TokKind::Comma)) {
-      // Phase 2 minimal: skip the constraint clause's tokens up to the
-      // closing '.'. We don't yet model NConstraint values; the dot
-      // terminator below consumes the rest of the type-scheme header.
-      skip_balanced_until([&] { return at(TokKind::Dot); },
-                          /*stop_on_unbalanced_close=*/true);
-    }
+    skip_balanced_until([&] { return at(TokKind::Dot); },
+                        /*stop_on_unbalanced_close=*/true);
     expect(TokKind::Dot);
-    return s;
   }
 
   Decl *parse_let_decl(SourceLoc start) {

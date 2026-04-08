@@ -234,19 +234,6 @@ struct Param {
   SourceRange range;
 };
 
-// Type scheme: forall (kinded vars). constraints. T
-struct KindedVar {
-  Symbol name;
-  // 't (Type), 'n (Int), 'b (Bool) — Phase 2 we just track via tag.
-  u8 kind = 0; // 0=Type, 1=Int, 2=Bool, 3=Order
-};
-
-struct TypeScheme {
-  KindedVar *quants = nullptr;
-  u32 n_quants = 0;
-  TypeNode *body = nullptr;
-};
-
 struct StructField {
   Symbol name;
   TypeNode *ty = nullptr;
@@ -285,10 +272,9 @@ struct Decl {
   DeclKind kind;
   SourceRange range;
   Symbol name;
-  TypeNode *type = nullptr;     // ValSpec, Let with type, TypeAlias body
-  TypeScheme *scheme = nullptr; // ValSpec with forall
-  Expr *expr = nullptr;         // Let
-  FunDef *fun = nullptr;        // FunDef
+  TypeNode *type = nullptr; // ValSpec, Let with type, TypeAlias body
+  Expr *expr = nullptr;     // Let
+  FunDef *fun = nullptr;    // FunDef
   StructField *fields = nullptr;
   u32 n_fields = 0;
   EnumVariant *enum_vars = nullptr;
