@@ -4346,24 +4346,45 @@ private:
         emit_store(result_slot, bv, result_ty);
       }
       emit_br(bb_join);
-      // Catch handler block: load the payload, bind catch-pattern
-      // variables to it, run the (first) catch arm. Multi-arm
-      // dispatch is a follow-up; today's single test uses `_ =>`.
+      // Catch handler block: dispatch the payload across each catch
+      // arm using the same pattern-test + cond_br shape as the
+      // ExprKind::Match handler. The arm whose pattern matches runs
+      // its body and stores the result; arms whose tests fail fall
+      // through to the next arm. If no arm matches, the result slot
+      // stays at whatever value the last failed arm left there
+      // (effectively undefined for the user's program — well-formed
+      // catch lists should be exhaustive via a wildcard arm).
       emit_label(bb_handler);
       ValueId payload = emit_load(payload_slot, st(SKind::FInt, 64));
+      auto saved_locals = locals_;
       for (u32 i = 0; i < e->n_arms; i++) {
         MatchArm *a = &e->arms[i];
-        if (a->pat) {
-          bind_pattern_locals(a->pat, payload, st(SKind::FInt, 64));
+        if (!a->pat)
+          continue;
+        locals_ = saved_locals;
+        u32 bb_arm = cur_->fresh_block();
+        u32 bb_next = cur_->fresh_block();
+        ValueId cond = test_pattern(a->pat, payload, st(SKind::FInt, 64));
+        emit_cond_br(cond, bb_arm, bb_next);
+        emit_label(bb_arm);
+        bind_pattern_locals(a->pat, payload, st(SKind::FInt, 64));
+        if (a->guard) {
+          ValueId g = lower_expr(a->guard);
+          u32 bb_armbody = cur_->fresh_block();
+          emit_cond_br(g, bb_armbody, bb_next);
+          emit_label(bb_armbody);
         }
-      }
-      if (e->n_arms > 0 && e->arms[0].body) {
-        ValueId av = lower_expr(e->arms[0].body);
-        if (result_slot != kInvalidValue && av != kInvalidValue) {
-          av = coerce(av, result_ty);
-          emit_store(result_slot, av, result_ty);
+        if (a->body) {
+          ValueId av = lower_expr(a->body);
+          if (result_slot != kInvalidValue && av != kInvalidValue) {
+            av = coerce(av, result_ty);
+            emit_store(result_slot, av, result_ty);
+          }
         }
+        emit_br(bb_join);
+        emit_label(bb_next);
       }
+      locals_ = saved_locals;
       emit_br(bb_join);
       emit_label(bb_join);
       if (result_slot != kInvalidValue)
