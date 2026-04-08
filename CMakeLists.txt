@@ -20,6 +20,9 @@ set(TBB_STRICT OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(TBB SOURCE_DIR /home/ruiu/oneTBB)
 FetchContent_MakeAvailable(TBB)
 
+# LLVM (system find_package or source-build fallback)
+include(${CMAKE_CURRENT_LIST_DIR}/cmake/LLVM.cmake)
+
 # Sail-llvm compiler binary
 add_executable(sailc
   src/main.cc
@@ -33,10 +36,9 @@ add_executable(sailc
   src/sema/type_check.cc
   src/ir/sir_build.cc
   src/codegen/lower.cc
-  src/codegen/llvm_writer.cc
 )
 target_include_directories(sailc PRIVATE src)
-target_link_libraries(sailc PRIVATE TBB::tbb)
+target_link_libraries(sailc PRIVATE TBB::tbb sail::llvm)
 
 # Runtime library
 add_subdirectory(runtime/sail_llvm_rt)

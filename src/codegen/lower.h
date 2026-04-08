@@ -1,15 +1,27 @@
 #ifndef SAIL_CODEGEN_LOWER_H
 #define SAIL_CODEGEN_LOWER_H
 
-#include <string>
+#include <memory>
 
 #include "ir/sir.h"
 #include "support/intern.h"
 
+namespace llvm {
+class LLVMContext;
+class Module;
+}  // namespace llvm
+
 namespace sail {
 
-// Emit textual LLVM IR for the given SModule. Returns the .ll source.
-std::string emit_llvm(const SModule &module, Interner &interner);
+// An owned LLVM module + its context. The context must outlive the
+// module, so they're returned together as one value.
+struct EmittedModule {
+  std::unique_ptr<llvm::LLVMContext> ctx;
+  std::unique_ptr<llvm::Module> mod;
+};
+
+// Build an llvm::Module from the given SModule.
+EmittedModule emit_llvm(const SModule &module, Interner &interner);
 
 }  // namespace sail
 

@@ -3,12 +3,35 @@
 #include <oneapi/tbb/parallel_for.h>
 #include <oneapi/tbb/parallel_for_each.h>
 
+#include <llvm/Bitcode/BitcodeReader.h>
+#include <llvm/Bitcode/BitcodeWriter.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/LegacyPassManager.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Verifier.h>
+#include <llvm/MC/TargetRegistry.h>
+#include <llvm/Support/CodeGen.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/TargetSelect.h>
+#include <llvm/Support/raw_ostream.h>
+#include <llvm/Target/TargetMachine.h>
+#include <llvm/Target/TargetOptions.h>
+#include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
+#include <llvm/Transforms/Utils/SplitModule.h>
+
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
 
 #include "ast/lexer.h"
 #include "ast/parser.h"
@@ -155,39 +178,167 @@ int run_driver(const DriverOptions &opts) {
     return 1;
   }
 
-  // ---- Emit LLVM IR ----
-  std::string ll = emit_llvm(module, interner);
+  // ---- Build llvm::Module from SIR ----
+  EmittedModule emitted = emit_llvm(module, interner);
+  llvm::Module *mod = emitted.mod.get();
 
   // Determine output path.
   std::string out = opts.output_path;
   if (out.empty()) out = "a.out";
 
-  // Helper file paths.
-  std::string ll_path = out + ".ll";
-  std::string obj_path = out + ".o";
-
   if (opts.emit_ll) {
-    if (!write_file(out.empty() ? "-" : out, ll)) {
+    std::string s;
+    llvm::raw_string_ostream os(s);
+    mod->print(os, /*AAW=*/nullptr);
+    os.flush();
+    if (!write_file(out, s)) {
       std::fprintf(stderr, "sailc: cannot write '%s'\n", out.c_str());
       return 1;
     }
     return 0;
   }
-  if (!write_file(ll_path, ll)) {
-    std::fprintf(stderr, "sailc: cannot write '%s'\n", ll_path.c_str());
+
+  // ---- Initialize native target machinery (idempotent across calls) ----
+  llvm::InitializeNativeTarget();
+  llvm::InitializeNativeTargetAsmPrinter();
+  llvm::InitializeNativeTargetAsmParser();
+
+  // Resolve the host target up front so any error is reported once.
+  llvm::Triple triple = mod->getTargetTriple();
+  if (triple.getTriple().empty()) {
+    triple = llvm::Triple(llvm::sys::getDefaultTargetTriple());
+    mod->setTargetTriple(triple);
+  }
+  std::string lookup_err;
+  const llvm::Target *target =
+      llvm::TargetRegistry::lookupTarget(triple, lookup_err);
+  if (!target) {
+    std::fprintf(stderr, "sailc: %s\n", lookup_err.c_str());
     return 1;
   }
 
-  // ---- Run llc to produce an object file ----
-  int rc = run_command({"llc", "-O3", "-filetype=obj", "-relocation-model=pic",
-                        "-o", obj_path, ll_path},
-                       opts.verbose);
-  if (rc != 0) {
-    std::fprintf(stderr, "sailc: llc failed\n");
+  // Decide partition count. --emit-obj forces one partition so the user
+  // gets exactly one .o, matching the previous single-file UX.
+  unsigned partitions = 1;
+  if (!opts.emit_obj) {
+    partitions = std::max(1u, std::thread::hardware_concurrency());
+  }
+
+  // ---- Split the module into N partitions ----
+  // SplitModule's callback hands us independent llvm::Modules but they
+  // share the same LLVMContext. To make codegen lock-free we serialise
+  // each partition to bitcode here on the main thread, then have each
+  // worker thread reparse it into its own private LLVMContext.
+  std::vector<std::string> partition_bitcode;
+  if (partitions == 1) {
+    // No split: just bitcode the whole module once.
+    std::string buf;
+    llvm::raw_string_ostream os(buf);
+    llvm::WriteBitcodeToFile(*mod, os);
+    os.flush();
+    partition_bitcode.push_back(std::move(buf));
+  } else {
+    partition_bitcode.reserve(partitions);
+    llvm::SplitModule(
+        *mod, partitions,
+        [&](std::unique_ptr<llvm::Module> part) {
+          std::string buf;
+          llvm::raw_string_ostream os(buf);
+          llvm::WriteBitcodeToFile(*part, os);
+          os.flush();
+          partition_bitcode.push_back(std::move(buf));
+        },
+        /*PreserveLocals=*/true);
+  }
+
+  // We're done with the original module + context now.
+  emitted.mod.reset();
+  emitted.ctx.reset();
+
+  // ---- Parallel codegen: each partition → its own .o file ----
+  std::vector<std::string> obj_paths(partition_bitcode.size());
+  std::atomic<bool> any_failed{false};
+  std::mutex err_mtx;
+  std::string codegen_err;
+
+  oneapi::tbb::parallel_for(
+      size_t(0), partition_bitcode.size(), [&](size_t i) {
+        if (any_failed.load()) return;
+
+        // Per-thread LLVMContext + reparsed module so codegen is lock-free.
+        auto local_ctx = std::make_unique<llvm::LLVMContext>();
+        auto bitcode_buf = llvm::MemoryBuffer::getMemBuffer(
+            llvm::StringRef(partition_bitcode[i].data(),
+                            partition_bitcode[i].size()),
+            "partition", /*RequiresNullTerminator=*/false);
+        auto parsed = llvm::parseBitcodeFile(bitcode_buf->getMemBufferRef(),
+                                             *local_ctx);
+        if (!parsed) {
+          any_failed = true;
+          std::lock_guard<std::mutex> lk(err_mtx);
+          if (codegen_err.empty()) codegen_err = "bitcode parse failed";
+          return;
+        }
+        std::unique_ptr<llvm::Module> part = std::move(*parsed);
+
+        llvm::TargetOptions topts;
+        std::unique_ptr<llvm::TargetMachine> tm(target->createTargetMachine(
+            triple, /*CPU=*/"generic", /*Features=*/"", topts,
+            llvm::Reloc::PIC_, std::nullopt,
+            llvm::CodeGenOptLevel::Aggressive));
+        if (!tm) {
+          any_failed = true;
+          std::lock_guard<std::mutex> lk(err_mtx);
+          if (codegen_err.empty()) codegen_err = "createTargetMachine failed";
+          return;
+        }
+        part->setDataLayout(tm->createDataLayout());
+        part->setTargetTriple(triple);
+
+        std::string obj_path = out + ".sail." + std::to_string(i) + ".o";
+        obj_paths[i] = obj_path;
+
+        std::error_code ec;
+        llvm::raw_fd_ostream os(obj_path, ec, llvm::sys::fs::OF_None);
+        if (ec) {
+          any_failed = true;
+          std::lock_guard<std::mutex> lk(err_mtx);
+          if (codegen_err.empty()) codegen_err = ec.message();
+          return;
+        }
+
+        llvm::legacy::PassManager pm;
+        if (tm->addPassesToEmitFile(pm, os, /*DwoOut=*/nullptr,
+                                    llvm::CodeGenFileType::ObjectFile)) {
+          any_failed = true;
+          std::lock_guard<std::mutex> lk(err_mtx);
+          if (codegen_err.empty())
+            codegen_err = "addPassesToEmitFile rejected target";
+          return;
+        }
+        pm.run(*part);
+        os.flush();
+      });
+
+  if (any_failed) {
+    std::fprintf(stderr, "sailc: codegen failed: %s\n",
+                 codegen_err.empty() ? "(unknown)" : codegen_err.c_str());
     return 1;
   }
 
-  if (opts.emit_obj) return 0;
+  if (opts.emit_obj) {
+    // Single partition was forced above, so obj_paths[0] is the result.
+    // Move it to the requested output path.
+    if (!obj_paths.empty() && obj_paths[0] != out) {
+      std::remove(out.c_str());
+      if (std::rename(obj_paths[0].c_str(), out.c_str()) != 0) {
+        std::fprintf(stderr, "sailc: cannot move object file to '%s'\n",
+                     out.c_str());
+        return 1;
+      }
+    }
+    return 0;
+  }
 
   if (opts.runtime_lib.empty()) {
     std::fprintf(stderr,
@@ -196,13 +347,19 @@ int run_driver(const DriverOptions &opts) {
     return 1;
   }
 
-  // ---- Link ----
-  std::vector<std::string> link_cmd{"clang", "-O3", "-o", out, obj_path,
-                                    opts.runtime_lib};
-  rc = run_command(link_cmd, opts.verbose);
+  // ---- Link all partition object files together ----
+  std::vector<std::string> link_cmd{"clang", "-O3", "-o", out};
+  for (const auto &p : obj_paths) link_cmd.push_back(p);
+  link_cmd.push_back(opts.runtime_lib);
+  int rc = run_command(link_cmd, opts.verbose);
   if (rc != 0) {
     std::fprintf(stderr, "sailc: link failed\n");
     return 1;
+  }
+
+  // Clean up intermediate object files unless --verbose was set.
+  if (!opts.verbose) {
+    for (const auto &p : obj_paths) std::remove(p.c_str());
   }
 
   return 0;
