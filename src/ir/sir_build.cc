@@ -1159,6 +1159,16 @@ private:
   };
   std::unordered_map<u32, MutableSlot> mutables_;
 
+  // Look up a union variant's payload field types in the SModule's
+  // union_info registry. Returns nullptr if the union isn't registered
+  // yet or the tag is out of range — callers fall back to i64 slots.
+  const std::vector<SType> *union_variant_payload(u32 union_id, i64 tag) {
+    auto it = out_->union_info.find(union_id);
+    if (it == out_->union_info.end()) return nullptr;
+    if (tag < 0 || size_t(tag) >= it->second.size()) return nullptr;
+    return &it->second[size_t(tag)];
+  }
+
   // Look up the SIR type of a previously-emitted ValueId. We walk the
   // current function's instruction list backward — fine because most
   // operands are recently produced. Phase 4 will track this in a map.
@@ -1792,12 +1802,8 @@ private:
           // Look up the variant's payload field types so each sub-pattern
           // is tested against the value at its real declared type rather
           // than a flat i64 slot.
-          const std::vector<SType> *payload = nullptr;
-          auto uinfo_it = out_->union_info.find(uvr->second.union_id);
-          if (uinfo_it != out_->union_info.end() &&
-              size_t(uvr->second.tag) < uinfo_it->second.size()) {
-            payload = &uinfo_it->second[size_t(uvr->second.tag)];
-          }
+          const std::vector<SType> *payload =
+              union_variant_payload(uvr->second.union_id, uvr->second.tag);
           for (u32 i = 0; i < p->n_children; i++) {
             SType ety = (payload && i < payload->size())
                             ? (*payload)[i]
@@ -1970,12 +1976,8 @@ private:
       auto uvr = prog_.union_variant_ref.find(p->name.id);
       if (uvr != prog_.union_variant_ref.end() &&
           scrut_ty.k == SKind::Union) {
-        const std::vector<SType> *payload = nullptr;
-        auto uinfo_it = out_->union_info.find(uvr->second.union_id);
-        if (uinfo_it != out_->union_info.end() &&
-            size_t(uvr->second.tag) < uinfo_it->second.size()) {
-          payload = &uinfo_it->second[size_t(uvr->second.tag)];
-        }
+        const std::vector<SType> *payload =
+            union_variant_payload(uvr->second.union_id, uvr->second.tag);
         for (u32 i = 0; i < p->n_children; i++) {
           SType ety = (payload && i < payload->size())
                           ? (*payload)[i]
@@ -2626,12 +2628,8 @@ private:
         auto uvr = prog_.union_variant_ref.find(e->name.id);
         if (uvr != prog_.union_variant_ref.end()) {
           const auto &uref = uvr->second;
-          auto uinfo_it = out_->union_info.find(uref.union_id);
-          const std::vector<SType> *expected_tys = nullptr;
-          if (uinfo_it != out_->union_info.end() &&
-              size_t(uref.tag) < uinfo_it->second.size()) {
-            expected_tys = &uinfo_it->second[size_t(uref.tag)];
-          }
+          const std::vector<SType> *expected_tys =
+              union_variant_payload(uref.union_id, uref.tag);
           std::vector<ValueId> vals;
           vals.reserve(e->n_children);
           for (u32 i = 0; i < e->n_children; i++) {
