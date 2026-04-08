@@ -372,14 +372,10 @@ public:
         if (!d->name.valid())
           continue;
         if (d->kind == DeclKind::UnionDef && !d->is_clause) {
-          UnionInfo &slot = out_->unions[d->name.id];
-          if (!slot.name.valid())
-            slot.name = d->name;
+          (void)out_->unions[d->name.id];
           type_names_.insert(d->name.id);
         } else if (d->kind == DeclKind::EnumDef && !d->is_clause) {
-          EnumInfo &slot = out_->enums[d->name.id];
-          if (!slot.name.valid())
-            slot.name = d->name;
+          (void)out_->enums[d->name.id];
           type_names_.insert(d->name.id);
         }
         // Note: structs aren't pre-registered. lower_type_node bakes
@@ -858,7 +854,6 @@ private:
       Symbol opt_name = interner_.intern("option");
       type_names_.insert(opt_name.id);
       UnionInfo info;
-      info.name = opt_name;
       Symbol some_n = interner_.intern("Some");
       Symbol none_n = interner_.intern("None");
       UnionVariantInfo some_v;
@@ -941,7 +936,6 @@ private:
       type_names_.insert(d->name.id);
       out_->globals[d->name.id] = unknown();
       StructInfo info;
-      info.name = d->name;
       for (u32 i = 0; i < d->n_fields; i++) {
         const StructField &f = d->fields[i];
         info.field_names.push_back(f.name);
@@ -957,11 +951,8 @@ private:
       // For clause mode we append to any existing UnionInfo in place;
       // for the full-declaration and `scattered union`
       // forward-declaration forms we create a fresh one. operator[]
-      // handles both: it default-constructs the slot if missing, and
-      // we just stamp the name onto whatever ends up there.
+      // handles both — it default-constructs the slot if missing.
       UnionInfo &info = out_->unions[d->name.id];
-      if (!info.name.valid())
-        info.name = d->name;
       u32 base = u32(info.variants.size());
       for (u32 i = 0; i < d->n_union_vars; i++) {
         UnionVariantInfo vi;
@@ -998,7 +989,6 @@ private:
           info_ptr = &it->second;
         } else {
           EnumInfo fresh;
-          fresh.name = d->name;
           auto &slot = out_->enums[d->name.id];
           slot = std::move(fresh);
           info_ptr = &slot;

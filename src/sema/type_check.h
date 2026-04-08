@@ -15,7 +15,6 @@ namespace sail {
 // Result of sema for one file: a symbol table with elaborated function types
 // and the AST nodes' `type` fields populated.
 struct StructInfo {
-  Symbol name;
   // Fields in declaration order. The map gives O(1) lookup by name.
   std::vector<Symbol> field_names;
   std::vector<Type *> field_types;
@@ -24,7 +23,6 @@ struct StructInfo {
 
 // Enum information: variant name -> integer tag value.
 struct EnumInfo {
-  Symbol name;
   std::vector<Symbol> variants;
   // variant name id -> tag value (0..N-1)
   std::unordered_map<u32, i64> variant_tag;
@@ -39,7 +37,6 @@ struct UnionVariantInfo {
 };
 
 struct UnionInfo {
-  Symbol name;
   std::vector<UnionVariantInfo> variants;
   std::unordered_map<u32, i64> variant_tag; // variant id -> tag
 };
