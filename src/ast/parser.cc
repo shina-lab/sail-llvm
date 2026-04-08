@@ -859,6 +859,18 @@ private:
       ret_ty = parse_type();
     }
 
+    // Optional clause guard: `function clause f(pat) if guard = body`.
+    // Only allowed in clause position; the guard becomes the match
+    // arm's guard in sema's merge pass. We parse the guard with the
+    // non-assignment entry point so that the trailing `= body` isn't
+    // mistaken for an assignment expression (parse_expr's assign
+    // path whitelists Call lhs for the setter-form syntax, which
+    // would otherwise eat `cmp(x, 0) = body` as one expression).
+    Expr *clause_guard = nullptr;
+    if (is_clause && consume(TokKind::Kw_if)) {
+      clause_guard = parse_expr_or();
+    }
+
     expect(TokKind::Equal);
     Expr *body = parse_expr();
 
@@ -884,6 +896,7 @@ private:
     fd->return_ty = ret_ty;
     fd->body = body;
     fd->param_pat = param_pat;
+    fd->clause_guard = clause_guard;
     fd->is_clause = is_clause;
 
     Decl *d = arena_.make<Decl>();

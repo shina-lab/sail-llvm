@@ -465,6 +465,9 @@ public:
           a.pat = wc;
         }
         a.body = c->body;
+        // Thread `function clause f(pat) if guard = body` through to
+        // the synthetic match arm.
+        if (c->is_clause && c->clause_guard) a.guard = c->clause_guard;
         arm_vec.push_back(a);
       }
       MatchArm *arms = arena_.make_array<MatchArm>(arm_vec.size());

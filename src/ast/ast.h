@@ -267,6 +267,10 @@ struct FunDef {
   // Null when not a clause. For single-arg clauses this is the raw
   // pattern; for multi-arg it's a PatKind::Tuple over the arguments.
   Pattern *param_pat = nullptr;
+  // Optional `if <expr>` guard between the parameter list and the
+  // body for `function clause f(pat) if guard = body`. Threaded by
+  // sema's merge pass into the synthetic match arm's guard slot.
+  Expr *clause_guard = nullptr;
   // Set by the parser when the source used `function clause ...`.
   bool is_clause = false;
 };
