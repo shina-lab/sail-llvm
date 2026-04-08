@@ -251,6 +251,12 @@ int run_driver(const DriverOptions &opts) {
   std::mutex err_mtx;
   std::string codegen_err;
 
+  auto record_failure = [&](std::string msg) {
+    any_failed = true;
+    std::lock_guard<std::mutex> lk(err_mtx);
+    if (codegen_err.empty()) codegen_err = std::move(msg);
+  };
+
   oneapi::tbb::parallel_for(
       size_t(0), partition_bitcode.size(), [&](size_t i) {
         if (any_failed.load()) return;
@@ -264,9 +270,7 @@ int run_driver(const DriverOptions &opts) {
         auto parsed = llvm::parseBitcodeFile(bitcode_buf->getMemBufferRef(),
                                              *local_ctx);
         if (!parsed) {
-          any_failed = true;
-          std::lock_guard<std::mutex> lk(err_mtx);
-          if (codegen_err.empty()) codegen_err = "bitcode parse failed";
+          record_failure("bitcode parse failed");
           return;
         }
         std::unique_ptr<llvm::Module> part = std::move(*parsed);
@@ -277,9 +281,7 @@ int run_driver(const DriverOptions &opts) {
             llvm::Reloc::PIC_, std::nullopt,
             llvm::CodeGenOptLevel::Aggressive));
         if (!tm) {
-          any_failed = true;
-          std::lock_guard<std::mutex> lk(err_mtx);
-          if (codegen_err.empty()) codegen_err = "createTargetMachine failed";
+          record_failure("createTargetMachine failed");
           return;
         }
         part->setDataLayout(tm->createDataLayout());
@@ -291,19 +293,14 @@ int run_driver(const DriverOptions &opts) {
         std::error_code ec;
         llvm::raw_fd_ostream os(obj_path, ec, llvm::sys::fs::OF_None);
         if (ec) {
-          any_failed = true;
-          std::lock_guard<std::mutex> lk(err_mtx);
-          if (codegen_err.empty()) codegen_err = ec.message();
+          record_failure(ec.message());
           return;
         }
 
         llvm::legacy::PassManager pm;
         if (tm->addPassesToEmitFile(pm, os, /*DwoOut=*/nullptr,
                                     llvm::CodeGenFileType::ObjectFile)) {
-          any_failed = true;
-          std::lock_guard<std::mutex> lk(err_mtx);
-          if (codegen_err.empty())
-            codegen_err = "addPassesToEmitFile rejected target";
+          record_failure("addPassesToEmitFile rejected target");
           return;
         }
         pm.run(*part);
