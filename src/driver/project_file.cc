@@ -145,29 +145,26 @@ bool parse_project_file(const std::string &path, std::vector<std::string> *out,
         *error = "expected '{' after group name '" + name + "'";
       return false;
     }
+    // Collect a comma-separated token list (used by `requires` and `files`).
+    auto collect_comma_list = [&](std::vector<std::string> &dst) {
+      while (true) {
+        std::string tok = lex.token();
+        if (tok.empty())
+          break;
+        dst.push_back(std::move(tok));
+        if (!lex.match(','))
+          break;
+      }
+    };
+
     Group g;
     g.name = name;
     while (lex.peek() != '}' && !lex.eof()) {
       std::string kw = lex.token();
       if (kw == "requires") {
-        // requires a, b, c
-        while (true) {
-          std::string r = lex.token();
-          if (r.empty())
-            break;
-          g.requires_.push_back(r);
-          if (!lex.match(','))
-            break;
-        }
+        collect_comma_list(g.requires_);
       } else if (kw == "files") {
-        while (true) {
-          std::string f = lex.token();
-          if (f.empty())
-            break;
-          g.files.push_back(f);
-          if (!lex.match(','))
-            break;
-        }
+        collect_comma_list(g.files);
       } else if (kw == "directory") {
         // directory <name> — record but ignore for the file list.
         (void)lex.token();
