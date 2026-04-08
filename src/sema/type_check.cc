@@ -1250,13 +1250,41 @@ private:
       break;
     }
     case ExprKind::StructLit:
-    case ExprKind::StructUpdate:
+    case ExprKind::StructUpdate: {
+      Type *base_t = nullptr;
       if (e->kind == ExprKind::StructUpdate)
-        check_expr(e->value); // base
+        base_t = check_expr(e->value); // base
       for (u32 i = 0; i < e->n_fields; i++)
         check_expr(e->fields[i].value);
-      t = unknown();
+      // StructUpdate: take the base's struct identity directly. For
+      // a fresh StructLit identify the struct by its field-name set —
+      // mirrors the SIR builder's StructLit lowering at sir_build.cc.
+      Type *st_t = nullptr;
+      if (base_t && base_t->kind == TypeKind::Tuple &&
+          base_t->struct_name_id != 0) {
+        st_t = base_t;
+      } else {
+        for (const auto &kv : out_->structs) {
+          const StructInfo &cand = kv.second;
+          if (cand.field_names.size() != e->n_fields)
+            continue;
+          bool all_in = true;
+          for (u32 i = 0; i < e->n_fields; i++) {
+            if (cand.field_index.find(e->fields[i].name.id) ==
+                cand.field_index.end()) {
+              all_in = false;
+              break;
+            }
+          }
+          if (all_in) {
+            st_t = lower_struct_as_tuple(cand, kv.first, arena_);
+            break;
+          }
+        }
+      }
+      t = st_t ? st_t : unknown();
       break;
+    }
     case ExprKind::Field: {
       Type *recv = e->value ? check_expr(e->value) : nullptr;
       Type *ft = nullptr;
