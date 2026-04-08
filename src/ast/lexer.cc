@@ -397,6 +397,20 @@ private:
     return false;
   }
 
+  // If the next two characters are `_s` or `_u`, consume both and emit
+  // `s_kind` (for `_s`) or `u_kind` (for `_u`). Used by the `<`/`<=`/
+  // `>`/`>=` lexer paths to recognise the signed/unsigned variants
+  // (`<_s`, `<=_s`, `<_u`, etc.) without four copies of the same probe.
+  bool try_signed_unsigned_suffix(TokKind s_kind, TokKind u_kind) {
+    if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
+      char u = peek(1);
+      cur_ += 2;
+      emit(u == 's' ? s_kind : u_kind);
+      return true;
+    }
+    return false;
+  }
+
   // Advance cur_ while the supplied predicate accepts the current
   // character. Used by every multi-character token-body scanner
   // (identifiers, type vars, numbers, hex/bin literals, $-directives).
@@ -588,45 +602,28 @@ private:
     case '<':
       if (match('=')) {
         // <= or <=_s or <=_u
-        if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
-          char u = peek(1);
-          cur_ += 2;
-          emit(u == 's' ? TokKind::LeSigned : TokKind::LeUnsigned);
-        } else {
+        if (!try_signed_unsigned_suffix(TokKind::LeSigned, TokKind::LeUnsigned))
           emit(TokKind::Le);
-        }
       } else if (match('<')) {
         emit(TokKind::ShiftL);
       } else if (match('-') && match('>')) {
         emit(TokKind::BiArrow);
-      } else if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
-        char u = peek(1);
-        cur_ += 2;
-        emit(u == 's' ? TokKind::LtSigned : TokKind::LtUnsigned);
-      } else {
+      } else if (!try_signed_unsigned_suffix(TokKind::LtSigned,
+                                             TokKind::LtUnsigned)) {
         emit(TokKind::Lt);
       }
       return;
     case '>':
       if (match('=')) {
-        if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
-          char u = peek(1);
-          cur_ += 2;
-          emit(u == 's' ? TokKind::GeSigned : TokKind::GeUnsigned);
-        } else {
+        if (!try_signed_unsigned_suffix(TokKind::GeSigned, TokKind::GeUnsigned))
           emit(TokKind::Ge);
-        }
       } else if (match('>')) {
-        if (match('>')) {
+        if (match('>'))
           emit(TokKind::AShiftR);
-        } else {
+        else
           emit(TokKind::ShiftR);
-        }
-      } else if (peek() == '_' && (peek(1) == 's' || peek(1) == 'u')) {
-        char u = peek(1);
-        cur_ += 2;
-        emit(u == 's' ? TokKind::GtSigned : TokKind::GtUnsigned);
-      } else {
+      } else if (!try_signed_unsigned_suffix(TokKind::GtSigned,
+                                             TokKind::GtUnsigned)) {
         emit(TokKind::Gt);
       }
       return;
