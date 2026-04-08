@@ -61,15 +61,17 @@ void format_type(std::string &out, const Type *t) {
 }
 
 // Helper: produce a sorted view of an unordered_map keyed by name id,
-// resolved through the interner. Lets us emit deterministic output.
+// resolved through the interner. Each entry is (interned name, pointer
+// to the mapped value) — the pointer-to-value form lets callers spell
+// the value side as `*kv.second` instead of the awkward `kv.second->second`
+// you'd get if we stored map iterators here.
 template <typename M>
-std::vector<std::pair<std::string, typename M::const_iterator>>
+std::vector<std::pair<std::string, const typename M::mapped_type *>>
 sorted_view(const M &m, const Interner &interner) {
-  std::vector<std::pair<std::string, typename M::const_iterator>> v;
+  std::vector<std::pair<std::string, const typename M::mapped_type *>> v;
   v.reserve(m.size());
-  for (auto it = m.begin(); it != m.end(); ++it) {
-    v.emplace_back(std::string(interner.str(Symbol{it->first})), it);
-  }
+  for (const auto &kv : m)
+    v.emplace_back(std::string(interner.str(Symbol{kv.first})), &kv.second);
   std::sort(v.begin(), v.end(),
             [](const auto &a, const auto &b) { return a.first < b.first; });
   return v;
@@ -91,7 +93,7 @@ void dump_typed_section(std::string &out, const char *header, const char *kw,
     }
     out += kv.first;
     out += " : ";
-    format_type(out, kv.second->second);
+    format_type(out, *kv.second);
     out += "\n";
   }
 }
@@ -105,7 +107,7 @@ std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
 
   out += "\n; --- structs ---\n";
   for (auto &kv : sorted_view(prog.structs, interner)) {
-    const StructInfo &si = kv.second->second;
+    const StructInfo &si = *kv.second;
     out += "struct ";
     out += kv.first;
     out += " {\n";
@@ -122,7 +124,7 @@ std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
 
   out += "\n; --- unions ---\n";
   for (auto &kv : sorted_view(prog.unions, interner)) {
-    const UnionInfo &ui = kv.second->second;
+    const UnionInfo &ui = *kv.second;
     out += "union ";
     out += kv.first;
     out += " {\n";
@@ -145,7 +147,7 @@ std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
 
   out += "\n; --- enums ---\n";
   for (auto &kv : sorted_view(prog.enums, interner)) {
-    const EnumInfo &ei = kv.second->second;
+    const EnumInfo &ei = *kv.second;
     out += "enum ";
     out += kv.first;
     out += " { ";
@@ -172,17 +174,18 @@ std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
     out += "overload ";
     out += kv.first;
     out += " { ";
-    for (size_t i = 0; i < kv.second->second.size(); i++) {
+    const auto &alts = *kv.second;
+    for (size_t i = 0; i < alts.size(); i++) {
       if (i)
         out += ", ";
-      out += interner.str(Symbol{kv.second->second[i]});
+      out += interner.str(Symbol{alts[i]});
     }
     out += " }\n";
   }
 
   out += "\n; --- bitfields ---\n";
   for (auto &kv : sorted_view(prog.bitfields, interner)) {
-    const auto &bi = kv.second->second;
+    const auto &bi = *kv.second;
     out += "bitfield ";
     out += kv.first;
     out += std::format(" : bits({})", bi.width);
@@ -202,7 +205,7 @@ std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
   for (auto &kv : sorted_view(prog.let_const_value, interner)) {
     out += "let ";
     out += kv.first;
-    out += std::format(" = {}\n", kv.second->second);
+    out += std::format(" = {}\n", *kv.second);
   }
 
   out += "\n; --- functions (codegen order) ---\n";
