@@ -55,6 +55,8 @@ int main(int argc, char **argv) {
    * (and therefore the high byte of BX) alone, so the address
    * stays in the 0x40xx range no matter what BL ends up as. */
   GPR[3] = 0x4000;
+  /* Pre-set SP so PUSH/POP have a sensible stack. */
+  GPR[4] = 0x6000;
 
   /* Park a small program at 0x1000 that exercises ALU imm8 ops,
    * MODRM reg-to-reg MOV/ADD, a memory store via MODRM, plus a
@@ -71,6 +73,9 @@ int main(int argc, char **argv) {
    *   34 80      xor al, 0x80        ; AL = 0x02
    *   88 c3      mov bl, al          ; BL = 0x02 (MODRM)
    *   00 c3      add bl, al          ; BL = 0x04 (MODRM ADD)
+   *   50         push ax             ; push AX (low byte = AL = 0x02)
+   *   b0 ff      mov al, 0xff        ; clobber AL
+   *   58         pop ax              ; restore AL = 0x02 from stack
    *   b0 00      mov al, 0x00        ; AL = 0
    *   b3 05      mov bl, 0x05        ; BL = 5 (loop counter)
    * loop:
@@ -83,8 +88,8 @@ int main(int argc, char **argv) {
    */
   uint8_t *ram = sail_x86_host_ram();
   static const uint8_t prog[] = {
-      0xb0, 0x42, 0x88, 0x07, 0xb0, 0x10, 0x04, 0x05, 0x2c, 0x03,
-      0x24, 0x0f, 0x0c, 0x80, 0x34, 0x80, 0x88, 0xc3, 0x00, 0xc3,
+      0xb0, 0x42, 0x88, 0x07, 0xb0, 0x10, 0x04, 0x05, 0x2c, 0x03, 0x24, 0x0f,
+      0x0c, 0x80, 0x34, 0x80, 0x88, 0xc3, 0x00, 0xc3, 0x50, 0xb0, 0xff, 0x58,
       0xb0, 0x00, 0xb3, 0x05, 0x04, 0x01, 0xfe, 0xcb, 0x75, 0xfa,
   };
   for (size_t i = 0; i < sizeof(prog); i++)
