@@ -18,6 +18,8 @@ extern void sail_x86_host_init(void);
 extern uint8_t *sail_x86_host_ram(void);
 
 extern uint64_t RIP;
+extern uint8_t fault_pending;
+extern int64_t fault_vector;
 
 int main(int argc, char **argv) {
   sail_x86_host_init();
@@ -32,12 +34,21 @@ int main(int argc, char **argv) {
 
   long max_steps = (argc > 1) ? atol(argv[1]) : 4;
   uint64_t start_rip = RIP;
+  long ran = 0;
   for (long i = 0; i < max_steps; i++) {
+    uint64_t before = RIP;
     step();
+    ran++;
+    if (fault_pending) {
+      fprintf(stderr, "step %ld: fault vec=%ld at RIP=0x%lx (was 0x%lx)\n",
+              i, (long)fault_vector, (unsigned long)RIP,
+              (unsigned long)before);
+      break;
+    }
   }
   uint64_t end_rip = RIP;
   printf("ran %ld steps, RIP 0x%lx -> 0x%lx (+%ld)\n",
-         max_steps, (unsigned long)start_rip,
+         ran, (unsigned long)start_rip,
          (unsigned long)end_rip, (long)(end_rip - start_rip));
   return 0;
 }
