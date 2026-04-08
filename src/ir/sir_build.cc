@@ -912,6 +912,21 @@ private:
         v = (user_ret_ty.k == SKind::Unit) ? emit_const_int(0)
                                            : emit_zero_of(user_ret_ty);
       } else {
+        // If the body produced a tuple but the user return is a
+        // scalar, the if-then-else inferred a wider type from a
+        // throwing-callee branch (whose wrapped return is itself a
+        // tuple). Extract element 0 — the success value — instead
+        // of letting coerce drop the whole thing to zero.
+        SType body_ty = value_ty_for(result);
+        if (body_ty.k == SKind::Tuple && user_ret_ty.k != SKind::Tuple &&
+            body_ty.n_elems > 0) {
+          SInstr ext;
+          ext.k = IKind::TupleField;
+          ext.args = {result};
+          ext.int_val = 0;
+          ext.ty = body_ty.elems[0];
+          result = emit(std::move(ext));
+        }
         v = coerce(result, user_ret_ty);
       }
       ValueId zero_payload = emit_const_int(0, 64);

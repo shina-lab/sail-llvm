@@ -27,10 +27,12 @@ int main(int argc, char **argv) {
   sail_register_init();
   enable_features_all();
 
-  /* Park 4 single-byte NOPs at physical address 0x1000 and aim
-   * RIP at them. Each step() should advance RIP by exactly 1. */
+  /* Park 256 single-byte NOPs at physical address 0x1000, then a
+   * HLT, and aim RIP at them. Each step() should advance RIP by
+   * exactly 1 byte until it reaches the HLT. */
   uint8_t *ram = sail_x86_host_ram();
-  for (int i = 0; i < 16; i++) ram[0x1000 + i] = 0x90;  /* NOP */
+  for (int i = 0; i < 256; i++) ram[0x1000 + i] = 0x90;  /* NOP */
+  ram[0x1000 + 256] = 0xF4;  /* HLT */
   RIP = 0x1000;
 
   if (getenv("SAIL_X86_TRACE")) sail_x86_host_trace = 1;
