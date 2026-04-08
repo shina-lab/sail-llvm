@@ -12,30 +12,9 @@ endif()
 
 add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-unused-function)
 
-# oneTBB: prefer a system install (libtbb-dev on Debian/Ubuntu, tbb-devel
-# on Fedora). Falls back to building from a local oneTBB source checkout
-# if find_package can't locate one. The fallback path is intentionally
-# unusual — most contributors should just install the distro package.
-find_package(TBB QUIET)
-if(NOT TBB_FOUND)
-  set(SAIL_LOCAL_TBB_SRC "/home/ruiu/oneTBB" CACHE PATH
-      "Path to a local oneTBB source checkout used when no system TBB is installed")
-  if(NOT EXISTS "${SAIL_LOCAL_TBB_SRC}/CMakeLists.txt")
-    message(FATAL_ERROR
-      "sail: TBB not found. Install the system package "
-      "(e.g. `sudo apt install libtbb-dev`) or set "
-      "-DSAIL_LOCAL_TBB_SRC=/path/to/oneTBB.")
-  endif()
-  message(STATUS "sail: building oneTBB from ${SAIL_LOCAL_TBB_SRC}")
-  include(FetchContent)
-  set(TBB_TEST OFF CACHE BOOL "" FORCE)
-  set(TBB_EXAMPLES OFF CACHE BOOL "" FORCE)
-  set(TBB_STRICT OFF CACHE BOOL "" FORCE)
-  FetchContent_Declare(TBB SOURCE_DIR ${SAIL_LOCAL_TBB_SRC})
-  FetchContent_MakeAvailable(TBB)
-else()
-  message(STATUS "sail: using system TBB ${TBB_VERSION}")
-endif()
+# oneTBB: required, taken from the distro package
+# (libtbb-dev on Debian/Ubuntu, tbb-devel on Fedora).
+find_package(TBB REQUIRED)
 
 # LLVM (system find_package or source-build fallback)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/LLVM.cmake)
