@@ -72,6 +72,21 @@ bool write_file(const std::string &path, const std::string &content) {
   return true;
 }
 
+// Write a textual dump (--dump-ast / --dump-sema / --dump-sir) to either
+// stdout or `out_path`. Returns 0 on success, 1 on write failure — the
+// caller propagates the value as the driver's exit code.
+int emit_dump(const std::string &text, const std::string &out_path) {
+  if (out_path.empty()) {
+    std::fwrite(text.data(), 1, text.size(), stdout);
+    return 0;
+  }
+  if (!write_file(out_path, text)) {
+    std::fprintf(stderr, "sailc: cannot write '%s'\n", out_path.c_str());
+    return 1;
+  }
+  return 0;
+}
+
 } // namespace
 
 int run_driver(const DriverOptions &opts) {
@@ -157,15 +172,7 @@ int run_driver(const DriverOptions &opts) {
 
   if (opts.dump_ast) {
     diag.print_all();
-    std::string text = ast_dump(files, interner);
-    std::string out_path = opts.output_path;
-    if (out_path.empty()) {
-      std::fwrite(text.data(), 1, text.size(), stdout);
-    } else if (!write_file(out_path, text)) {
-      std::fprintf(stderr, "sailc: cannot write '%s'\n", out_path.c_str());
-      return 1;
-    }
-    return 0;
+    return emit_dump(ast_dump(files, interner), opts.output_path);
   }
 
   // ---- Type check ----
@@ -183,15 +190,7 @@ int run_driver(const DriverOptions &opts) {
 
   if (opts.dump_sema) {
     diag.print_all();
-    std::string text = sema_dump(prog, interner);
-    std::string out_path = opts.output_path;
-    if (out_path.empty()) {
-      std::fwrite(text.data(), 1, text.size(), stdout);
-    } else if (!write_file(out_path, text)) {
-      std::fprintf(stderr, "sailc: cannot write '%s'\n", out_path.c_str());
-      return 1;
-    }
-    return 0;
+    return emit_dump(sema_dump(prog, interner), opts.output_path);
   }
 
   // ---- Build SIR ----
@@ -204,15 +203,7 @@ int run_driver(const DriverOptions &opts) {
 
   if (opts.dump_sir) {
     diag.print_all(); // print warnings
-    std::string text = sir_dump(module, interner);
-    std::string out_path = opts.output_path;
-    if (out_path.empty()) {
-      std::fwrite(text.data(), 1, text.size(), stdout);
-    } else if (!write_file(out_path, text)) {
-      std::fprintf(stderr, "sailc: cannot write '%s'\n", out_path.c_str());
-      return 1;
-    }
-    return 0;
+    return emit_dump(sir_dump(module, interner), opts.output_path);
   }
 
   // ---- Build llvm::Module from SIR ----
