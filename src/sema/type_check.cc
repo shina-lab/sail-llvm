@@ -370,18 +370,25 @@ public:
     for (const File &f : files) {
       for (u32 i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
-        if (d->kind == DeclKind::UnionDef && d->name.valid() && !d->is_clause) {
+        if (!d->name.valid())
+          continue;
+        if (d->kind == DeclKind::UnionDef && !d->is_clause) {
           UnionInfo &slot = out_->unions[d->name.id];
           if (!slot.name.valid())
             slot.name = d->name;
           type_names_.insert(d->name.id);
-        }
-        if (d->kind == DeclKind::EnumDef && d->name.valid() && !d->is_clause) {
+        } else if (d->kind == DeclKind::EnumDef && !d->is_clause) {
           EnumInfo &slot = out_->enums[d->name.id];
           if (!slot.name.valid())
             slot.name = d->name;
           type_names_.insert(d->name.id);
         }
+        // Note: structs aren't pre-registered. lower_type_node bakes
+        // the field type list into the resulting Type, and a struct
+        // with an empty placeholder field list crashes codegen which
+        // tries to compute struct sizes. Real fix needs a two-pass
+        // type-population scheme; until then, struct types must be
+        // declared in dependency order.
       }
     }
     // Pass 1a: register all type declarations first, so that subsequent
