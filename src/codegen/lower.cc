@@ -442,6 +442,14 @@ private:
     return it->second;
   }
 
+  // Convenience: val_for + coerce_to. Used by every operand site that
+  // needs the SSA value of `v` at LLVM type `want` — Neg / Not, the
+  // ZExt/SExt/Trunc src lowering, the Ret coercion, the Store value
+  // coercion, etc. Returns a zero placeholder when `v` isn't bound.
+  llvm::Value *val_at(llvm::IRBuilder<> &b, ValueId v, llvm::Type *want) {
+    return coerce_to(b, val_for(v, want), want);
+  }
+
   // Spill a vector SSA value onto the stack and GEP to one element.
   // Shared between VecAccess and VecUpdate, which both need a
   // (slot, element-pointer) pair to read or write element `idx_vid`
@@ -919,8 +927,7 @@ private:
     }
     case IKind::Neg: {
       llvm::Type *ity = value_llvm_type(sty_for(i.args[0]));
-      llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
-      value_map_[i.result] = b.CreateNeg(a);
+      value_map_[i.result] = b.CreateNeg(val_at(b, i.args[0], ity));
       break;
     }
     case IKind::Not: {
@@ -928,8 +935,7 @@ private:
       if (ty.k == SKind::Unit)
         ty = st(SKind::Bool);
       llvm::Type *ity = value_llvm_type(ty);
-      llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
-      value_map_[i.result] = b.CreateNot(a);
+      value_map_[i.result] = b.CreateNot(val_at(b, i.args[0], ity));
       break;
     }
     case IKind::Call: {
@@ -1003,8 +1009,7 @@ private:
         break;
       }
       llvm::Type *srct = value_llvm_type(src_ty);
-      llvm::Value *v = val_for(i.args[0], srct);
-      v = coerce_to(b, v, srct);
+      llvm::Value *v = val_at(b, i.args[0], srct);
       if (sw == dw)
         value_map_[i.result] = v;
       else if (sw > dw)
