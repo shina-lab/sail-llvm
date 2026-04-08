@@ -358,6 +358,11 @@ private:
       case DeclKind::Let: {
         Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
         out_->globals[d->name.id] = ty;
+        // Record the declared bits width if the annotation is bits(N).
+        if (d->type && d->type->kind == TypeNodeKind::Bits &&
+            d->type->bits_width > 0 && d->name.valid()) {
+          out_->let_const_width[d->name.id] = uint32_t(d->type->bits_width);
+        }
         // If the initializer is a simple int / bits literal, record
         // its value so the SIR builder can inline it as a constant.
         if (d->expr && d->name.valid()) {

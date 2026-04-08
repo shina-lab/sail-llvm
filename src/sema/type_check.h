@@ -102,6 +102,9 @@ struct ElaboratedProgram {
   // literal: name id -> value. Used by Var lowering to inline the
   // constant rather than emitting a load.
   std::unordered_map<uint32_t, int64_t> let_const_value;
+  // Width annotation for the same constants when they were declared
+  // with a `bits(N)` type. 0 means int (no specific width).
+  std::unordered_map<uint32_t, uint32_t> let_const_width;
 };
 
 void type_check(const std::vector<File> &files, Arena &type_arena,

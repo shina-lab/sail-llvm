@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_global_bits
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/global_bits.sail
+    -DEXPECT=0xAB\n0xCDEF\n0xDEADBEEF\n0xAC\n171\n52719
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/global_bits
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_let_bits_width
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>

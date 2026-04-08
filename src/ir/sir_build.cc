@@ -1071,9 +1071,19 @@ private:
           i.str_val = Symbol{e->name.id};
           return emit(std::move(i));
         }
-        // Top-level let constant: inline the value.
+        // Top-level let constant: inline the value. If the constant
+        // was declared with a bits(N) annotation, emit a fixed-width
+        // FBits constant so subsequent uses see the right type.
         auto lit = prog_.let_const_value.find(e->name.id);
         if (lit != prog_.let_const_value.end()) {
+          auto wit = prog_.let_const_width.find(e->name.id);
+          if (wit != prog_.let_const_width.end() && wit->second > 0) {
+            SInstr i;
+            i.k = IKind::ConstInt;
+            i.ty = st(SKind::FBits, wit->second);
+            i.int_val = lit->second;
+            return emit(std::move(i));
+          }
           return emit_const_int(lit->second);
         }
         // Enum variant in expression position: emit its tag value.
