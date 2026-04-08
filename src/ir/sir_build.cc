@@ -671,15 +671,6 @@ private:
       }
       return st(SKind::Unit);
     }
-    case ExprKind::Cast:
-      if (e->type)
-        return lower_type_into(out_, static_cast<Type *>(e->type));
-      return st(SKind::Unit);
-    case ExprKind::StructLit:
-    case ExprKind::StructUpdate:
-      if (e->type)
-        return lower_type_into(out_, static_cast<Type *>(e->type));
-      return st(SKind::Unit);
     case ExprKind::Tuple: {
       // Infer the tuple's element types from the children. Used by
       // Match result-type determination so a match arm body that
