@@ -210,13 +210,6 @@ public:
     emit_void(IKind::Ret, st(SKind::Unit), {});
   }
 
-  // A signature is "concrete" if every parameter and the return type
-  // lower to non-Unknown SIR types. Functions with type-variable
-  // (`signature_is_concrete`, `enqueue_spec_from_signature`,
-  // `enqueue_spec`, `drain_worklist`, the spec cache, the worklist, and
-  // the mangling helpers all live in `SpecializationCache`. The Builder
-  // talks to them via `cache_`.)
-
 private:
   const ElaboratedProgram &prog_;
   Interner &interner_;
@@ -294,7 +287,7 @@ private:
     ValueId payload_slot; // alloca pointer
   };
   std::vector<ExnLanding> exn_landing_stack_;
-  // Specialization cache: spec key -> mangled callee name.
+
   // ---------- may-throw inference (AST level) ----------
   //
   // Walk every FunDef body and decide whether the function can let an
