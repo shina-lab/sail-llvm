@@ -59,8 +59,6 @@ const char *expr_kind_str(ExprKind k) {
     return "Repeat";
   case ExprKind::Vector:
     return "Vector";
-  case ExprKind::Deref:
-    return "Deref";
   }
   return "?";
 }

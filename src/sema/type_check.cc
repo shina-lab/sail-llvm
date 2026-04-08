@@ -1288,13 +1288,6 @@ private:
         check_expr(e->children[i]);
       t = unknown();
       break;
-    case ExprKind::Deref:
-      if (e->value)
-        check_expr(e->value);
-      for (u32 i = 0; i < e->n_children; i++)
-        check_expr(e->children[i]);
-      t = unknown();
-      break;
     }
     e->type = t;
     return t;

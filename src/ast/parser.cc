@@ -1828,8 +1828,7 @@ private:
     if (at(TokKind::Equal) && lhs &&
         (lhs->kind == ExprKind::Var || lhs->kind == ExprKind::Field ||
          lhs->kind == ExprKind::Index || lhs->kind == ExprKind::Tuple ||
-         lhs->kind == ExprKind::Call /* setter form */ ||
-         lhs->kind == ExprKind::Deref)) {
+         lhs->kind == ExprKind::Call /* setter form */)) {
       advance();
       Expr *rhs = parse_expr_assign();
       Expr *e = make_expr(ExprKind::Assign);
