@@ -2568,12 +2568,17 @@ private:
       //   2. inside a helper whose os param is already in
       //      int_var_set_, `let x = v(os, dest); exec_mul(x)` —
       //      replicate keying on the existing int_var_set_[os].
+      // Returns the joined value of the last replicated child, or
+      // kInvalidValue if the replicas produced no value. The join
+      // slot type is taken from the first replica's value.
       auto run_replication = [&](u32 i, u32 dispatch_var_id, ValueId xv,
                                  const std::vector<i64> &vals,
                                  u32 binding_name_id, bool bind_let_value,
-                                 u32 alias_name_id = 0) {
+                                 u32 alias_name_id = 0) -> ValueId {
         u32 nv = u32(vals.size());
         u32 bb_join = cur_->fresh_block();
+        ValueId result_slot = kInvalidValue;
+        SType result_ty = st(SKind::Unit);
         bool had_local = locals_.count(binding_name_id) != 0;
         ValueId saved_local =
             had_local ? locals_[binding_name_id] : kInvalidValue;
@@ -2616,10 +2621,25 @@ private:
             int_var_set_[dispatch_var_id] = {vals[k]};
             locals_[dispatch_var_id] = const_v;
           }
-          // Lower the rest of the block. Side-effects only — the
-          // result is discarded.
-          for (u32 j = i; j < e->n_children; j++)
-            lower_expr(e->children[j]);
+          // Lower the rest of the block. The replicated block's
+          // *last* child is the value position — capture its result
+          // so functions whose body is `let X = setty_call; ...; ret`
+          // (e.g. sail-x86's `pop`) don't lose their return value.
+          ValueId last_v = kInvalidValue;
+          for (u32 j = i; j < e->n_children; j++) {
+            ValueId rv = lower_expr(e->children[j]);
+            if (j + 1 == e->n_children)
+              last_v = rv;
+          }
+          if (k == 0 && last_v != kInvalidValue) {
+            result_ty = value_ty_for(last_v);
+            if (result_ty.k != SKind::Unit)
+              result_slot = emit_alloca(result_ty);
+          }
+          if (result_slot != kInvalidValue && last_v != kInvalidValue) {
+            ValueId vc = coerce(last_v, result_ty);
+            emit_store(result_slot, vc, result_ty);
+          }
           emit_br(bb_join);
           if (!last)
             emit_label(bb_next);
@@ -2643,7 +2663,11 @@ private:
           locals_.erase(alias_name_id);
           int_var_set_.erase(alias_name_id);
         }
+        if (result_slot != kInvalidValue)
+          return emit_load(result_slot, result_ty);
+        return kInvalidValue;
       };
+      ValueId replication_result = kInvalidValue;
       auto try_replicate_let = [&](u32 i) -> bool {
         Expr *let_e = e->children[i];
         if (!let_e || let_e->kind != ExprKind::Let)
@@ -2677,9 +2701,9 @@ private:
               Symbol bare = interner_.intern(std::string(raw.substr(1)));
               alias_id = bare.id;
             }
-            run_replication(i + 1, let_e->pat->name.id, xv, vals,
-                            let_e->pat->name.id, /*bind_let_value=*/true,
-                            alias_id);
+            replication_result = run_replication(
+                i + 1, let_e->pat->name.id, xv, vals, let_e->pat->name.id,
+                /*bind_let_value=*/true, alias_id);
             return true;
           }
         }
@@ -2699,8 +2723,9 @@ private:
           ValueId xv = lower_expr(a);
           xv = coerce(xv, st(SKind::FInt, 64));
           std::vector<i64> vals = vit->second;
-          run_replication(i, a->name.id, xv, vals, a->name.id,
-                          /*bind_let_value=*/false);
+          replication_result =
+              run_replication(i, a->name.id, xv, vals, a->name.id,
+                              /*bind_let_value=*/false);
           return true;
         }
         return false;
@@ -2719,7 +2744,7 @@ private:
           // The replica handled the rest of the block.
           locals_ = saved_block_locals;
           mutables_ = saved_block_mutables;
-          return kInvalidValue;
+          return replication_result;
         }
         last = lower_expr(e->children[i]);
       }
@@ -3377,6 +3402,84 @@ private:
               pty = st(SKind::Unit); // sentinel: no expected
             }
             expected_param_tys.push_back(pty);
+          }
+        }
+        // Width-propagation: when the val spec has a literal-int
+        // arg paired with an Implicit('os) source param AND another
+        // source param is bits('os), patch the corresponding spec
+        // param's expected type to FBits(literal). Without this,
+        // sail-x86's `push(16, v(reg))` lowers `v(reg)` with no
+        // expected width and reads bits(64), so push gets routed to
+        // the wide spec and the stack ends up holding the full GPR.
+        {
+          auto sit = prog_.fn_signature_node.find(callee_fd->name.id);
+          if (sit != prog_.fn_signature_node.end() && sit->second &&
+              sit->second->kind == TypeNodeKind::Fn) {
+            const TypeNode *fn_tn = sit->second;
+            auto sig_pi = [&](u32 i) -> const TypeNode * {
+              if (fn_tn->n_children == 1 && fn_tn->children[0] &&
+                  fn_tn->children[0]->kind == TypeNodeKind::Tuple) {
+                const TypeNode *t = fn_tn->children[0];
+                return i < t->n_children ? t->children[i] : nullptr;
+              }
+              return i < fn_tn->n_children ? fn_tn->children[i] : nullptr;
+            };
+            // Count source params and figure out the implicit-elide
+            // offset (mirrors the enqueue/Source 1 logic).
+            u32 source_n = 0;
+            for (u32 k = 0; sig_pi(k); k++)
+              source_n++;
+            u32 implicit_off = 0;
+            if (e->n_children < source_n) {
+              while (implicit_off < source_n) {
+                const TypeNode *pk = sig_pi(implicit_off);
+                if (!pk || pk->kind != TypeNodeKind::Implicit)
+                  break;
+                implicit_off++;
+              }
+            }
+            // First pass: collect typevar bindings from literal-int
+            // args matched against IntLit/Atom/Range/Implicit source
+            // params.
+            std::unordered_map<u32, i64> tv;
+            for (u32 i = 0; i < e->n_children; i++) {
+              const TypeNode *pt = sig_pi(i + implicit_off);
+              Expr *arg_e = e->children[i];
+              if (!pt || !arg_e || arg_e->kind != ExprKind::IntLit)
+                continue;
+              if ((pt->kind == TypeNodeKind::IntLit ||
+                   pt->kind == TypeNodeKind::Atom ||
+                   pt->kind == TypeNodeKind::Range ||
+                   pt->kind == TypeNodeKind::Implicit) &&
+                  pt->width_nexp && pt->width_nexp->kind == NExpKind::Var &&
+                  pt->width_nexp->name.valid()) {
+                tv[pt->width_nexp->name.id] = arg_e->int_val;
+              }
+            }
+            // If the call passes the implicit explicitly (more args
+            // than the globals-derived expected_param_tys), pad the
+            // front with Unit sentinels so the indices line up with
+            // the source param walk below.
+            while (expected_param_tys.size() < e->n_children)
+              expected_param_tys.insert(expected_param_tys.begin(),
+                                        st(SKind::Unit));
+            // Second pass: any bits('n) source param whose typevar
+            // is in tv gets its expected type patched to FBits(lit).
+            if (!tv.empty()) {
+              for (u32 i = 0;
+                   i < e->n_children && i < expected_param_tys.size(); i++) {
+                const TypeNode *pt = sig_pi(i + implicit_off);
+                if (!pt || pt->kind != TypeNodeKind::Bits || !pt->width_nexp)
+                  continue;
+                if (pt->width_nexp->kind != NExpKind::Var ||
+                    !pt->width_nexp->name.valid())
+                  continue;
+                auto bit = tv.find(pt->width_nexp->name.id);
+                if (bit == tv.end() || bit->second <= 0 || bit->second > 4096)
+                  continue;
+                expected_param_tys[i] = st(SKind::FBits, u32(bit->second));
+              }
+            }
           }
         }
         std::vector<ValueId> args;
