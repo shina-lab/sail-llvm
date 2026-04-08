@@ -2624,11 +2624,8 @@ private:
               emit_call("sail_string_eq", st(SKind::FInt, 32), {a, b});
           // Compare the i32 result against 0 to get an i1.
           ValueId zero = emit_const_int(0, 32);
-          SInstr cmp;
-          cmp.k = (name == "==") ? IKind::ICmpNe : IKind::ICmpEq;
-          cmp.ty = st(SKind::Bool);
-          cmp.args = {raw, zero};
-          return emit(std::move(cmp));
+          IKind cmp_k = (name == "==") ? IKind::ICmpNe : IKind::ICmpEq;
+          return emit_bool_op(cmp_k, raw, zero);
         }
         // Coerce both operands to a common type. Pick the wider one
         // so we don't lose information.
