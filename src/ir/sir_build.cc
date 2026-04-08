@@ -203,7 +203,7 @@ public:
       auto rty_it = prog_.registers.find(reg_id);
       if (rty_it == prog_.registers.end()) continue;
       SType rty = lower_type_into(out_, rty_it->second);
-      if (rty.k == SKind::Unit) rty = st(SKind::FInt, 64);
+      rty = unit_to_i64(rty);
       expected_ty_stack_.push_back(rty);
       ValueId v = lower_expr(init);
       expected_ty_stack_.pop_back();
@@ -504,11 +504,9 @@ private:
       SType outer = params[0];
       params.clear();
       for (u32 i = 0; i < outer.n_elems; i++) {
-        SType e = outer.elems[i];
         // Promote Unit elements to i64 placeholders so the LLVM
         // function signature has no `void` parameters.
-        if (e.k == SKind::Unit) e = st(SKind::FInt, 64);
-        params.push_back(e);
+        params.push_back(unit_to_i64(outer.elems[i]));
       }
     }
     std::string base(interner_.str(fd->name));
@@ -526,8 +524,7 @@ private:
   std::string enqueue_spec(FunDef *fd, std::vector<SType> params, SType ret,
                            std::string mangled) {
     if (may_throw_funcs_.count(fd->name.id)) {
-      SType value_ty = ret;
-      if (value_ty.k == SKind::Unit) value_ty = st(SKind::FInt, 64);
+      SType value_ty = unit_to_i64(ret);
       ret = out_->make_tuple_ty({value_ty,
                                  st(SKind::FInt, 64),   // payload
                                  st(SKind::FInt, 64)}); // status
@@ -1162,6 +1159,15 @@ private:
   // Look up a union variant's payload field types in the SModule's
   // union_info registry. Returns nullptr if the union isn't registered
   // yet or the tag is out of range — callers fall back to i64 slots.
+  // Promote a Unit-typed slot to a 64-bit integer. Many SIR call sites
+  // use Unit as a "no value yet" sentinel for things that ultimately
+  // need a concrete LLVM-friendly width — ABI return types, register
+  // slots, vector elements, etc. Centralize the substitution so the
+  // sentinel-handling rule lives in one place.
+  static SType unit_to_i64(SType t) {
+    return t.k == SKind::Unit ? st(SKind::FInt, 64) : t;
+  }
+
   const std::vector<SType> *union_variant_payload(u32 union_id, i64 tag) {
     auto it = out_->union_info.find(union_id);
     if (it == out_->union_info.end()) return nullptr;
@@ -1241,9 +1247,7 @@ private:
         std::vector<ValueId> args;
         args.reserve(ty.n_elems);
         for (u32 i = 0; i < ty.n_elems; i++) {
-          SType et = ty.elems[i];
-          if (et.k == SKind::Unit) et = st(SKind::FInt, 64);
-          args.push_back(emit_zero_of(et));
+          args.push_back(emit_zero_of(unit_to_i64(ty.elems[i])));
         }
         return emit_op(IKind::MakeTuple, ty, std::move(args));
       }
@@ -2146,11 +2150,10 @@ private:
         // Register read: load from the global @<reg>.
         auto rit = prog_.registers.find(e->name.id);
         if (rit != prog_.registers.end()) {
-          SType rty = lower_type_into(out_, rit->second);
           // Registers whose declared type is Unit (unknown / vector /
           // unsupported) get a placeholder i64 layout — see the
           // emitter's matching fallback for global declarations.
-          if (rty.k == SKind::Unit) rty = st(SKind::FInt, 64);
+          SType rty = unit_to_i64(lower_type_into(out_, rit->second));
           return emit_reg_load(e->name.id, rty);
         }
         // Top-level let constant: inline the value. If the constant
@@ -3290,8 +3293,8 @@ private:
             // Unit (couldn't infer a real type), substitute a zero of
             // the register's type so we don't end up with an LLVM
             // `store void` which is illegal.
-            SType rty = lower_type_into(out_, prog_.registers.at(lhs->name.id));
-            if (rty.k == SKind::Unit) rty = st(SKind::FInt, 64);
+            SType rty = unit_to_i64(
+                lower_type_into(out_, prog_.registers.at(lhs->name.id)));
             ValueId rhs2 = rhs;
             SType src_ty = value_ty_for(rhs);
             if (src_ty.k == SKind::Unit) {
@@ -3742,8 +3745,7 @@ private:
         // type so insertvalue gets matching widths.
         std::vector<SType> elem_tys;
         for (size_t i = 0; i < si->field_types.size(); i++) {
-          SType etyp = lower_type_into(out_, si->field_types[i]);
-          if (etyp.k == SKind::Unit) etyp = st(SKind::FInt, 64);
+          SType etyp = unit_to_i64(lower_type_into(out_, si->field_types[i]));
           elem_tys.push_back(etyp);
           if (vals[i] == kInvalidValue) {
             u32 w = etyp.width ? etyp.width : 64;
@@ -4213,9 +4215,9 @@ private:
         // already elaborated e->type from the TypeNode.
         SType target = st(SKind::FInt, 64);
         if (e->type) {
-          target = lower_type_into(out_, static_cast<Type *>(e->type));
+          target = unit_to_i64(
+              lower_type_into(out_, static_cast<Type *>(e->type)));
         }
-        if (target.k == SKind::Unit) target = st(SKind::FInt, 64);
         expected_ty_stack_.push_back(target);
         ValueId v = lower_expr(e->value);
         expected_ty_stack_.pop_back();
