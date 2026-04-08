@@ -43,6 +43,15 @@ int sail_string_eq(const char *a, const char *b) {
   return strcmp(a, b) == 0;
 }
 
+/* Sail prelude `string_length`. Bare-named so the SIR Call lowering's
+ * fall-through path resolves it at link time without needing an entry
+ * in sir_build's per-name dispatch block. Returns the number of bytes
+ * (not codepoints), which matches the upstream Sail prelude. */
+long long string_length(const char *s) {
+  if (!s) return 0;
+  return (long long)strlen(s);
+}
+
 /* sail_zeros / sail_ones: produce an i64 of all-zero or all-one
  * bits. Used by Sail's bit-vector helpers when the width is a
  * runtime quantity. We treat them as i64 since the SIR builder

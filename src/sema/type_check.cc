@@ -764,6 +764,11 @@ private:
     };
     for (const char *n : kNames)
       declare(n, unknown());
+    // A handful of prelude builtins benefit from a precise Fn type so
+    // sir_build's Call lowering picks the right return type instead of
+    // collapsing to Unit. Add typed entries for the common runtime
+    // string helpers; they shadow the Unknown placeholders above.
+    declare("string_length", make_fn(arena_, {string_t()}, int_t()));
     // Common builtin operators bound to symbol-name form (already
     // covered above for functional names; the lexer-emitted infix names
     // also need entries to keep the resolver happy).

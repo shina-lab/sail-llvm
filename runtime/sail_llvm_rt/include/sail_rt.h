@@ -26,6 +26,13 @@ const char *sail_dec_str(long long n);
 const char *sail_hex_str(long long n);
 const char *sail_string_of_bits(unsigned long long val, int width);
 
+/* Bare-named Sail prelude builtins that real specs call directly.
+ * The names match what the parser produces for `string_length(s)` etc.
+ * so the SIR Call lowering's fall-through path resolves them at link
+ * time without needing a per-name routing entry in sir_build's
+ * dispatch block. */
+long long string_length(const char *s);
+
 /* Sail `list(int)` support. The runtime represents a list as a
  * NULL-terminated singly-linked chain of cons cells. Cells are
  * heap-allocated and never freed — short-running spec programs are
