@@ -3288,16 +3288,8 @@ private:
             for (size_t k = 0; k < vals.size(); k++) {
               i64 vv = vals[k];
               i64 result_v = vv;
-              if (has_op) {
-                if (opn == "/")
-                  result_v = (op_rhs != 0) ? vv / op_rhs : 0;
-                else if (opn == "*")
-                  result_v = vv * op_rhs;
-                else if (opn == "+")
-                  result_v = vv + op_rhs;
-                else if (opn == "-")
-                  result_v = vv - op_rhs;
-              }
+              if (has_op)
+                apply_const_binop(opn, vv, op_rhs, &result_v);
               synth_lits[k].kind = ExprKind::IntLit;
               synth_lits[k].int_val = result_v;
             }
