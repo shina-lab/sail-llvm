@@ -1392,6 +1392,30 @@ private:
     return kInvalidValue;
   }
 
+  // Splice `rhs` into the `[lo..hi]` window of bitvector `base_val`
+  // (typed `base_ty`, an FBits). Returns a new value of the same type
+  // with the rhs bits sitting at positions [lo..hi] and the rest copied
+  // from base_val. Used by every Sail slice / bitfield / index-on-bv
+  // assignment path: bv[i]=v, bv[hi..lo]=v, r.field=v (when field is a
+  // bitfield), V[i][hi..lo]=v.
+  ValueId splice_bits(ValueId base_val, SType base_ty, ValueId rhs,
+                      int64_t lo, int64_t hi) {
+    uint32_t total_w = base_ty.width;
+    uint32_t slice_w = uint32_t(hi - lo + 1);
+    uint64_t mask = (slice_w >= 64) ? ~uint64_t(0)
+                                    : ((uint64_t(1) << slice_w) - 1);
+    uint64_t shifted_mask = mask << lo;
+    uint64_t cleared_mask = ~shifted_mask;
+    ValueId cm = emit_const_int(int64_t(cleared_mask), total_w);
+    ValueId cleared = emit_op(IKind::And, base_ty, {base_val, cm});
+    ValueId rhs_w = coerce(rhs, base_ty);
+    ValueId mc = emit_const_int(int64_t(mask), total_w);
+    ValueId masked = emit_op(IKind::And, base_ty, {rhs_w, mc});
+    ValueId shamt = emit_const_int(lo, total_w);
+    ValueId shifted = emit_op(IKind::Shl, base_ty, {masked, shamt});
+    return emit_op(IKind::Or, base_ty, {cleared, shifted});
+  }
+
   ValueId emit_reg_load(uint32_t reg_id, SType ty) {
     SInstr i;
     i.k = IKind::RegLoad;
@@ -3222,35 +3246,8 @@ private:
             int32_t hi, lo;
             uint32_t total_w;
             std::tie(hi, lo, total_w) = bf_it->second;
-            uint32_t slice_w = uint32_t(hi - lo + 1);
-            uint64_t mask = (slice_w >= 64) ? ~uint64_t(0)
-                                            : ((uint64_t(1) << slice_w) - 1);
-            uint64_t shifted_mask = mask << lo;
-            uint64_t cleared_mask = ~shifted_mask;
-            ValueId cm = emit_const_int(int64_t(cleared_mask), base_ty.width);
-            SInstr a1;
-            a1.k = IKind::And;
-            a1.ty = base_ty;
-            a1.args = {base_val, cm};
-            ValueId cleared = emit(std::move(a1));
-            ValueId rhs_w = coerce(rhs, base_ty);
-            ValueId mc = emit_const_int(int64_t(mask), base_ty.width);
-            SInstr a2;
-            a2.k = IKind::And;
-            a2.ty = base_ty;
-            a2.args = {rhs_w, mc};
-            ValueId masked = emit(std::move(a2));
-            ValueId shamt = emit_const_int(lo, base_ty.width);
-            SInstr s1;
-            s1.k = IKind::Shl;
-            s1.ty = base_ty;
-            s1.args = {masked, shamt};
-            ValueId shifted = emit(std::move(s1));
-            SInstr o1;
-            o1.k = IKind::Or;
-            o1.ty = base_ty;
-            o1.args = {cleared, shifted};
-            ValueId merged = emit(std::move(o1));
+            (void)total_w;
+            ValueId merged = splice_bits(base_val, base_ty, rhs, lo, hi);
             store_var_sink(sink, merged, base_ty);
             return kInvalidValue;
           }
@@ -3334,35 +3331,7 @@ private:
               hi = lo = lhs->idx_lo->int_val;
             }
             if (lo >= 0 && hi >= lo && hi < int64_t(bv_ty.width)) {
-              uint32_t slice_w = uint32_t(hi - lo + 1);
-              uint64_t mask = (slice_w >= 64) ? ~uint64_t(0)
-                                              : ((uint64_t(1) << slice_w) - 1);
-              uint64_t shifted_mask = mask << lo;
-              uint64_t cleared_mask = ~shifted_mask;
-              ValueId cm = emit_const_int(int64_t(cleared_mask), bv_ty.width);
-              SInstr a1;
-              a1.k = IKind::And;
-              a1.ty = bv_ty;
-              a1.args = {bv_v, cm};
-              ValueId cleared = emit(std::move(a1));
-              ValueId rhs_w = coerce(rhs, bv_ty);
-              ValueId mc = emit_const_int(int64_t(mask), bv_ty.width);
-              SInstr a2;
-              a2.k = IKind::And;
-              a2.ty = bv_ty;
-              a2.args = {rhs_w, mc};
-              ValueId masked = emit(std::move(a2));
-              ValueId shamt = emit_const_int(lo, bv_ty.width);
-              SInstr s1;
-              s1.k = IKind::Shl;
-              s1.ty = bv_ty;
-              s1.args = {masked, shamt};
-              ValueId shifted = emit(std::move(s1));
-              SInstr o1;
-              o1.k = IKind::Or;
-              o1.ty = bv_ty;
-              o1.args = {cleared, shifted};
-              ValueId merged = emit(std::move(o1));
+              ValueId merged = splice_bits(bv_v, bv_ty, rhs, lo, hi);
               return update_field_chain(lhs->value, merged);
             }
           }
@@ -3475,35 +3444,7 @@ private:
               hi = lo = lhs->idx_lo->int_val;
             }
             if (lo >= 0 && hi >= lo && hi < int64_t(base_ty.width)) {
-              uint32_t slice_w = uint32_t(hi - lo + 1);
-              uint64_t mask = (slice_w >= 64) ? ~uint64_t(0)
-                                              : ((uint64_t(1) << slice_w) - 1);
-              uint64_t shifted_mask = mask << lo;
-              uint64_t cleared_mask = ~shifted_mask;
-              ValueId cm = emit_const_int(int64_t(cleared_mask), base_ty.width);
-              SInstr a1;
-              a1.k = IKind::And;
-              a1.ty = base_ty;
-              a1.args = {base_val, cm};
-              ValueId cleared = emit(std::move(a1));
-              ValueId rhs_w = coerce(rhs, base_ty);
-              ValueId mc = emit_const_int(int64_t(mask), base_ty.width);
-              SInstr a2;
-              a2.k = IKind::And;
-              a2.ty = base_ty;
-              a2.args = {rhs_w, mc};
-              ValueId masked = emit(std::move(a2));
-              ValueId shamt = emit_const_int(lo, base_ty.width);
-              SInstr s1;
-              s1.k = IKind::Shl;
-              s1.ty = base_ty;
-              s1.args = {masked, shamt};
-              ValueId shifted = emit(std::move(s1));
-              SInstr o1;
-              o1.k = IKind::Or;
-              o1.ty = base_ty;
-              o1.args = {cleared, shifted};
-              ValueId merged = emit(std::move(o1));
+              ValueId merged = splice_bits(base_val, base_ty, rhs, lo, hi);
               return update_field_chain(lhs->value, merged);
             }
           }
@@ -3530,39 +3471,7 @@ private:
           }
           if (lo < 0 || hi < lo || hi >= int64_t(total_w))
             return kInvalidValue;
-          uint32_t slice_w = uint32_t(hi - lo + 1);
-          // mask = ((1 << slice_w) - 1) << lo  (in total_w bits)
-          uint64_t mask = (slice_w >= 64) ? ~uint64_t(0)
-                                          : ((uint64_t(1) << slice_w) - 1);
-          uint64_t shifted_mask = mask << lo;
-          uint64_t cleared_mask = ~shifted_mask;
-          // base & cleared_mask
-          ValueId cm = emit_const_int(int64_t(cleared_mask), total_w);
-          SInstr a1;
-          a1.k = IKind::And;
-          a1.ty = base_ty;
-          a1.args = {base_val, cm};
-          ValueId cleared = emit(std::move(a1));
-          // (rhs & mask) << lo, in total_w bits
-          ValueId rhs_w = coerce(rhs, base_ty);
-          ValueId mc = emit_const_int(int64_t(mask), total_w);
-          SInstr a2;
-          a2.k = IKind::And;
-          a2.ty = base_ty;
-          a2.args = {rhs_w, mc};
-          ValueId masked = emit(std::move(a2));
-          ValueId shamt = emit_const_int(lo, total_w);
-          SInstr s1;
-          s1.k = IKind::Shl;
-          s1.ty = base_ty;
-          s1.args = {masked, shamt};
-          ValueId shifted = emit(std::move(s1));
-          // cleared | shifted
-          SInstr o1;
-          o1.k = IKind::Or;
-          o1.ty = base_ty;
-          o1.args = {cleared, shifted};
-          ValueId merged = emit(std::move(o1));
+          ValueId merged = splice_bits(base_val, base_ty, rhs, lo, hi);
           store_var_sink(sink, merged, base_ty);
           return kInvalidValue;
         }
