@@ -3417,67 +3417,63 @@ private:
         // sail-x86's `push(16, v(reg))` lowers `v(reg)` with no
         // expected width and reads bits(64), so push gets routed to
         // the wide spec and the stack ends up holding the full GPR.
-        {
-          auto sit = prog_.fn_signature_node.find(callee_fd->name.id);
-          if (sit != prog_.fn_signature_node.end() && sit->second &&
-              sit->second->kind == TypeNodeKind::Fn) {
-            const TypeNode *fn_tn = sit->second;
-            auto sig_pi = [&](u32 i) { return sig_param_node(fn_tn, i); };
-            // Count source params and figure out the implicit-elide
-            // offset (mirrors the enqueue/Source 1 logic).
-            u32 source_n = 0;
-            for (u32 k = 0; sig_pi(k); k++)
-              source_n++;
-            u32 implicit_off = 0;
-            if (e->n_children < source_n) {
-              while (implicit_off < source_n) {
-                const TypeNode *pk = sig_pi(implicit_off);
-                if (!pk || pk->kind != TypeNodeKind::Implicit)
-                  break;
-                implicit_off++;
-              }
+        if (const TypeNode *fn_tn = fn_sig_node(callee_fd->name.id);
+            fn_tn && fn_tn->kind == TypeNodeKind::Fn) {
+          auto sig_pi = [&](u32 i) { return sig_param_node(fn_tn, i); };
+          // Count source params and figure out the implicit-elide
+          // offset (mirrors the enqueue/Source 1 logic).
+          u32 source_n = 0;
+          for (u32 k = 0; sig_pi(k); k++)
+            source_n++;
+          u32 implicit_off = 0;
+          if (e->n_children < source_n) {
+            while (implicit_off < source_n) {
+              const TypeNode *pk = sig_pi(implicit_off);
+              if (!pk || pk->kind != TypeNodeKind::Implicit)
+                break;
+              implicit_off++;
             }
-            // First pass: collect typevar bindings from literal-int
-            // args matched against IntLit/Atom/Range/Implicit source
-            // params.
-            std::unordered_map<u32, i64> tv;
-            for (u32 i = 0; i < e->n_children; i++) {
+          }
+          // First pass: collect typevar bindings from literal-int
+          // args matched against IntLit/Atom/Range/Implicit source
+          // params.
+          std::unordered_map<u32, i64> tv;
+          for (u32 i = 0; i < e->n_children; i++) {
+            const TypeNode *pt = sig_pi(i + implicit_off);
+            Expr *arg_e = e->children[i];
+            if (!pt || !arg_e || arg_e->kind != ExprKind::IntLit)
+              continue;
+            if ((pt->kind == TypeNodeKind::IntLit ||
+                 pt->kind == TypeNodeKind::Atom ||
+                 pt->kind == TypeNodeKind::Range ||
+                 pt->kind == TypeNodeKind::Implicit) &&
+                pt->width_nexp && pt->width_nexp->kind == NExpKind::Var &&
+                pt->width_nexp->name.valid()) {
+              tv[pt->width_nexp->name.id] = arg_e->int_val;
+            }
+          }
+          // If the call passes the implicit explicitly (more args
+          // than the globals-derived expected_param_tys), pad the
+          // front with Unit sentinels so the indices line up with
+          // the source param walk below.
+          while (expected_param_tys.size() < e->n_children)
+            expected_param_tys.insert(expected_param_tys.begin(),
+                                      st(SKind::Unit));
+          // Second pass: any bits('n) source param whose typevar is in
+          // tv gets its expected type patched to FBits(lit).
+          if (!tv.empty()) {
+            for (u32 i = 0; i < e->n_children && i < expected_param_tys.size();
+                 i++) {
               const TypeNode *pt = sig_pi(i + implicit_off);
-              Expr *arg_e = e->children[i];
-              if (!pt || !arg_e || arg_e->kind != ExprKind::IntLit)
+              if (!pt || pt->kind != TypeNodeKind::Bits || !pt->width_nexp)
                 continue;
-              if ((pt->kind == TypeNodeKind::IntLit ||
-                   pt->kind == TypeNodeKind::Atom ||
-                   pt->kind == TypeNodeKind::Range ||
-                   pt->kind == TypeNodeKind::Implicit) &&
-                  pt->width_nexp && pt->width_nexp->kind == NExpKind::Var &&
-                  pt->width_nexp->name.valid()) {
-                tv[pt->width_nexp->name.id] = arg_e->int_val;
-              }
-            }
-            // If the call passes the implicit explicitly (more args
-            // than the globals-derived expected_param_tys), pad the
-            // front with Unit sentinels so the indices line up with
-            // the source param walk below.
-            while (expected_param_tys.size() < e->n_children)
-              expected_param_tys.insert(expected_param_tys.begin(),
-                                        st(SKind::Unit));
-            // Second pass: any bits('n) source param whose typevar
-            // is in tv gets its expected type patched to FBits(lit).
-            if (!tv.empty()) {
-              for (u32 i = 0;
-                   i < e->n_children && i < expected_param_tys.size(); i++) {
-                const TypeNode *pt = sig_pi(i + implicit_off);
-                if (!pt || pt->kind != TypeNodeKind::Bits || !pt->width_nexp)
-                  continue;
-                if (pt->width_nexp->kind != NExpKind::Var ||
-                    !pt->width_nexp->name.valid())
-                  continue;
-                auto bit = tv.find(pt->width_nexp->name.id);
-                if (bit == tv.end() || bit->second <= 0 || bit->second > 4096)
-                  continue;
-                expected_param_tys[i] = st(SKind::FBits, u32(bit->second));
-              }
+              if (pt->width_nexp->kind != NExpKind::Var ||
+                  !pt->width_nexp->name.valid())
+                continue;
+              auto bit = tv.find(pt->width_nexp->name.id);
+              if (bit == tv.end() || bit->second <= 0 || bit->second > 4096)
+                continue;
+              expected_param_tys[i] = st(SKind::FBits, u32(bit->second));
             }
           }
         }
