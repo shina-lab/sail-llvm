@@ -431,10 +431,33 @@ private:
 
   Decl *parse_scattered(SourceLoc start) {
     expect(TokKind::Kw_scattered);
-    // scattered enum/union/function ...
-    // Phase 2: parse the leading kind, treat as the corresponding decl, drop body.
+    // `scattered function name : T -> U` acts as a forward declaration
+    // for later `function clause name(pat) = body` definitions. We
+    // treat it as a plain ValSpec so the signature lands in the global
+    // symbol table and clause-merging in sema can pick the return type
+    // from there.
+    if (consume(TokKind::Kw_function)) {
+      Symbol fname;
+      if (at(TokKind::Ident)) {
+        fname = peek().value;
+        advance();
+      }
+      TypeNode *ty = nullptr;
+      if (consume(TokKind::Colon)) ty = parse_type();
+      // Skip a trailing effect annotation or other noise up to the
+      // next top-level decl keyword.
+      while (!at(TokKind::Eof) && !at_top_level_decl_start()) advance();
+      Decl *d = arena_.make<Decl>();
+      d->kind = DeclKind::ValSpec;
+      d->name = fname;
+      d->type = ty;
+      d->range = range_from(start);
+      return d;
+    }
+    // Other scattered kinds (enum/union/mapping): parse the name and
+    // drop the body. Phase 2 doesn't merge union/enum clauses yet.
     if (at(TokKind::Kw_enum) || at(TokKind::Kw_union) ||
-        at(TokKind::Kw_function) || at(TokKind::Kw_mapping)) {
+        at(TokKind::Kw_mapping)) {
       advance();
     }
     if (at(TokKind::Ident)) advance();
@@ -641,8 +664,11 @@ private:
 
   Decl *parse_function(SourceLoc start) {
     expect(TokKind::Kw_function);
-    // Optional `clause` keyword? Sail allows `function clause`.
-    if (consume(TokKind::Kw_clause)) {}
+    // `function clause name(pattern) = body` adds a pattern-matched
+    // clause to the function `name`. Multiple clauses for the same
+    // name get merged by sema into a single function whose body is a
+    // match over the parameter tuple.
+    bool is_clause = consume(TokKind::Kw_clause);
     Symbol name;
     if (consume(TokKind::Kw_operator)) {
       // The operator name follows. Accept punctuation or identifier.
@@ -667,12 +693,23 @@ private:
     // Optional parameter list. The form `function f x = ...` (single
     // identifier without parens) is also legal.
     std::vector<Param *> params;
+    std::vector<Pattern *> clause_arg_pats;
     Pattern *param_pat = nullptr;
     if (consume(TokKind::LParen)) {
       while (!at(TokKind::RParen) && !at(TokKind::Eof)) {
         Param *p = arena_.make<Param>();
         p->range.begin = peek().loc;
-        if (at(TokKind::Ident)) {
+        if (is_clause) {
+          // Clause position: parse the full pattern so literal /
+          // constructor / tuple patterns drive the eventual match.
+          Pattern *pat = parse_pattern();
+          clause_arg_pats.push_back(pat);
+          // If the pattern is a simple Var, surface its name so the
+          // Param still carries a binding (keeps lookups consistent
+          // with non-clause functions). For non-Var patterns the
+          // binding is introduced by the match arm in sema's merge.
+          if (pat && pat->kind == PatKind::Var) p->name = pat->name;
+        } else if (at(TokKind::Ident)) {
           p->name = peek().value;
           advance();
         } else if (at(TokKind::Underscore)) {
@@ -717,6 +754,21 @@ private:
     expect(TokKind::Equal);
     Expr *body = parse_expr();
 
+    // For clauses, assemble the per-argument patterns into a single
+    // Pattern that the sema merge pass will use as the match arm.
+    if (is_clause && !clause_arg_pats.empty()) {
+      if (clause_arg_pats.size() == 1) {
+        param_pat = clause_arg_pats[0];
+      } else {
+        Pattern *tp = arena_.make<Pattern>();
+        tp->kind = PatKind::Tuple;
+        tp->n_children = uint32_t(clause_arg_pats.size());
+        tp->children = arena_.copy_array(clause_arg_pats.data(),
+                                         clause_arg_pats.size());
+        param_pat = tp;
+      }
+    }
+
     FunDef *fd = arena_.make<FunDef>();
     fd->name = name;
     fd->n_params = uint32_t(params.size());
@@ -724,6 +776,7 @@ private:
     fd->return_ty = ret_ty;
     fd->body = body;
     fd->param_pat = param_pat;
+    fd->is_clause = is_clause;
 
     Decl *d = arena_.make<Decl>();
     d->kind = DeclKind::FunDef;

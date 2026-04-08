@@ -260,8 +260,14 @@ struct FunDef {
   uint32_t n_params = 0;
   TypeNode *return_ty = nullptr;
   Expr *body = nullptr;
-  // Optional pattern for parameter (function f (pat) = body)
+  // For `function clause f(pat1, pat2, ...) = body`: the parallel
+  // list of argument patterns. sema merges all clauses with the same
+  // name into one function whose body is a match over these patterns.
+  // Null when not a clause. For single-arg clauses this is the raw
+  // pattern; for multi-arg it's a PatKind::Tuple over the arguments.
   Pattern *param_pat = nullptr;
+  // Set by the parser when the source used `function clause ...`.
+  bool is_clause = false;
 };
 
 struct Decl {
