@@ -1919,15 +1919,10 @@ private:
       e->range = range_from(start);
       return e;
     }
-    if (consume(TokKind::Kw_true)) {
+    if (at(TokKind::Kw_true) || at(TokKind::Kw_false)) {
       Expr *e = make_expr(ExprKind::BoolLit);
-      e->bool_val = true;
-      e->range = range_from(start);
-      return e;
-    }
-    if (consume(TokKind::Kw_false)) {
-      Expr *e = make_expr(ExprKind::BoolLit);
-      e->bool_val = false;
+      e->bool_val = at(TokKind::Kw_true);
+      advance();
       e->range = range_from(start);
       return e;
     }
@@ -1948,16 +1943,11 @@ private:
       e->range = range_from(start);
       return e;
     }
-    if (at(TokKind::Ident)) {
-      Expr *e = make_expr(ExprKind::Var);
-      e->name = peek().value;
-      advance();
-      e->range = range_from(start);
-      return e;
-    }
-    if (at(TokKind::TypeVar)) {
-      // 'n in expression position refers to the numeric value of the
-      // type variable. Treat it as a Var lookup; sema will resolve.
+    // Plain identifier or numeric type variable: both lower to a Var
+    // lookup. ('n in expression position refers to the numeric value
+    // of the type variable; sema resolves it from the surrounding
+    // context.)
+    if (at(TokKind::Ident) || at(TokKind::TypeVar)) {
       Expr *e = make_expr(ExprKind::Var);
       e->name = peek().value;
       advance();
