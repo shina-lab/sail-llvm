@@ -145,10 +145,10 @@ private:
   llvm::Type *llvm_type(SType t, bool for_value = false) {
     switch (t.k) {
     case SKind::Unit:
-      return for_value ? (llvm::Type *)llvm::Type::getInt64Ty(*ctx_)
+      return for_value ? (llvm::Type *)int_ty(64)
                        : llvm::Type::getVoidTy(*ctx_);
     case SKind::Bool:
-      return llvm::Type::getInt1Ty(*ctx_);
+      return int_ty(1);
     case SKind::FInt:
     case SKind::FBits: {
       u32 w = t.width ? t.width : 64;
@@ -226,8 +226,8 @@ private:
     if (max_bytes == 0)
       max_bytes = 1; // empty union: still need a slot
     std::vector<llvm::Type *> fields = {
-        llvm::Type::getInt64Ty(*ctx_),
-        llvm::ArrayType::get(llvm::Type::getInt8Ty(*ctx_), max_bytes),
+        int_ty(64),
+        llvm::ArrayType::get(int_ty(8), max_bytes),
     };
     st_ty->setBody(fields);
     return st_ty;
@@ -304,7 +304,7 @@ private:
                                                         ValueId vec_vid,
                                                         ValueId idx_vid) {
     llvm::Type *vec_llvm = llvm_type(vec_ty);
-    llvm::Type *i64 = llvm::Type::getInt64Ty(*ctx_);
+    llvm::Type *i64 = int_ty(64);
     llvm::Value *vec_val = as_or_undef(val_for(vec_vid, vec_llvm), vec_llvm);
     llvm::Value *idx = coerce_to(b, val_for(idx_vid, i64), i64);
     llvm::Value *slot = b.CreateAlloca(vec_llvm);
@@ -432,8 +432,7 @@ private:
     for (auto &kv : str_pool_) {
       std::string content = kv.second.bytes;
       content.push_back('\0');
-      auto *arr_ty =
-          llvm::ArrayType::get(llvm::Type::getInt8Ty(*ctx_), content.size());
+      auto *arr_ty = llvm::ArrayType::get(int_ty(8), content.size());
       auto *init = llvm::ConstantDataArray::getString(
           *ctx_, llvm::StringRef(content.data(), content.size()),
           /*AddNull=*/false);
@@ -619,8 +618,8 @@ private:
       break;
     }
     case IKind::ConstBool: {
-      value_map_[i.result] = llvm::ConstantInt::get(
-          llvm::Type::getInt1Ty(*ctx_), i.bool_val ? 1 : 0);
+      value_map_[i.result] =
+          llvm::ConstantInt::get(int_ty(1), i.bool_val ? 1 : 0);
       break;
     }
     case IKind::ConstUnit:
@@ -739,7 +738,7 @@ private:
           // from sty_, then promote i1→i32 to mimic C calling.
           want = value_llvm_type(sty_for(i.args[k]));
           if (want->isIntegerTy(1)) {
-            want = llvm::Type::getInt32Ty(*ctx_);
+            want = int_ty(32);
           }
         }
         llvm::Value *v = val_for(i.args[k], want);
@@ -850,8 +849,8 @@ private:
       auto f = blocks.find(i.int_val2);
       if (t == blocks.end() || f == blocks.end())
         break;
-      llvm::Value *cond = val_for(i.args[0], llvm::Type::getInt1Ty(*ctx_));
-      cond = coerce_to(b, cond, llvm::Type::getInt1Ty(*ctx_));
+      llvm::Value *cond = val_for(i.args[0], int_ty(1));
+      cond = coerce_to(b, cond, int_ty(1));
       b.CreateCondBr(cond, t->second, f->second);
       break;
     }
@@ -955,7 +954,7 @@ private:
       SType union_ty = i.ty;
       llvm::StructType *storage = union_storage_type(union_ty.struct_name_id);
       llvm::Value *slot = b.CreateAlloca(storage);
-      llvm::Type *i64 = llvm::Type::getInt64Ty(*ctx_);
+      llvm::Type *i64 = int_ty(64);
       // Store the tag at field 0.
       llvm::Value *tag_ptr = b.CreateStructGEP(storage, slot, 0);
       b.CreateStore(llvm::ConstantInt::get(i64, (u64)i.int_val), tag_ptr);
