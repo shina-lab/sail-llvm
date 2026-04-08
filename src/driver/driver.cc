@@ -22,7 +22,6 @@
 #include <llvm/Transforms/Utils/SplitModule.h>
 
 #include <atomic>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
