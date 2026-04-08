@@ -87,6 +87,17 @@ int emit_dump(const std::string &text, const std::string &out_path) {
   return 0;
 }
 
+// Remove the intermediate per-partition object files emitted by parallel
+// codegen, unless --verbose was set (in which case we keep them around
+// so the user can inspect them).
+void cleanup_partition_objs(const std::vector<std::string> &obj_paths,
+                            bool verbose) {
+  if (verbose)
+    return;
+  for (const auto &p : obj_paths)
+    std::remove(p.c_str());
+}
+
 // If `diag` accumulated errors, print them and return true; the caller
 // then propagates a failure exit code. Replaces the
 // `if (diag.has_errors()) { diag.print_all(); return 1; }` triple that
@@ -376,10 +387,7 @@ int run_driver(const DriverOptions &opts) {
         std::fprintf(stderr, "sailc: ld -r merge failed\n");
         return 1;
       }
-      if (!opts.verbose) {
-        for (const auto &p : obj_paths)
-          std::remove(p.c_str());
-      }
+      cleanup_partition_objs(obj_paths, opts.verbose);
     }
     return 0;
   }
@@ -401,12 +409,7 @@ int run_driver(const DriverOptions &opts) {
     return 1;
   }
 
-  // Clean up intermediate object files unless --verbose was set.
-  if (!opts.verbose) {
-    for (const auto &p : obj_paths)
-      std::remove(p.c_str());
-  }
-
+  cleanup_partition_objs(obj_paths, opts.verbose);
   return 0;
 }
 
