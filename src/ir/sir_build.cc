@@ -499,7 +499,13 @@ private:
                                  st(SKind::FInt, 64),   // payload
                                  st(SKind::FInt, 64)}); // status
     }
-    std::string key = spec_key(fd->name.id, params);
+    // The cache key has to include the mangled name, so callers
+    // that pre-suffix the mangled name (e.g. with `$RN` for
+    // literal-arg-derived return widths) get distinct cache slots
+    // and each gets its body actually built. Without this the
+    // first caller's spec wins and later callers reference an
+    // undefined symbol at link time.
+    std::string key = spec_key(fd->name.id, params) + "|" + mangled;
     auto it = spec_cache_.find(key);
     if (it != spec_cache_.end()) return it->second;
     spec_cache_[key] = mangled;
@@ -971,6 +977,71 @@ private:
   // FBits(8), 'n is bound to 8 here. References to 'n in expression
   // position lower to that constant.
   std::unordered_map<uint32_t, int64_t> typevar_bindings_;
+
+  // Try to evaluate a numeric type expression to a constant int
+  // given a set of typevar bindings. Returns true on success and
+  // writes the value to *out. Handles the small set of nexp shapes
+  // sail-x86 actually uses for bitvector return widths:
+  //   'n           ->  binding['n]
+  //   k            ->  k
+  //   k * 'n       ->  k * binding['n]
+  //   'n * k       ->  binding['n] * k
+  //   'n + k / k + 'n
+  //   'n - k
+  //   2 ^ 'n        ->  pow2(binding['n])
+  bool eval_nexp(const NExp *n, int64_t *out) {
+    if (!n) return false;
+    switch (n->kind) {
+      case NExpKind::Const: *out = n->int_val; return true;
+      case NExpKind::Var: {
+        if (!n->name.valid()) return false;
+        auto it = typevar_bindings_.find(n->name.id);
+        if (it == typevar_bindings_.end()) return false;
+        *out = it->second;
+        return true;
+      }
+      case NExpKind::Add: {
+        int64_t a, b;
+        if (!eval_nexp(n->l, &a) || !eval_nexp(n->r, &b)) return false;
+        *out = a + b;
+        return true;
+      }
+      case NExpKind::Sub: {
+        int64_t a, b;
+        if (!eval_nexp(n->l, &a) || !eval_nexp(n->r, &b)) return false;
+        *out = a - b;
+        return true;
+      }
+      case NExpKind::Mul: {
+        int64_t a, b;
+        if (!eval_nexp(n->l, &a) || !eval_nexp(n->r, &b)) return false;
+        *out = a * b;
+        return true;
+      }
+      case NExpKind::Neg: {
+        int64_t a;
+        if (!eval_nexp(n->l, &a)) return false;
+        *out = -a;
+        return true;
+      }
+      case NExpKind::Pow2: {
+        int64_t a;
+        if (!eval_nexp(n->l, &a)) return false;
+        if (a < 0 || a >= 63) return false;
+        *out = int64_t(1) << a;
+        return true;
+      }
+      case NExpKind::Times2: {
+        int64_t a;
+        if (!eval_nexp(n->l, &a)) return false;
+        *out = a * 2;
+        return true;
+      }
+      case NExpKind::App:
+      default:
+        return false;
+    }
+  }
 
   // Walk a TypeNode and extract type variable references that
   // correspond to the given SIR parameter type. For `bits('n)` with
@@ -2444,8 +2515,66 @@ private:
             args.push_back(v);
             arg_tys.push_back(vt);
           }
+          // If the callee's val spec has a polymorphic-width return
+          // (bits with a non-trivial width_nexp), evaluate the
+          // width_nexp using bindings derived from constant-int call
+          // args, and remember the result so it ends up both in the
+          // spec key (so e.g. fetch(1) and fetch(2) get distinct
+          // specs) and the queued spec's return type.
+          int64_t lit_ret_width = 0;
+          bool has_lit_ret_width = false;
+          {
+            auto sit = prog_.fn_signature_node.find(callee_fd->name.id);
+            if (sit != prog_.fn_signature_node.end() && sit->second &&
+                sit->second->kind == TypeNodeKind::Fn &&
+                sit->second->result &&
+                sit->second->result->kind == TypeNodeKind::Bits &&
+                sit->second->result->width_nexp) {
+              const TypeNode *fn_tn = sit->second;
+              auto sig_pi = [&](uint32_t i) -> const TypeNode * {
+                if (fn_tn->n_children == 1 && fn_tn->children[0] &&
+                    fn_tn->children[0]->kind == TypeNodeKind::Tuple) {
+                  const TypeNode *t = fn_tn->children[0];
+                  return i < t->n_children ? t->children[i] : nullptr;
+                }
+                return i < fn_tn->n_children ? fn_tn->children[i] : nullptr;
+              };
+              // Use a *fresh* binding scope so we don't accidentally
+              // pick up typevars bound by the surrounding spec's
+              // build_specialization. Only literal call args may
+              // contribute. If none do, we leave the suffix unset.
+              std::unordered_map<uint32_t, int64_t> saved = typevar_bindings_;
+              typevar_bindings_.clear();
+              bool any_bound = false;
+              for (uint32_t i = 0; i < e->n_children; i++) {
+                const TypeNode *pt = sig_pi(i);
+                Expr *arg_e = e->children[i];
+                if (!pt || !arg_e || arg_e->kind != ExprKind::IntLit)
+                  continue;
+                if ((pt->kind == TypeNodeKind::IntLit ||
+                     pt->kind == TypeNodeKind::Atom ||
+                     pt->kind == TypeNodeKind::Range) &&
+                    pt->width_nexp &&
+                    pt->width_nexp->kind == NExpKind::Var &&
+                    pt->width_nexp->name.valid()) {
+                  typevar_bindings_[pt->width_nexp->name.id] = arg_e->int_val;
+                  any_bound = true;
+                }
+              }
+              int64_t w = 0;
+              if (any_bound && eval_nexp(fn_tn->result->width_nexp, &w) &&
+                  w > 0 && w <= 4096) {
+                lit_ret_width = w;
+                has_lit_ret_width = true;
+              }
+              typevar_bindings_ = std::move(saved);
+            }
+          }
           // Compute the spec key, look up or queue the spec.
           std::string key = spec_key(callee_fd->name.id, arg_tys);
+          if (has_lit_ret_width) {
+            key += "|R" + std::to_string(lit_ret_width);
+          }
           auto cit = spec_cache_.find(key);
           std::string mangled;
           SType ret_ty = st(SKind::Unit);
@@ -2488,8 +2617,23 @@ private:
             } else {
               ret_ty = infer_body_return_type(callee_fd->body, arg_tys, callee_fd);
             }
+            // If we already evaluated a concrete return width from
+            // the literal call args (above), prefer it over the
+            // body-inference fallback. This is what makes
+            // `fetch(1)` see ret_ty=FBits 8 instead of FInt 64.
+            if (has_lit_ret_width) {
+              ret_ty = st(SKind::FBits, uint32_t(lit_ret_width));
+            }
             std::string base(interner_.str(callee_fd->name));
             mangled = mangle_spec(base, arg_tys);
+            // Append the evaluated literal return width so distinct
+            // call-site widths get distinct mangled names. Without
+            // this, fetch(1)'s spec (return bits(8)) and fetch(2)'s
+            // spec (return bits(16)) would both be `@fetch$i64` and
+            // collide at link time.
+            if (has_lit_ret_width) {
+              mangled += "$R" + std::to_string(lit_ret_width);
+            }
             enqueue_spec(callee_fd, arg_tys, ret_ty, mangled);
             // enqueue_spec wraps may-throw return types to
             // {T, payload, status}. Re-read so the local matches
