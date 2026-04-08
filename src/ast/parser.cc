@@ -1700,6 +1700,62 @@ private:
       return first;
     }
     if (at(TokKind::LBracket)) {
+      // List literal [| e, e, ... |] or empty [||]. The lexer doesn't
+      // tokenise [| / |] as single tokens, so we recognise them via
+      // adjacency. Two complications:
+      //   1. [||] lexes as [, ||, ] because the lexer greedily folds
+      //      || into PipePipe.
+      //   2. `e |]` lexes as e, |, ] but the binop parser eats the |
+      //      as a bitwise-or operator. We work around this by parsing
+      //      each element with min_prec 4, which excludes ||, |, &&
+      //      and assignment. Users who want |/||/&& inside an element
+      //      must parenthesise.
+      // The result desugars to a chain of Cons calls so the existing
+      // list-builtin routing in sir_build handles it unchanged.
+      bool is_empty_list = peek(1).kind == TokKind::PipePipe &&
+                           peek(2).kind == TokKind::RBracket;
+      bool is_open = is_empty_list || peek(1).kind == TokKind::Pipe;
+      if (is_open) {
+        advance();  // [
+        std::vector<Expr *> elems;
+        if (is_empty_list) {
+          advance();  // ||
+          advance();  // ]
+        } else {
+          advance();  // |
+          if (!(at(TokKind::Pipe) && peek(1).kind == TokKind::RBracket)) {
+            elems.push_back(parse_expr_binop(4));
+            while (consume(TokKind::Comma)) {
+              // Tolerate a trailing comma right before |].
+              if (at(TokKind::Pipe) && peek(1).kind == TokKind::RBracket) break;
+              elems.push_back(parse_expr_binop(4));
+            }
+          }
+          if (at(TokKind::Pipe) && peek(1).kind == TokKind::RBracket) {
+            advance();  // |
+            advance();  // ]
+          } else {
+            diag_.error(peek().loc, "expected |] to close list literal");
+          }
+        }
+        // Build Cons(e0, Cons(e1, ..., Cons(eN, Nil()))) from the right.
+        Expr *acc = arena_.make<Expr>();
+        acc->kind = ExprKind::Call;
+        acc->name = interner_.intern("Nil");
+        acc->n_children = 0;
+        acc->range = range_from(start);
+        for (size_t i = elems.size(); i > 0; i--) {
+          Expr *cons = arena_.make<Expr>();
+          cons->kind = ExprKind::Call;
+          cons->name = interner_.intern("Cons");
+          Expr *args[2] = {elems[i - 1], acc};
+          cons->n_children = 2;
+          cons->children = arena_.copy_array<Expr *>(args, 2);
+          cons->range = range_from(start);
+          acc = cons;
+        }
+        return acc;
+      }
       // Vector literal [e, e, ...]
       advance();
       std::vector<Expr *> elems;
