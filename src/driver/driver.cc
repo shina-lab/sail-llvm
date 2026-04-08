@@ -124,9 +124,7 @@ int run_driver(const DriverOptions &opts) {
   // Resolve input files: expand .sail_project files into their member list.
   std::vector<std::string> resolved_inputs;
   for (const auto &p : opts.input_files) {
-    bool is_project =
-        p.size() >= 13 && p.compare(p.size() - 13, 13, ".sail_project") == 0;
-    if (is_project) {
+    if (std::string_view(p).ends_with(".sail_project")) {
       std::string err;
       if (!parse_project_file(p, &resolved_inputs, &err)) {
         std::fprintf(stderr, "sailc: %s\n", err.c_str());
