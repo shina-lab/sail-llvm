@@ -61,3 +61,21 @@ endforeach()
 # bespoke run_c_harness.cmake runner because it links a C harness instead
 # of comparing stdout against an // EXPECT: block.
 add_e2e_test(struct_call EXTRA_C struct_call.c RUNNER run_c_harness.cmake)
+
+# Sail-x86 smoke test (Phase 3 seed). Compiles the full sail-x86
+# project with sailc, links it with host_externals.c (memory-backed
+# read/write_mem + no-op stubs for ports/MSRs/IRQs) plus the
+# auto-generated weak abort stubs from gen_stubs.sh, and runs a
+# small fixed number of step()s starting from RIP=0. Skipped
+# automatically when ~/sail-x86 is not present.
+if(EXISTS /home/ruiu/sail-x86/model/x86.sail_project)
+  add_test(NAME sail_x86_smoke
+    COMMAND ${CMAKE_COMMAND}
+      -DSAILC=$<TARGET_FILE:sailc>
+      -DRT=$<TARGET_FILE:sail_llvm_rt>
+      -DPROJECT=/home/ruiu/sail-x86/model/x86.sail_project
+      -DSRCDIR=${CMAKE_CURRENT_SOURCE_DIR}/sail_x86
+      -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/sail_x86
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sail_x86_smoke.cmake)
+  set_tests_properties(sail_x86_smoke PROPERTIES TIMEOUT 600)
+endif()

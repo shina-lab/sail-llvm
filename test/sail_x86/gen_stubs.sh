@@ -30,10 +30,12 @@ nm --undefined-only "$OBJ" \
       # error.
       case "$sym" in
         __rdtsc|__rdrand*|__rdseed*)
-          echo "asm(\".globl $sym; $sym: ud2\");"
+          # Weak so host_externals.c can override.
+          echo "asm(\".weak $sym; $sym: ud2\");"
           ;;
         *)
-          echo "void $sym(void) { fprintf(stderr, \"called $sym\\n\"); abort(); }"
+          # Weak so a strong definition in host_externals.c wins.
+          echo "__attribute__((weak)) void $sym(void) { fprintf(stderr, \"called $sym\\n\"); abort(); }"
           ;;
       esac
     done
