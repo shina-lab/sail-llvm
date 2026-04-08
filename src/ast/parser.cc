@@ -189,8 +189,30 @@ private:
     Symbol name = peek().value;
     advance();
     expect(TokKind::Equal, "'='");
-    expect(TokKind::LBrace, "'{'");
+    // Two accepted syntaxes:
+    //   enum Color = { Red, Green, Blue }    (brace + comma)
+    //   enum Color = Red | Green | Blue      (pipe-separated, no braces)
+    bool brace_form = consume(TokKind::LBrace);
     std::vector<EnumVariant> vars;
+    if (!brace_form) {
+      // Pipe form: <ident> ('|' <ident>)*
+      while (at(TokKind::Ident)) {
+        EnumVariant v;
+        v.name = peek().value;
+        advance();
+        vars.push_back(v);
+        if (!consume(TokKind::Pipe)) break;
+      }
+      Decl *d = arena_.make<Decl>();
+      d->kind = DeclKind::EnumDef;
+      d->name = name;
+      d->n_enum_vars = uint32_t(vars.size());
+      EnumVariant *arr = arena_.make_array<EnumVariant>(vars.size());
+      for (size_t i = 0; i < vars.size(); i++) arr[i] = vars[i];
+      d->enum_vars = arr;
+      d->range = range_from(start);
+      return d;
+    }
     while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
       EnumVariant v;
       if (at(TokKind::Ident)) {
