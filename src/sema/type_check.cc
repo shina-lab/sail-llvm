@@ -772,11 +772,17 @@ private:
       }
       case DeclKind::Overload: {
         if (d->name.valid() && d->bf_n_fields > 0 && d->bf_field_names) {
-          std::vector<uint32_t> alts;
+          // Sail allows the same overload name to be re-opened across
+          // files: each `overload v = {...}` adds alternatives to the
+          // existing set. sail-x86 does this for `v` in both
+          // regs.sail (GPR getters/setters) and operands.sail (memref
+          // getters/setters); silently overwriting would drop the
+          // GPR alternatives and route every B0 dispatch through the
+          // memref setter, which has the wrong arg type.
+          auto &alts = out_->overloads[d->name.id];
           for (uint32_t i = 0; i < d->bf_n_fields; i++) {
             alts.push_back(d->bf_field_names[i].id);
           }
-          out_->overloads[d->name.id] = std::move(alts);
         }
         break;
       }
