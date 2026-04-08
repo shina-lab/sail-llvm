@@ -41,7 +41,9 @@ endfunction()
 # Auto-discover every .sail file in e2e/. struct_call.sail is registered
 # explicitly inside the sail-x86 block below — it uses a bespoke runner
 # (run_x86_call.cmake) that has nothing to do with the EXPECT-based flow.
-file(GLOB _e2e_sail RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/e2e
+file(GLOB _e2e_sail
+     CONFIGURE_DEPENDS
+     RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/e2e
      ${CMAKE_CURRENT_SOURCE_DIR}/e2e/*.sail)
 list(REMOVE_ITEM _e2e_sail struct_call.sail)
 list(SORT _e2e_sail)
