@@ -843,21 +843,15 @@ private:
                              : unknown());
       Type *ret = fd->return_ty ? lower_type_node(fd->return_ty, arena_, out_)
                                 : unknown();
-      Type *fn = make_fn(arena_, params, ret);
-      // User definitions always shadow builtin placeholders. If a val
-      // spec was registered earlier with a more precise scheme, we
-      // still want the function definition to win for codegen, since
-      // it's the source of truth for the body.
+      // User definitions shadow builtin placeholders, but a previously
+      // registered val spec with a real Fn type wins (it carries
+      // explicit param/return annotations the FunDef header typically
+      // lacks).
       auto it = out_->globals.find(fd->name.id);
-      bool keep_existing = false;
-      if (it != out_->globals.end() && it->second &&
-          it->second->kind == TypeKind::Fn) {
-        // Existing entry is a real function type — keep it (it's
-        // probably from a val spec with explicit param/return types).
-        keep_existing = true;
-      }
-      if (!keep_existing)
-        out_->globals[fd->name.id] = fn;
+      bool have_fn_spec = it != out_->globals.end() && it->second &&
+                          it->second->kind == TypeKind::Fn;
+      if (!have_fn_spec)
+        out_->globals[fd->name.id] = make_fn(arena_, params, ret);
       out_->functions.push_back(fd);
       break;
     }
