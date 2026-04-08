@@ -49,12 +49,20 @@ int main(int argc, char **argv) {
   sail_register_init();
   enable_features_all();
   seg_cache_real_mode_init();
+  /* Pre-set BX so the memory-store at the start of the smoke
+   * program lands in a known scratch slot well past the program
+   * itself. The subsequent ALU trail clobbers BL but leaves BH
+   * (and therefore the high byte of BX) alone, so the address
+   * stays in the 0x40xx range no matter what BL ends up as. */
+  GPR[3] = 0x4000;
 
   /* Park a small program at 0x1000 that exercises ALU imm8 ops,
    * MODRM reg-to-reg MOV/ADD, a memory store via MODRM, plus a
    * 5-iteration counted loop using DEC + JNZ to test EFLAGS-driven
-   * conditional branches. BX is pre-set to 0x2000 so the memory
+   * conditional branches. BX is pre-set to 0x4000 so the memory
    * store lands in a known scratch slot:
+   *   b0 42      mov al, 0x42        ; AL = 0x42 (memory marker)
+   *   88 07      mov [bx], al        ; mem[0x4000] = 0x42 (MODRM mem)
    *   b0 10      mov al, 0x10        ; AL = 0x10
    *   04 05      add al, 0x05        ; AL = 0x15
    *   2c 03      sub al, 0x03        ; AL = 0x12
@@ -75,9 +83,9 @@ int main(int argc, char **argv) {
    */
   uint8_t *ram = sail_x86_host_ram();
   static const uint8_t prog[] = {
-      0xb0, 0x10, 0x04, 0x05, 0x2c, 0x03, 0x24, 0x0f, 0x0c,
-      0x80, 0x34, 0x80, 0x88, 0xc3, 0x00, 0xc3, 0xb0, 0x00,
-      0xb3, 0x05, 0x04, 0x01, 0xfe, 0xcb, 0x75, 0xfa,
+      0xb0, 0x42, 0x88, 0x07, 0xb0, 0x10, 0x04, 0x05, 0x2c, 0x03,
+      0x24, 0x0f, 0x0c, 0x80, 0x34, 0x80, 0x88, 0xc3, 0x00, 0xc3,
+      0xb0, 0x00, 0xb3, 0x05, 0x04, 0x01, 0xfe, 0xcb, 0x75, 0xfa,
   };
   for (size_t i = 0; i < sizeof(prog); i++)
     ram[0x1000 + i] = prog[i];
@@ -103,9 +111,10 @@ int main(int argc, char **argv) {
   }
   uint64_t end_rip = RIP;
   printf("ran %ld steps, RIP 0x%lx -> 0x%lx (+%ld), system_state=%ld, "
-         "AL=0x%lx, BL=0x%lx\n",
+         "AL=0x%lx, BL=0x%lx, mem[0x4000]=0x%x\n",
          ran, (unsigned long)start_rip, (unsigned long)end_rip,
          (long)(end_rip - start_rip), (long)system_state,
-         (unsigned long)(GPR[0] & 0xff), (unsigned long)(GPR[3] & 0xff));
+         (unsigned long)(GPR[0] & 0xff), (unsigned long)(GPR[3] & 0xff),
+         ram[0x4000]);
   return 0;
 }
