@@ -369,6 +369,68 @@ private:
     return llvm::IntegerType::get(*ctx_, width ? width : 64);
   }
 
+  // Map an SIR binop opcode to its LLVM BinaryOps counterpart. Used by
+  // the Add..Xor case in emit_instr; pulled out so the case body stays
+  // a single CreateBinOp call.
+  static llvm::Instruction::BinaryOps binop_for_kind(IKind k) {
+    using BO = llvm::Instruction::BinaryOps;
+    switch (k) {
+    case IKind::Add:
+      return BO::Add;
+    case IKind::Sub:
+      return BO::Sub;
+    case IKind::Mul:
+      return BO::Mul;
+    case IKind::SDiv:
+      return BO::SDiv;
+    case IKind::SRem:
+      return BO::SRem;
+    case IKind::Shl:
+      return BO::Shl;
+    case IKind::LShr:
+      return BO::LShr;
+    case IKind::AShr:
+      return BO::AShr;
+    case IKind::And:
+      return BO::And;
+    case IKind::Or:
+      return BO::Or;
+    case IKind::Xor:
+      return BO::Xor;
+    default:
+      return BO::Add;
+    }
+  }
+
+  // Same idea for SIR icmp opcodes → LLVM CmpInst predicates.
+  static llvm::CmpInst::Predicate predicate_for_kind(IKind k) {
+    using P = llvm::CmpInst::Predicate;
+    switch (k) {
+    case IKind::ICmpEq:
+      return P::ICMP_EQ;
+    case IKind::ICmpNe:
+      return P::ICMP_NE;
+    case IKind::ICmpSLt:
+      return P::ICMP_SLT;
+    case IKind::ICmpSLe:
+      return P::ICMP_SLE;
+    case IKind::ICmpSGt:
+      return P::ICMP_SGT;
+    case IKind::ICmpSGe:
+      return P::ICMP_SGE;
+    case IKind::ICmpULt:
+      return P::ICMP_ULT;
+    case IKind::ICmpULe:
+      return P::ICMP_ULE;
+    case IKind::ICmpUGt:
+      return P::ICMP_UGT;
+    case IKind::ICmpUGe:
+      return P::ICMP_UGE;
+    default:
+      return P::ICMP_EQ;
+    }
+  }
+
   // Pass v through unchanged if its type already matches `expected`,
   // otherwise return an UndefValue of `expected`. Used by sites that
   // want to extract fields out of a tuple/union value but can't do so
@@ -651,25 +713,7 @@ private:
       llvm::Type *ity = int_ty(type_width(i.ty));
       llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
       llvm::Value *c = coerce_to(b, val_for(i.args[1], ity), ity);
-      using BO = llvm::Instruction::BinaryOps;
-      BO opc = BO::Add;
-      switch (i.k) {
-        // clang-format off
-        case IKind::Add:  opc = BO::Add;  break;
-        case IKind::Sub:  opc = BO::Sub;  break;
-        case IKind::Mul:  opc = BO::Mul;  break;
-        case IKind::SDiv: opc = BO::SDiv; break;
-        case IKind::SRem: opc = BO::SRem; break;
-        case IKind::Shl:  opc = BO::Shl;  break;
-        case IKind::LShr: opc = BO::LShr; break;
-        case IKind::AShr: opc = BO::AShr; break;
-        case IKind::And:  opc = BO::And;  break;
-        case IKind::Or:   opc = BO::Or;   break;
-        case IKind::Xor:  opc = BO::Xor;  break;
-        default: break;
-        // clang-format on
-      }
-      value_map_[i.result] = b.CreateBinOp(opc, a, c);
+      value_map_[i.result] = b.CreateBinOp(binop_for_kind(i.k), a, c);
       break;
     }
     case IKind::ICmpEq:
@@ -687,24 +731,7 @@ private:
       llvm::Type *ity = int_ty(wa > wb ? wa : wb);
       llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
       llvm::Value *c = coerce_to(b, val_for(i.args[1], ity), ity);
-      using P = llvm::CmpInst::Predicate;
-      P pred = P::ICMP_EQ;
-      switch (i.k) {
-        // clang-format off
-        case IKind::ICmpEq:  pred = P::ICMP_EQ;  break;
-        case IKind::ICmpNe:  pred = P::ICMP_NE;  break;
-        case IKind::ICmpSLt: pred = P::ICMP_SLT; break;
-        case IKind::ICmpSLe: pred = P::ICMP_SLE; break;
-        case IKind::ICmpSGt: pred = P::ICMP_SGT; break;
-        case IKind::ICmpSGe: pred = P::ICMP_SGE; break;
-        case IKind::ICmpULt: pred = P::ICMP_ULT; break;
-        case IKind::ICmpULe: pred = P::ICMP_ULE; break;
-        case IKind::ICmpUGt: pred = P::ICMP_UGT; break;
-        case IKind::ICmpUGe: pred = P::ICMP_UGE; break;
-        default: break;
-        // clang-format on
-      }
-      value_map_[i.result] = b.CreateICmp(pred, a, c);
+      value_map_[i.result] = b.CreateICmp(predicate_for_kind(i.k), a, c);
       break;
     }
     case IKind::Neg: {
