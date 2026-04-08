@@ -2516,7 +2516,11 @@ private:
     if (consume(TokKind::Underscore)) {
       p->kind = PatKind::Wildcard;
     } else if (at(TokKind::TypeVar)) {
-      // let 'n = expr — bind a numeric type variable to a runtime value.
+      // let 'n = expr — bind a numeric type variable to a runtime
+      // value. Keep the apostrophe-spelled name on the pattern; the
+      // SIR Let lowering also creates a parallel locals_ entry
+      // under the bare name so subsequent uses of either `'n` or
+      // `n` resolve to the same value.
       p->kind = PatKind::Var;
       p->name = peek().value;
       advance();

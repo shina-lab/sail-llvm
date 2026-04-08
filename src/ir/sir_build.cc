@@ -2389,7 +2389,8 @@ private:
       //      replicate keying on the existing int_var_set_[os].
       auto run_replication = [&](u32 i, u32 dispatch_var_id, ValueId xv,
                                  const std::vector<i64> &vals,
-                                 u32 binding_name_id, bool bind_let_value) {
+                                 u32 binding_name_id, bool bind_let_value,
+                                 u32 alias_name_id = 0) {
         u32 nv = u32(vals.size());
         u32 bb_join = cur_->fresh_block();
         bool had_local = locals_.count(binding_name_id) != 0;
@@ -2415,16 +2416,24 @@ private:
             emit_br(bb_match);
           }
           emit_label(bb_match);
+          ValueId const_v = emit_const_int(vals[k], 64);
           if (bind_let_value) {
             // Replica is a `let x = setty_call`: bind x to a
             // constant for this branch.
-            locals_[binding_name_id] = emit_const_int(vals[k], 64);
+            locals_[binding_name_id] = const_v;
             int_var_set_[binding_name_id] = {vals[k]};
+            // Also bind the bare-name alias for an apostrophe-spelled
+            // pattern (`let 'os = ...` is referenced as both `os` and
+            // `'os`).
+            if (alias_name_id != binding_name_id && alias_name_id != 0) {
+              locals_[alias_name_id] = const_v;
+              int_var_set_[alias_name_id] = {vals[k]};
+            }
           } else {
             // Replica is keyed on an existing in-set var: narrow
             // its set to the chosen value for this branch.
             int_var_set_[dispatch_var_id] = {vals[k]};
-            locals_[dispatch_var_id] = emit_const_int(vals[k], 64);
+            locals_[dispatch_var_id] = const_v;
           }
           // Lower the rest of the block. Side-effects only — the
           // result is discarded.
@@ -2448,6 +2457,11 @@ private:
           int_var_set_[dispatch_var_id] = std::move(saved_dispatch_set);
         else if (dispatch_var_id != binding_name_id)
           int_var_set_.erase(dispatch_var_id);
+        // Drop any apostrophe-stripped alias we introduced.
+        if (alias_name_id != 0 && alias_name_id != binding_name_id) {
+          locals_.erase(alias_name_id);
+          int_var_set_.erase(alias_name_id);
+        }
       };
       auto try_replicate_let = [&](u32 i) -> bool {
         Expr *let_e = e->children[i];
@@ -2474,8 +2488,18 @@ private:
             vals.reserve(rt->n_set);
             for (u32 si = 0; si < rt->n_set; si++)
               vals.push_back(rt->set_vals[si]);
+            // If the let pattern uses an apostrophe-spelled name
+            // (`let 'os = ...`), also bind the bare alias `os` so
+            // both spellings resolve in the body.
+            u32 alias_id = 0;
+            std::string_view raw = interner_.str(let_e->pat->name);
+            if (raw.size() >= 2 && raw[0] == '\'') {
+              Symbol bare = interner_.intern(std::string(raw.substr(1)));
+              alias_id = bare.id;
+            }
             run_replication(i + 1, let_e->pat->name.id, xv, vals,
-                            let_e->pat->name.id, /*bind_let_value=*/true);
+                            let_e->pat->name.id, /*bind_let_value=*/true,
+                            alias_id);
             return true;
           }
         }
@@ -3709,6 +3733,26 @@ private:
             } else if (prog_.unions.find(let_ty->name.id) !=
                        prog_.unions.end()) {
               annotated_ty = out_->make_union_ty(let_ty->name.id);
+            } else {
+              // Type alias: chase prog_.type_aliases. Used by
+              // sail-x86's `type qword = bits(64)` etc. so a let
+              // annotation `let x : qword = ...` correctly pushes
+              // bits(64) as the expected type and the rhs's
+              // implicit-width call (e.g. `to_bits_truncate(p)`)
+              // gets bound to 64.
+              auto ait = prog_.type_aliases.find(let_ty->name.id);
+              if (ait != prog_.type_aliases.end() && ait->second) {
+                const TypeNode *t = ait->second;
+                if (t->kind == TypeNodeKind::Bits) {
+                  u32 w = t->bits_width;
+                  if (w == 0 && t->width_nexp) {
+                    int64_t v = 0;
+                    if (eval_nexp(t->width_nexp, &v) && v > 0 && v <= 4096)
+                      w = u32(v);
+                  }
+                  annotated_ty = st(SKind::FBits, u32(w ? w : 64));
+                }
+              }
             }
           }
           break;
@@ -3765,7 +3809,22 @@ private:
           }
           locals_[pat->name.id] = v;
           if (!bind_set.empty())
-            int_var_set_[pat->name.id] = std::move(bind_set);
+            int_var_set_[pat->name.id] = bind_set;
+          // Mirror an apostrophe-spelled `let 'n = ...` binding under
+          // the bare `n` name. Sail-x86 references the same value as
+          // either `'os` or `os` interchangeably (e.g. inside the
+          // 0x6B IMUL dispatch: `let 'os = opsize(pfx); v(os, src)`),
+          // and the bare-name lookup would otherwise fall through to
+          // a degraded zero.
+          {
+            std::string_view raw = interner_.str(pat->name);
+            if (raw.size() >= 2 && raw[0] == '\'') {
+              Symbol bare = interner_.intern(std::string(raw.substr(1)));
+              locals_[bare.id] = v;
+              if (!bind_set.empty())
+                int_var_set_[bare.id] = std::move(bind_set);
+            }
+          }
         }
       } else if (e->pat && e->pat->kind == PatKind::Tuple) {
         // let (a, b, ...) = e — extract each element by index.
