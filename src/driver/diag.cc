@@ -1,6 +1,7 @@
 #include "driver/diag.h"
 
 #include <cstdio>
+#include <string>
 
 namespace sail {
 
@@ -16,6 +17,37 @@ static const char *level_str(DiagLevel l) {
   return "?";
 }
 
+// Print the source line containing `loc` followed by a caret line
+// pointing at the column. Skipped silently if anything looks off
+// (file id out of range, byte offset past end, missing newline at
+// EOF, etc.) so the caller still gets the message + location header.
+static void print_source_snippet(const SourceManager &sm, SourceLoc loc,
+                                 u32 col) {
+  if (!loc.valid())
+    return;
+  if (loc.file() == 0 || loc.file() > sm.file_count())
+    return;
+  const std::string &text = sm.text(loc.file());
+  u64 off = loc.offset();
+  if (off > text.size())
+    return;
+  // Walk back to the start of the line.
+  size_t line_start = size_t(off);
+  while (line_start > 0 && text[line_start - 1] != '\n')
+    line_start--;
+  size_t line_end = size_t(off);
+  while (line_end < text.size() && text[line_end] != '\n')
+    line_end++;
+  std::string line(text.data() + line_start, line_end - line_start);
+  std::fprintf(stderr, "  %s\n", line.c_str());
+  // Caret line: 2 spaces (the indent above) + (col - 1) spaces + ^.
+  std::string caret(2, ' ');
+  if (col >= 1)
+    caret.append(col - 1, ' ');
+  caret.push_back('^');
+  std::fprintf(stderr, "%s\n", caret.c_str());
+}
+
 void DiagEngine::print_all() const {
   for (const auto &d : diags_) {
     if (d.loc.valid()) {
@@ -24,6 +56,7 @@ void DiagEngine::print_all() const {
       std::fprintf(stderr, "%s:%u:%u: %s: %s\n",
                    sm_->path(d.loc.file()).c_str(), line, col,
                    level_str(d.level), d.message.c_str());
+      print_source_snippet(*sm_, d.loc, col);
     } else {
       std::fprintf(stderr, "%s: %s\n", level_str(d.level), d.message.c_str());
     }
