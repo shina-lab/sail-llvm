@@ -4,19 +4,11 @@
 # // EXPECT: block on stdout.
 
 execute_process(
-  COMMAND ${SAILC} --emit-ll -o ${OUT}.ll ${SRC}
+  COMMAND ${SAILC} --emit-obj -o ${OUT}.o ${SRC}
   RESULT_VARIABLE rc
 )
 if(NOT rc EQUAL 0)
-  message(FATAL_ERROR "sailc --emit-ll failed (rc=${rc})")
-endif()
-
-execute_process(
-  COMMAND llc -O0 -filetype=obj -relocation-model=pic -o ${OUT}.o ${OUT}.ll
-  RESULT_VARIABLE rc
-)
-if(NOT rc EQUAL 0)
-  message(FATAL_ERROR "llc failed")
+  message(FATAL_ERROR "sailc --emit-obj failed (rc=${rc})")
 endif()
 
 execute_process(
