@@ -3245,7 +3245,7 @@ private:
             if (!arg)
               continue;
             Expr *var_e = nullptr;
-            std::string opn;
+            std::string_view opn;
             i64 op_rhs = 0;
             bool has_op = false;
             if (arg->kind == ExprKind::Var) {
@@ -3255,7 +3255,7 @@ private:
                        arg->children[0]->kind == ExprKind::Var &&
                        arg->children[1] &&
                        arg->children[1]->kind == ExprKind::IntLit) {
-              opn = std::string(interner_.str(arg->name));
+              opn = interner_.str(arg->name);
               if (opn == "/" || opn == "*" || opn == "+" || opn == "-") {
                 var_e = arg->children[0];
                 has_op = true;
