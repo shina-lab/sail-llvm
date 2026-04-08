@@ -1138,9 +1138,6 @@ private:
       value_map_[i.result] = b.CreateLoad(vec_llvm, slot);
       break;
     }
-    case IKind::Phi:
-      // Phase 1 didn't emit phis from the text emitter; skip.
-      break;
     case IKind::UnionMake: {
       // Build a value of `{i64 tag, [N x i8]}` for the requested
       // variant. The payload is constructed as the variant's own

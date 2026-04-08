@@ -96,7 +96,6 @@ enum class IKind : u8 {
   // Control flow
   Br,     // br label %bb<int_val>
   CondBr, // cond_br args[0], %bb<int_val>, %bb<int_val2>
-  Phi,    // phi (val,bb) pairs in args + phi_blocks
   Label,  // basic block label, int_val is block id
   // Tuples (lowered to LLVM literal struct types)
   MakeTuple,  // result := { args[0], args[1], ... }
@@ -142,8 +141,6 @@ struct SInstr {
   bool bool_val = false;
   Symbol str_val; // ConstStr (interned)
   Symbol callee;  // Call
-  // Phi predecessor block ids paired with args
-  std::vector<i64> phi_blocks;
   // Source location of the originating Sail expression. Used by codegen
   // to attach DWARF !dbg metadata to the resulting llvm::Instruction.
   // Default-constructed SourceLoc has file()==0 — codegen treats that

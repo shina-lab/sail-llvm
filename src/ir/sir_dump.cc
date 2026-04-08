@@ -83,8 +83,6 @@ const char *kind_str(IKind k) {
     return "br";
   case IKind::CondBr:
     return "cond_br";
-  case IKind::Phi:
-    return "phi";
   case IKind::Label:
     return "label";
   case IKind::MakeTuple:
