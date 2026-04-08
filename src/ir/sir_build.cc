@@ -3422,14 +3422,7 @@ private:
           if (sit != prog_.fn_signature_node.end() && sit->second &&
               sit->second->kind == TypeNodeKind::Fn) {
             const TypeNode *fn_tn = sit->second;
-            auto sig_pi = [&](u32 i) -> const TypeNode * {
-              if (fn_tn->n_children == 1 && fn_tn->children[0] &&
-                  fn_tn->children[0]->kind == TypeNodeKind::Tuple) {
-                const TypeNode *t = fn_tn->children[0];
-                return i < t->n_children ? t->children[i] : nullptr;
-              }
-              return i < fn_tn->n_children ? fn_tn->children[i] : nullptr;
-            };
+            auto sig_pi = [&](u32 i) { return sig_param_node(fn_tn, i); };
             // Count source params and figure out the implicit-elide
             // offset (mirrors the enqueue/Source 1 logic).
             u32 source_n = 0;
