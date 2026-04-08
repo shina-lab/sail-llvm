@@ -4422,7 +4422,12 @@ private:
       ValueId payload = emit_load(payload_slot, st(SKind::FInt, 64));
       dispatch_match_arms(e->arms, e->n_arms, payload, st(SKind::FInt, 64),
                           result_slot, result_ty, bb_join);
-      emit_br(bb_join);
+      // Fall-through past the last catch arm means no arm matched the
+      // payload — Sail's semantics in that case is to rethrow so the
+      // next enclosing handler (or function-level error return) gets
+      // a chance. exn_landing_stack_ has already been popped above, so
+      // emit_exception_propagation routes to the *outer* landing pad.
+      emit_exception_propagation(payload);
       emit_label(bb_join);
       if (result_slot != kInvalidValue)
         return emit_load(result_slot, result_ty);
