@@ -43,11 +43,12 @@ endif()
 # 4. Run the binary for 80 steps. The program is
 #   mov al, 0x10 ; add al, 0x05 ; sub al, 0x03 ;
 #   and al, 0x0f ; or  al, 0x80 ; xor al, 0x80 ;
-#   mov bl, al ; <NOPs> ; hlt
+#   mov bl, al ; add bl, al ; <NOPs> ; hlt
 # All ALU ops should land back in AL via the GPR writeback chain,
 # the MODRM-encoded MOV should copy AL to BL via fetch_modrm +
-# write_rm_val, then the model halts. We expect AL=BL=0x02 and
-# system_state=1 (SysHalted) at the end.
+# write_rm_val, the MODRM-encoded ADD should compute BL+AL via
+# read_rm_val + read_gpr_ref + alu_compute + write_rm_val, then
+# the model halts. We expect AL=0x02, BL=0x04, system_state=1.
 execute_process(
   COMMAND ${BIN} 80
   OUTPUT_VARIABLE out
@@ -55,7 +56,7 @@ execute_process(
 if(NOT rc EQUAL 0)
   message(FATAL_ERROR "sail_x86_smoke binary failed (rc=${rc})")
 endif()
-if(NOT out MATCHES "system_state=1, AL=0x2, BL=0x2")
+if(NOT out MATCHES "system_state=1, AL=0x2, BL=0x4")
   message(FATAL_ERROR "sail_x86_smoke unexpected output:\n${out}")
 endif()
 message(STATUS "sail_x86_smoke OK: ${out}")
