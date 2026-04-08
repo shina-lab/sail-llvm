@@ -289,6 +289,39 @@ private:
     return it->second;
   }
 
+  // Spill a vector SSA value onto the stack and GEP to one element.
+  // Shared between VecAccess and VecUpdate, which both need a
+  // (slot, element-pointer) pair to read or write element `idx_vid`
+  // of the vector value held by `vec_vid`. The returned slot is the
+  // alloca'd copy; VecUpdate still needs it to reload the mutated
+  // vector afterwards.
+  std::pair<llvm::Value *, llvm::Value *> vec_elem_slot(
+      llvm::IRBuilder<> &b, SType vec_ty, ValueId vec_vid, ValueId idx_vid) {
+    llvm::Type *vec_llvm = llvm_type(vec_ty);
+    llvm::Type *i64 = llvm::Type::getInt64Ty(*ctx_);
+    llvm::Value *vec_val = val_for(vec_vid, vec_llvm);
+    if (vec_val->getType() != vec_llvm) {
+      vec_val = llvm::UndefValue::get(vec_llvm);
+    }
+    llvm::Value *idx = coerce_to(b, val_for(idx_vid, i64), i64);
+    llvm::Value *slot = b.CreateAlloca(vec_llvm);
+    b.CreateStore(vec_val, slot);
+    llvm::Value *zero = llvm::ConstantInt::get(i64, 0);
+    llvm::Value *gep = b.CreateGEP(vec_llvm, slot, {zero, idx});
+    return {slot, gep};
+  }
+
+  // Look up the per-variant payload field list for a union value.
+  // Shared by UnionMake and UnionGetField, which both need to index
+  // into SModule::union_info by (union name id, variant tag).
+  const std::vector<SType> *lookup_variant_fields(uint32_t union_name_id,
+                                                  int64_t variant_tag) {
+    auto it = module_.union_info.find(union_name_id);
+    if (it == module_.union_info.end()) return nullptr;
+    if (size_t(variant_tag) >= it->second.size()) return nullptr;
+    return &it->second[size_t(variant_tag)];
+  }
+
   // Coerce v to type want by inserting zext/trunc/bitcast/null as needed.
   // Used at icmp/binop/call sites that need their operands at a specific
   // width.
@@ -840,20 +873,9 @@ private:
       }
       case IKind::VecAccess: {
         SType vec_ty = sty_for(i.args[0]);
-        SType elem_ty = i.ty;
-        elem_ty = value_sty(elem_ty);
-        llvm::Type *vec_llvm = llvm_type(vec_ty);
-        llvm::Type *elem_llvm = llvm_type(elem_ty, /*for_value=*/true);
-        llvm::Type *i64 = llvm::Type::getInt64Ty(*ctx_);
-        llvm::Value *vec_val = val_for(i.args[0], vec_llvm);
-        if (vec_val->getType() != vec_llvm) {
-          vec_val = llvm::UndefValue::get(vec_llvm);
-        }
-        llvm::Value *idx = coerce_to(b, val_for(i.args[1], i64), i64);
-        llvm::Value *slot = b.CreateAlloca(vec_llvm);
-        b.CreateStore(vec_val, slot);
-        llvm::Value *zero = llvm::ConstantInt::get(i64, 0);
-        llvm::Value *gep = b.CreateGEP(vec_llvm, slot, {zero, idx});
+        llvm::Type *elem_llvm = value_llvm_type(i.ty);
+        auto [slot, gep] = vec_elem_slot(b, vec_ty, i.args[0], i.args[1]);
+        (void)slot;
         value_map_[i.result] = b.CreateLoad(elem_llvm, gep);
         break;
       }
@@ -862,19 +884,9 @@ private:
         SType elem_ty = (vec_ty.elems && vec_ty.n_elems > 0)
                             ? vec_ty.elems[0]
                             : st(SKind::FInt, 64);
-        elem_ty = value_sty(elem_ty);
         llvm::Type *vec_llvm = llvm_type(vec_ty);
-        llvm::Type *elem_llvm = llvm_type(elem_ty, /*for_value=*/true);
-        llvm::Type *i64 = llvm::Type::getInt64Ty(*ctx_);
-        llvm::Value *vec_val = val_for(i.args[0], vec_llvm);
-        if (vec_val->getType() != vec_llvm) {
-          vec_val = llvm::UndefValue::get(vec_llvm);
-        }
-        llvm::Value *idx = coerce_to(b, val_for(i.args[1], i64), i64);
-        llvm::Value *slot = b.CreateAlloca(vec_llvm);
-        b.CreateStore(vec_val, slot);
-        llvm::Value *zero = llvm::ConstantInt::get(i64, 0);
-        llvm::Value *gep = b.CreateGEP(vec_llvm, slot, {zero, idx});
+        llvm::Type *elem_llvm = value_llvm_type(elem_ty);
+        auto [slot, gep] = vec_elem_slot(b, vec_ty, i.args[0], i.args[1]);
         llvm::Value *new_val = val_for(i.args[2], elem_llvm);
         if (elem_llvm->isIntegerTy()) {
           new_val = coerce_to(b, new_val, elem_llvm);
@@ -904,12 +916,8 @@ private:
         b.CreateStore(llvm::ConstantInt::get(i64, (uint64_t)i.int_val), tag_ptr);
         // Build the variant's payload struct value (or skip if it's a
         // nullary variant).
-        const std::vector<SType> *variant_fields = nullptr;
-        auto info_it = module_.union_info.find(union_ty.struct_name_id);
-        if (info_it != module_.union_info.end() &&
-            size_t(i.int_val) < info_it->second.size()) {
-          variant_fields = &info_it->second[size_t(i.int_val)];
-        }
+        const std::vector<SType> *variant_fields =
+            lookup_variant_fields(union_ty.struct_name_id, i.int_val);
         if (variant_fields && !variant_fields->empty()) {
           llvm::StructType *vt = variant_payload_type(*variant_fields);
           llvm::Value *agg = llvm::UndefValue::get(vt);
@@ -960,12 +968,8 @@ private:
         // variant's struct type.
         llvm::Value *slot = b.CreateAlloca(storage);
         b.CreateStore(uv, slot);
-        const std::vector<SType> *variant_fields = nullptr;
-        auto info_it = module_.union_info.find(union_ty.struct_name_id);
-        if (info_it != module_.union_info.end() &&
-            size_t(i.int_val) < info_it->second.size()) {
-          variant_fields = &info_it->second[size_t(i.int_val)];
-        }
+        const std::vector<SType> *variant_fields =
+            lookup_variant_fields(union_ty.struct_name_id, i.int_val);
         llvm::Type *result_ty = value_llvm_type(i.ty);
         if (!variant_fields ||
             size_t(i.int_val2) >= variant_fields->size()) {
