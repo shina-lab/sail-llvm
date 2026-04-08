@@ -615,9 +615,7 @@ private:
   // (val_for + coerce_to) pair on its two operands.
   std::pair<llvm::Value *, llvm::Value *>
   load_int_binop_args(llvm::IRBuilder<> &b, const SInstr &i, llvm::Type *ity) {
-    llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
-    llvm::Value *c = coerce_to(b, val_for(i.args[1], ity), ity);
-    return {a, c};
+    return {val_at(b, i.args[0], ity), val_at(b, i.args[1], ity)};
   }
 
   // Coerce v to type want by inserting zext/trunc/bitcast/null as needed.
