@@ -1348,6 +1348,14 @@ private:
     return t.k == SKind::Bool ? 1 : 64;
   }
 
+  // True for the three "integer-shaped" SIR kinds — every value that
+  // an icmp or literal-pattern test can compare against an integer
+  // constant. Pulled out so the three literal-pattern guards in
+  // test_pattern aren't each spelling the same three-way SKind check.
+  static bool is_int_like(SKind k) {
+    return k == SKind::FInt || k == SKind::FBits || k == SKind::Bool;
+  }
+
   // Lower a bits-typed argument and return the (i64-extended value,
   // i32 width-constant) pair that the runtime helpers
   // sail_print_bits / sail_string_of_bits expect. The width comes from
@@ -2018,10 +2026,8 @@ private:
     }
     case PatKind::IntLit: {
       // Can only compare against numeric scrutinees.
-      if (scrut_ty.k != SKind::FInt && scrut_ty.k != SKind::FBits &&
-          scrut_ty.k != SKind::Bool) {
+      if (!is_int_like(scrut_ty.k))
         return emit_const_int(0, 1);
-      }
       u32 w = scrut_ty.width ? scrut_ty.width
                              : (scrut_ty.k == SKind::Bool ? 1 : 64);
       ValueId k = emit_const_int(p->int_val, w);
@@ -2029,10 +2035,8 @@ private:
       return emit_bool_op(IKind::ICmpEq, s, k);
     }
     case PatKind::BitsLit: {
-      if (scrut_ty.k != SKind::FInt && scrut_ty.k != SKind::FBits &&
-          scrut_ty.k != SKind::Bool) {
+      if (!is_int_like(scrut_ty.k))
         return emit_const_int(0, 1);
-      }
       Expr tmp{};
       tmp.kind = ExprKind::BitsLit;
       tmp.name = p->name;
@@ -2053,10 +2057,8 @@ private:
       return emit_bool_op(IKind::ICmpNe, raw, zero);
     }
     case PatKind::BoolLit: {
-      if (scrut_ty.k != SKind::FInt && scrut_ty.k != SKind::FBits &&
-          scrut_ty.k != SKind::Bool) {
+      if (!is_int_like(scrut_ty.k))
         return emit_const_int(0, 1);
-      }
       ValueId k = emit_const_int(p->bool_val ? 1 : 0, 1);
       return emit_bool_op(IKind::ICmpEq, scrut, k);
     }
