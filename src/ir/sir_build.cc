@@ -1754,6 +1754,33 @@ private:
     cur_->instrs.push_back(std::move(i));
   }
 
+  // True if `name` is a Sail mapping — i.e. parse_mapping synthesised
+  // both a forward function called `name` and a `<name>_backwards`
+  // companion. Used by test_pattern / bind_pattern_locals to detect
+  // mapping-in-pattern-position uses (`match insn { reg_name(rd) => ... }`).
+  bool is_mapping_pattern(Symbol name) const {
+    if (!name.valid())
+      return false;
+    if (prog_.globals.find(name.id) == prog_.globals.end())
+      return false;
+    std::string back = std::string(interner_.str(name)) + "_backwards";
+    Symbol bs = interner_.intern(back);
+    return prog_.globals.find(bs.id) != prog_.globals.end();
+  }
+
+  // SIR type of the lhs (forward result type) of a mapping. Used to
+  // bind the inner pattern var of a mapping pattern to the right
+  // SType after calling the backwards companion.
+  SType mapping_backwards_return_ty(Symbol name) {
+    std::string back = std::string(interner_.str(name)) + "_backwards";
+    Symbol bs = interner_.intern(back);
+    auto it = prog_.globals.find(bs.id);
+    if (it == prog_.globals.end() || !it->second ||
+        it->second->kind != TypeKind::Fn)
+      return st(SKind::FInt, 64);
+    return lower_type_into(out_, it->second->result);
+  }
+
   // Number of bits in a BitsLit literal's source text (`0x12` -> 8,
   // `0b1010` -> 4). Returns 0 for anything unrecognised.
   u32 bits_lit_width(Symbol text_sym) const {
@@ -1920,6 +1947,15 @@ private:
           return emit_op(IKind::And, st(SKind::Bool), {acc, tc});
         }
       }
+      // Mapping pattern: `name(inner)` where `name` has a synthesized
+      // `<name>_backwards` companion (i.e. it's a Sail mapping). We
+      // treat the match as always succeeding — the actual binding is
+      // emitted by bind_pattern_locals via a call to the backwards
+      // function. This matches the common usage where a mapping is
+      // used in pattern position purely to *name* an extracted field.
+      if (p->n_children == 1 && is_mapping_pattern(p->name)) {
+        return emit_const_int(1, 1);
+      }
       // Enum variant pattern: compare scrutinee against the variant tag.
       auto eit = prog_.enum_variant_value.find(p->name.id);
       if (eit != prog_.enum_variant_value.end() && p->n_children == 0) {
@@ -2079,6 +2115,17 @@ private:
         }
         if (nm == "Nil" || nm == "nil")
           return;
+      }
+      // Mapping pattern: bind the inner pattern var(s) to the result
+      // of the synthesised `<name>_backwards` companion. test_pattern
+      // already returned true for this case, so the binding is the
+      // only thing we need here.
+      if (p->n_children == 1 && is_mapping_pattern(p->name)) {
+        SType lhs_ty = mapping_backwards_return_ty(p->name);
+        std::string back = std::string(interner_.str(p->name)) + "_backwards";
+        ValueId v = emit_call(back.c_str(), lhs_ty, {scrut});
+        bind_pattern_locals(p->children[0], v, lhs_ty);
+        return;
       }
       // Union pattern: extract each payload field at the variant's
       // declared SIR type via UnionGetField.
