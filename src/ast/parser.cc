@@ -52,7 +52,7 @@ public:
     File f;
     f.file_id = file_id_;
     f.n_decls = u32(decls.size());
-    f.decls = arena_.copy_array(decls.data(), decls.size());
+    f.decls = arena_.copy_vec(decls);
     return f;
   }
 
@@ -167,7 +167,7 @@ private:
     Expr *call = make_expr(ExprKind::Call);
     call->name = callee;
     call->n_children = u32(args.size());
-    call->children = arena_.copy_array(args.data(), args.size());
+    call->children = arena_.copy_vec(args);
     call->range = range;
     return call;
   }
@@ -1167,8 +1167,7 @@ private:
       } else {
         Pattern *tp = make_pattern(PatKind::Tuple);
         tp->n_children = u32(clause_arg_pats.size());
-        tp->children =
-            arena_.copy_array(clause_arg_pats.data(), clause_arg_pats.size());
+        tp->children = arena_.copy_vec(clause_arg_pats);
         param_pat = tp;
       }
     }
@@ -1176,7 +1175,7 @@ private:
     FunDef *fd = arena_.make<FunDef>();
     fd->name = name;
     fd->n_params = u32(params.size());
-    fd->params = arena_.copy_array(params.data(), params.size());
+    fd->params = arena_.copy_vec(params);
     fd->return_ty = ret_ty;
     fd->body = body;
     fd->param_pat = param_pat;
@@ -1580,7 +1579,7 @@ private:
         t->kind = TypeNodeKind::App;
         t->name = name;
         t->n_children = u32(args.size());
-        t->children = arena_.copy_array(args.data(), args.size());
+        t->children = arena_.copy_vec(args);
       } else {
         t->kind = TypeNodeKind::Named;
         t->name = name;
@@ -1627,7 +1626,7 @@ private:
       } else {
         t->kind = TypeNodeKind::Tuple;
         t->n_children = u32(elems.size());
-        t->children = arena_.copy_array(elems.data(), elems.size());
+        t->children = arena_.copy_vec(elems);
       }
       break;
     }
@@ -1991,7 +1990,7 @@ private:
         expect(TokKind::RParen);
         Expr *e = make_expr(ExprKind::Tuple);
         e->n_children = u32(elems.size());
-        e->children = arena_.copy_array(elems.data(), elems.size());
+        e->children = arena_.copy_vec(elems);
         e->range = range_from(start);
         return e;
       }
@@ -2051,7 +2050,7 @@ private:
       auto elems = parse_comma_list(TokKind::RBracket, &Parser::parse_expr);
       Expr *e = make_expr(ExprKind::Vector);
       e->n_children = u32(elems.size());
-      e->children = arena_.copy_array(elems.data(), elems.size());
+      e->children = arena_.copy_vec(elems);
       e->range = range_from(start);
       return e;
     }
@@ -2303,7 +2302,7 @@ private:
     expect(TokKind::RBrace);
     Expr *block = make_expr(ExprKind::Block);
     block->n_children = u32(stmts.size());
-    block->children = arena_.copy_array(stmts.data(), stmts.size());
+    block->children = arena_.copy_vec(stmts);
     block->range = range_from(start);
     return block;
   }
@@ -2367,7 +2366,7 @@ private:
       }
       Pattern *cat = make_pattern(PatKind::BitsConcat);
       cat->n_children = u32(kids.size());
-      cat->children = arena_.copy_array(kids.data(), kids.size());
+      cat->children = arena_.copy_vec(kids);
       cat->range = SourceRange{start, peek().loc};
       p = cat;
     }
@@ -2416,7 +2415,7 @@ private:
         p->kind = PatKind::Constructor;
         p->name = n;
         p->n_children = u32(args.size());
-        p->children = arena_.copy_array(args.data(), args.size());
+        p->children = arena_.copy_vec(args);
       } else {
         p->kind = PatKind::Var;
         p->name = n;
@@ -2455,7 +2454,7 @@ private:
       }
       p->kind = PatKind::Tuple;
       p->n_children = u32(elems.size());
-      p->children = arena_.copy_array(elems.data(), elems.size());
+      p->children = arena_.copy_vec(elems);
     } else if (at(TokKind::LBracket) && (peek(1).kind == TokKind::PipePipe ||
                                          peek(1).kind == TokKind::Pipe)) {
       // List pattern: [||] (empty) or [| p1, p2, ... |] (fixed-length).
