@@ -3005,6 +3005,60 @@ private:
           }
           return kInvalidValue;
         }
+        // Slice assignment whose base is *itself* an indexing
+        // expression: V[idx][hi..lo] = rhs. Read the inner indexed
+        // value (e.g. one element of a vector global), splice the
+        // new sub-bits into the [hi..lo] window, and write the
+        // updated whole element back through update_field_chain.
+        // This is what sail-x86's write_gpr_ref does for the
+        // 8-bit AL/CL/DL/BL slot of a 64-bit GPR vector.
+        if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
+            lhs->value->kind == ExprKind::Index && lhs->idx_lo &&
+            lhs->idx_lo->kind == ExprKind::IntLit) {
+          ValueId base_val = lower_expr(lhs->value);
+          SType base_ty = value_ty_for(base_val);
+          if (base_ty.k == SKind::FBits) {
+            int64_t hi, lo;
+            if (lhs->idx_hi && lhs->idx_hi->kind == ExprKind::IntLit) {
+              hi = lhs->idx_lo->int_val;
+              lo = lhs->idx_hi->int_val;
+            } else {
+              hi = lo = lhs->idx_lo->int_val;
+            }
+            if (lo >= 0 && hi >= lo && hi < int64_t(base_ty.width)) {
+              uint32_t slice_w = uint32_t(hi - lo + 1);
+              uint64_t mask = (slice_w >= 64) ? ~uint64_t(0)
+                                              : ((uint64_t(1) << slice_w) - 1);
+              uint64_t shifted_mask = mask << lo;
+              uint64_t cleared_mask = ~shifted_mask;
+              ValueId cm = emit_const_int(int64_t(cleared_mask), base_ty.width);
+              SInstr a1;
+              a1.k = IKind::And;
+              a1.ty = base_ty;
+              a1.args = {base_val, cm};
+              ValueId cleared = emit(std::move(a1));
+              ValueId rhs_w = coerce(rhs, base_ty);
+              ValueId mc = emit_const_int(int64_t(mask), base_ty.width);
+              SInstr a2;
+              a2.k = IKind::And;
+              a2.ty = base_ty;
+              a2.args = {rhs_w, mc};
+              ValueId masked = emit(std::move(a2));
+              ValueId shamt = emit_const_int(lo, base_ty.width);
+              SInstr s1;
+              s1.k = IKind::Shl;
+              s1.ty = base_ty;
+              s1.args = {masked, shamt};
+              ValueId shifted = emit(std::move(s1));
+              SInstr o1;
+              o1.k = IKind::Or;
+              o1.ty = base_ty;
+              o1.args = {cleared, shifted};
+              ValueId merged = emit(std::move(o1));
+              return update_field_chain(lhs->value, merged);
+            }
+          }
+        }
         // Bitvector slice assignment: v[hi..lo] = rhs (or v[i] = rhs).
         // Clear the [hi..lo] bits in the base, mask + shift the rhs,
         // OR together, and write back.
