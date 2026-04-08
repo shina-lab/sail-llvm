@@ -145,7 +145,10 @@ struct Token {
   bool is(TokKind k) const { return kind == k; }
 };
 
-const char *tok_kind_name(TokKind k);
+// Returns the user-facing string representation of a token kind, e.g.
+// `LBrace` -> "{", `Kw_function` -> "function", `IntLit` -> "integer
+// literal". Used for error messages and for interning operator names.
+const char *tok_kind_str(TokKind k);
 
 }  // namespace sail
 

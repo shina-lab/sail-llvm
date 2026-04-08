@@ -7,30 +7,125 @@
 
 namespace sail {
 
-const char *tok_kind_name(TokKind k) {
+const char *tok_kind_str(TokKind k) {
   switch (k) {
-#define K(x) case TokKind::x: return #x;
-    K(Eof) K(IntLit) K(StringLit) K(BitsLit) K(Ident) K(TypeVar)
-    K(Kw_default) K(Kw_Order) K(Kw_dec) K(Kw_inc) K(Kw_function) K(Kw_val)
-    K(Kw_let) K(Kw_in) K(Kw_if) K(Kw_then) K(Kw_else) K(Kw_match) K(Kw_end)
-    K(Kw_unit) K(Kw_bool) K(Kw_int) K(Kw_string) K(Kw_bits) K(Kw_true)
-    K(Kw_false) K(Kw_pure) K(Kw_forall) K(Kw_overload) K(Kw_type) K(Kw_struct)
-    K(Kw_union) K(Kw_enum) K(Kw_register) K(Kw_scattered) K(Kw_clause)
-    K(Kw_throw) K(Kw_try) K(Kw_catch) K(Kw_assert) K(Kw_return) K(Kw_foreach)
-    K(Kw_while) K(Kw_until) K(Kw_repeat) K(Kw_do) K(Kw_to) K(Kw_from) K(Kw_by)
-    K(Kw_implicit) K(Kw_constraint) K(Kw_mapping) K(Kw_bitfield) K(Kw_infix)
-    K(Kw_infixl) K(Kw_infixr) K(Kw_operator) K(Kw_as) K(Kw_var) K(Kw_ref)
-    K(Kw_and)
-    K(LParen) K(RParen) K(LBrace) K(RBrace) K(LBracket) K(RBracket) K(Comma)
-    K(Semicolon) K(Colon) K(ColonColon) K(Dot) K(At) K(Arrow) K(FatArrow)
-    K(BiArrow) K(Equal) K(EqualEqual) K(Bang) K(BangEqual) K(Lt) K(Le) K(Gt)
-    K(Ge) K(ShiftL) K(ShiftR) K(AShiftR) K(LtSigned) K(LeSigned) K(GtSigned) K(GeSigned)
-    K(LtUnsigned) K(LeUnsigned) K(GtUnsigned) K(GeUnsigned)
-    K(Plus) K(Minus) K(Star) K(Slash) K(Percent) K(Amp) K(AmpAmp)
-    K(Pipe) K(PipePipe) K(Caret) K(Tilde) K(Question) K(Hash) K(HashInclude)
-    K(HashIfdef) K(HashEndif) K(HashElse) K(HashOption) K(Underscore)
-    K(InfixOp)
-#undef K
+    case TokKind::Eof: return "end of file";
+    case TokKind::IntLit: return "integer literal";
+    case TokKind::StringLit: return "string literal";
+    case TokKind::BitsLit: return "bitvector literal";
+    case TokKind::Ident: return "identifier";
+    case TokKind::TypeVar: return "type variable";
+
+    case TokKind::Kw_default: return "default";
+    case TokKind::Kw_Order: return "Order";
+    case TokKind::Kw_dec: return "dec";
+    case TokKind::Kw_inc: return "inc";
+    case TokKind::Kw_function: return "function";
+    case TokKind::Kw_val: return "val";
+    case TokKind::Kw_let: return "let";
+    case TokKind::Kw_in: return "in";
+    case TokKind::Kw_if: return "if";
+    case TokKind::Kw_then: return "then";
+    case TokKind::Kw_else: return "else";
+    case TokKind::Kw_match: return "match";
+    case TokKind::Kw_end: return "end";
+    case TokKind::Kw_unit: return "unit";
+    case TokKind::Kw_bool: return "bool";
+    case TokKind::Kw_int: return "int";
+    case TokKind::Kw_string: return "string";
+    case TokKind::Kw_bits: return "bits";
+    case TokKind::Kw_true: return "true";
+    case TokKind::Kw_false: return "false";
+    case TokKind::Kw_pure: return "pure";
+    case TokKind::Kw_forall: return "forall";
+    case TokKind::Kw_overload: return "overload";
+    case TokKind::Kw_type: return "type";
+    case TokKind::Kw_struct: return "struct";
+    case TokKind::Kw_union: return "union";
+    case TokKind::Kw_enum: return "enum";
+    case TokKind::Kw_register: return "register";
+    case TokKind::Kw_scattered: return "scattered";
+    case TokKind::Kw_clause: return "clause";
+    case TokKind::Kw_throw: return "throw";
+    case TokKind::Kw_try: return "try";
+    case TokKind::Kw_catch: return "catch";
+    case TokKind::Kw_assert: return "assert";
+    case TokKind::Kw_return: return "return";
+    case TokKind::Kw_foreach: return "foreach";
+    case TokKind::Kw_while: return "while";
+    case TokKind::Kw_until: return "until";
+    case TokKind::Kw_repeat: return "repeat";
+    case TokKind::Kw_do: return "do";
+    case TokKind::Kw_to: return "to";
+    case TokKind::Kw_from: return "from";
+    case TokKind::Kw_by: return "by";
+    case TokKind::Kw_implicit: return "implicit";
+    case TokKind::Kw_constraint: return "constraint";
+    case TokKind::Kw_mapping: return "mapping";
+    case TokKind::Kw_bitfield: return "bitfield";
+    case TokKind::Kw_infix: return "infix";
+    case TokKind::Kw_infixl: return "infixl";
+    case TokKind::Kw_infixr: return "infixr";
+    case TokKind::Kw_operator: return "operator";
+    case TokKind::Kw_as: return "as";
+    case TokKind::Kw_var: return "var";
+    case TokKind::Kw_ref: return "ref";
+    case TokKind::Kw_and: return "and";
+
+    case TokKind::LParen: return "(";
+    case TokKind::RParen: return ")";
+    case TokKind::LBrace: return "{";
+    case TokKind::RBrace: return "}";
+    case TokKind::LBracket: return "[";
+    case TokKind::RBracket: return "]";
+    case TokKind::Comma: return ",";
+    case TokKind::Semicolon: return ";";
+    case TokKind::Colon: return ":";
+    case TokKind::ColonColon: return "::";
+    case TokKind::Dot: return ".";
+    case TokKind::At: return "@";
+    case TokKind::Arrow: return "->";
+    case TokKind::FatArrow: return "=>";
+    case TokKind::BiArrow: return "<->";
+    case TokKind::Equal: return "=";
+    case TokKind::EqualEqual: return "==";
+    case TokKind::Bang: return "!";
+    case TokKind::BangEqual: return "!=";
+    case TokKind::Lt: return "<";
+    case TokKind::Le: return "<=";
+    case TokKind::Gt: return ">";
+    case TokKind::Ge: return ">=";
+    case TokKind::ShiftL: return "<<";
+    case TokKind::ShiftR: return ">>";
+    case TokKind::AShiftR: return ">>>";
+    case TokKind::LtSigned: return "<_s";
+    case TokKind::LeSigned: return "<=_s";
+    case TokKind::GtSigned: return ">_s";
+    case TokKind::GeSigned: return ">=_s";
+    case TokKind::LtUnsigned: return "<_u";
+    case TokKind::LeUnsigned: return "<=_u";
+    case TokKind::GtUnsigned: return ">_u";
+    case TokKind::GeUnsigned: return ">=_u";
+    case TokKind::Plus: return "+";
+    case TokKind::Minus: return "-";
+    case TokKind::Star: return "*";
+    case TokKind::Slash: return "/";
+    case TokKind::Percent: return "%";
+    case TokKind::Amp: return "&";
+    case TokKind::AmpAmp: return "&&";
+    case TokKind::Pipe: return "|";
+    case TokKind::PipePipe: return "||";
+    case TokKind::Caret: return "^";
+    case TokKind::Tilde: return "~";
+    case TokKind::Question: return "?";
+    case TokKind::Hash: return "#";
+    case TokKind::HashInclude: return "$include";
+    case TokKind::HashIfdef: return "$ifdef";
+    case TokKind::HashEndif: return "$endif";
+    case TokKind::HashElse: return "$else";
+    case TokKind::HashOption: return "$option";
+    case TokKind::Underscore: return "_";
+    case TokKind::InfixOp: return "infix operator";
   }
   return "?";
 }
