@@ -936,12 +936,8 @@ private:
         params[0].struct_name_id == 0 && fd->n_params == params[0].n_elems) {
       const SType &outer = params[0];
       for (u32 i = 0; i < fd->n_params; i++) {
-        SInstr ext;
-        ext.k = IKind::TupleField;
-        ext.args = {param_vals[0]};
-        ext.int_val = i64(i);
-        ext.ty = (i < outer.n_elems) ? outer.elems[i] : st(SKind::FInt, 64);
-        ValueId v = emit(std::move(ext));
+        SType ety = (i < outer.n_elems) ? outer.elems[i] : st(SKind::FInt, 64);
+        ValueId v = emit_tuple_field(param_vals[0], i, ety);
         if (fd->params[i]->name.valid())
           locals_[fd->params[i]->name.id] = v;
       }
@@ -1064,12 +1060,7 @@ private:
         SType body_ty = value_ty_for(result);
         if (body_ty.k == SKind::Tuple && user_ret_ty.k != SKind::Tuple &&
             body_ty.n_elems > 0) {
-          SInstr ext;
-          ext.k = IKind::TupleField;
-          ext.args = {result};
-          ext.int_val = 0;
-          ext.ty = body_ty.elems[0];
-          result = emit(std::move(ext));
+          result = emit_tuple_field(result, 0, body_ty.elems[0]);
         }
         v = coerce(result, user_ret_ty);
       }
@@ -1287,6 +1278,18 @@ private:
     return emit(std::move(i));
   }
 
+  // Emit a TupleField extraction. Convenience wrapper that fills the
+  // standard fields (kind / args / int_val / ty) — used wherever the
+  // builder needs to project an element out of a tuple value.
+  ValueId emit_tuple_field(ValueId tuple, u32 idx, SType ety) {
+    SInstr ext;
+    ext.k = IKind::TupleField;
+    ext.args = {tuple};
+    ext.int_val = i64(idx);
+    ext.ty = ety;
+    return emit(std::move(ext));
+  }
+
   // Same as emit_op, but for opcodes that don't yield a result value
   // (Ret / Store / terminators). The instruction is appended directly;
   // no fresh ValueId is allocated.
@@ -1464,14 +1467,10 @@ private:
       std::vector<ValueId> vals(si.field_names.size(), kInvalidValue);
       std::vector<SType> elem_tys;
       for (u32 i = 0; i < si.field_names.size(); i++) {
-        SInstr ext;
-        ext.k = IKind::TupleField;
-        ext.args = {parent_val};
-        ext.int_val = i64(i);
-        ext.ty =
+        SType ety =
             (i < parent_ty.n_elems) ? parent_ty.elems[i] : st(SKind::FInt, 64);
-        vals[i] = emit(std::move(ext));
-        elem_tys.push_back(ext.ty);
+        vals[i] = emit_tuple_field(parent_val, i, ety);
+        elem_tys.push_back(ety);
       }
       vals[fidx] = coerce(new_val, elem_tys[fidx]);
       SType tt = out_->make_tuple_ty(elem_tys);
@@ -1920,12 +1919,7 @@ private:
           break;
         // Extract scrut[i].
         SType ety = scrut_ty.elems[i];
-        SInstr ext;
-        ext.k = IKind::TupleField;
-        ext.args = {scrut};
-        ext.int_val = i64(i);
-        ext.ty = ety;
-        ValueId child = emit(std::move(ext));
+        ValueId child = emit_tuple_field(scrut, i, ety);
         ValueId child_cond = test_pattern(p->children[i], child, ety);
         acc = emit_op(IKind::And, st(SKind::Bool), {acc, child_cond});
       }
@@ -1950,12 +1944,7 @@ private:
         u32 idx = fi->second;
         SType ety = (idx < scrut_ty.n_elems) ? scrut_ty.elems[idx]
                                              : st(SKind::FInt, 64);
-        SInstr ext;
-        ext.k = IKind::TupleField;
-        ext.args = {scrut};
-        ext.int_val = i64(idx);
-        ext.ty = ety;
-        ValueId child = emit(std::move(ext));
+        ValueId child = emit_tuple_field(scrut, idx, ety);
         ValueId child_cond = test_pattern(p->fields[i].pat, child, ety);
         acc = emit_op(IKind::And, st(SKind::Bool), {acc, child_cond});
       }
@@ -2033,12 +2022,7 @@ private:
         if (i >= scrut_ty.n_elems)
           break;
         SType ety = scrut_ty.elems[i];
-        SInstr ext;
-        ext.k = IKind::TupleField;
-        ext.args = {scrut};
-        ext.int_val = i64(i);
-        ext.ty = ety;
-        ValueId child = emit(std::move(ext));
+        ValueId child = emit_tuple_field(scrut, i, ety);
         bind_pattern_locals(p->children[i], child, ety);
       }
     }
@@ -2107,12 +2091,7 @@ private:
             u32 idx = fi->second;
             SType ety = (idx < scrut_ty.n_elems) ? scrut_ty.elems[idx]
                                                  : st(SKind::FInt, 64);
-            SInstr ext;
-            ext.k = IKind::TupleField;
-            ext.args = {scrut};
-            ext.int_val = i64(idx);
-            ext.ty = ety;
-            ValueId child = emit(std::move(ext));
+            ValueId child = emit_tuple_field(scrut, idx, ety);
             bind_pattern_locals(p->fields[i].pat, child, ety);
           }
         }
@@ -3171,24 +3150,11 @@ private:
         if (may_throw_funcs_.count(callee_fd->name.id) &&
             ret_ty.k == SKind::Tuple && ret_ty.n_elems == 3) {
           SType user_ty = ret_ty.elems[0];
-          SInstr extv;
-          extv.k = IKind::TupleField;
-          extv.args = {call_result};
-          extv.int_val = 0;
-          extv.ty = user_ty;
-          ValueId value = emit(std::move(extv));
-          SInstr extp;
-          extp.k = IKind::TupleField;
-          extp.args = {call_result};
-          extp.int_val = 1;
-          extp.ty = st(SKind::FInt, 64);
-          ValueId callee_payload = emit(std::move(extp));
-          SInstr exts;
-          exts.k = IKind::TupleField;
-          exts.args = {call_result};
-          exts.int_val = 2;
-          exts.ty = st(SKind::FInt, 64);
-          ValueId status = emit(std::move(exts));
+          ValueId value = emit_tuple_field(call_result, 0, user_ty);
+          ValueId callee_payload =
+              emit_tuple_field(call_result, 1, st(SKind::FInt, 64));
+          ValueId status =
+              emit_tuple_field(call_result, 2, st(SKind::FInt, 64));
           ValueId zero = emit_const_int(0, 64);
           SInstr cmp;
           cmp.k = IKind::ICmpNe;
@@ -3385,15 +3351,10 @@ private:
           Pattern *cp = e->pat->children[i];
           if (!cp || !cp->name.valid())
             continue;
-          SInstr ext;
-          ext.k = IKind::TupleField;
-          ext.args = {v};
-          ext.int_val = i64(i);
-          ext.ty = (vty.k == SKind::Tuple && i < vty.n_elems)
-                       ? vty.elems[i]
-                       : st(SKind::FInt, 64);
-          ValueId fv = emit(std::move(ext));
-          locals_[cp->name.id] = fv;
+          SType ety = (vty.k == SKind::Tuple && i < vty.n_elems)
+                          ? vty.elems[i]
+                          : st(SKind::FInt, 64);
+          locals_[cp->name.id] = emit_tuple_field(v, i, ety);
         }
       }
       if (e->body)
@@ -3501,14 +3462,10 @@ private:
         std::vector<ValueId> vals(si.field_names.size(), kInvalidValue);
         std::vector<SType> elem_tys;
         for (u32 i = 0; i < si.field_names.size(); i++) {
-          SInstr ext;
-          ext.k = IKind::TupleField;
-          ext.args = {base_val};
-          ext.int_val = i64(i);
-          ext.ty =
+          SType ety =
               (i < base_ty.n_elems) ? base_ty.elems[i] : st(SKind::FInt, 64);
-          vals[i] = emit(std::move(ext));
-          elem_tys.push_back(ext.ty);
+          vals[i] = emit_tuple_field(base_val, i, ety);
+          elem_tys.push_back(ety);
         }
         SType field_ty = elem_tys[fidx];
         ValueId new_val = coerce(rhs, field_ty);
@@ -3977,13 +3934,9 @@ private:
       std::vector<ValueId> vals(si.field_names.size(), kInvalidValue);
       std::vector<SType> elem_tys;
       for (u32 i = 0; i < si.field_names.size(); i++) {
-        SInstr ext;
-        ext.k = IKind::TupleField;
-        ext.args = {base};
-        ext.int_val = i64(i);
-        ext.ty = (i < bt.n_elems) ? bt.elems[i] : st(SKind::FInt, 64);
-        vals[i] = emit(std::move(ext));
-        elem_tys.push_back(ext.ty);
+        SType ety = (i < bt.n_elems) ? bt.elems[i] : st(SKind::FInt, 64);
+        vals[i] = emit_tuple_field(base, i, ety);
+        elem_tys.push_back(ety);
       }
       for (u32 i = 0; i < e->n_fields; i++) {
         auto fi = si.field_index.find(e->fields[i].name.id);
@@ -4042,12 +3995,8 @@ private:
         return emit_const_int(0);
       }
       u32 idx = fit->second;
-      SInstr ext;
-      ext.k = IKind::TupleField;
-      ext.args = {v};
-      ext.int_val = i64(idx);
-      ext.ty = (idx < vt.n_elems) ? vt.elems[idx] : st(SKind::FInt, 64);
-      return emit(std::move(ext));
+      SType ety = (idx < vt.n_elems) ? vt.elems[idx] : st(SKind::FInt, 64);
+      return emit_tuple_field(v, idx, ety);
     }
     case ExprKind::Index: {
       // bv[hi..lo] -> trunc((bv >> lo), hi - lo + 1)
