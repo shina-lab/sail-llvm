@@ -1325,6 +1325,15 @@ private:
     return emit(std::move(i));
   }
 
+  // Emit a two-operand opcode whose result type is Bool — covers the
+  // ICmp* compares plus boolean And / Or used by pattern testing and
+  // exception status checks. Saves the verbose
+  //   emit_op(IKind::X, st(SKind::Bool), {a, b})
+  // boilerplate at every site.
+  ValueId emit_bool_op(IKind k, ValueId a, ValueId b) {
+    return emit_op(k, st(SKind::Bool), {a, b});
+  }
+
   // Look up a union variant's payload field types in the SModule's
   // union_info registry. Returns nullptr if the union isn't registered
   // yet or the tag is out of range — callers fall back to i64 slots.
@@ -1950,7 +1959,7 @@ private:
       if (eit != prog_.enum_variant_value.end()) {
         u32 w = scrut_ty.width ? scrut_ty.width : 64;
         ValueId k = emit_const_int(eit->second, w);
-        return emit_op(IKind::ICmpEq, st(SKind::Bool), {scrut, k});
+        return emit_bool_op(IKind::ICmpEq, scrut, k);
       }
       auto uvr = prog_.union_variant_ref.find(p->name.id);
       if (uvr != prog_.union_variant_ref.end() && uvr->second.arity == 0 &&
@@ -1958,7 +1967,7 @@ private:
         // Nullary union variant: just compare the tag.
         ValueId tag = emit_op(IKind::UnionTag, st(SKind::FInt, 64), {scrut});
         ValueId k = emit_const_int(uvr->second.tag);
-        return emit_op(IKind::ICmpEq, st(SKind::Bool), {tag, k});
+        return emit_bool_op(IKind::ICmpEq, tag, k);
       }
       return emit_const_int(1, 1);
     }
@@ -1972,7 +1981,7 @@ private:
                              : (scrut_ty.k == SKind::Bool ? 1 : 64);
       ValueId k = emit_const_int(p->int_val, w);
       ValueId s = coerce(scrut, scrut_ty);
-      return emit_op(IKind::ICmpEq, st(SKind::Bool), {s, k});
+      return emit_bool_op(IKind::ICmpEq, s, k);
     }
     case PatKind::BitsLit: {
       if (scrut_ty.k != SKind::FInt && scrut_ty.k != SKind::FBits &&
@@ -1983,7 +1992,7 @@ private:
       tmp.kind = ExprKind::BitsLit;
       tmp.name = p->name;
       ValueId k = lower_expr(&tmp);
-      return emit_op(IKind::ICmpEq, st(SKind::Bool), {scrut, k});
+      return emit_bool_op(IKind::ICmpEq, scrut, k);
     }
     case PatKind::StringLit: {
       // Compare via runtime sail_string_eq.
@@ -1996,7 +2005,7 @@ private:
       ValueId raw =
           emit_call("sail_string_eq", st(SKind::FInt, 32), {scrut, k});
       ValueId zero = emit_const_int(0, 32);
-      return emit_op(IKind::ICmpNe, st(SKind::Bool), {raw, zero});
+      return emit_bool_op(IKind::ICmpNe, raw, zero);
     }
     case PatKind::BoolLit: {
       if (scrut_ty.k != SKind::FInt && scrut_ty.k != SKind::FBits &&
@@ -2004,7 +2013,7 @@ private:
         return emit_const_int(0, 1);
       }
       ValueId k = emit_const_int(p->bool_val ? 1 : 0, 1);
-      return emit_op(IKind::ICmpEq, st(SKind::Bool), {scrut, k});
+      return emit_bool_op(IKind::ICmpEq, scrut, k);
     }
     case PatKind::Constructor: {
       // list(int) constructor patterns: Nil() / Cons(h, t) over an
@@ -2022,8 +2031,8 @@ private:
           ValueId t_ = emit_call("sail_list_tail", st(SKind::List), {scrut});
           ValueId hc = test_pattern(p->children[0], h, st(SKind::FInt, 64));
           ValueId tc = test_pattern(p->children[1], t_, st(SKind::List));
-          ValueId acc = emit_op(IKind::And, st(SKind::Bool), {notempty, hc});
-          return emit_op(IKind::And, st(SKind::Bool), {acc, tc});
+          ValueId acc = emit_bool_op(IKind::And, notempty, hc);
+          return emit_bool_op(IKind::And, acc, tc);
         }
       }
       // Mapping pattern: `name(inner)` where `name` has a synthesized
@@ -2040,14 +2049,14 @@ private:
       if (eit != prog_.enum_variant_value.end() && p->n_children == 0) {
         u32 w = scrut_ty.width ? scrut_ty.width : 64;
         ValueId k = emit_const_int(eit->second, w);
-        return emit_op(IKind::ICmpEq, st(SKind::Bool), {scrut, k});
+        return emit_bool_op(IKind::ICmpEq, scrut, k);
       }
       // Union variant pattern: tag check AND each payload sub-pattern.
       auto uvr = prog_.union_variant_ref.find(p->name.id);
       if (uvr != prog_.union_variant_ref.end() && scrut_ty.k == SKind::Union) {
         ValueId tag = emit_op(IKind::UnionTag, st(SKind::FInt, 64), {scrut});
         ValueId k = emit_const_int(uvr->second.tag);
-        ValueId acc = emit_op(IKind::ICmpEq, st(SKind::Bool), {tag, k});
+        ValueId acc = emit_bool_op(IKind::ICmpEq, tag, k);
         // Look up the variant's payload field types so each sub-pattern
         // is tested against the value at its real declared type rather
         // than a flat i64 slot.
@@ -2058,7 +2067,7 @@ private:
                                                        : st(SKind::FInt, 64);
           ValueId child = emit_union_get_field(scrut, uvr->second.tag, i, ety);
           ValueId sub = test_pattern(p->children[i], child, ety);
-          acc = emit_op(IKind::And, st(SKind::Bool), {acc, sub});
+          acc = emit_bool_op(IKind::And, acc, sub);
         }
         return acc;
       }
@@ -2074,7 +2083,7 @@ private:
         SType ety = scrut_ty.elems[i];
         ValueId child = emit_tuple_field(scrut, i, ety);
         ValueId child_cond = test_pattern(p->children[i], child, ety);
-        acc = emit_op(IKind::And, st(SKind::Bool), {acc, child_cond});
+        acc = emit_bool_op(IKind::And, acc, child_cond);
       }
       return acc;
     }
@@ -2099,7 +2108,7 @@ private:
                                              : st(SKind::FInt, 64);
         ValueId child = emit_tuple_field(scrut, idx, ety);
         ValueId child_cond = test_pattern(p->fields[i].pat, child, ety);
-        acc = emit_op(IKind::And, st(SKind::Bool), {acc, child_cond});
+        acc = emit_bool_op(IKind::And, acc, child_cond);
       }
       return acc;
     }
@@ -2142,7 +2151,7 @@ private:
         ValueId slice = emit_bits_slice(scrut, scrut_ty, lo, w);
         SType sty = st(SKind::FBits, w);
         ValueId sub = test_pattern(p->children[i], slice, sty);
-        acc = emit_op(IKind::And, st(SKind::Bool), {acc, sub});
+        acc = emit_bool_op(IKind::And, acc, sub);
         consumed += w;
       }
       return acc;
@@ -2661,7 +2670,7 @@ private:
         // bits(1) is already an i1 in our SIR; just compare against 1.
         SType vt = value_ty_for(v);
         ValueId one = emit_const_int(1, vt.width ? vt.width : 1);
-        return emit_op(IKind::ICmpEq, st(SKind::Bool), {v, one});
+        return emit_bool_op(IKind::ICmpEq, v, one);
       }
       // Mk_<bitfield>: synthetic constructor that just wraps a bits
       // value. Identity at SIR level — the bitfield IS its underlying
@@ -3230,8 +3239,7 @@ private:
           ValueId status =
               emit_tuple_field(call_result, 2, st(SKind::FInt, 64));
           ValueId zero = emit_const_int(0, 64);
-          ValueId cond =
-              emit_op(IKind::ICmpNe, st(SKind::Bool), {status, zero});
+          ValueId cond = emit_bool_op(IKind::ICmpNe, status, zero);
           u32 bb_err = cur_->fresh_block();
           u32 bb_cont = cur_->fresh_block();
           emit_cond_br(cond, bb_err, bb_cont);
