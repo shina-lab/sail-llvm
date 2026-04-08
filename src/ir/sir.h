@@ -192,6 +192,19 @@ struct SModule {
     return t;
   }
 
+  // Build a fixed-length SKind::Vector whose element type is `elem`.
+  // The element type is parked in the same tuple_element_pool as the
+  // tuple type bridge so the pointer remains stable.
+  SType make_vector_ty(SType elem, u32 length) {
+    tuple_element_pool.push_back({elem});
+    SType t;
+    t.k = SKind::Vector;
+    t.width = length;
+    t.elems = tuple_element_pool.back().data();
+    t.n_elems = 1;
+    return t;
+  }
+
   // Per-variant payload type info for tagged unions. Keyed by union
   // name id (matches SType::struct_name_id when k == Union). The
   // outer vector is indexed by variant tag; the inner vector lists

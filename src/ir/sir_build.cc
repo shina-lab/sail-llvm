@@ -4242,15 +4242,7 @@ private:
         if (i == 0)
           ety = value_ty_for(v);
       }
-      // Build an SType::Vector of the right element type.
-      std::vector<SType> elems_for_pool;
-      elems_for_pool.push_back(ety);
-      SType helper = out_->make_tuple_ty(std::move(elems_for_pool));
-      SType vt;
-      vt.k = SKind::Vector;
-      vt.width = e->n_children;
-      vt.elems = helper.elems;
-      vt.n_elems = 1;
+      SType vt = out_->make_vector_ty(ety, e->n_children);
       return emit_op(IKind::VecLit, vt, vals);
     }
     case ExprKind::StructLit: {

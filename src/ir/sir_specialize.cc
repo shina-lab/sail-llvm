@@ -43,16 +43,13 @@ SType lower_type_into(SModule *out, const Type *t) {
     return st_t;
   }
   case TypeKind::Vector: {
+    if (t->n_children > 0 && t->children[0]) {
+      return out->make_vector_ty(lower_type_into(out, t->children[0]),
+                                 u32(t->width));
+    }
     SType s;
     s.k = SKind::Vector;
     s.width = u32(t->width);
-    if (t->n_children > 0 && t->children[0]) {
-      std::vector<SType> elems;
-      elems.push_back(lower_type_into(out, t->children[0]));
-      SType helper = out->make_tuple_ty(std::move(elems));
-      s.elems = helper.elems;
-      s.n_elems = 1;
-    }
     return s;
   }
   case TypeKind::Union:
