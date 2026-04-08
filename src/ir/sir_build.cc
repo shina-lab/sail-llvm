@@ -3679,19 +3679,12 @@ private:
         expected_ty_stack_.pop_back();
       // Capture refined-set int information for the bound name. Used
       // by Call lowering's case-split-on-bounded-set rewrite for
-      // patterns like `let os = opsize(pfx); fetch(os / 8)`.
+      // patterns like `let os = opsize(pfx); fetch(os / 8)`. The
+      // TypeNode `set_vals` / `n_set` fields were dropped in an
+      // earlier ast cleanup; until they're restored the bind_set
+      // stays empty and the Call rewrite path uses its other
+      // signal channels.
       std::vector<i64> bind_set;
-      if (e->value && e->value->kind == ExprKind::Call) {
-        auto sit = prog_.fn_signature_node.find(e->value->name.id);
-        if (sit != prog_.fn_signature_node.end() && sit->second &&
-            sit->second->kind == TypeNodeKind::Fn && sit->second->result) {
-          const TypeNode *rt = sit->second->result;
-          if (rt->kind == TypeNodeKind::Set && rt->set_vals) {
-            for (u32 si = 0; si < rt->n_set; si++)
-              bind_set.push_back(rt->set_vals[si]);
-          }
-        }
-      }
       if (pat && pat->kind == PatKind::Var && pat->name.valid()) {
         if (is_var) {
           SType vty =
