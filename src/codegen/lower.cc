@@ -464,6 +464,19 @@ private:
     return {slot, gep};
   }
 
+  // Resolve a union-typed SSA operand to its (storage StructType,
+  // value-with-corrected-type) pair. Used by both UnionTag (which
+  // extracts the leading tag field) and UnionGetField (which spills
+  // the value into a slot to read out a payload). The returned value
+  // is `as_or_undef`-coerced so the caller can ExtractValue without
+  // worrying about a type mismatch.
+  std::pair<llvm::StructType *, llvm::Value *> load_union_value(ValueId vid) {
+    SType union_ty = sty_for(vid);
+    llvm::StructType *storage = union_storage_type(union_ty.struct_name_id);
+    llvm::Value *uv = as_or_undef(val_for(vid, storage), storage);
+    return {storage, uv};
+  }
+
   // Look up the per-variant payload field list for a union value.
   // Shared by UnionMake and UnionGetField, which both need to index
   // into SModule::union_info by (union name id, variant tag).
@@ -1167,23 +1180,20 @@ private:
       break;
     }
     case IKind::UnionTag: {
-      SType union_ty = sty_for(i.args[0]);
-      llvm::StructType *storage = union_storage_type(union_ty.struct_name_id);
-      llvm::Value *uv = as_or_undef(val_for(i.args[0], storage), storage);
+      auto [storage, uv] = load_union_value(i.args[0]);
+      (void)storage;
       value_map_[i.result] = b.CreateExtractValue(uv, 0);
       break;
     }
     case IKind::UnionGetField: {
-      SType union_ty = sty_for(i.args[0]);
-      llvm::StructType *storage = union_storage_type(union_ty.struct_name_id);
-      llvm::Value *uv = as_or_undef(val_for(i.args[0], storage), storage);
+      auto [storage, uv] = load_union_value(i.args[0]);
       // Materialise the union value into stack memory so we can take
       // a pointer to its payload buffer and reload through the
       // variant's struct type.
       llvm::Value *slot = b.CreateAlloca(storage);
       b.CreateStore(uv, slot);
       const std::vector<SType> *variant_fields =
-          lookup_variant_fields(union_ty.struct_name_id, i.int_val);
+          lookup_variant_fields(sty_for(i.args[0]).struct_name_id, i.int_val);
       llvm::Type *result_ty = value_llvm_type(i.ty);
       if (!variant_fields || size_t(i.int_val2) >= variant_fields->size()) {
         value_map_[i.result] = llvm::Constant::getNullValue(result_ty);
