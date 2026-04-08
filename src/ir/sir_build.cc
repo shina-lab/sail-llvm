@@ -3269,19 +3269,13 @@ private:
         }
         return call_result;
       }
-      // Map Sail names to runtime names for builtins.
+      // Map Sail names to runtime names for builtins. The print/prerr
+      // family is just a "sail_"-prefix rename of the source name.
       Symbol callee;
-      if (name == "print_endline")
-        callee = interner_.intern("sail_print_endline");
-      else if (name == "prerr_endline")
-        callee = interner_.intern("sail_prerr_endline");
-      else if (name == "print")
-        callee = interner_.intern("sail_print");
-      else if (name == "prerr")
-        callee = interner_.intern("sail_prerr");
-      else if (name == "print_int")
-        callee = interner_.intern("sail_print_int");
-      else if (name == "print_bits" && e->n_children == 1) {
+      if (name == "print_endline" || name == "prerr_endline" ||
+          name == "print" || name == "prerr" || name == "print_int") {
+        callee = interner_.intern("sail_" + name);
+      } else if (name == "print_bits" && e->n_children == 1) {
         // sail_print_bits(zext_to_i64(val), width)
         ValueId arg = lower_expr(e->children[0]);
         // Use the value-id's recorded type (more reliable than
