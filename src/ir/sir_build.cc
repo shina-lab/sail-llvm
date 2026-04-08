@@ -407,10 +407,7 @@ private:
           return params[i];
       }
       // Register read.
-      auto rit = prog_.registers.find(body->name.id);
-      if (rit != prog_.registers.end())
-        return lower_type_into(out_, rit->second);
-      return st(SKind::Unit);
+      return register_ty(body->name.id);
     }
     case ExprKind::Block: {
       if (body->n_children == 0)
@@ -687,10 +684,7 @@ private:
       auto lit = locals_.find(e->name.id);
       if (lit != locals_.end())
         return value_ty_for(lit->second);
-      auto rit = prog_.registers.find(e->name.id);
-      if (rit != prog_.registers.end())
-        return lower_type_into(out_, rit->second);
-      return st(SKind::Unit);
+      return register_ty(e->name.id);
     }
     case ExprKind::Block:
       if (e->n_children > 0)
