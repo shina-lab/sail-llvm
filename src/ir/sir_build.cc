@@ -3508,27 +3508,26 @@ private:
           Symbol callee_name = lhs->name;
           {
             auto oit = prog_.overloads.find(lhs->name.id);
-            if (oit != prog_.overloads.end()) {
+            if (oit != prog_.overloads.end() && lhs->n_children > 0) {
               u32 want_arity = lhs->n_children + 1;
+              // Compute the first lhs arg's SIR type. We lower it
+              // once and use the resulting ValueId both for the
+              // type check and the eventual synthesized call —
+              // value numbering keeps the dup-free.
+              ValueId first_v = lower_expr(lhs->children[0]);
+              SType first_ty = value_ty_for(first_v);
               for (u32 alt_id : oit->second) {
                 auto fit = prog_.globals.find(alt_id);
                 if (fit == prog_.globals.end() || !fit->second ||
                     fit->second->kind != TypeKind::Fn) continue;
                 const Type *fn = fit->second;
-                // Source-level arity is stored in fd->n_params; we
-                // use the FunDef directly when available so we see
-                // the original count (including implicit params).
                 auto fdit = funcs_by_name_.find(alt_id);
                 u32 src_n = (fdit != funcs_by_name_.end())
                                      ? fdit->second->n_params
                                      : fn->n_children;
-                // Setter must (a) have exactly want_arity source
-                // params after stripping all leading implicits and
-                // (b) return unit.
                 u32 implicit_n = 0;
-                if (fdit != funcs_by_name_.end()) {
-                  // Look up the val spec TypeNode to count implicit
-                  // params. If we don't have it, assume 0.
+                const TypeNode *first_non_implicit_tn = nullptr;
+                {
                   auto sit = prog_.fn_signature_node.find(alt_id);
                   if (sit != prog_.fn_signature_node.end() &&
                       sit->second &&
@@ -3539,21 +3538,65 @@ private:
                           TypeNodeKind::Tuple) {
                     const TypeNode *tup = sit->second->children[0];
                     for (u32 k = 0; k < tup->n_children &&
-                                         tup->children[k] &&
-                                         tup->children[k]->kind ==
-                                             TypeNodeKind::Implicit;
+                                         tup->children[k];
                          k++) {
-                      implicit_n++;
+                      if (tup->children[k]->kind == TypeNodeKind::Implicit) {
+                        implicit_n++;
+                      } else if (!first_non_implicit_tn) {
+                        first_non_implicit_tn = tup->children[k];
+                      }
                     }
                   }
                 }
                 u32 effective = src_n - implicit_n;
                 if (effective != want_arity) continue;
-                // Return unit?
-                if (fn->result && fn->result->kind == TypeKind::Unit) {
-                  callee_name = Symbol{alt_id};
-                  break;
+                if (!fn->result || fn->result->kind != TypeKind::Unit)
+                  continue;
+                // First-arg type check: the alt's first non-implicit
+                // param must structurally match the call's first
+                // lhs arg. Without this, an overload set that
+                // contains both `write_gpr` (gpr_idx int) and
+                // `write_gpr_ref` (GPRRef struct) — both unit-ret,
+                // both arity-2 after stripping implicits — would
+                // pick the first match in the alts list, which for
+                // the merged sail-x86 `v` overload is the wrong one
+                // (write_gpr's int param doesn't match a GPRRef
+                // struct first arg).
+                bool param_matches = true;
+                if (first_non_implicit_tn) {
+                  SType pty = lower_type_into(out_, [&]() -> Type * {
+                    // Lower from the val spec TypeNode via the
+                    // sema interface used at signature setup. The
+                    // helper above only sees the lowered Type
+                    // already; rebuild from the TypeNode for
+                    // accuracy.
+                    return nullptr;
+                  }());
+                  // Fallback: use prog_.globals to get the lowered
+                  // Type for the alt and walk to the matching
+                  // non-implicit element.
+                  const Type *fnt = fit->second;
+                  if (fnt && fnt->n_children == 1 &&
+                      fnt->children[0] &&
+                      fnt->children[0]->kind == TypeKind::Tuple) {
+                    const Type *tup = fnt->children[0];
+                    if (implicit_n < tup->n_children) {
+                      pty = lower_type_into(out_,
+                                            tup->children[implicit_n]);
+                    }
+                  }
+                  if (pty.k != first_ty.k) {
+                    param_matches = false;
+                  } else if (pty.k == SKind::Tuple &&
+                             pty.struct_name_id != 0 &&
+                             first_ty.struct_name_id != 0 &&
+                             pty.struct_name_id != first_ty.struct_name_id) {
+                    param_matches = false;
+                  }
                 }
+                if (!param_matches) continue;
+                callee_name = Symbol{alt_id};
+                break;
               }
             }
           }
