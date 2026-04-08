@@ -1211,6 +1211,17 @@ private:
     return it->second;
   }
 
+  // Look up a name as a union variant constructor. Returns the
+  // (union_id, tag, arity) record sema registered for it, or
+  // nullptr if the name isn't a union variant.
+  const ElaboratedProgram::UnionVariantRef *
+  union_variant_for(u32 name_id) const {
+    auto it = prog_.union_variant_ref.find(name_id);
+    if (it == prog_.union_variant_ref.end())
+      return nullptr;
+    return &it->second;
+  }
+
   SType value_ty_for(ValueId v) {
     if (v == kInvalidValue)
       return st(SKind::Unit);
@@ -1938,12 +1949,11 @@ private:
         ValueId k = emit_const_int(eit->second, w);
         return emit_bool_op(IKind::ICmpEq, scrut, k);
       }
-      auto uvr = prog_.union_variant_ref.find(p->name.id);
-      if (uvr != prog_.union_variant_ref.end() && uvr->second.arity == 0 &&
-          scrut_ty.k == SKind::Union) {
+      if (auto *uvr = union_variant_for(p->name.id);
+          uvr && uvr->arity == 0 && scrut_ty.k == SKind::Union) {
         // Nullary union variant: just compare the tag.
         ValueId tag = emit_op(IKind::UnionTag, st(SKind::FInt, 64), {scrut});
-        ValueId k = emit_const_int(uvr->second.tag);
+        ValueId k = emit_const_int(uvr->tag);
         return emit_bool_op(IKind::ICmpEq, tag, k);
       }
       return emit_const_int(1, 1);
@@ -2023,10 +2033,10 @@ private:
         return emit_bool_op(IKind::ICmpEq, scrut, k);
       }
       // Union variant pattern: tag check AND each payload sub-pattern.
-      auto uvr = prog_.union_variant_ref.find(p->name.id);
-      if (uvr != prog_.union_variant_ref.end() && scrut_ty.k == SKind::Union) {
+      if (auto *uvr = union_variant_for(p->name.id);
+          uvr && scrut_ty.k == SKind::Union) {
         ValueId tag = emit_op(IKind::UnionTag, st(SKind::FInt, 64), {scrut});
-        ValueId k = emit_const_int(uvr->second.tag);
+        ValueId k = emit_const_int(uvr->tag);
         ValueId tag_match = emit_bool_op(IKind::ICmpEq, tag, k);
         // No sub-patterns: the tag check is the whole answer.
         if (p->n_children == 0)
@@ -2040,7 +2050,7 @@ private:
         Pattern *const *children = p->children;
         u32 n_children = p->n_children;
         const std::vector<SType> *payload_check =
-            union_variant_payload(uvr->second.union_id, uvr->second.tag);
+            union_variant_payload(uvr->union_id, uvr->tag);
         if (n_children == 1 && p->children[0] &&
             p->children[0]->kind == PatKind::Tuple && payload_check &&
             p->children[0]->n_children == payload_check->size()) {
@@ -2067,7 +2077,7 @@ private:
         emit_cond_br(tag_match, bb_check, bb_fail);
         emit_label(bb_check);
         const std::vector<SType> *payload =
-            union_variant_payload(uvr->second.union_id, uvr->second.tag);
+            union_variant_payload(uvr->union_id, uvr->tag);
         ValueId sub_acc = emit_const_int(1, 1);
         for (u32 i = 0; i < n_children; i++) {
           SType ety = (payload && i < payload->size()) ? (*payload)[i]
@@ -2078,7 +2088,7 @@ private:
           // value and downstream loads return zero.
           if (ety.k == SKind::Unit)
             ety = st(SKind::FInt, 64);
-          ValueId child = emit_union_get_field(scrut, uvr->second.tag, i, ety);
+          ValueId child = emit_union_get_field(scrut, uvr->tag, i, ety);
           ValueId sub = test_pattern(children[i], child, ety);
           sub_acc = emit_bool_op(IKind::And, sub_acc, sub);
         }
@@ -2204,9 +2214,8 @@ private:
       // constructor patterns mis-parsed as Vars, not bindings.
       bool is_enum_variant = prog_.enum_variant_value.find(p->name.id) !=
                              prog_.enum_variant_value.end();
-      auto uvr = prog_.union_variant_ref.find(p->name.id);
-      bool is_nullary_union =
-          (uvr != prog_.union_variant_ref.end() && uvr->second.arity == 0);
+      auto *uvr = union_variant_for(p->name.id);
+      bool is_nullary_union = uvr && uvr->arity == 0;
       if (!is_enum_variant && !is_nullary_union) {
         locals_[p->name.id] = scrut;
       }
@@ -2250,10 +2259,10 @@ private:
       }
       // Union pattern: extract each payload field at the variant's
       // declared SIR type via UnionGetField.
-      auto uvr = prog_.union_variant_ref.find(p->name.id);
-      if (uvr != prog_.union_variant_ref.end() && scrut_ty.k == SKind::Union) {
+      if (auto *uvr = union_variant_for(p->name.id);
+          uvr && scrut_ty.k == SKind::Union) {
         const std::vector<SType> *payload =
-            union_variant_payload(uvr->second.union_id, uvr->second.tag);
+            union_variant_payload(uvr->union_id, uvr->tag);
         // Same `Pair((a, b))` unwrap as the test_pattern path: a
         // 1-child Constructor whose only child is a Tuple of N
         // elements maps onto the variant's flat N-element payload.
@@ -2274,7 +2283,7 @@ private:
           // real value instead of a vacuous Unit.
           if (ety.k == SKind::Unit)
             ety = st(SKind::FInt, 64);
-          ValueId child = emit_union_get_field(scrut, uvr->second.tag, i, ety);
+          ValueId child = emit_union_get_field(scrut, uvr->tag, i, ety);
           bind_pattern_locals(children[i], child, ety);
         }
       } else {
@@ -2477,9 +2486,8 @@ private:
       // UnionMake with no payload arguments. The codegen layer
       // sizes the union storage from the SModule registry, so we
       // don't need to know variant byte sizes here.
-      auto uvr = prog_.union_variant_ref.find(e->name.id);
-      if (uvr != prog_.union_variant_ref.end() && uvr->second.arity == 0) {
-        return emit_union_make(uvr->second.union_id, uvr->second.tag, {});
+      if (auto *uvr = union_variant_for(e->name.id); uvr && uvr->arity == 0) {
+        return emit_union_make(uvr->union_id, uvr->tag, {});
       }
       // Type variable in expression position (`'n`, `'eb`, ...).
       // If the current spec bound this typevar to a width, return
@@ -2883,8 +2891,7 @@ private:
       if ((name == "None" || name == "Some" || name == "Nil" ||
            name == "Cons" || name == "Ok" || name == "Err" || name == "head" ||
            name == "tail" || name == "list_length" || name == "vector_init") &&
-          prog_.union_variant_ref.find(e->name.id) ==
-              prog_.union_variant_ref.end()) {
+          !union_variant_for(e->name.id)) {
         for (u32 i = 0; i < e->n_children; i++)
           lower_expr(e->children[i]);
         return emit_const_int(0);
@@ -3038,11 +3045,9 @@ private:
       // codegen layer is responsible for sizing the union storage and
       // bitcasting the payload through the variant's struct type, so
       // we don't widen or i64-coerce the payload values here.
-      auto uvr = prog_.union_variant_ref.find(e->name.id);
-      if (uvr != prog_.union_variant_ref.end()) {
-        const auto &uref = uvr->second;
+      if (auto *uref = union_variant_for(e->name.id)) {
         const std::vector<SType> *expected_tys =
-            union_variant_payload(uref.union_id, uref.tag);
+            union_variant_payload(uref->union_id, uref->tag);
         std::vector<ValueId> vals;
         vals.reserve(e->n_children);
         for (u32 i = 0; i < e->n_children; i++) {
@@ -3058,7 +3063,7 @@ private:
           }
           vals.push_back(v);
         }
-        return emit_union_make(uref.union_id, uref.tag, std::move(vals));
+        return emit_union_make(uref->union_id, uref->tag, std::move(vals));
       }
       // Overload resolution: walk every alternative and pick the
       // first one whose declared parameter list (after deciding
