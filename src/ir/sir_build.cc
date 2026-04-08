@@ -790,6 +790,48 @@ private:
         }
         return acc;
       }
+      case PatKind::Struct: {
+        // AND together the per-named-field matches. Look up each
+        // pattern field's index in the struct registry and emit a
+        // TupleField extract for it.
+        if (scrut_ty.k != SKind::Tuple || scrut_ty.struct_name_id == 0) {
+          return emit_const_int(1, 1);
+        }
+        auto sit = prog_.structs.find(scrut_ty.struct_name_id);
+        if (sit == prog_.structs.end()) return emit_const_int(1, 1);
+        const StructInfo &si = sit->second;
+        ValueId acc = emit_const_int(1, 1);
+        for (uint32_t i = 0; i < p->n_fields; i++) {
+          auto fi = si.field_index.find(p->fields[i].name.id);
+          if (fi == si.field_index.end()) continue;
+          uint32_t idx = fi->second;
+          SType ety = (idx < scrut_ty.n_elems) ? scrut_ty.elems[idx]
+                                               : st(SKind::FInt, 64);
+          SInstr ext;
+          ext.k = IKind::TupleField;
+          ext.args = {scrut};
+          ext.int_val = int64_t(idx);
+          ext.ty = ety;
+          ValueId child = emit(std::move(ext));
+          ValueId child_cond =
+              test_pattern(p->fields[i].pat, child, ety);
+          SInstr andit;
+          andit.k = IKind::And;
+          andit.ty = st(SKind::Bool);
+          andit.args = {acc, child_cond};
+          acc = emit(std::move(andit));
+        }
+        return acc;
+      }
+      case PatKind::Typed:
+        // (pat : ty) — same match as the inner pattern.
+        return p->inner ? test_pattern(p->inner, scrut, scrut_ty)
+                        : emit_const_int(1, 1);
+      case PatKind::As:
+        // pat as name — match the inner pattern, binding via
+        // bind_pattern_locals afterwards.
+        return p->inner ? test_pattern(p->inner, scrut, scrut_ty)
+                        : emit_const_int(1, 1);
       default:
         return emit_const_int(0, 1);
     }
@@ -845,6 +887,35 @@ private:
           bind_pattern_locals(p->children[i], zero, st(SKind::FInt, 64));
         }
       }
+    }
+    if (p->kind == PatKind::Struct) {
+      if (scrut_ty.k == SKind::Tuple && scrut_ty.struct_name_id != 0) {
+        auto sit = prog_.structs.find(scrut_ty.struct_name_id);
+        if (sit != prog_.structs.end()) {
+          const StructInfo &si = sit->second;
+          for (uint32_t i = 0; i < p->n_fields; i++) {
+            auto fi = si.field_index.find(p->fields[i].name.id);
+            if (fi == si.field_index.end()) continue;
+            uint32_t idx = fi->second;
+            SType ety = (idx < scrut_ty.n_elems) ? scrut_ty.elems[idx]
+                                                 : st(SKind::FInt, 64);
+            SInstr ext;
+            ext.k = IKind::TupleField;
+            ext.args = {scrut};
+            ext.int_val = int64_t(idx);
+            ext.ty = ety;
+            ValueId child = emit(std::move(ext));
+            bind_pattern_locals(p->fields[i].pat, child, ety);
+          }
+        }
+      }
+    }
+    if (p->kind == PatKind::Typed && p->inner) {
+      bind_pattern_locals(p->inner, scrut, scrut_ty);
+    }
+    if (p->kind == PatKind::As) {
+      if (p->inner) bind_pattern_locals(p->inner, scrut, scrut_ty);
+      if (p->name.valid()) locals_[p->name.id] = scrut;
     }
     if (p->kind == PatKind::Tuple && scrut_ty.k != SKind::Tuple) {
       // Same fallback for tuple patterns where the scrut isn't a tuple.
