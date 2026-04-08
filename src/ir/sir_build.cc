@@ -1167,6 +1167,17 @@ private:
           return emit_const_int(0);
         }
         // Bitvector built-ins lowered inline.
+        // length(bv) for fixed-width bits is a compile-time constant.
+        // For other (Vector / dynamic) inputs we still know it for the
+        // fixed-vector case from value_ty_for.
+        if (name == "length" && e->n_children == 1) {
+          ValueId v = lower_expr(e->children[0]);
+          SType vt = value_ty_for(v);
+          int64_t len = 0;
+          if (vt.k == SKind::FBits) len = int64_t(vt.width);
+          else if (vt.k == SKind::Vector) len = int64_t(vt.width);
+          return emit_const_int(len, 64);
+        }
         if ((name == "unsigned" || name == "sail_unsigned") &&
             e->n_children == 1) {
           ValueId v = lower_expr(e->children[0]);
@@ -2152,6 +2163,28 @@ private:
         emit_label(bb_join);
         if (slot != kInvalidValue) return emit_load(slot, result_ty);
         return kInvalidValue;
+      }
+      case ExprKind::Cast: {
+        // (e : ty) — lower e and coerce its value to the SIR
+        // representation of ty. For int->bits and bits->int casts
+        // this becomes a zext/sext/trunc; for unrelated types it
+        // falls through to the existing coerce placeholder. Sema
+        // already elaborated e->type from the TypeNode.
+        SType target = st(SKind::FInt, 64);
+        if (e->type) {
+          target = lower_type_into(out_, static_cast<Type *>(e->type));
+        }
+        if (target.k == SKind::Unit) target = st(SKind::FInt, 64);
+        expected_ty_stack_.push_back(target);
+        ValueId v = lower_expr(e->value);
+        expected_ty_stack_.pop_back();
+        // For numeric targets we re-tag the literal so subsequent
+        // value_ty_for sees it as the cast type. Coerce widens or
+        // truncates as needed.
+        if (target.k == SKind::FBits || target.k == SKind::FInt) {
+          return coerce(v, target);
+        }
+        return v;
       }
       default:
         // Permissive Phase 3 fallback: degrade unsupported expression
