@@ -3274,10 +3274,30 @@ private:
                 // vals[0] bits wide), pick the widest set value as
                 // the slot width. Without this, sets like {8,16,32,64}
                 // truncate every arm down to 8 bits via the slot.
-                if (result_ty.k == SKind::FBits && !vals.empty() &&
-                    result_ty.width == u32(vals.front()) &&
-                    vals.back() > vals.front()) {
-                  result_ty = st(SKind::FBits, u32(vals.back()));
+                // alu_compute returns (bits('n), bool); also widen any
+                // FBits element of a tuple result.
+                if (!vals.empty() && vals.back() > vals.front()) {
+                  if (result_ty.k == SKind::FBits &&
+                      result_ty.width == u32(vals.front())) {
+                    result_ty = st(SKind::FBits, u32(vals.back()));
+                  } else if (result_ty.k == SKind::Tuple) {
+                    std::vector<SType> elems;
+                    elems.reserve(result_ty.n_elems);
+                    bool any_widen = false;
+                    for (u32 ei = 0; ei < result_ty.n_elems; ei++) {
+                      SType e = result_ty.elems[ei];
+                      if (e.k == SKind::FBits && e.width == u32(vals.front())) {
+                        e = st(SKind::FBits, u32(vals.back()));
+                        any_widen = true;
+                      }
+                      elems.push_back(e);
+                    }
+                    if (any_widen) {
+                      SType widened = out_->make_tuple_ty(std::move(elems));
+                      widened.struct_name_id = result_ty.struct_name_id;
+                      result_ty = widened;
+                    }
+                  }
                 }
                 if (result_ty.k != SKind::Unit)
                   slot = emit_alloca(result_ty);
