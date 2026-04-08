@@ -51,6 +51,28 @@ long long sail_ones(int width) {
   return (1LL << width) - 1;
 }
 
+/* Sail's negate / pow2 / div / mod / get_slice_int builtins.
+ * Called when sail-x86 references them by name and the SIR
+ * builder leaves the call as an extern (no inline lowering yet
+ * for these specific shapes). All take i64 args and return i64. */
+long long negate(long long n) { return -n; }
+long long pow2(long long n) {
+  if (n < 0 || n >= 63) return 0;
+  return 1LL << n;
+}
+long long quot_round_zero(long long a, long long b) {
+  if (b == 0) return 0;
+  return a / b;
+}
+long long rem_round_zero(long long a, long long b) {
+  if (b == 0) return 0;
+  return a % b;
+}
+long long get_slice_int(long long len, long long n, long long start) {
+  if (len <= 0 || len >= 64 || start < 0 || start >= 64) return 0;
+  return (n >> start) & ((1LL << len) - 1);
+}
+
 const char *sail_string_concat(const char *a, const char *b) {
   size_t la = strlen(a), lb = strlen(b);
   char *out = (char *)malloc(la + lb + 1);
