@@ -7,9 +7,12 @@
 
 #include "codegen/lower.h"
 
+#include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
+#include <llvm/IR/DIBuilder.h>
 #include <llvm/IR/DataLayout.h>
+#include <llvm/IR/DebugInfoMetadata.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalVariable.h>
@@ -60,13 +63,36 @@ std::string mangle_name(std::string_view name) {
 
 class Lowerer {
 public:
-  Lowerer(const SModule &m, Interner &i)
-      : module_(m), interner_(i), ctx_(std::make_unique<llvm::LLVMContext>()),
+  Lowerer(const SModule &m, Interner &i, const SourceManager &sm)
+      : module_(m), interner_(i), sm_(sm),
+        ctx_(std::make_unique<llvm::LLVMContext>()),
         mod_(std::make_unique<llvm::Module>("sail", *ctx_)) {}
 
   EmittedModule run() {
     llvm::Triple triple(llvm::sys::getDefaultTargetTriple());
     mod_->setTargetTriple(triple);
+    // Debug info module flags must be set before any DIBuilder calls.
+    // Use the standard "Debug Info Version" + "Dwarf Version" pair so
+    // the LLVM verifier and the AsmPrinter both recognise the metadata.
+    mod_->addModuleFlag(llvm::Module::Warning, "Debug Info Version",
+                        llvm::DEBUG_METADATA_VERSION);
+    mod_->addModuleFlag(llvm::Module::Max, "Dwarf Version", 4);
+    // DIBuilder + a single DICompileUnit. The compile unit references
+    // the first source file as its "main" file; per-instruction
+    // DILocations point at their own DIFile via the file_for() cache,
+    // so multi-file projects still attribute lines to the right source.
+    dib_ = std::make_unique<llvm::DIBuilder>(*mod_);
+    {
+      llvm::DIFile *cu_file = file_for(1);
+      if (!cu_file) {
+        // No source files registered (in-memory mode, etc.). Build a
+        // synthetic <unknown> file so the compile unit is well-formed.
+        cu_file = dib_->createFile("<unknown>", ".");
+      }
+      cu_ = dib_->createCompileUnit(llvm::dwarf::DW_LANG_C, cu_file, "sailc",
+                                    /*isOptimized=*/true, /*Flags=*/"",
+                                    /*RV=*/0);
+    }
     // The driver re-creates a TargetMachine per partition for codegen,
     // but the SIR-to-LLVM lowering itself needs a real DataLayout up
     // front so union storage sizes can be computed via
@@ -98,6 +124,11 @@ public:
     for (const auto &fn : module_.functions)
       emit_function(fn);
 
+    // DIBuilder must finalize before verifyModule so all temporary
+    // metadata nodes get resolved into their final form. Skipping this
+    // surfaces as malformed-metadata errors at verify time.
+    dib_->finalize();
+
 #ifndef NDEBUG
     std::string err;
     llvm::raw_string_ostream os(err);
@@ -115,8 +146,41 @@ public:
 private:
   const SModule &module_;
   Interner &interner_;
+  const SourceManager &sm_;
   std::unique_ptr<llvm::LLVMContext> ctx_;
   std::unique_ptr<llvm::Module> mod_;
+  // DWARF debug-info state. dib_ is constructed at the top of run().
+  // cu_ is the single DICompileUnit; per-file DIFiles are cached in
+  // file_cache_ on first use, so multi-file projects produce one
+  // DIFile per source.
+  std::unique_ptr<llvm::DIBuilder> dib_;
+  llvm::DICompileUnit *cu_ = nullptr;
+  std::unordered_map<u32, llvm::DIFile *> file_cache_;
+
+  // Look up (or build) a DIFile for the given SourceManager file id.
+  // Returns nullptr when the id is invalid or refers to an unloaded
+  // file — callers fall back to the compile unit's file or skip
+  // attaching debug info.
+  llvm::DIFile *file_for(u32 file_id) {
+    if (file_id == 0 || file_id > sm_.file_count())
+      return nullptr;
+    auto it = file_cache_.find(file_id);
+    if (it != file_cache_.end())
+      return it->second;
+    const std::string &path = sm_.path(file_id);
+    // Split into directory + filename so the DIFile records both
+    // halves separately, which is what DWARF consumers expect.
+    std::string dir = ".";
+    std::string filename = path;
+    auto slash = path.find_last_of('/');
+    if (slash != std::string::npos) {
+      dir = path.substr(0, slash);
+      filename = path.substr(slash + 1);
+    }
+    llvm::DIFile *f = dib_->createFile(filename, dir);
+    file_cache_[file_id] = f;
+    return f;
+  }
 
   // String literal pool: symbol id → owning GlobalVariable.
   struct StrEntry {
@@ -1051,8 +1115,9 @@ private:
 
 } // namespace
 
-EmittedModule emit_llvm(const SModule &module, Interner &interner) {
-  Lowerer l(module, interner);
+EmittedModule emit_llvm(const SModule &module, Interner &interner,
+                        const SourceManager &sm) {
+  Lowerer l(module, interner, sm);
   return l.run();
 }
 

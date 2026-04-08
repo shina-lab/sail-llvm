@@ -5,6 +5,7 @@
 
 #include "ir/sir.h"
 #include "support/intern.h"
+#include "support/source_manager.h"
 
 namespace llvm {
 class LLVMContext;
@@ -20,8 +21,12 @@ struct EmittedModule {
   std::unique_ptr<llvm::Module> mod;
 };
 
-// Build an llvm::Module from the given SModule.
-EmittedModule emit_llvm(const SModule &module, Interner &interner);
+// Build an llvm::Module from the given SModule. The SourceManager is
+// used to attach DWARF debug-info metadata (DICompileUnit / DIFile /
+// DISubprogram / DILocation) so generated objects can be inspected with
+// addr2line, gdb, ASan, etc.
+EmittedModule emit_llvm(const SModule &module, Interner &interner,
+                        const SourceManager &sm);
 
 } // namespace sail
 
