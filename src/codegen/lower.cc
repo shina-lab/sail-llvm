@@ -162,8 +162,7 @@ private:
     case SKind::Vector: {
       u32 n = t.width ? t.width : 1;
       SType e = (t.elems && t.n_elems > 0) ? t.elems[0] : st(SKind::FInt, 64);
-      e = value_sty(e);
-      return llvm::ArrayType::get(llvm_type(e, /*for_value=*/true), n);
+      return llvm::ArrayType::get(value_llvm_type(e), n);
     }
     case SKind::Tuple: {
       u32 n = t.n_elems;
@@ -171,11 +170,8 @@ private:
         n = 0;
       std::vector<llvm::Type *> fields;
       fields.reserve(n);
-      for (u32 i = 0; i < n; i++) {
-        SType e = t.elems[i];
-        e = value_sty(e);
-        fields.push_back(llvm_type(e, /*for_value=*/true));
-      }
+      for (u32 i = 0; i < n; i++)
+        fields.push_back(value_llvm_type(t.elems[i]));
       return llvm::StructType::get(*ctx_, fields);
     }
     case SKind::Union:
@@ -244,11 +240,8 @@ private:
   llvm::StructType *variant_payload_type(const std::vector<SType> &fields) {
     std::vector<llvm::Type *> ll_fields;
     ll_fields.reserve(fields.size());
-    for (const SType &f : fields) {
-      SType ft = f;
-      ft = value_sty(ft);
-      ll_fields.push_back(llvm_type(ft, /*for_value=*/true));
-    }
+    for (const SType &f : fields)
+      ll_fields.push_back(value_llvm_type(f));
     return llvm::StructType::get(*ctx_, ll_fields);
   }
 
@@ -429,9 +422,7 @@ private:
 
   void emit_register_globals() {
     for (const auto &r : module_.registers) {
-      SType rt = r.ty;
-      rt = value_sty(rt);
-      llvm::Type *ty = llvm_type(rt, /*for_value=*/true);
+      llvm::Type *ty = value_llvm_type(r.ty);
       auto *init = llvm::Constant::getNullValue(ty);
       new llvm::GlobalVariable(*mod_, ty, /*isConstant=*/false,
                                llvm::GlobalValue::ExternalLinkage, init,
@@ -451,9 +442,8 @@ private:
       return it->second;
     std::vector<llvm::Type *> params;
     params.reserve(param_tys.size());
-    for (const SType &p : param_tys) {
-      params.push_back(llvm_type(p, /*for_value=*/true));
-    }
+    for (const SType &p : param_tys)
+      params.push_back(value_llvm_type(p));
     auto *fty = llvm::FunctionType::get(llvm_type(ret_ty), params,
                                         /*isVarArg=*/false);
     auto *fn = llvm::Function::Create(fty, llvm::GlobalValue::ExternalLinkage,
@@ -522,9 +512,8 @@ private:
       for (auto &arg : F->args()) {
         ValueId vid = ValueId(i);
         // Coerce to the SIR-declared type if it differs (Unit→i64).
-        SType pty =
-            (i < fn.param_tys.size()) ? fn.param_tys[i] : st(SKind::FInt, 64);
-        pty = value_sty(pty);
+        SType pty = value_sty((i < fn.param_tys.size()) ? fn.param_tys[i]
+                                                        : st(SKind::FInt, 64));
         value_map_[vid] = &arg;
         sty_[vid] = pty;
         i++;
@@ -533,9 +522,8 @@ private:
 
     // Hoist entry-block allocas.
     for (const auto &a : fn.entry_allocas) {
-      SType aty = a.ty;
-      aty = value_sty(aty);
-      llvm::Value *v = b.CreateAlloca(llvm_type(aty, /*for_value=*/true));
+      SType aty = value_sty(a.ty);
+      llvm::Value *v = b.CreateAlloca(value_llvm_type(aty));
       value_map_[a.result] = v;
       sty_[a.result] = aty;
     }
@@ -705,9 +693,7 @@ private:
       break;
     }
     case IKind::Neg: {
-      SType ty = sty_for(i.args[0]);
-      ty = value_sty(ty);
-      llvm::Type *ity = llvm_type(ty, /*for_value=*/true);
+      llvm::Type *ity = value_llvm_type(sty_for(i.args[0]));
       llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
       value_map_[i.result] = b.CreateNeg(a);
       break;
@@ -716,7 +702,7 @@ private:
       SType ty = sty_for(i.args[0]);
       if (ty.k == SKind::Unit)
         ty = st(SKind::Bool);
-      llvm::Type *ity = llvm_type(ty, /*for_value=*/true);
+      llvm::Type *ity = value_llvm_type(ty);
       llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
       value_map_[i.result] = b.CreateNot(a);
       break;
@@ -735,9 +721,7 @@ private:
         } else {
           // Varargs slot or unknown — pick the value's apparent type
           // from sty_, then promote i1→i32 to mimic C calling.
-          SType at = sty_for(i.args[k]);
-          at = value_sty(at);
-          want = llvm_type(at, /*for_value=*/true);
+          want = value_llvm_type(sty_for(i.args[k]));
           if (want->isIntegerTy(1)) {
             want = llvm::Type::getInt32Ty(*ctx_);
           }
@@ -789,18 +773,16 @@ private:
     case IKind::ZExt:
     case IKind::SExt:
     case IKind::Trunc: {
-      SType src_ty = sty_for(i.args[0]);
-      src_ty = value_sty(src_ty);
-      SType dst_ty = i.ty;
-      dst_ty = value_sty(dst_ty);
+      SType src_ty = value_sty(sty_for(i.args[0]));
+      SType dst_ty = value_sty(i.ty);
       u32 sw = type_width(src_ty);
       u32 dw = type_width(dst_ty);
-      llvm::Type *dt = llvm_type(dst_ty, /*for_value=*/true);
+      llvm::Type *dt = value_llvm_type(dst_ty);
       if (sw == 0 || dw == 0) {
         value_map_[i.result] = llvm::Constant::getNullValue(dt);
         break;
       }
-      llvm::Type *srct = llvm_type(src_ty, /*for_value=*/true);
+      llvm::Type *srct = value_llvm_type(src_ty);
       llvm::Value *v = val_for(i.args[0], srct);
       v = coerce_to(b, v, srct);
       if (sw == dw) {
@@ -825,7 +807,7 @@ private:
       if (vty.k == SKind::Unit)
         vty = i.ty;
       vty = value_sty(vty);
-      llvm::Type *vt = llvm_type(vty, /*for_value=*/true);
+      llvm::Type *vt = value_llvm_type(vty);
       llvm::Value *val = val_for(i.args[1], vt);
       if (is_int_kind(vty.k))
         val = coerce_to(b, val, vt);
@@ -834,10 +816,9 @@ private:
       break;
     }
     case IKind::Load: {
-      SType lty = i.ty;
-      lty = value_sty(lty);
+      SType lty = value_sty(i.ty);
       sty_[i.result] = lty;
-      llvm::Type *lt = llvm_type(lty, /*for_value=*/true);
+      llvm::Type *lt = value_llvm_type(lty);
       llvm::Value *ptr = val_for(i.args[0], llvm::PointerType::get(*ctx_, 0));
       value_map_[i.result] = b.CreateLoad(lt, ptr);
       break;
