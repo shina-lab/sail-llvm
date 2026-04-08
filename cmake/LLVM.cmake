@@ -1,9 +1,13 @@
 # Locate LLVM 22 for in-process codegen.
 #
-# Strategy:
-#   1. Try find_package(LLVM 22 CONFIG) — picks up a system install or any
+# Strategy (in order — first match wins):
+#   1. If a previous configure already installed the source-build fallback
+#      under ${CMAKE_BINARY_DIR}/_deps/llvm/install, use it directly.
+#      This must come before any other find_package call: see the long
+#      comment on the imported-target poisoning issue below.
+#   2. Try find_package(LLVM 22 CONFIG) — picks up a system install or any
 #      directory the user has put on CMAKE_PREFIX_PATH / LLVM_DIR.
-#   2. If that fails, download and build llvmorg-22.1.3 from source at
+#   3. If that fails, download and build llvmorg-22.1.3 from source at
 #      *configure* time (so its installed LLVMConfig.cmake is available
 #      for find_package), and then use the same find_package path.
 #
@@ -39,7 +43,36 @@ function(_sail_define_llvm_target)
   add_library(sail::llvm ALIAS sail_llvm)
 endfunction()
 
-# 1. System / user-pointed install --------------------------------------
+# Paths for the source-build fallback. Defined up front so we can check
+# whether a previous configure already populated the local install before
+# touching find_package at all (see below).
+set(_sail_llvm_prefix    ${CMAKE_BINARY_DIR}/_deps/llvm)
+set(_sail_llvm_src       ${_sail_llvm_prefix}/src)
+set(_sail_llvm_build     ${_sail_llvm_prefix}/build)
+set(_sail_llvm_install   ${_sail_llvm_prefix}/install)
+set(_sail_llvm_tarball   ${_sail_llvm_prefix}/llvm-project-${SAIL_LLVM_FALLBACK_VERSION}.src.tar.xz)
+set(_sail_llvm_url
+    "https://github.com/llvm/llvm-project/releases/download/llvmorg-${SAIL_LLVM_FALLBACK_VERSION}/llvm-project-${SAIL_LLVM_FALLBACK_VERSION}.src.tar.xz")
+set(_sail_llvm_cmake_dir ${_sail_llvm_install}/lib/cmake/llvm)
+
+# 1. Cached local fallback build --------------------------------------
+# If a previous configure already built and installed LLVM under
+# ${_sail_llvm_prefix}, prefer it unconditionally and skip any system
+# find_package. This is critical: LLVMConfig.cmake guards its imported
+# targets with `if(NOT TARGET LLVMCore)`, so if we let find_package see
+# a system LLVM first, the imported targets bake in the system paths
+# and a *later* find_package(... PATHS local) call cannot replace them
+# — only the plain variables (LLVM_INCLUDE_DIRS etc.) get updated.
+# That mismatch produces builds where headers come from the local
+# install but the link line points at the system libs.
+if(EXISTS ${_sail_llvm_cmake_dir}/LLVMConfig.cmake)
+  find_package(LLVM CONFIG REQUIRED PATHS ${_sail_llvm_cmake_dir} NO_DEFAULT_PATH)
+  message(STATUS "using cached fallback LLVM ${LLVM_PACKAGE_VERSION} at ${LLVM_DIR}")
+  _sail_define_llvm_target()
+  return()
+endif()
+
+# 2. System / user-pointed install ------------------------------------
 # LLVM ships an LLVMConfigVersion.cmake that only marks itself compatible
 # when the *minor* version matches exactly, so passing "22" via
 # find_package(... 22 CONFIG) would reject 22.1.x. Drop the constraint
@@ -52,7 +85,7 @@ if(LLVM_FOUND AND NOT LLVM_PACKAGE_VERSION VERSION_LESS "22")
   return()
 endif()
 
-# 2. Source-build fallback (configure-time) -----------------------------
+# 3. Source-build fallback (configure-time) ---------------------------
 if(LLVM_FOUND)
   message(STATUS
     "found LLVM ${LLVM_PACKAGE_VERSION} but it is older than 22; "
@@ -67,15 +100,6 @@ endif()
 # Forget any previous (incompatible) find_package result before retrying.
 unset(LLVM_FOUND)
 unset(LLVM_DIR CACHE)
-
-set(_sail_llvm_prefix    ${CMAKE_BINARY_DIR}/_deps/llvm)
-set(_sail_llvm_src       ${_sail_llvm_prefix}/src)
-set(_sail_llvm_build     ${_sail_llvm_prefix}/build)
-set(_sail_llvm_install   ${_sail_llvm_prefix}/install)
-set(_sail_llvm_tarball   ${_sail_llvm_prefix}/llvm-project-${SAIL_LLVM_FALLBACK_VERSION}.src.tar.xz)
-set(_sail_llvm_url
-    "https://github.com/llvm/llvm-project/releases/download/llvmorg-${SAIL_LLVM_FALLBACK_VERSION}/llvm-project-${SAIL_LLVM_FALLBACK_VERSION}.src.tar.xz")
-set(_sail_llvm_cmake_dir ${_sail_llvm_install}/lib/cmake/llvm)
 
 file(MAKE_DIRECTORY ${_sail_llvm_prefix})
 
