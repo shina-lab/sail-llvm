@@ -282,8 +282,6 @@ struct Decl {
   u32 n_enum_vars = 0;
   UnionVariant *union_vars = nullptr;
   u32 n_union_vars = 0;
-  // Pragma payload
-  Symbol pragma_text;
   // Bitfield payload (DeclKind::Bitfield).
   // bf_width is the underlying bits(N) width.
   // bf_field_names / bf_field_hi / bf_field_lo are parallel arrays.
