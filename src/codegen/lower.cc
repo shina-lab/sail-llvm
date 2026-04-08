@@ -156,6 +156,82 @@ private:
   std::unique_ptr<llvm::DIBuilder> dib_;
   llvm::DICompileUnit *cu_ = nullptr;
   std::unordered_map<u32, llvm::DIFile *> file_cache_;
+  // Placeholder DIBasicType used by DISubroutineType. We don't track
+  // real Sail types in DWARF yet (Step 5 of the debug-info plan), so
+  // every parameter / return slot points at this single i64.
+  llvm::DIBasicType *placeholder_ty_ = nullptr;
+  // The DISubprogram for the function currently being emitted, so the
+  // per-instruction set_builder_loc helper can scope DILocations to it
+  // in Step 4. Reset on every emit_function entry.
+  llvm::DISubprogram *cur_sp_ = nullptr;
+
+  // Cached i64 placeholder DIBasicType. Real per-parameter / per-local
+  // DWARF type descriptors are Step 5; until then every type slot in a
+  // DISubroutineType points at this one node.
+  llvm::DIBasicType *placeholder_di_type() {
+    if (!placeholder_ty_)
+      placeholder_ty_ =
+          dib_->createBasicType("i64", 64, llvm::dwarf::DW_ATE_signed);
+    return placeholder_ty_;
+  }
+
+  // Build a DISubprogram for the LLVM function `F` whose source comes
+  // from `fn`. The subprogram is attached to F via setSubprogram and
+  // returned so the caller can stash it on cur_sp_ for use by the
+  // per-instruction loc plumbing in Step 4.
+  llvm::DISubprogram *make_subprogram(llvm::Function *F, const SFunction &fn) {
+    // Pick the first instruction with a valid loc as the function's
+    // declaration line. Fall back to entry allocas, then to (1, 1) of
+    // the compile unit's file.
+    SourceLoc decl_loc;
+    for (const auto &i : fn.entry_allocas) {
+      if (i.loc.valid()) {
+        decl_loc = i.loc;
+        break;
+      }
+    }
+    if (!decl_loc.valid()) {
+      for (const auto &i : fn.instrs) {
+        if (i.loc.valid()) {
+          decl_loc = i.loc;
+          break;
+        }
+      }
+    }
+    llvm::DIFile *file = nullptr;
+    u32 line = 1;
+    if (decl_loc.valid()) {
+      file = file_for(decl_loc.file());
+      u32 col = 0;
+      sm_.loc_to_line_col(decl_loc, &line, &col);
+    }
+    if (!file) {
+      // Fall back to the compile unit's anchor file. cu_->getFile()
+      // is always non-null because we built one synthetic <unknown>
+      // file for the no-source case in run().
+      file = cu_->getFile();
+    }
+    // DISubroutineType placeholder: one i64 element. The first slot
+    // is the return type, the rest would be parameters — we keep it
+    // minimal until Step 5 wires real type descriptors.
+    llvm::Metadata *type_array[] = {placeholder_di_type()};
+    llvm::DISubroutineType *sty =
+        dib_->createSubroutineType(dib_->getOrCreateTypeArray(type_array));
+    // The unmangled Sail name isn't recoverable from SFunction post-
+    // specialization (multiple specs share the same source name but
+    // have distinct mangled names). Use the mangled name as both
+    // until a parallel-stable mapping exists.
+    llvm::StringRef name = F->getName();
+    llvm::DISubprogram::DISPFlags spflags =
+        llvm::DISubprogram::SPFlagDefinition;
+    if (F->hasInternalLinkage())
+      spflags |= llvm::DISubprogram::SPFlagLocalToUnit;
+    llvm::DISubprogram *sp =
+        dib_->createFunction(cu_, name, name, file, line, sty, line,
+                             llvm::DINode::FlagPrototyped, spflags);
+    F->setSubprogram(sp);
+    return sp;
+  }
 
   // Look up (or build) a DIFile for the given SourceManager file id.
   // Returns nullptr when the id is invalid or refers to an unloaded
@@ -653,6 +729,12 @@ private:
 
     value_map_.clear();
     sty_.clear();
+
+    // Attach a DISubprogram so per-instruction DILocation nodes (Step 4)
+    // have a scope to point at, and so that addr2line / gdb / ASan
+    // backtraces resolve this function back to its source file. The
+    // declaration line comes from the first SInstr with a valid loc.
+    cur_sp_ = make_subprogram(F, fn);
 
     auto *entry = llvm::BasicBlock::Create(*ctx_, "entry", F);
     llvm::IRBuilder<> b(entry);
