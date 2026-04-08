@@ -26,9 +26,7 @@ enum class NExpKind : u8 {
   Sub,
   Mul,
   Neg,
-  Pow2,
   App,
-  Times2,
 };
 
 struct NExp {

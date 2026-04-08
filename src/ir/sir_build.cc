@@ -1249,22 +1249,6 @@ private:
       *out = -a;
       return true;
     }
-    case NExpKind::Pow2: {
-      i64 a;
-      if (!eval_nexp(n->l, &a))
-        return false;
-      if (a < 0 || a >= 63)
-        return false;
-      *out = i64(1) << a;
-      return true;
-    }
-    case NExpKind::Times2: {
-      i64 a;
-      if (!eval_nexp(n->l, &a))
-        return false;
-      *out = a * 2;
-      return true;
-    }
     case NExpKind::App:
     default:
       return false;
