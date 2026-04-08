@@ -1476,6 +1476,23 @@ private:
                               src.k == SKind::Union || src.k == SKind::List)) {
       return v;
     }
+    // Pointer-shaped values (Str, List) ↔ FInt(64): pass the value
+    // through unchanged at the SIR level. The codegen layer's
+    // coerce_to handles the actual ptrtoint / inttoptr at the LLVM
+    // level when the value flows into a slot of the wrong LLVM type.
+    // Without this, list cells that hold strings (or any pointer)
+    // get the source value zeroed when sail_list_cons coerces the
+    // head to FInt(64), and downstream list_head + use returns garbage.
+    bool src_ptr = (src.k == SKind::Str || src.k == SKind::List);
+    bool target_ptr = (target.k == SKind::Str || target.k == SKind::List);
+    bool target_i64 =
+        (target.k == SKind::FInt && (target.width == 64 || target.width == 0));
+    bool src_i64 =
+        (src.k == SKind::FInt && (src.width == 64 || src.width == 0));
+    if ((src_ptr && target_i64) || (src_i64 && target_ptr) ||
+        (src_ptr && target_ptr)) {
+      return v;
+    }
     u32 sw = width_of(src);
     if (sw == 0) {
       u32 w = tw ? tw : 64;
