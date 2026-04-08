@@ -2717,12 +2717,26 @@ private:
           i.args = vals;
           return emit(std::move(i));
         }
-        // Reorder source fields by struct declaration index.
+        // Reorder source fields by struct declaration index. For
+        // each field, push the declared field type as the expected
+        // type so a nested StructLit field initializer picks up the
+        // right struct identity (instead of falling through to the
+        // anonymous-tuple fallback).
         std::vector<ValueId> vals(si->field_names.size(), kInvalidValue);
         for (uint32_t i = 0; i < e->n_fields; i++) {
           auto it = si->field_index.find(e->fields[i].name.id);
           if (it == si->field_index.end()) continue;
-          vals[it->second] = lower_expr(e->fields[i].value);
+          uint32_t fidx = it->second;
+          SType expected = (fidx < si->field_types.size())
+                               ? lower_type_into(out_, si->field_types[fidx])
+                               : st(SKind::Unit);
+          bool pushed_inner = false;
+          if (expected.k != SKind::Unit) {
+            expected_ty_stack_.push_back(expected);
+            pushed_inner = true;
+          }
+          vals[fidx] = lower_expr(e->fields[i].value);
+          if (pushed_inner) expected_ty_stack_.pop_back();
         }
         // Fill missing fields and coerce each one to the field's LLVM
         // type so insertvalue gets matching widths.
