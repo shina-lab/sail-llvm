@@ -66,6 +66,26 @@ Type *lower_struct_as_tuple(const StructInfo &si, u32 name_id, Arena &a) {
   return t;
 }
 
+// Resolve a bare type-constructor name against the struct and union
+// registries. Returns the lowered Type or nullptr if the name isn't a
+// struct or union. Shared between TypeNodeKind::Named and ::App. The
+// union check returns a TypeKind::Union pointing at the UnionInfo
+// entry — see the Named case below for the rationale on this shape.
+Type *resolve_struct_or_union(u32 name_id, Arena &a,
+                              const ElaboratedProgram *prog) {
+  auto sit = prog->structs.find(name_id);
+  if (sit != prog->structs.end()) {
+    return lower_struct_as_tuple(sit->second, name_id, a);
+  }
+  auto uit = prog->unions.find(name_id);
+  if (uit != prog->unions.end()) {
+    Type *t = make_simple(a, TypeKind::Union);
+    t->struct_name_id = name_id;
+    return t;
+  }
+  return nullptr;
+}
+
 Type *lower_type_node(const TypeNode *tn, Arena &a,
                       const ElaboratedProgram *prog = nullptr) {
   if (!tn) return make_simple(a, TypeKind::Unknown);
@@ -144,21 +164,7 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
         if (ait != prog->type_aliases.end()) {
           return lower_type_node(ait->second, a, prog);
         }
-        auto it = prog->structs.find(tn->name.id);
-        if (it != prog->structs.end()) {
-          return lower_struct_as_tuple(it->second, tn->name.id, a);
-        }
-        auto uit = prog->unions.find(tn->name.id);
-        if (uit != prog->unions.end()) {
-          // Tagged union: the real per-variant payload layout is held in
-          // prog->unions and lowered into SIR by the builder. We surface
-          // the named type here as TypeKind::Union with struct_name_id
-          // pointing at the UnionInfo entry. The old representation
-          // (Tuple with `1 + max_payload` i64 slots) forced every payload
-          // through an i64 slot, which silently truncated wide bitvectors
-          // and zeroed out aggregate payloads.
-          Type *t = make_simple(a, TypeKind::Union);
-          t->struct_name_id = tn->name.id;
+        if (Type *t = resolve_struct_or_union(tn->name.id, a, prog)) {
           return t;
         }
         // Could be an enum: lower as Int
@@ -176,15 +182,8 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
       // This loses information for aggregate-payload uses but is
       // correct for every scalar use found in sail-x86.
       if (prog && tn->name.valid()) {
-        auto uit = prog->unions.find(tn->name.id);
-        if (uit != prog->unions.end()) {
-          Type *t = make_simple(a, TypeKind::Union);
-          t->struct_name_id = tn->name.id;
+        if (Type *t = resolve_struct_or_union(tn->name.id, a, prog)) {
           return t;
-        }
-        auto sit = prog->structs.find(tn->name.id);
-        if (sit != prog->structs.end()) {
-          return lower_struct_as_tuple(sit->second, tn->name.id, a);
         }
       }
       return make_simple(a, TypeKind::Unknown);
