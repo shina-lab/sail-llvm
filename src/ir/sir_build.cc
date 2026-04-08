@@ -3159,10 +3159,6 @@ private:
                   *out_st = st(SKind::FBits, u32(tn->bits_width));
                   return true;
                 }
-                if (tn->kind == TypeNodeKind::Bool) {
-                  *out_st = st(SKind::Bool);
-                  return true;
-                }
                 return false;
               };
               if (rt->kind == TypeNodeKind::Bits && rt->width_nexp) {
