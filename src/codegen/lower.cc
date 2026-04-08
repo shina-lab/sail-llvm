@@ -313,10 +313,7 @@ private:
                                                         ValueId idx_vid) {
     llvm::Type *vec_llvm = llvm_type(vec_ty);
     llvm::Type *i64 = llvm::Type::getInt64Ty(*ctx_);
-    llvm::Value *vec_val = val_for(vec_vid, vec_llvm);
-    if (vec_val->getType() != vec_llvm) {
-      vec_val = llvm::UndefValue::get(vec_llvm);
-    }
+    llvm::Value *vec_val = as_or_undef(val_for(vec_vid, vec_llvm), vec_llvm);
     llvm::Value *idx = coerce_to(b, val_for(idx_vid, i64), i64);
     llvm::Value *slot = b.CreateAlloca(vec_llvm);
     b.CreateStore(vec_val, slot);
@@ -336,6 +333,28 @@ private:
     if (size_t(variant_tag) >= it->second.size())
       return nullptr;
     return &it->second[size_t(variant_tag)];
+  }
+
+  // Coerce a value into a target aggregate-element type. Integer fields
+  // get a width-correcting zext/trunc; other types pass through if they
+  // already match, otherwise fall back to a null of the target type so
+  // insertvalue stays well-typed. Used by MakeTuple / VecLit / VecUpdate
+  // / UnionMake when shoving SSA values into struct or array slots.
+  llvm::Value *coerce_field(llvm::IRBuilder<> &b, llvm::Value *v,
+                            llvm::Type *ft) {
+    if (ft->isIntegerTy())
+      return coerce_to(b, v, ft);
+    if (v->getType() != ft)
+      return llvm::Constant::getNullValue(ft);
+    return v;
+  }
+
+  // Pass v through unchanged if its type already matches `expected`,
+  // otherwise return an UndefValue of `expected`. Used by sites that
+  // want to extract fields out of a tuple/union value but can't do so
+  // safely if the value's apparent type drifted from what we expect.
+  llvm::Value *as_or_undef(llvm::Value *v, llvm::Type *expected) {
+    return v->getType() == expected ? v : llvm::UndefValue::get(expected);
   }
 
   // Coerce v to type want by inserting zext/trunc/bitcast/null as needed.
@@ -854,12 +873,7 @@ private:
         if (k >= st_ty->getNumElements())
           break;
         llvm::Type *ft = st_ty->getElementType(k);
-        llvm::Value *v = val_for(i.args[k], ft);
-        if (ft->isIntegerTy()) {
-          v = coerce_to(b, v, ft);
-        } else if (v->getType() != ft) {
-          v = llvm::Constant::getNullValue(ft);
-        }
+        llvm::Value *v = coerce_field(b, val_for(i.args[k], ft), ft);
         agg = b.CreateInsertValue(agg, v, k);
       }
       value_map_[i.result] = agg;
@@ -873,9 +887,7 @@ private:
         break;
       }
       llvm::Type *st_ty = llvm_type(src_ty);
-      llvm::Value *src = val_for(i.args[0], st_ty);
-      if (src->getType() != st_ty)
-        src = llvm::UndefValue::get(st_ty);
+      llvm::Value *src = as_or_undef(val_for(i.args[0], st_ty), st_ty);
       value_map_[i.result] = b.CreateExtractValue(src, (unsigned)i.int_val);
       break;
     }
@@ -917,14 +929,7 @@ private:
       for (u32 k = 0; k < i.args.size(); k++) {
         if (k >= arr_ty->getNumElements())
           break;
-        llvm::Value *v = val_for(i.args[k], et);
-        if (et->isIntegerTy()) {
-          v = coerce_to(b, v, et);
-        } else if (v->getType() != et) {
-          // Aggregate element with a type mismatch — substitute a
-          // null of the expected type so insertvalue stays well-typed.
-          v = llvm::Constant::getNullValue(et);
-        }
+        llvm::Value *v = coerce_field(b, val_for(i.args[k], et), et);
         agg = b.CreateInsertValue(agg, v, k);
       }
       value_map_[i.result] = agg;
@@ -946,12 +951,8 @@ private:
       llvm::Type *vec_llvm = llvm_type(vec_ty);
       llvm::Type *elem_llvm = value_llvm_type(elem_ty);
       auto [slot, gep] = vec_elem_slot(b, vec_ty, i.args[0], i.args[1]);
-      llvm::Value *new_val = val_for(i.args[2], elem_llvm);
-      if (elem_llvm->isIntegerTy()) {
-        new_val = coerce_to(b, new_val, elem_llvm);
-      } else if (new_val->getType() != elem_llvm) {
-        new_val = llvm::Constant::getNullValue(elem_llvm);
-      }
+      llvm::Value *new_val =
+          coerce_field(b, val_for(i.args[2], elem_llvm), elem_llvm);
       b.CreateStore(new_val, gep);
       value_map_[i.result] = b.CreateLoad(vec_llvm, slot);
       break;
@@ -981,16 +982,11 @@ private:
         llvm::Value *agg = llvm::UndefValue::get(vt);
         for (u32 k = 0; k < i.args.size() && k < vt->getNumElements(); k++) {
           llvm::Type *ft = vt->getElementType(k);
-          llvm::Value *v = val_for(i.args[k], ft);
-          if (ft->isIntegerTy()) {
-            v = coerce_to(b, v, ft);
-          } else if (v->getType() != ft) {
-            // Aggregate field type mismatch: fall back to a null of
-            // the field type so insertvalue stays well-typed. Real
-            // mismatches here indicate a sir_build/codegen disagreement
-            // about variant layout and would surface as test failures.
-            v = llvm::Constant::getNullValue(ft);
-          }
+          // Aggregate field type mismatch falls back to a null of the
+          // field type so insertvalue stays well-typed. Real mismatches
+          // here would indicate a sir_build/codegen disagreement about
+          // variant layout and would surface as test failures.
+          llvm::Value *v = coerce_field(b, val_for(i.args[k], ft), ft);
           agg = b.CreateInsertValue(agg, v, k);
         }
         // Bitcast the payload buffer pointer (the [N x i8] array
@@ -1008,18 +1004,14 @@ private:
     case IKind::UnionTag: {
       SType union_ty = sty_for(i.args[0]);
       llvm::StructType *storage = union_storage_type(union_ty.struct_name_id);
-      llvm::Value *uv = val_for(i.args[0], storage);
-      if (uv->getType() != storage)
-        uv = llvm::UndefValue::get(storage);
+      llvm::Value *uv = as_or_undef(val_for(i.args[0], storage), storage);
       value_map_[i.result] = b.CreateExtractValue(uv, 0);
       break;
     }
     case IKind::UnionGetField: {
       SType union_ty = sty_for(i.args[0]);
       llvm::StructType *storage = union_storage_type(union_ty.struct_name_id);
-      llvm::Value *uv = val_for(i.args[0], storage);
-      if (uv->getType() != storage)
-        uv = llvm::UndefValue::get(storage);
+      llvm::Value *uv = as_or_undef(val_for(i.args[0], storage), storage);
       // Materialise the union value into stack memory so we can take
       // a pointer to its payload buffer and reload through the
       // variant's struct type.
