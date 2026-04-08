@@ -2269,6 +2269,49 @@ private:
     }
   }
 
+  // Lower a list of MatchArms (`Match` arms or `Try`'s catch arms) by
+  // walking each one as a (test, bind, guard?, body, store, br join)
+  // chain. Saves and restores `locals_` around the loop so bindings
+  // introduced in one arm don't leak into the next or back into the
+  // surrounding scope. When `result_slot` is valid, each arm body's
+  // value is coerced to `result_ty` and stored there so the join block
+  // can load a single result; pass `kInvalidValue` for arms whose
+  // values are unused (statement-form Try / Match).
+  void dispatch_match_arms(MatchArm *arms, u32 n_arms, ValueId scrut,
+                           SType scrut_ty, ValueId result_slot, SType result_ty,
+                           u32 bb_join) {
+    auto saved_locals = locals_;
+    for (u32 i = 0; i < n_arms; i++) {
+      MatchArm *a = &arms[i];
+      Pattern *p = a->pat;
+      if (!p)
+        continue;
+      locals_ = saved_locals;
+      u32 bb_arm = cur_->fresh_block();
+      u32 bb_next = cur_->fresh_block();
+      ValueId match_cond = test_pattern(p, scrut, scrut_ty);
+      emit_cond_br(match_cond, bb_arm, bb_next);
+      emit_label(bb_arm);
+      bind_pattern_locals(p, scrut, scrut_ty);
+      if (a->guard) {
+        ValueId g = lower_expr(a->guard);
+        u32 bb_armbody = cur_->fresh_block();
+        emit_cond_br(g, bb_armbody, bb_next);
+        emit_label(bb_armbody);
+      }
+      if (a->body) {
+        ValueId av = lower_expr(a->body);
+        if (result_slot != kInvalidValue && av != kInvalidValue) {
+          av = coerce(av, result_ty);
+          emit_store(result_slot, av, result_ty);
+        }
+      }
+      emit_br(bb_join);
+      emit_label(bb_next);
+    }
+    locals_ = saved_locals;
+  }
+
   ValueId lower_expr(Expr *e) {
     if (!e)
       return kInvalidValue;
@@ -4418,35 +4461,8 @@ private:
       // catch lists should be exhaustive via a wildcard arm).
       emit_label(bb_handler);
       ValueId payload = emit_load(payload_slot, st(SKind::FInt, 64));
-      auto saved_locals = locals_;
-      for (u32 i = 0; i < e->n_arms; i++) {
-        MatchArm *a = &e->arms[i];
-        if (!a->pat)
-          continue;
-        locals_ = saved_locals;
-        u32 bb_arm = cur_->fresh_block();
-        u32 bb_next = cur_->fresh_block();
-        ValueId cond = test_pattern(a->pat, payload, st(SKind::FInt, 64));
-        emit_cond_br(cond, bb_arm, bb_next);
-        emit_label(bb_arm);
-        bind_pattern_locals(a->pat, payload, st(SKind::FInt, 64));
-        if (a->guard) {
-          ValueId g = lower_expr(a->guard);
-          u32 bb_armbody = cur_->fresh_block();
-          emit_cond_br(g, bb_armbody, bb_next);
-          emit_label(bb_armbody);
-        }
-        if (a->body) {
-          ValueId av = lower_expr(a->body);
-          if (result_slot != kInvalidValue && av != kInvalidValue) {
-            av = coerce(av, result_ty);
-            emit_store(result_slot, av, result_ty);
-          }
-        }
-        emit_br(bb_join);
-        emit_label(bb_next);
-      }
-      locals_ = saved_locals;
+      dispatch_match_arms(e->arms, e->n_arms, payload, st(SKind::FInt, 64),
+                          result_slot, result_ty, bb_join);
       emit_br(bb_join);
       emit_label(bb_join);
       if (result_slot != kInvalidValue)
@@ -4621,38 +4637,8 @@ private:
       if (result_ty.k != SKind::Unit)
         slot = emit_alloca(result_ty);
       u32 bb_join = cur_->fresh_block();
-      // Save locals_ so each arm starts with the same scope and
-      // bindings introduced inside one arm don't leak into the
-      // next — that would create cross-block SSA references that
-      // violate dominance.
-      auto saved_locals = locals_;
-      for (u32 i = 0; i < e->n_arms; i++) {
-        MatchArm *a = &e->arms[i];
-        Pattern *p = a->pat;
-        if (!p)
-          continue;
-        locals_ = saved_locals;
-        u32 bb_arm = cur_->fresh_block();
-        u32 bb_next = cur_->fresh_block();
-        ValueId match_cond = test_pattern(p, scrut, scrut_ty);
-        emit_cond_br(match_cond, bb_arm, bb_next);
-        emit_label(bb_arm);
-        bind_pattern_locals(p, scrut, scrut_ty);
-        if (a->guard) {
-          ValueId g = lower_expr(a->guard);
-          u32 bb_armbody = cur_->fresh_block();
-          emit_cond_br(g, bb_armbody, bb_next);
-          emit_label(bb_armbody);
-        }
-        ValueId av = lower_expr(a->body);
-        if (slot != kInvalidValue && av != kInvalidValue) {
-          av = coerce(av, result_ty);
-          emit_store(slot, av, result_ty);
-        }
-        emit_br(bb_join);
-        emit_label(bb_next);
-      }
-      locals_ = saved_locals;
+      dispatch_match_arms(e->arms, e->n_arms, scrut, scrut_ty, slot, result_ty,
+                          bb_join);
       emit_br(bb_join);
       emit_label(bb_join);
       if (slot != kInvalidValue)
