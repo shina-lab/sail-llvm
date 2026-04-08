@@ -2398,12 +2398,11 @@ private:
       if (it != locals_.end())
         return it->second;
       // Register read: load from the global @<reg>.
-      auto rit = prog_.registers.find(e->name.id);
-      if (rit != prog_.registers.end()) {
-        SType rty = lower_type_into(out_, rit->second);
+      if (prog_.registers.find(e->name.id) != prog_.registers.end()) {
         // Registers whose declared type is Unit (unknown / vector /
         // unsupported) get a placeholder i64 layout — see the
         // emitter's matching fallback for global declarations.
+        SType rty = register_ty(e->name.id);
         if (rty.k == SKind::Unit)
           rty = st(SKind::FInt, 64);
         return emit_reg_load(e->name.id, rty);
