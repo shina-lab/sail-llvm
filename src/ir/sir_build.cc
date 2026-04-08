@@ -3284,7 +3284,101 @@ private:
           }
           return kInvalidValue;
         }
-        // Other LHS forms (Call setter) deferred.
+        // Setter-form assignment: f(args...) = rhs becomes a call
+        // f(args..., rhs). Used by Sail to desugar overloaded
+        // setters; sail-x86 uses it heavily for `v(reg) = ...`
+        // (where v is an overload set whose setter alternative
+        // takes the additional rhs arg).
+        if (lhs && lhs->kind == ExprKind::Call) {
+          // Pick the right callee. If lhs->name resolves to an
+          // overload set, we want the *setter* alternative — the one
+          // whose declared arity (after stripping leading
+          // implicit-numeric params) equals n_lhs_args + 1, with the
+          // last param matching the rhs's SIR type. The default
+          // overload picker in lower_expr's Call case picks by first
+          // arg type, which for sail-x86's
+          //   overload v = {read_gpr, write_gpr,
+          //                 read_gpr_ref, write_gpr_ref}
+          // returns the *getter* read_gpr_ref because both setters
+          // and getters share the GPRRef first arg.
+          Symbol callee_name = lhs->name;
+          {
+            auto oit = prog_.overloads.find(lhs->name.id);
+            if (oit != prog_.overloads.end()) {
+              uint32_t want_arity = lhs->n_children + 1;
+              for (uint32_t alt_id : oit->second) {
+                auto fit = prog_.globals.find(alt_id);
+                if (fit == prog_.globals.end() || !fit->second ||
+                    fit->second->kind != TypeKind::Fn) continue;
+                const Type *fn = fit->second;
+                // Source-level arity is stored in fd->n_params; we
+                // use the FunDef directly when available so we see
+                // the original count (including implicit params).
+                auto fdit = funcs_by_name_.find(alt_id);
+                uint32_t src_n = (fdit != funcs_by_name_.end())
+                                     ? fdit->second->n_params
+                                     : fn->n_children;
+                // Setter must (a) have exactly want_arity source
+                // params after stripping all leading implicits and
+                // (b) return unit.
+                uint32_t implicit_n = 0;
+                if (fdit != funcs_by_name_.end()) {
+                  // Look up the val spec TypeNode to count implicit
+                  // params. If we don't have it, assume 0.
+                  auto sit = prog_.fn_signature_node.find(alt_id);
+                  if (sit != prog_.fn_signature_node.end() &&
+                      sit->second &&
+                      sit->second->kind == TypeNodeKind::Fn &&
+                      sit->second->n_children == 1 &&
+                      sit->second->children[0] &&
+                      sit->second->children[0]->kind ==
+                          TypeNodeKind::Tuple) {
+                    const TypeNode *tup = sit->second->children[0];
+                    for (uint32_t k = 0; k < tup->n_children &&
+                                         tup->children[k] &&
+                                         tup->children[k]->kind ==
+                                             TypeNodeKind::Implicit;
+                         k++) {
+                      implicit_n++;
+                    }
+                  }
+                }
+                uint32_t effective = src_n - implicit_n;
+                if (effective != want_arity) continue;
+                // Return unit?
+                if (fn->result && fn->result->kind == TypeKind::Unit) {
+                  callee_name = Symbol{alt_id};
+                  break;
+                }
+              }
+            }
+          }
+          // Synthesize a new Expr* for the setter call. The Expr
+          // nodes leak (parser arena would be cleaner, but the SIR
+          // builder doesn't own one) — fine, lowering is one-shot.
+          static thread_local uint64_t setter_seq = 0;
+          char buf[40];
+          std::snprintf(buf, sizeof(buf), "$setter_rhs_%llu",
+                        (unsigned long long)(++setter_seq));
+          Symbol rhs_sym = interner_.intern(buf);
+          locals_[rhs_sym.id] = rhs;
+          uint32_t old_n = lhs->n_children;
+          Expr **new_args = new Expr *[old_n + 1];
+          for (uint32_t i = 0; i < old_n; i++) new_args[i] = lhs->children[i];
+          Expr *rhs_var = new Expr();
+          rhs_var->kind = ExprKind::Var;
+          rhs_var->name = rhs_sym;
+          rhs_var->range = lhs->range;
+          new_args[old_n] = rhs_var;
+          Expr *call = new Expr();
+          call->kind = ExprKind::Call;
+          call->name = callee_name;
+          call->n_children = old_n + 1;
+          call->children = new_args;
+          call->range = e->range;
+          (void)lower_expr(call);
+          return kInvalidValue;
+        }
         return kInvalidValue;
       }
       case ExprKind::Tuple: {
