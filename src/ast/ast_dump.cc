@@ -169,8 +169,6 @@ const char *type_node_kind_str(TypeNodeKind k) {
     return "IntLit";
   case TypeNodeKind::Vector:
     return "Vector";
-  case TypeNodeKind::FVector:
-    return "FVector";
   case TypeNodeKind::List:
     return "List";
   case TypeNodeKind::Atom:
@@ -273,8 +271,7 @@ struct Dumper {
         dump_type(t->result);
       }
     }
-    if (t->kind == TypeNodeKind::Vector || t->kind == TypeNodeKind::FVector ||
-        t->kind == TypeNodeKind::List) {
+    if (t->kind == TypeNodeKind::Vector || t->kind == TypeNodeKind::List) {
       out += "<";
       dump_type(t->elem);
       out += ">";

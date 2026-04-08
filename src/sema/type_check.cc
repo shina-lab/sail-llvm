@@ -147,8 +147,7 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     t->result = lower_type_node(tn->result, a, prog);
     return t;
   }
-  case TypeNodeKind::Vector:
-  case TypeNodeKind::FVector: {
+  case TypeNodeKind::Vector: {
     // vector(N, T) — fixed-size array. We track the length and one
     // element type. Length comes from the literal nexp constant if
     // available; otherwise default 0 (unknown).

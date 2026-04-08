@@ -55,7 +55,6 @@ enum class TypeNodeKind : u8 {
   Set,    // {8, 16, 32, 64}
   IntLit, // int(N)
   Vector,
-  FVector,
   List,
   Atom,
   Real,
