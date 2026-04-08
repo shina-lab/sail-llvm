@@ -942,11 +942,7 @@ private:
       mk.ty = cur_->return_ty;
       mk.args = {v, zero_payload, ok_status};
       ValueId ok = emit(std::move(mk));
-      SInstr retI;
-      retI.k = IKind::Ret;
-      retI.ty = cur_->return_ty;
-      retI.args = {ok};
-      cur_->instrs.push_back(std::move(retI));
+      emit_void(IKind::Ret, cur_->return_ty, {ok});
     }
     // Push the (possibly updated) return type back into the spec
     // cache so future call sites pick up the body-inferred type.
@@ -1105,6 +1101,28 @@ private:
     return r;
   }
 
+  // Build and emit an instruction whose only non-default fields are
+  // k/ty/args. Returns the fresh result id (or kInvalidValue for
+  // terminators / void-yielding opcodes — same semantics as emit()).
+  ValueId emit_op(IKind k, SType ty, std::vector<ValueId> args) {
+    SInstr i;
+    i.k = k;
+    i.ty = ty;
+    i.args = std::move(args);
+    return emit(std::move(i));
+  }
+
+  // Same as emit_op, but for opcodes that don't yield a result value
+  // (Ret / Store / terminators). The instruction is appended directly;
+  // no fresh ValueId is allocated.
+  void emit_void(IKind k, SType ty, std::vector<ValueId> args) {
+    SInstr i;
+    i.k = k;
+    i.ty = ty;
+    i.args = std::move(args);
+    cur_->instrs.push_back(std::move(i));
+  }
+
   ValueId emit_const_int(int64_t v, uint32_t width = 64) {
     SInstr i;
     i.k = IKind::ConstInt;
@@ -1133,11 +1151,7 @@ private:
           if (et.k == SKind::Unit) et = st(SKind::FInt, 64);
           args.push_back(emit_zero_of(et));
         }
-        SInstr mk;
-        mk.k = IKind::MakeTuple;
-        mk.ty = ty;
-        mk.args = std::move(args);
-        return emit(std::move(mk));
+        return emit_op(IKind::MakeTuple, ty, std::move(args));
       }
       case SKind::Str: {
         SInstr s;
@@ -1166,11 +1180,7 @@ private:
     mk.ty = cur_->return_ty;
     mk.args = {zero_v, payload, one};
     ValueId err = emit(std::move(mk));
-    SInstr ret;
-    ret.k = IKind::Ret;
-    ret.ty = cur_->return_ty;
-    ret.args = {err};
-    cur_->instrs.push_back(std::move(ret));
+    emit_void(IKind::Ret, cur_->return_ty, {err});
   }
 
   // Coerce a value to the given target SIR type by inserting zext /
@@ -1323,19 +1333,11 @@ private:
   }
 
   void emit_store(ValueId ptr, ValueId val, SType ty) {
-    SInstr i;
-    i.k = IKind::Store;
-    i.ty = ty;
-    i.args = {ptr, val};
-    cur_->instrs.push_back(std::move(i));
+    emit_void(IKind::Store, ty, {ptr, val});
   }
 
   ValueId emit_load(ValueId ptr, SType ty) {
-    SInstr i;
-    i.k = IKind::Load;
-    i.ty = ty;
-    i.args = {ptr};
-    return emit(std::move(i));
+    return emit_op(IKind::Load, ty, {ptr});
   }
 
   void emit_br(uint32_t target) {
@@ -1422,18 +1424,10 @@ private:
     ValueId shifted = scrut;
     if (lo > 0) {
       ValueId shamt = emit_const_int(int64_t(lo), total);
-      SInstr sh;
-      sh.k = IKind::LShr;
-      sh.ty = scrut_ty;
-      sh.args = {scrut, shamt};
-      shifted = emit(std::move(sh));
+      shifted = emit_op(IKind::LShr, scrut_ty, {scrut, shamt});
     }
     if (width == total) return shifted;
-    SInstr tr;
-    tr.k = IKind::Trunc;
-    tr.ty = st(SKind::FBits, width);
-    tr.args = {shifted};
-    return emit(std::move(tr));
+    return emit_op(IKind::Trunc, st(SKind::FBits, width), {shifted});
   }
 
   // Returns an i1 ValueId that's true iff the scrutinee matches the
@@ -1453,11 +1447,7 @@ private:
         if (eit != prog_.enum_variant_value.end()) {
           uint32_t w = scrut_ty.width ? scrut_ty.width : 64;
           ValueId k = emit_const_int(eit->second, w);
-          SInstr cmp;
-          cmp.k = IKind::ICmpEq;
-          cmp.ty = st(SKind::Bool);
-          cmp.args = {scrut, k};
-          return emit(std::move(cmp));
+          return emit_op(IKind::ICmpEq, st(SKind::Bool), {scrut, k});
         }
         auto uvr = prog_.union_variant_ref.find(p->name.id);
         if (uvr != prog_.union_variant_ref.end() &&
@@ -1469,11 +1459,7 @@ private:
           ext.ty = st(SKind::FInt, 64);
           ValueId tag = emit(std::move(ext));
           ValueId k = emit_const_int(uvr->second.tag);
-          SInstr cmp;
-          cmp.k = IKind::ICmpEq;
-          cmp.ty = st(SKind::Bool);
-          cmp.args = {tag, k};
-          return emit(std::move(cmp));
+          return emit_op(IKind::ICmpEq, st(SKind::Bool), {tag, k});
         }
         return emit_const_int(1, 1);
       }
@@ -1487,11 +1473,7 @@ private:
                                     : (scrut_ty.k == SKind::Bool ? 1 : 64);
         ValueId k = emit_const_int(p->int_val, w);
         ValueId s = coerce(scrut, scrut_ty);
-        SInstr cmp;
-        cmp.k = IKind::ICmpEq;
-        cmp.ty = st(SKind::Bool);
-        cmp.args = {s, k};
-        return emit(std::move(cmp));
+        return emit_op(IKind::ICmpEq, st(SKind::Bool), {s, k});
       }
       case PatKind::BitsLit: {
         if (scrut_ty.k != SKind::FInt && scrut_ty.k != SKind::FBits &&
@@ -1502,11 +1484,7 @@ private:
         tmp.kind = ExprKind::BitsLit;
         tmp.name = p->name;
         ValueId k = lower_expr(&tmp);
-        SInstr cmp;
-        cmp.k = IKind::ICmpEq;
-        cmp.ty = st(SKind::Bool);
-        cmp.args = {scrut, k};
-        return emit(std::move(cmp));
+        return emit_op(IKind::ICmpEq, st(SKind::Bool), {scrut, k});
       }
       case PatKind::StringLit: {
         // Compare via runtime sail_string_eq.
@@ -1522,11 +1500,7 @@ private:
         c.args = {scrut, k};
         ValueId raw = emit(std::move(c));
         ValueId zero = emit_const_int(0, 32);
-        SInstr cmp;
-        cmp.k = IKind::ICmpNe;
-        cmp.ty = st(SKind::Bool);
-        cmp.args = {raw, zero};
-        return emit(std::move(cmp));
+        return emit_op(IKind::ICmpNe, st(SKind::Bool), {raw, zero});
       }
       case PatKind::BoolLit: {
         if (scrut_ty.k != SKind::FInt && scrut_ty.k != SKind::FBits &&
@@ -1534,11 +1508,7 @@ private:
           return emit_const_int(0, 1);
         }
         ValueId k = emit_const_int(p->bool_val ? 1 : 0, 1);
-        SInstr cmp;
-        cmp.k = IKind::ICmpEq;
-        cmp.ty = st(SKind::Bool);
-        cmp.args = {scrut, k};
-        return emit(std::move(cmp));
+        return emit_op(IKind::ICmpEq, st(SKind::Bool), {scrut, k});
       }
       case PatKind::Constructor: {
         // Enum variant pattern: compare scrutinee against the variant tag.
@@ -1546,11 +1516,7 @@ private:
         if (eit != prog_.enum_variant_value.end() && p->n_children == 0) {
           uint32_t w = scrut_ty.width ? scrut_ty.width : 64;
           ValueId k = emit_const_int(eit->second, w);
-          SInstr cmp;
-          cmp.k = IKind::ICmpEq;
-          cmp.ty = st(SKind::Bool);
-          cmp.args = {scrut, k};
-          return emit(std::move(cmp));
+          return emit_op(IKind::ICmpEq, st(SKind::Bool), {scrut, k});
         }
         // Union variant pattern: tag check AND each payload sub-pattern.
         auto uvr = prog_.union_variant_ref.find(p->name.id);
@@ -1588,11 +1554,7 @@ private:
             ext2.ty = ety;
             ValueId child = emit(std::move(ext2));
             ValueId sub = test_pattern(p->children[i], child, ety);
-            SInstr andit;
-            andit.k = IKind::And;
-            andit.ty = st(SKind::Bool);
-            andit.args = {acc, sub};
-            acc = emit(std::move(andit));
+            acc = emit_op(IKind::And, st(SKind::Bool), {acc, sub});
           }
           return acc;
         }
@@ -1612,11 +1574,7 @@ private:
           ext.ty = ety;
           ValueId child = emit(std::move(ext));
           ValueId child_cond = test_pattern(p->children[i], child, ety);
-          SInstr andit;
-          andit.k = IKind::And;
-          andit.ty = st(SKind::Bool);
-          andit.args = {acc, child_cond};
-          acc = emit(std::move(andit));
+          acc = emit_op(IKind::And, st(SKind::Bool), {acc, child_cond});
         }
         return acc;
       }
@@ -1645,11 +1603,7 @@ private:
           ValueId child = emit(std::move(ext));
           ValueId child_cond =
               test_pattern(p->fields[i].pat, child, ety);
-          SInstr andit;
-          andit.k = IKind::And;
-          andit.ty = st(SKind::Bool);
-          andit.args = {acc, child_cond};
-          acc = emit(std::move(andit));
+          acc = emit_op(IKind::And, st(SKind::Bool), {acc, child_cond});
         }
         return acc;
       }
@@ -1689,11 +1643,7 @@ private:
           ValueId slice = emit_bits_slice(scrut, scrut_ty, lo, w);
           SType sty = st(SKind::FBits, w);
           ValueId sub = test_pattern(p->children[i], slice, sty);
-          SInstr andit;
-          andit.k = IKind::And;
-          andit.ty = st(SKind::Bool);
-          andit.args = {acc, sub};
-          acc = emit(std::move(andit));
+          acc = emit_op(IKind::And, st(SKind::Bool), {acc, sub});
           consumed += w;
         }
         return acc;
@@ -2007,11 +1957,7 @@ private:
           sh.ty = st(SKind::FBits, wr);
           sh.args = {za_v, shamt};
           ValueId shifted = emit(std::move(sh));
-          SInstr orit;
-          orit.k = IKind::Or;
-          orit.ty = st(SKind::FBits, wr);
-          orit.args = {shifted, zb_v};
-          return emit(std::move(orit));
+          return emit_op(IKind::Or, st(SKind::FBits, wr), {shifted, zb_v});
         }
         // Built-in arithmetic / comparison operators.
         // Operator overload dispatch: if the operator is shadowed by
@@ -2185,20 +2131,12 @@ private:
         // Unary built-ins
         if (name == "neg" && e->n_children == 1) {
           ValueId x = lower_expr(e->children[0]);
-          SInstr i;
-          i.k = IKind::Neg;
-          i.ty = st(SKind::FInt, 64);
-          i.args = {x};
-          return emit(std::move(i));
+          return emit_op(IKind::Neg, st(SKind::FInt, 64), {x});
         }
         if ((name == "not" || name == "not_bool") && e->n_children == 1) {
           ValueId x = lower_expr(e->children[0]);
           x = coerce(x, st(SKind::Bool));
-          SInstr i;
-          i.k = IKind::Not;
-          i.ty = st(SKind::Bool);
-          i.args = {x};
-          return emit(std::move(i));
+          return emit_op(IKind::Not, st(SKind::Bool), {x});
         }
         if ((name == "~" || name == "not_vec") && e->n_children == 1) {
           ValueId x = lower_expr(e->children[0]);
@@ -2210,11 +2148,7 @@ private:
                        : st(SKind::FBits, w);
           ValueId mask = emit_const_int(-1, w);
           // emit_const_int emits FInt — we need it to match xt.
-          SInstr i;
-          i.k = IKind::Xor;
-          i.ty = rty;
-          i.args = {coerce(x, rty), coerce(mask, rty)};
-          return emit(std::move(i));
+          return emit_op(IKind::Xor, rty, {coerce(x, rty), coerce(mask, rty)});
         }
         // option / list constructors and other zero-impl builtins:
         // lower as a constant 0 placeholder so the IR doesn't reference
@@ -2243,11 +2177,7 @@ private:
           ValueId v = lower_expr(e->children[0]);
           v = coerce(v, st(SKind::Bool));
           // ZExt bool -> bits(1).
-          SInstr z;
-          z.k = IKind::ZExt;
-          z.ty = st(SKind::FBits, 1);
-          z.args = {v};
-          return emit(std::move(z));
+          return emit_op(IKind::ZExt, st(SKind::FBits, 1), {v});
         }
         if ((name == "bit_bool" || name == "bit_to_bool") &&
             e->n_children == 1) {
@@ -2255,11 +2185,7 @@ private:
           // bits(1) is already an i1 in our SIR; just compare against 1.
           SType vt = value_ty_for(v);
           ValueId one = emit_const_int(1, vt.width ? vt.width : 1);
-          SInstr cmp;
-          cmp.k = IKind::ICmpEq;
-          cmp.ty = st(SKind::Bool);
-          cmp.args = {v, one};
-          return emit(std::move(cmp));
+          return emit_op(IKind::ICmpEq, st(SKind::Bool), {v, one});
         }
         // Mk_<bitfield>: synthetic constructor that just wraps a bits
         // value. Identity at SIR level — the bitfield IS its underlying
@@ -2298,11 +2224,7 @@ private:
           ValueId v = lower_expr(e->children[0]);
           SType vt = value_ty_for(v);
           if (vt.k == SKind::FBits && vt.width < 64) {
-            SInstr z;
-            z.k = IKind::ZExt;
-            z.ty = st(SKind::FInt, 64);
-            z.args = {v};
-            return emit(std::move(z));
+            return emit_op(IKind::ZExt, st(SKind::FInt, 64), {v});
           }
           return v;
         }
@@ -2310,11 +2232,7 @@ private:
           ValueId v = lower_expr(e->children[0]);
           SType vt = value_ty_for(v);
           if (vt.k == SKind::FBits && vt.width < 64) {
-            SInstr s;
-            s.k = IKind::SExt;
-            s.ty = st(SKind::FInt, 64);
-            s.args = {v};
-            return emit(std::move(s));
+            return emit_op(IKind::SExt, st(SKind::FInt, 64), {v});
           }
           return v;
         }
@@ -2358,11 +2276,7 @@ private:
             target_w = uint32_t(e->children[1]->int_val);
           }
           if (target_w > 0) {
-            SInstr t;
-            t.k = IKind::Trunc;
-            t.ty = st(SKind::FBits, target_w);
-            t.args = {v};
-            return emit(std::move(t));
+            return emit_op(IKind::Trunc, st(SKind::FBits, target_w), {v});
           }
           return v;
         }
@@ -2722,11 +2636,7 @@ private:
           // ZExt to i64.
           ValueId zarg = arg;
           if (width < 64) {
-            SInstr z;
-            z.k = IKind::ZExt;
-            z.ty = st(SKind::FInt, 64);
-            z.args = {arg};
-            zarg = emit(std::move(z));
+            zarg = emit_op(IKind::ZExt, st(SKind::FInt, 64), {arg});
           }
           ValueId wval = emit_const_int(int64_t(width), 32);
           SInstr c;
@@ -2743,11 +2653,7 @@ private:
           uint32_t width = (vt.k == SKind::FBits && vt.width) ? vt.width : 64;
           ValueId zarg = arg;
           if (vt.k == SKind::FBits && width < 64) {
-            SInstr z;
-            z.k = IKind::ZExt;
-            z.ty = st(SKind::FInt, 64);
-            z.args = {arg};
-            zarg = emit(std::move(z));
+            zarg = emit_op(IKind::ZExt, st(SKind::FInt, 64), {arg});
           }
           ValueId wval = emit_const_int(int64_t(width), 32);
           SInstr c;
@@ -3534,11 +3440,7 @@ private:
           elem_tys.push_back(value_ty_for(v));
         }
         SType tt = out_->make_tuple_ty(elem_tys);
-        SInstr i;
-        i.k = IKind::MakeTuple;
-        i.ty = tt;
-        i.args = vals;
-        return emit(std::move(i));
+        return emit_op(IKind::MakeTuple, tt, vals);
       }
       case ExprKind::Vector: {
         // [e1, e2, ...] vector literal — produces a fixed-size vector.
@@ -3558,11 +3460,7 @@ private:
         vt.width = e->n_children;
         vt.elems = helper.elems;
         vt.n_elems = 1;
-        SInstr ins;
-        ins.k = IKind::VecLit;
-        ins.ty = vt;
-        ins.args = vals;
-        return emit(std::move(ins));
+        return emit_op(IKind::VecLit, vt, vals);
       }
       case ExprKind::StructLit: {
         // Use the surrounding expected type to find the struct, so the
@@ -3609,11 +3507,7 @@ private:
             elem_tys.push_back(value_ty_for(v));
           }
           SType tt = out_->make_tuple_ty(elem_tys);
-          SInstr i;
-          i.k = IKind::MakeTuple;
-          i.ty = tt;
-          i.args = vals;
-          return emit(std::move(i));
+          return emit_op(IKind::MakeTuple, tt, vals);
         }
         // Reorder source fields by struct declaration index. For
         // each field, push the declared field type as the expected
@@ -3651,11 +3545,7 @@ private:
         }
         SType tt = out_->make_tuple_ty(elem_tys);
         tt.struct_name_id = struct_id;
-        SInstr i;
-        i.k = IKind::MakeTuple;
-        i.ty = tt;
-        i.args = vals;
-        return emit(std::move(i));
+        return emit_op(IKind::MakeTuple, tt, vals);
       }
       case ExprKind::Throw: {
         // Pure-SIR error propagation. The payload is carried inline:
@@ -3747,11 +3637,7 @@ private:
         }
         SType tt = out_->make_tuple_ty(elem_tys);
         tt.struct_name_id = bt.struct_name_id;
-        SInstr mk;
-        mk.k = IKind::MakeTuple;
-        mk.ty = tt;
-        mk.args = vals;
-        return emit(std::move(mk));
+        return emit_op(IKind::MakeTuple, tt, vals);
       }
       case ExprKind::Field: {
         // Bitfield field access: if the field name is registered as
@@ -3773,11 +3659,7 @@ private:
               sh.args = {v, shamt};
               ValueId shifted = emit(std::move(sh));
               if (result_w < vt.width) {
-                SInstr tr;
-                tr.k = IKind::Trunc;
-                tr.ty = st(SKind::FBits, result_w);
-                tr.args = {shifted};
-                return emit(std::move(tr));
+                return emit_op(IKind::Trunc, st(SKind::FBits, result_w), {shifted});
               }
               return shifted;
             }
@@ -3847,11 +3729,7 @@ private:
           a.args = {shifted, one};
           ValueId masked = emit(std::move(a));
           if (vt.width > 1) {
-            SInstr tr;
-            tr.k = IKind::Trunc;
-            tr.ty = st(SKind::FBits, 1);
-            tr.args = {masked};
-            return emit(std::move(tr));
+            return emit_op(IKind::Trunc, st(SKind::FBits, 1), {masked});
           }
           return masked;
         }
@@ -3883,11 +3761,7 @@ private:
         ValueId shifted = emit(std::move(sh));
         // Truncate to result width
         if (result_w < vt.width) {
-          SInstr tr;
-          tr.k = IKind::Trunc;
-          tr.ty = st(SKind::FBits, result_w);
-          tr.args = {shifted};
-          return emit(std::move(tr));
+          return emit_op(IKind::Trunc, st(SKind::FBits, result_w), {shifted});
         }
         return shifted;
       }
