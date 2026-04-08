@@ -3761,6 +3761,30 @@ private:
         case TypeNodeKind::Bool:
           annotated_ty = st(SKind::Bool);
           break;
+        case TypeNodeKind::Named: {
+          // Struct / union annotation. Pulling the lowered SIR type
+          // lets a StructLit on the rhs see the right expected type
+          // and pick the right field set, instead of inheriting the
+          // outer expression's expected type and silently filling
+          // the wrong fields. Done inline (no general helper needed)
+          // because the only forms we care about here are direct
+          // struct/union name references.
+          if (let_ty->name.valid()) {
+            auto sit = prog_.structs.find(let_ty->name.id);
+            if (sit != prog_.structs.end()) {
+              std::vector<SType> elems;
+              for (Type *ft : sit->second.field_types)
+                elems.push_back(lower_type_into(out_, ft));
+              SType st_t = out_->make_tuple_ty(std::move(elems));
+              st_t.struct_name_id = let_ty->name.id;
+              annotated_ty = st_t;
+            } else if (prog_.unions.find(let_ty->name.id) !=
+                       prog_.unions.end()) {
+              annotated_ty = out_->make_union_ty(let_ty->name.id);
+            }
+          }
+          break;
+        }
         default:
           break;
         }
