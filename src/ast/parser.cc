@@ -114,6 +114,19 @@ private:
     return p;
   }
 
+  // Build a Constructor pattern with the given callee name and child
+  // patterns, arena-copying the child list. Used by `::` cons-pattern
+  // lowering and by list-literal pattern desugaring.
+  Pattern *make_ctor_pattern(Symbol name, std::initializer_list<Pattern *> kids,
+                             SourceRange range) {
+    Pattern *p = make_pattern(PatKind::Constructor);
+    p->name = name;
+    p->n_children = u32(kids.size());
+    p->children = arena_.copy_array(kids.begin(), kids.size());
+    p->range = range;
+    return p;
+  }
+
   // Same idea for top-level Decl nodes.
   Decl *make_decl(DeclKind k) {
     Decl *d = arena_.make<Decl>();
@@ -2386,13 +2399,8 @@ private:
     // the chain via head/tail extracts.
     if (p && consume(TokKind::ColonColon)) {
       Pattern *rest = parse_pattern(); // recursive => right-assoc
-      Pattern *cons = make_pattern(PatKind::Constructor);
-      cons->name = interner_.intern("Cons");
-      Pattern *kids[2] = {p, rest};
-      cons->n_children = 2;
-      cons->children = arena_.copy_array<Pattern *>(kids, 2);
-      cons->range = SourceRange{start, peek().loc};
-      p = cons;
+      p = make_ctor_pattern(interner_.intern("Cons"), {p, rest},
+                            {start, peek().loc});
     }
     // pat as name
     if (p && consume(TokKind::Kw_as)) {
@@ -2502,21 +2510,12 @@ private:
         }
       }
       // Build Cons(p0, Cons(p1, ..., Cons(pN, Nil()))).
-      Pattern *acc = make_pattern(PatKind::Constructor);
-      acc->name = interner_.intern("Nil");
-      acc->n_children = 0;
-      acc->range.begin = start;
-      acc->range.end = peek().loc;
-      for (size_t i = elems.size(); i > 0; i--) {
-        Pattern *cons = make_pattern(PatKind::Constructor);
-        cons->name = interner_.intern("Cons");
-        Pattern *kids[2] = {elems[i - 1], acc};
-        cons->n_children = 2;
-        cons->children = arena_.copy_array<Pattern *>(kids, 2);
-        cons->range.begin = start;
-        cons->range.end = peek().loc;
-        acc = cons;
-      }
+      Symbol nil_sym = interner_.intern("Nil");
+      Symbol cons_sym = interner_.intern("Cons");
+      SourceRange range{start, peek().loc};
+      Pattern *acc = make_ctor_pattern(nil_sym, {}, range);
+      for (size_t i = elems.size(); i > 0; i--)
+        acc = make_ctor_pattern(cons_sym, {elems[i - 1], acc}, range);
       return acc;
     } else if (consume(TokKind::Kw_struct)) {
       expect(TokKind::LBrace);
