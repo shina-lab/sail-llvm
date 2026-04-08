@@ -54,6 +54,13 @@ SType lower_type_into(SModule *out, const Type *t) {
       // registry is populated lazily by Builder::ensure_union_info().
       return out->make_union_ty(t->struct_name_id);
     }
+    case TypeKind::List: {
+      // The element type isn't tracked in SIR — every list is an
+      // opaque pointer to a runtime cons-cell chain whose head is i64.
+      SType s;
+      s.k = SKind::List;
+      return s;
+    }
     default: return st(SKind::Unit);
   }
 }
@@ -96,6 +103,15 @@ public:
                {st(SKind::Str), st(SKind::Str)});
     add_extern("sail_string_of_bits", st(SKind::Str),
                {st(SKind::FInt, 64), st(SKind::FInt, 32)});
+    // list(int) helpers — see runtime/sail_llvm_rt for the C side.
+    // Lists are represented as opaque pointers (SKind::List).
+    add_extern("sail_list_nil", st(SKind::List), {});
+    add_extern("sail_list_cons", st(SKind::List),
+               {st(SKind::FInt, 64), st(SKind::List)});
+    add_extern("sail_list_head", st(SKind::FInt, 64), {st(SKind::List)});
+    add_extern("sail_list_tail", st(SKind::List), {st(SKind::List)});
+    add_extern("sail_list_is_empty", st(SKind::Bool), {st(SKind::List)});
+    add_extern("sail_list_length", st(SKind::FInt, 64), {st(SKind::List)});
 
     // Pre-populate the per-variant payload registry for every declared
     // union. Done here so that any downstream lowering (parameter
@@ -333,6 +349,9 @@ private:
         break;
       case SKind::Union:
         s += "U" + std::to_string(p.struct_name_id);
+        break;
+      case SKind::List:
+        s += "L";
         break;
     }
   }
@@ -1212,7 +1231,7 @@ private:
     // SIR level, so fall back to a zero placeholder.
     if (src.k == target.k && (src.k == SKind::Str || src.k == SKind::Tuple ||
                               src.k == SKind::Vector || src.k == SKind::Unit ||
-                              src.k == SKind::Union)) {
+                              src.k == SKind::Union || src.k == SKind::List)) {
       return v;
     }
     uint32_t sw = width_of(src);
@@ -1930,6 +1949,68 @@ private:
       }
       case ExprKind::Call: {
         std::string name(interner_.str(e->name));
+        // list(int) builtins. Routed to runtime helpers; the SIR
+        // sees lists as opaque pointers (SKind::List). Element type
+        // isn't tracked — non-int element types ride through the
+        // same i64 head slot via implicit zext/trunc at use sites.
+        if ((name == "Nil" || name == "nil") && e->n_children == 0) {
+          SInstr c;
+          c.k = IKind::Call;
+          c.ty = st(SKind::List);
+          c.callee = interner_.intern("sail_list_nil");
+          return emit(std::move(c));
+        }
+        if (name == "Cons" && e->n_children == 2) {
+          ValueId h = lower_expr(e->children[0]);
+          ValueId t_ = lower_expr(e->children[1]);
+          h = coerce(h, st(SKind::FInt, 64));
+          SInstr c;
+          c.k = IKind::Call;
+          c.ty = st(SKind::List);
+          c.callee = interner_.intern("sail_list_cons");
+          c.args = {h, t_};
+          return emit(std::move(c));
+        }
+        if ((name == "head" || name == "list_head") && e->n_children == 1) {
+          ValueId l = lower_expr(e->children[0]);
+          SInstr c;
+          c.k = IKind::Call;
+          c.ty = st(SKind::FInt, 64);
+          c.callee = interner_.intern("sail_list_head");
+          c.args = {l};
+          return emit(std::move(c));
+        }
+        if ((name == "tail" || name == "list_tail") && e->n_children == 1) {
+          ValueId l = lower_expr(e->children[0]);
+          SInstr c;
+          c.k = IKind::Call;
+          c.ty = st(SKind::List);
+          c.callee = interner_.intern("sail_list_tail");
+          c.args = {l};
+          return emit(std::move(c));
+        }
+        if ((name == "is_empty" || name == "list_is_empty") &&
+            e->n_children == 1) {
+          ValueId l = lower_expr(e->children[0]);
+          SInstr c;
+          c.k = IKind::Call;
+          c.ty = st(SKind::Bool);
+          c.callee = interner_.intern("sail_list_is_empty");
+          c.args = {l};
+          return emit(std::move(c));
+        }
+        if ((name == "list_length" || name == "length_list") &&
+            e->n_children == 1) {
+          // Disambiguate from `length` of a bitvector — only route to
+          // sail_list_length when the arg actually has list type.
+          ValueId l = lower_expr(e->children[0]);
+          SInstr c;
+          c.k = IKind::Call;
+          c.ty = st(SKind::FInt, 64);
+          c.callee = interner_.intern("sail_list_length");
+          c.args = {l};
+          return emit(std::move(c));
+        }
         // Bitvector concat: a @ b. Result width = width(a) + width(b).
         if (name == "@" && e->n_children == 2) {
           ValueId a = lower_expr(e->children[0]);

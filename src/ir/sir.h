@@ -16,7 +16,7 @@ namespace sail {
 // we only need straight-line statements.
 
 enum class SKind : uint8_t {
-  Unit, Bool, FBits, FInt, Str, Tuple, Vector, Union,
+  Unit, Bool, FBits, FInt, Str, Tuple, Vector, Union, List,
 };
 
 struct SType {

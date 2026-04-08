@@ -175,6 +175,11 @@ private:
       }
       case SKind::Union:
         return union_storage_type(t.struct_name_id);
+      case SKind::List:
+        // Lists are an opaque pointer to a runtime cons-cell chain.
+        // The element type isn't tracked in LLVM-land — every cell
+        // stores an i64 head and the runtime helpers do the work.
+        return llvm::PointerType::get(*ctx_, 0);
     }
     return llvm::Type::getVoidTy(*ctx_);
   }

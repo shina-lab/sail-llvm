@@ -38,6 +38,7 @@ const char *type_name(TypeKind k) {
     case TypeKind::Fn: return "fn";
     case TypeKind::Vector: return "vector";
     case TypeKind::Union: return "union";
+    case TypeKind::List: return "list";
     case TypeKind::Unknown: return "?";
   }
   return "?";
@@ -109,8 +110,17 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
       }
       return t;
     }
-    case TypeNodeKind::List:
-      return make_simple(a, TypeKind::Unknown);
+    case TypeNodeKind::List: {
+      Type *t = make_simple(a, TypeKind::List);
+      if (tn->elem) {
+        Type *et = lower_type_node(tn->elem, a, prog);
+        Type **kids = a.make_array<Type *>(1);
+        kids[0] = et;
+        t->children = kids;
+        t->n_children = 1;
+      }
+      return t;
+    }
     case TypeNodeKind::Named: {
       // Look up the named type in the registries. Order: type aliases
       // first (so `type qword = bits(64)` expands), then structs/unions/

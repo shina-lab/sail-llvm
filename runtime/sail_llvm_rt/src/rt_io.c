@@ -113,3 +113,40 @@ void sail_print_bits(unsigned long long val, int width) {
 void sail_exit(int code) {
   exit(code);
 }
+
+/* ---- list(int) ---- */
+
+struct sail_list_cell {
+  long long head;
+  struct sail_list_cell *tail;
+};
+
+void *sail_list_nil(void) { return NULL; }
+
+void *sail_list_cons(long long head, void *tail) {
+  struct sail_list_cell *c =
+      (struct sail_list_cell *)malloc(sizeof(struct sail_list_cell));
+  c->head = head;
+  c->tail = (struct sail_list_cell *)tail;
+  return c;
+}
+
+long long sail_list_head(void *list) {
+  if (!list) return 0;
+  return ((struct sail_list_cell *)list)->head;
+}
+
+void *sail_list_tail(void *list) {
+  if (!list) return NULL;
+  return ((struct sail_list_cell *)list)->tail;
+}
+
+int sail_list_is_empty(void *list) { return list == NULL; }
+
+long long sail_list_length(void *list) {
+  long long n = 0;
+  for (struct sail_list_cell *c = (struct sail_list_cell *)list; c;
+       c = c->tail)
+    n++;
+  return n;
+}
