@@ -78,8 +78,9 @@ struct ElaboratedProgram {
   std::unordered_map<uint32_t, Type *> registers;
   // Optional initializer expression for a register. The SIR builder
   // emits a sail_register_init() function that runs all of these
-  // before main.
-  std::unordered_map<uint32_t, Expr *> register_init;
+  // before main. Ordered list (declaration order) so an init that
+  // references another register reads its already-stored value.
+  std::vector<std::pair<uint32_t, Expr *>> register_init;
   // Bitfields: name id -> field name id -> (hi, lo) bit range, plus
   // the underlying bits(N) width. Used by the SIR builder to lower
   // Mk_<name>(bv) constructors and field-as-slice accessors.
