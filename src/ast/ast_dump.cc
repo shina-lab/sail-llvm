@@ -107,6 +107,52 @@ const char *pat_kind_str(PatKind k) {
   return "?";
 }
 
+const char *decl_kind_str(DeclKind k) {
+  switch (k) {
+  case DeclKind::Default:
+    return "Default";
+  case DeclKind::ValSpec:
+    return "ValSpec";
+  case DeclKind::FunDef:
+    return "FunDef";
+  case DeclKind::Let:
+    return "Let";
+  case DeclKind::TypeAlias:
+    return "TypeAlias";
+  case DeclKind::StructDef:
+    return "StructDef";
+  case DeclKind::UnionDef:
+    return "UnionDef";
+  case DeclKind::EnumDef:
+    return "EnumDef";
+  case DeclKind::RegisterDef:
+    return "RegisterDef";
+  case DeclKind::Pragma:
+    return "Pragma";
+  case DeclKind::Include:
+    return "Include";
+  case DeclKind::Scattered:
+    return "Scattered";
+  case DeclKind::Clause:
+    return "Clause";
+  case DeclKind::Mapping:
+    return "Mapping";
+  case DeclKind::Bitfield:
+    return "Bitfield";
+  case DeclKind::Overload:
+    return "Overload";
+  case DeclKind::Infix:
+    return "Infix";
+  case DeclKind::Constraint:
+    return "Constraint";
+  case DeclKind::Fixity:
+    return "Fixity";
+  case DeclKind::Operator:
+    return "Operator";
+  }
+  return "?";
+}
+
 const char *type_node_kind_str(TypeNodeKind k) {
   switch (k) {
   case TypeNodeKind::Unit:
@@ -356,70 +402,7 @@ struct Dumper {
   void dump_decl(const Decl *d) {
     if (!d)
       return;
-    const char *k = "?";
-    switch (d->kind) {
-    case DeclKind::Default:
-      k = "Default";
-      break;
-    case DeclKind::ValSpec:
-      k = "ValSpec";
-      break;
-    case DeclKind::FunDef:
-      k = "FunDef";
-      break;
-    case DeclKind::Let:
-      k = "Let";
-      break;
-    case DeclKind::TypeAlias:
-      k = "TypeAlias";
-      break;
-    case DeclKind::StructDef:
-      k = "StructDef";
-      break;
-    case DeclKind::UnionDef:
-      k = "UnionDef";
-      break;
-    case DeclKind::EnumDef:
-      k = "EnumDef";
-      break;
-    case DeclKind::RegisterDef:
-      k = "RegisterDef";
-      break;
-    case DeclKind::Pragma:
-      k = "Pragma";
-      break;
-    case DeclKind::Include:
-      k = "Include";
-      break;
-    case DeclKind::Scattered:
-      k = "Scattered";
-      break;
-    case DeclKind::Clause:
-      k = "Clause";
-      break;
-    case DeclKind::Mapping:
-      k = "Mapping";
-      break;
-    case DeclKind::Bitfield:
-      k = "Bitfield";
-      break;
-    case DeclKind::Overload:
-      k = "Overload";
-      break;
-    case DeclKind::Infix:
-      k = "Infix";
-      break;
-    case DeclKind::Constraint:
-      k = "Constraint";
-      break;
-    case DeclKind::Fixity:
-      k = "Fixity";
-      break;
-    case DeclKind::Operator:
-      k = "Operator";
-      break;
-    }
-    out += k;
+    out += decl_kind_str(d->kind);
     out += " ";
     name(d->name);
     if (d->is_clause)
