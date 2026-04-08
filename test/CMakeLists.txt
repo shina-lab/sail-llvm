@@ -74,6 +74,24 @@ add_test(NAME sir_dump_locs
     -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/list.sail
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_dump_sir_locs.cmake)
 
+# --dump-ast smoke check: file marker, FunDef main, and at least one
+# Call expression. Catches regressions where the ast_dump traversal
+# silently produces empty output.
+add_test(NAME dump_ast
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/hello.sail
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_dump_ast.cmake)
+
+# --dump-sema smoke check: section headers, main entry in the function
+# list. Catches regressions where the sema dumper or sorted_view helper
+# breaks.
+add_test(NAME dump_sema
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/hello.sail
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_dump_sema.cmake)
+
 # DIBuilder scaffolding test: invokes sailc --emit-ll on a simple file
 # and asserts the LLVM IR carries a DICompileUnit, the Debug Info /
 # Dwarf Version module flags, the sailc producer string, and a DIFile
