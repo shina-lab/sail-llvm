@@ -170,7 +170,8 @@ long long rem_round_zero(long long a, long long b) {
   return a % b;
 }
 long long get_slice_int(long long len, long long n, long long start) {
-  if (len <= 0 || len >= 64 || start < 0 || start >= 64) return 0;
+  if (len <= 0 || len > 64 || start < 0 || start >= 64) return 0;
+  if (len == 64) return (long long)((unsigned long long)n >> start);
   return (n >> start) & ((1LL << len) - 1);
 }
 
