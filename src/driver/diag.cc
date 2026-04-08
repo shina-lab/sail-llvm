@@ -5,18 +5,6 @@
 
 namespace sail {
 
-static const char *level_str(DiagLevel l) {
-  switch (l) {
-  case DiagLevel::Error:
-    return "error";
-  case DiagLevel::Warning:
-    return "warning";
-  case DiagLevel::Note:
-    return "note";
-  }
-  return "?";
-}
-
 // Print the source line containing `loc` followed by a caret line
 // pointing at the column. Skipped silently if anything looks off
 // (file id out of range, byte offset past end, missing newline at
@@ -53,12 +41,12 @@ void DiagEngine::print_all() const {
     if (d.loc.valid()) {
       u32 line = 0, col = 0;
       sm_->loc_to_line_col(d.loc, &line, &col);
-      std::fprintf(stderr, "%s:%u:%u: %s: %s\n",
+      std::fprintf(stderr, "%s:%u:%u: error: %s\n",
                    sm_->path(d.loc.file()).c_str(), line, col,
-                   level_str(d.level), d.message.c_str());
+                   d.message.c_str());
       print_source_snippet(*sm_, d.loc, col);
     } else {
-      std::fprintf(stderr, "%s: %s\n", level_str(d.level), d.message.c_str());
+      std::fprintf(stderr, "error: %s\n", d.message.c_str());
     }
   }
 }

@@ -8,10 +8,7 @@
 
 namespace sail {
 
-enum class DiagLevel { Note, Warning, Error };
-
 struct Diagnostic {
-  DiagLevel level;
   SourceLoc loc;
   std::string message;
 };
@@ -21,15 +18,10 @@ public:
   explicit DiagEngine(SourceManager *sm) : sm_(sm) {}
 
   void error(SourceLoc loc, std::string msg) {
-    diags_.push_back({DiagLevel::Error, loc, std::move(msg)});
+    diags_.push_back({loc, std::move(msg)});
   }
 
-  bool has_errors() const {
-    for (const auto &d : diags_)
-      if (d.level == DiagLevel::Error)
-        return true;
-    return false;
-  }
+  bool has_errors() const { return !diags_.empty(); }
 
   void print_all() const;
 
