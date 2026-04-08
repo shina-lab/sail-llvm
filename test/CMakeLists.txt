@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_let_neg_lit
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/let_neg_lit.sail
+    -DEXPECT=100\n-100\n-50\n0\n200
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/let_neg_lit
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_if_chain_string
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>

@@ -363,6 +363,24 @@ private:
         if (d->expr && d->name.valid()) {
           if (d->expr->kind == ExprKind::IntLit) {
             out_->let_const_value[d->name.id] = d->expr->int_val;
+          } else if (d->expr->kind == ExprKind::Call &&
+                     d->expr->n_children == 2 &&
+                     d->expr->children[0] &&
+                     d->expr->children[0]->kind == ExprKind::IntLit &&
+                     d->expr->children[1] &&
+                     d->expr->children[1]->kind == ExprKind::IntLit &&
+                     d->expr->name.valid() &&
+                     std::string(interner_.str(d->expr->name)) == "-") {
+            // 0 - N or A - B with both literals.
+            out_->let_const_value[d->name.id] =
+                d->expr->children[0]->int_val - d->expr->children[1]->int_val;
+          } else if (d->expr->kind == ExprKind::Call &&
+                     d->expr->n_children == 1 &&
+                     d->expr->children[0] &&
+                     d->expr->children[0]->kind == ExprKind::IntLit &&
+                     d->expr->name.valid() &&
+                     std::string(interner_.str(d->expr->name)) == "neg") {
+            out_->let_const_value[d->name.id] = -d->expr->children[0]->int_val;
           } else if (d->expr->kind == ExprKind::BitsLit) {
             // Parse the literal text into an integer.
             std::string text(interner_.str(d->expr->name));

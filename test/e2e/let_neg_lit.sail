@@ -1,0 +1,18 @@
+// Top-level let constants with negative initializers. Sema's
+// let_const_value table only handled bare IntLit / BitsLit / Var
+// initializers, so `let MIN : int = -100` (parsed as 0 - 100) gave
+// MIN = 0 and propagated downstream.
+
+default Order dec
+
+let MAX : int = 100
+let MIN : int = -100
+let NEG : int = 0 - 50
+
+function main() = {
+  print_int(MAX);
+  print_int(MIN);
+  print_int(NEG);
+  print_int(MAX + MIN);
+  print_int(MAX - MIN)
+}
