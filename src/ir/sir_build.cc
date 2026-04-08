@@ -3145,6 +3145,19 @@ private:
           c.args = {arg};
           return emit(std::move(c));
         }
+        else if ((name == "concat_str" || name == "string_append") &&
+                 e->n_children == 2) {
+          // Sail prelude function-form aliases for the `^` operator.
+          // Both lower to the same runtime helper as the binop path.
+          ValueId a = lower_expr(e->children[0]);
+          ValueId b = lower_expr(e->children[1]);
+          SInstr c;
+          c.k = IKind::Call;
+          c.callee = interner_.intern("sail_string_concat");
+          c.ty = st(SKind::Str);
+          c.args = {a, b};
+          return emit(std::move(c));
+        }
         else
           callee = e->name;
 
