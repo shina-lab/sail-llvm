@@ -602,6 +602,17 @@ private:
     return v->getType() == expected ? v : llvm::UndefValue::get(expected);
   }
 
+  // Load both args of a binary integer SInstr, coerced to a shared
+  // IntegerType `ity`. Shared by the binop and icmp dispatch arms in
+  // emit_instr — every arithmetic / comparison opcode needs the same
+  // (val_for + coerce_to) pair on its two operands.
+  std::pair<llvm::Value *, llvm::Value *>
+  load_int_binop_args(llvm::IRBuilder<> &b, const SInstr &i, llvm::Type *ity) {
+    llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
+    llvm::Value *c = coerce_to(b, val_for(i.args[1], ity), ity);
+    return {a, c};
+  }
+
   // Coerce v to type want by inserting zext/trunc/bitcast/null as needed.
   // Used at icmp/binop/call sites that need their operands at a specific
   // width.
@@ -888,8 +899,7 @@ private:
     case IKind::Or:
     case IKind::Xor: {
       llvm::Type *ity = int_ty(type_width(i.ty));
-      llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
-      llvm::Value *c = coerce_to(b, val_for(i.args[1], ity), ity);
+      auto [a, c] = load_int_binop_args(b, i, ity);
       value_map_[i.result] = b.CreateBinOp(binop_for_kind(i.k), a, c);
       break;
     }
@@ -906,8 +916,7 @@ private:
       u32 wa = type_width(sty_for(i.args[0]));
       u32 wb = type_width(sty_for(i.args[1]));
       llvm::Type *ity = int_ty(wa > wb ? wa : wb);
-      llvm::Value *a = coerce_to(b, val_for(i.args[0], ity), ity);
-      llvm::Value *c = coerce_to(b, val_for(i.args[1], ity), ity);
+      auto [a, c] = load_int_binop_args(b, i, ity);
       value_map_[i.result] = b.CreateICmp(predicate_for_kind(i.k), a, c);
       break;
     }
