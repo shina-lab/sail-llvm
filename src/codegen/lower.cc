@@ -32,7 +32,6 @@
 #include <format>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace sail {
@@ -710,13 +709,11 @@ private:
   }
 
   void declare_externs() {
-    std::unordered_set<std::string> seen;
-    for (const auto &e : module_.externs) {
-      std::string en = std::string(interner_.str(e.name));
-      if (!seen.insert(en).second)
-        continue;
-      declare_fn(en, e.params, e.ret);
-    }
+    // declare_fn is idempotent — it returns the cached llvm::Function
+    // on a name collision — so duplicate extern decls fall through
+    // without us needing a separate "seen" set here.
+    for (const auto &e : module_.externs)
+      declare_fn(std::string(interner_.str(e.name)), e.params, e.ret);
   }
 
   void declare_functions() {
