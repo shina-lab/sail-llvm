@@ -16,6 +16,7 @@ struct DriverOptions {
   bool parse_only = false; // parse only, skip sema and codegen
   bool dump_sir = false;   // print SIR after build_sir, then exit
   bool dump_ast = false;   // print parsed AST and exit
+  bool dump_sema = false;  // print elaborated sema program and exit
   std::string runtime_lib; // path to libsail_llvm_rt.a
   bool verbose = false;
 };

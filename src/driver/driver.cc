@@ -41,6 +41,7 @@
 #include "driver/project_file.h"
 #include "ir/sir_build.h"
 #include "ir/sir_dump.h"
+#include "sema/sema_dump.h"
 #include "sema/type_check.h"
 #include "support/arena.h"
 #include "support/intern.h"
@@ -177,6 +178,19 @@ int run_driver(const DriverOptions &opts) {
 
   if (opts.check_only) {
     diag.print_all(); // print warnings
+    return 0;
+  }
+
+  if (opts.dump_sema) {
+    diag.print_all();
+    std::string text = sema_dump(prog, interner);
+    std::string out_path = opts.output_path;
+    if (out_path.empty()) {
+      std::fwrite(text.data(), 1, text.size(), stdout);
+    } else if (!write_file(out_path, text)) {
+      std::fprintf(stderr, "sailc: cannot write '%s'\n", out_path.c_str());
+      return 1;
+    }
     return 0;
   }
 

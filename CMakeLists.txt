@@ -31,6 +31,7 @@ add_executable(sailc
   src/ast/parser.cc
   src/ast/ast_dump.cc
   src/sema/type_check.cc
+  src/sema/sema_dump.cc
   src/ir/sir_build.cc
   src/ir/sir_dump.cc
   src/codegen/lower.cc

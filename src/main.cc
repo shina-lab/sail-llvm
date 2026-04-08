@@ -18,6 +18,7 @@ void print_usage() {
       "  --emit-obj      emit object file and stop\n"
       "  --dump-sir      print SIR text after build and stop\n"
       "  --dump-ast      print parsed AST and stop\n"
+      "  --dump-sema     print elaborated sema program and stop\n"
       "  --rt <lib>      path to libsail_llvm_rt.a (required for linking)\n"
       "  -v              verbose\n");
 }
@@ -42,6 +43,8 @@ int main(int argc, char **argv) {
       opts.dump_sir = true;
     } else if (a == "--dump-ast") {
       opts.dump_ast = true;
+    } else if (a == "--dump-sema") {
+      opts.dump_sema = true;
     } else if (a == "--rt" && i + 1 < argc) {
       opts.runtime_lib = argv[++i];
     } else if (a == "-v" || a == "--verbose") {
