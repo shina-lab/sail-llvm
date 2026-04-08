@@ -859,11 +859,7 @@ private:
       // For aggregate returns, only emit if the types match exactly;
       // otherwise return undef. This mirrors the original text emitter.
       if (rt->isStructTy() || rt->isArrayTy()) {
-        if (v->getType() == rt) {
-          b.CreateRet(v);
-        } else {
-          b.CreateRet(llvm::UndefValue::get(rt));
-        }
+        b.CreateRet(as_or_undef(v, rt));
       } else if (rt->isPointerTy()) {
         if (v->getType()->isPointerTy()) {
           b.CreateRet(v);
