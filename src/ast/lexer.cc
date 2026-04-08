@@ -419,6 +419,13 @@ private:
       cur_++;
   }
 
+  // Source text of the token currently being scanned (tok_start_..cur_).
+  // Saves five copies of the &src_[tok_start_] / cur_ - tok_start_ pair
+  // across the identifier / typevar / number / directive scanners.
+  std::string_view current_lexeme() const {
+    return std::string_view(&src_[tok_start_], cur_ - tok_start_);
+  }
+
   void lex_one() {
     char c = src_[cur_];
     // Identifier / keyword.
@@ -428,7 +435,7 @@ private:
         return std::isalnum(static_cast<unsigned char>(d)) || d == '_' ||
                d == '\'' || d == '#' || d == '?';
       });
-      std::string_view name(&src_[tok_start_], cur_ - tok_start_);
+      std::string_view name = current_lexeme();
       if (name == "_") {
         emit(TokKind::Underscore);
         return;
@@ -447,8 +454,7 @@ private:
       consume_while([](char d) {
         return std::isalnum(static_cast<unsigned char>(d)) || d == '_';
       });
-      std::string_view name(&src_[tok_start_], cur_ - tok_start_);
-      emit(TokKind::TypeVar, interner_.intern(name));
+      emit(TokKind::TypeVar, interner_.intern(current_lexeme()));
       return;
     }
     // Numeric literal.
@@ -460,15 +466,13 @@ private:
         consume_while([](char d) {
           return std::isxdigit(static_cast<unsigned char>(d)) || d == '_';
         });
-        std::string_view name(&src_[tok_start_], cur_ - tok_start_);
-        emit(TokKind::BitsLit, interner_.intern(name));
+        emit(TokKind::BitsLit, interner_.intern(current_lexeme()));
         return;
       }
       consume_while([](char d) {
         return std::isdigit(static_cast<unsigned char>(d)) || d == '_';
       });
-      std::string_view name(&src_[tok_start_], cur_ - tok_start_);
-      emit(TokKind::IntLit, interner_.intern(name));
+      emit(TokKind::IntLit, interner_.intern(current_lexeme()));
       return;
     }
     // String literal.
@@ -519,7 +523,7 @@ private:
       consume_while([](char d) {
         return std::isalnum(static_cast<unsigned char>(d)) || d == '_';
       });
-      std::string_view name(&src_[tok_start_], cur_ - tok_start_);
+      std::string_view name = current_lexeme();
       if (name == "$include")
         emit(TokKind::HashInclude);
       else if (name == "$ifdef")
