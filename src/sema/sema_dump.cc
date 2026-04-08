@@ -76,18 +76,33 @@ sorted_view(const M &m, const Interner &interner) {
   return v;
 }
 
-} // namespace
-
-std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
-  std::string out;
-
-  out += "; --- globals ---\n";
-  for (auto &kv : sorted_view(prog.globals, interner)) {
+// Dump a "<header>" section followed by one "<kw> name : type\n" line
+// per entry of `m`, sorted by interned name. The leading keyword is
+// elided when empty (used for the bare-name globals section). Shared
+// by the globals and registers sections, which are otherwise spelled
+// the same way.
+template <typename M>
+void dump_typed_section(std::string &out, const char *header, const char *kw,
+                        const M &m, const Interner &interner) {
+  out += header;
+  for (auto &kv : sorted_view(m, interner)) {
+    if (kw[0]) {
+      out += kw;
+      out += " ";
+    }
     out += kv.first;
     out += " : ";
     format_type(out, kv.second->second);
     out += "\n";
   }
+}
+
+} // namespace
+
+std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
+  std::string out;
+
+  dump_typed_section(out, "; --- globals ---\n", "", prog.globals, interner);
 
   out += "\n; --- structs ---\n";
   for (auto &kv : sorted_view(prog.structs, interner)) {
@@ -143,14 +158,8 @@ std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
     out += " }\n";
   }
 
-  out += "\n; --- registers ---\n";
-  for (auto &kv : sorted_view(prog.registers, interner)) {
-    out += "register ";
-    out += kv.first;
-    out += " : ";
-    format_type(out, kv.second->second);
-    out += "\n";
-  }
+  dump_typed_section(out, "\n; --- registers ---\n", "register", prog.registers,
+                     interner);
 
   out += "\n; --- type aliases ---\n";
   for (auto &kv : sorted_view(prog.type_aliases, interner)) {
