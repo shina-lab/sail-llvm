@@ -356,6 +356,34 @@ public:
 
   void run(const std::vector<File> &files) {
     install_builtins();
+    // Pass 1a-pre: insert empty placeholder entries for every type
+    // name so forward references resolve correctly. Without this,
+    // a union like
+    //   union nested = { Outer : (int, inner) }
+    //   union inner  = { A : int, B : string }
+    // gets `inner` lowered as Unknown when registering `nested`,
+    // because lower_type_node looks up `inner` in prog_->unions and
+    // doesn't find it yet. The empty placeholder lets the lookup
+    // succeed and return TypeKind::Union with the right struct_name_id;
+    // the actual variant payload list is filled in when `inner`'s own
+    // UnionDef runs in pass 1a.
+    for (const File &f : files) {
+      for (u32 i = 0; i < f.n_decls; i++) {
+        const Decl *d = f.decls[i];
+        if (d->kind == DeclKind::UnionDef && d->name.valid() && !d->is_clause) {
+          UnionInfo &slot = out_->unions[d->name.id];
+          if (!slot.name.valid())
+            slot.name = d->name;
+          type_names_.insert(d->name.id);
+        }
+        if (d->kind == DeclKind::EnumDef && d->name.valid() && !d->is_clause) {
+          EnumInfo &slot = out_->enums[d->name.id];
+          if (!slot.name.valid())
+            slot.name = d->name;
+          type_names_.insert(d->name.id);
+        }
+      }
+    }
     // Pass 1a: register all type declarations first, so that subsequent
     // function signatures can resolve named types (struct fields, params)
     // even when they're declared later in the same file. Includes
