@@ -30,7 +30,6 @@ public:
   Interner();
   Symbol intern(std::string_view s);
   std::string_view str(Symbol sym) const;
-  size_t size() const;
 
 private:
   mutable std::mutex mu_;

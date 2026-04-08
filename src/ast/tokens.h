@@ -136,8 +136,6 @@ struct Token {
   // Payload: for Ident/TypeVar/InfixOp/StringLit, the interned name.
   // For IntLit/BitsLit, the literal as text (interned).
   Symbol value;
-
-  bool is(TokKind k) const { return kind == k; }
 };
 
 // Returns the user-facing string representation of a token kind, e.g.

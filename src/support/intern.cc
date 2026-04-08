@@ -24,9 +24,4 @@ std::string_view Interner::str(Symbol sym) const {
   return strings_.at(sym.id);
 }
 
-size_t Interner::size() const {
-  std::lock_guard<std::mutex> lk(mu_);
-  return strings_.size();
-}
-
 } // namespace sail
