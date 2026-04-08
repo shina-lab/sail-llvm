@@ -1471,16 +1471,60 @@ private:
       case ExprKind::Let: {
         // bool_val is set by the parser to mark `var` (mutable) bindings.
         bool is_var = e->bool_val;
+        // Unwrap a Typed pattern (`var x : T = e`) into the inner Var
+        // and remember the annotated type so the var slot has the
+        // declared SIR type instead of the initializer's inferred type.
+        Pattern *pat = e->pat;
+        SType annotated_ty = st(SKind::Unit);
+        // The parser stores `var x : T = e`'s type annotation in the
+        // Let expr's `ty` field (not in the pattern). Walk it for the
+        // simple cases (Bits, Int, Bool) so the var slot has the
+        // declared SIR width.
+        const TypeNode *let_ty = e->ty;
+        if (let_ty) {
+          switch (let_ty->kind) {
+            case TypeNodeKind::Bits:
+              annotated_ty = st(SKind::FBits,
+                                uint32_t(let_ty->bits_width
+                                             ? let_ty->bits_width
+                                             : 64));
+              break;
+            case TypeNodeKind::Int:
+              annotated_ty = st(SKind::FInt, 64);
+              break;
+            case TypeNodeKind::Bool:
+              annotated_ty = st(SKind::Bool);
+              break;
+            default:
+              break;
+          }
+        }
+        if (pat && pat->kind == PatKind::Typed && pat->inner) {
+          pat = pat->inner;
+        }
+        // For var bindings with a bits annotation, push the expected
+        // type so a literal initializer (e.g. 0) is widened to the
+        // declared bitvector width before being stored.
+        bool pushed_expected = false;
+        if (is_var && annotated_ty.k != SKind::Unit) {
+          expected_ty_stack_.push_back(annotated_ty);
+          pushed_expected = true;
+        }
         ValueId v = lower_expr(e->value);
-        if (e->pat && e->pat->kind == PatKind::Var && e->pat->name.valid()) {
+        if (pushed_expected) expected_ty_stack_.pop_back();
+        if (pat && pat->kind == PatKind::Var && pat->name.valid()) {
           if (is_var) {
-            SType vty = value_ty_for(v);
+            SType vty = annotated_ty.k != SKind::Unit ? annotated_ty
+                                                      : value_ty_for(v);
+            // Coerce the initial value to the slot type so the store
+            // doesn't mix widths.
+            ValueId v2 = coerce(v, vty);
             ValueId slot = emit_alloca(vty);
-            emit_store(slot, v, vty);
-            mutables_[e->pat->name.id] = {slot, vty};
-            locals_[e->pat->name.id] = slot;
+            emit_store(slot, v2, vty);
+            mutables_[pat->name.id] = {slot, vty};
+            locals_[pat->name.id] = slot;
           } else {
-            locals_[e->pat->name.id] = v;
+            locals_[pat->name.id] = v;
           }
         } else if (e->pat && e->pat->kind == PatKind::Tuple) {
           // let (a, b, ...) = e — extract each element by index.
@@ -1633,11 +1677,29 @@ private:
           }
           return kInvalidValue;
         }
-        // Index assignment: x[i] = rhs. Supports register and local
-        // vector bases. Lowers to load + alloca + GEP + element store +
-        // writeback. The index is evaluated to an i64.
+        // Index assignment: x[i] = rhs for vector-typed bases. We
+        // pre-check the base type because the bitvector slice path
+        // below also matches Index LHS but expects FBits.
+        bool is_vector_base = false;
         if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
             lhs->value->kind == ExprKind::Var && lhs->idx_lo && !lhs->idx_hi) {
+          uint32_t bid = lhs->value->name.id;
+          if (prog_.registers.find(bid) != prog_.registers.end()) {
+            SType bt = lower_type_into(out_, prog_.registers.at(bid));
+            is_vector_base = (bt.k == SKind::Vector);
+          } else {
+            auto mit = mutables_.find(bid);
+            if (mit != mutables_.end()) {
+              is_vector_base = (mit->second.ty.k == SKind::Vector);
+            } else {
+              auto lit = locals_.find(bid);
+              if (lit != locals_.end()) {
+                is_vector_base = (value_ty_for(lit->second).k == SKind::Vector);
+              }
+            }
+          }
+        }
+        if (is_vector_base) {
           uint32_t base_id = lhs->value->name.id;
           ValueId base_val = kInvalidValue;
           SType base_ty;
@@ -1689,6 +1751,100 @@ private:
             emit_store(mut_slot, updated, base_ty);
           } else {
             locals_[base_id] = updated;
+          }
+          return kInvalidValue;
+        }
+        // Bitvector slice assignment: v[hi..lo] = rhs (or v[i] = rhs).
+        // Clear the [hi..lo] bits in the base, mask + shift the rhs,
+        // OR together, and write back.
+        if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
+            lhs->value->kind == ExprKind::Var && lhs->idx_lo &&
+            lhs->idx_lo->kind == ExprKind::IntLit) {
+          uint32_t base_id = lhs->value->name.id;
+          ValueId base_val = kInvalidValue;
+          SType base_ty;
+          enum { kReg, kMut, kImm } sink_kind = kImm;
+          ValueId mut_slot = kInvalidValue;
+          if (prog_.registers.find(base_id) != prog_.registers.end()) {
+            base_ty = lower_type_into(out_, prog_.registers.at(base_id));
+            SInstr ld;
+            ld.k = IKind::RegLoad;
+            ld.ty = base_ty;
+            ld.str_val = Symbol{base_id};
+            base_val = emit(std::move(ld));
+            sink_kind = kReg;
+          } else {
+            auto mit = mutables_.find(base_id);
+            if (mit != mutables_.end()) {
+              base_ty = mit->second.ty;
+              base_val = emit_load(mit->second.slot, base_ty);
+              mut_slot = mit->second.slot;
+              sink_kind = kMut;
+            } else {
+              auto lit = locals_.find(base_id);
+              if (lit == locals_.end()) return kInvalidValue;
+              base_val = lit->second;
+              base_ty = value_ty_for(base_val);
+              sink_kind = kImm;
+            }
+          }
+          if (base_ty.k != SKind::FBits) return kInvalidValue;
+          uint32_t total_w = base_ty.width;
+          int64_t hi, lo;
+          if (lhs->idx_hi && lhs->idx_hi->kind == ExprKind::IntLit) {
+            // Sail dec order: bv[hi..lo]
+            hi = lhs->idx_lo->int_val;
+            lo = lhs->idx_hi->int_val;
+          } else {
+            hi = lo = lhs->idx_lo->int_val;
+          }
+          if (lo < 0 || hi < lo || hi >= int64_t(total_w))
+            return kInvalidValue;
+          uint32_t slice_w = uint32_t(hi - lo + 1);
+          // mask = ((1 << slice_w) - 1) << lo  (in total_w bits)
+          uint64_t mask = (slice_w >= 64) ? ~uint64_t(0)
+                                          : ((uint64_t(1) << slice_w) - 1);
+          uint64_t shifted_mask = mask << lo;
+          uint64_t cleared_mask = ~shifted_mask;
+          // base & cleared_mask
+          ValueId cm = emit_const_int(int64_t(cleared_mask), total_w);
+          SInstr a1;
+          a1.k = IKind::And;
+          a1.ty = base_ty;
+          a1.args = {base_val, cm};
+          ValueId cleared = emit(std::move(a1));
+          // (rhs & mask) << lo, in total_w bits
+          ValueId rhs_w = coerce(rhs, base_ty);
+          ValueId mc = emit_const_int(int64_t(mask), total_w);
+          SInstr a2;
+          a2.k = IKind::And;
+          a2.ty = base_ty;
+          a2.args = {rhs_w, mc};
+          ValueId masked = emit(std::move(a2));
+          ValueId shamt = emit_const_int(lo, total_w);
+          SInstr s1;
+          s1.k = IKind::Shl;
+          s1.ty = base_ty;
+          s1.args = {masked, shamt};
+          ValueId shifted = emit(std::move(s1));
+          // cleared | shifted
+          SInstr o1;
+          o1.k = IKind::Or;
+          o1.ty = base_ty;
+          o1.args = {cleared, shifted};
+          ValueId merged = emit(std::move(o1));
+          // Writeback.
+          if (sink_kind == kReg) {
+            SInstr st_;
+            st_.k = IKind::RegStore;
+            st_.ty = base_ty;
+            st_.args = {merged};
+            st_.str_val = Symbol{base_id};
+            cur_->instrs.push_back(std::move(st_));
+          } else if (sink_kind == kMut) {
+            emit_store(mut_slot, merged, base_ty);
+          } else {
+            locals_[base_id] = merged;
           }
           return kInvalidValue;
         }

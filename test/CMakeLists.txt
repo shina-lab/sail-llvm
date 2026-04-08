@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_slice_assign
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/slice_assign.sail
+    -DEXPECT=0xDEADCDAB\n0xFF00\n0x1200
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/slice_assign
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_cast_length
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
