@@ -8,6 +8,34 @@ namespace sail {
 
 namespace {
 
+const char *type_name(TypeKind k) {
+  switch (k) {
+  case TypeKind::Unit:
+    return "unit";
+  case TypeKind::Bool:
+    return "bool";
+  case TypeKind::Int:
+    return "int";
+  case TypeKind::String:
+    return "string";
+  case TypeKind::Bits:
+    return "bits";
+  case TypeKind::Tuple:
+    return "tuple";
+  case TypeKind::Fn:
+    return "fn";
+  case TypeKind::Vector:
+    return "vector";
+  case TypeKind::Union:
+    return "union";
+  case TypeKind::List:
+    return "list";
+  case TypeKind::Unknown:
+    return "?";
+  }
+  return "?";
+}
+
 void format_type(std::string &out, const Type *t) {
   if (!t) {
     out += "<null>";

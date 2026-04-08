@@ -38,8 +38,6 @@ struct Type {
   u32 struct_name_id = 0;
 };
 
-const char *type_name(TypeKind k);
-
 } // namespace sail
 
 #endif
