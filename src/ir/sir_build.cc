@@ -3895,6 +3895,14 @@ private:
         // unbound (and reading them returned const 0).
         SType vty = value_ty_for(v);
         bind_pattern_locals(e->pat, v, vty);
+      } else if (e->pat && (e->pat->kind == PatKind::Constructor ||
+                            e->pat->kind == PatKind::Struct)) {
+        // let MySome(x) = e — Sail allows refutable patterns in let
+        // bindings; the elaborator/typechecker is responsible for
+        // refutability checks. Bind the inner names by deferring to
+        // bind_pattern_locals (no run-time test, just extraction).
+        SType vty = value_ty_for(v);
+        bind_pattern_locals(e->pat, v, vty);
       }
       if (e->body)
         return lower_expr(e->body);
