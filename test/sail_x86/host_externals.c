@@ -30,9 +30,13 @@ uint64_t sail_x86_host_ram_size(void) { return RAM_BYTES; }
 
 /* ---- memory primitives -------------------------------------------- */
 
+int sail_x86_host_trace = 0;
 int64_t __read_mem(int64_t addr, int64_t nbits) {
   uint64_t a = (uint64_t)addr;
   int64_t nbytes = nbits / 8;
+  if (sail_x86_host_trace)
+    fprintf(stderr, "  __read_mem addr=0x%lx nbits=%ld\n",
+            (unsigned long)a, (long)nbits);
   if (nbytes <= 0 || nbytes > 8) return 0;
   if (a + nbytes > RAM_BYTES) return 0;
   uint64_t v = 0;

@@ -103,6 +103,13 @@ struct ElaboratedProgram {
   // arity matches and whose first param type matches the call's first
   // arg SIR type (good enough for the common Sail overload patterns).
   std::unordered_map<uint32_t, std::vector<uint32_t>> overloads;
+  // ValSpec / FunDef name id -> the original TypeNode for the
+  // function's signature. Stored so the SIR builder can introspect
+  // implicit-numeric parameters (`implicit('n)`) — the lowered
+  // sema Type loses the typevar name, but the AST node still has
+  // it as `width_nexp`. Used by build_specialization to bind the
+  // implicit param to the typevar's concrete value at the spec.
+  std::unordered_map<uint32_t, const TypeNode *> fn_signature_node;
   // Top-level `let` constants whose initializer is a simple integer
   // literal: name id -> value. Used by Var lowering to inline the
   // constant rather than emitting a load.

@@ -16,6 +16,7 @@ extern void step(void);
 
 extern void sail_x86_host_init(void);
 extern uint8_t *sail_x86_host_ram(void);
+extern int sail_x86_host_trace;
 
 extern uint64_t RIP;
 extern uint8_t fault_pending;
@@ -32,6 +33,7 @@ int main(int argc, char **argv) {
   for (int i = 0; i < 16; i++) ram[0x1000 + i] = 0x90;  /* NOP */
   RIP = 0x1000;
 
+  if (getenv("SAIL_X86_TRACE")) sail_x86_host_trace = 1;
   long max_steps = (argc > 1) ? atol(argv[1]) : 4;
   uint64_t start_rip = RIP;
   long ran = 0;

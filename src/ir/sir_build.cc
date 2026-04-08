@@ -722,12 +722,38 @@ private:
       }
       if (cur_in_overload_id_) break;
     }
+    // Look up the val spec's TypeNode for this function. If present,
+    // use its children for per-param type annotations — they preserve
+    // `implicit('n)` info that the FunDef's source params lose when
+    // the function body omits explicit types like
+    // `function phys_read(n, addr) = ...`.
+    const TypeNode *sig = nullptr;
+    {
+      auto sit = prog_.fn_signature_node.find(fd->name.id);
+      if (sit != prog_.fn_signature_node.end()) sig = sit->second;
+    }
+    auto sig_param = [&](uint32_t i) -> const TypeNode * {
+      if (sig && sig->kind == TypeNodeKind::Fn) {
+        // The parser stores `(A, B) -> C` as Fn{children=[Tuple{A,B}],
+        // result=C}, i.e. always exactly one child holding a Tuple.
+        // Unwrap that Tuple before indexing.
+        if (sig->n_children == 1 && sig->children[0] &&
+            sig->children[0]->kind == TypeNodeKind::Tuple &&
+            i < sig->children[0]->n_children) {
+          return sig->children[0]->children[i];
+        }
+        if (i < sig->n_children) return sig->children[i];
+      }
+      return nullptr;
+    };
     // Bind type variables that appear in parameter type annotations.
     // For each fd source param, walk its type annotation and bind any
     // referenced 'n / 'm / etc. to the corresponding width from the
     // SIR-level param type.
     for (uint32_t i = 0; i < fd->n_params; i++) {
-      if (fd->params[i]->ty) {
+      const TypeNode *tn = sig_param(i);
+      if (!tn) tn = fd->params[i]->ty;
+      if (tn) {
         SType pty;
         // Find the matching spec parameter, accounting for the
         // tuple-unwrap and implicit-pad cases below.
@@ -747,7 +773,23 @@ private:
         } else {
           pty = st(SKind::FInt, 64);
         }
-        bind_typevars(fd->params[i]->ty, pty);
+        bind_typevars(tn, pty);
+      }
+    }
+    // Also bind type variables from the return type — Sail's
+    // `forall 'n. (implicit('n), qword) -> bits('n)` only mentions 'n
+    // in the return type, so without this we'd never know that the
+    // 'n implicit param should be 64 in the bits(64)-return spec.
+    {
+      const TypeNode *rt = (sig && sig->kind == TypeNodeKind::Fn) ? sig->result
+                                                                  : fd->return_ty;
+      if (rt) {
+        SType raw_ret = ret;
+        if (may_throw_funcs_.count(fd->name.id) && ret.k == SKind::Tuple &&
+            ret.n_elems == 3) {
+          raw_ret = ret.elems[0];
+        }
+        bind_typevars(rt, raw_ret);
       }
     }
     // First, allocate spec-parameter ValueIds (0..n_params-1). These
@@ -786,7 +828,23 @@ private:
               ? uint32_t(fd->n_params - params.size())
               : 0;
       for (uint32_t i = 0; i < implicit_n; i++) {
-        ValueId v = emit_const_int(0);
+        // Implicit numeric parameters (`implicit('n)`) carry the
+        // concrete value of the type variable at runtime. Look up
+        // the typevar binding (populated by the param/return type
+        // walks above) and emit that constant. Falling back to 0
+        // here was a real bug — sail-x86's `phys_read(n, addr)`
+        // ended up calling `__read_mem(addr, 0)`, so the host
+        // returned 0 bytes and the decoder fetched garbage.
+        int64_t v_int = 0;
+        const TypeNode *pt = sig_param(i);
+        if (!pt) pt = fd->params[i]->ty;
+        if (pt && pt->kind == TypeNodeKind::Implicit && pt->width_nexp &&
+            pt->width_nexp->kind == NExpKind::Var &&
+            pt->width_nexp->name.valid()) {
+          auto it = typevar_bindings_.find(pt->width_nexp->name.id);
+          if (it != typevar_bindings_.end()) v_int = it->second;
+        }
+        ValueId v = emit_const_int(v_int);
         if (fd->params[i]->name.valid())
           locals_[fd->params[i]->name.id] = v;
       }

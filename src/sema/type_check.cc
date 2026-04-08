@@ -469,6 +469,7 @@ private:
       case DeclKind::ValSpec: {
         Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
         out_->globals[d->name.id] = ty;
+        if (d->type) out_->fn_signature_node[d->name.id] = d->type;
         break;
       }
       case DeclKind::FunDef: {
