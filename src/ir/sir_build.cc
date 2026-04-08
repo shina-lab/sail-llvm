@@ -212,7 +212,8 @@ public:
       if (rty_it == prog_.registers.end())
         continue;
       SType rty = lower_type_into(out_, rty_it->second);
-      rty = unit_to_i64(rty);
+      if (rty.k == SKind::Unit)
+        rty = st(SKind::FInt, 64);
       expected_ty_stack_.push_back(rty);
       ValueId v = lower_expr(init);
       expected_ty_stack_.pop_back();
@@ -535,9 +536,12 @@ private:
       SType outer = params[0];
       params.clear();
       for (u32 i = 0; i < outer.n_elems; i++) {
+        SType e = outer.elems[i];
         // Promote Unit elements to i64 placeholders so the LLVM
         // function signature has no `void` parameters.
-        params.push_back(unit_to_i64(outer.elems[i]));
+        if (e.k == SKind::Unit)
+          e = st(SKind::FInt, 64);
+        params.push_back(e);
       }
     }
     std::string base(interner_.str(fd->name));
@@ -555,7 +559,9 @@ private:
   std::string enqueue_spec(FunDef *fd, std::vector<SType> params, SType ret,
                            std::string mangled) {
     if (may_throw_funcs_.count(fd->name.id)) {
-      SType value_ty = unit_to_i64(ret);
+      SType value_ty = ret;
+      if (value_ty.k == SKind::Unit)
+        value_ty = st(SKind::FInt, 64);
       ret = out_->make_tuple_ty({value_ty, st(SKind::FInt, 64), // payload
                                  st(SKind::FInt, 64)});         // status
     }
@@ -1216,27 +1222,6 @@ private:
   };
   std::unordered_map<u32, MutableSlot> mutables_;
 
-  // Look up a union variant's payload field types in the SModule's
-  // union_info registry. Returns nullptr if the union isn't registered
-  // yet or the tag is out of range — callers fall back to i64 slots.
-  // Promote a Unit-typed slot to a 64-bit integer. Many SIR call sites
-  // use Unit as a "no value yet" sentinel for things that ultimately
-  // need a concrete LLVM-friendly width — ABI return types, register
-  // slots, vector elements, etc. Centralize the substitution so the
-  // sentinel-handling rule lives in one place.
-  static SType unit_to_i64(SType t) {
-    return t.k == SKind::Unit ? st(SKind::FInt, 64) : t;
-  }
-
-  const std::vector<SType> *union_variant_payload(u32 union_id, i64 tag) {
-    auto it = out_->union_info.find(union_id);
-    if (it == out_->union_info.end())
-      return nullptr;
-    if (tag < 0 || size_t(tag) >= it->second.size())
-      return nullptr;
-    return &it->second[size_t(tag)];
-  }
-
   // Look up the SIR type of a previously-emitted ValueId. We walk the
   // current function's instruction list backward — fine because most
   // operands are recently produced. Phase 4 will track this in a map.
@@ -1339,7 +1324,10 @@ private:
       std::vector<ValueId> args;
       args.reserve(ty.n_elems);
       for (u32 i = 0; i < ty.n_elems; i++) {
-        args.push_back(emit_zero_of(unit_to_i64(ty.elems[i])));
+        SType et = ty.elems[i];
+        if (et.k == SKind::Unit)
+          et = st(SKind::FInt, 64);
+        args.push_back(emit_zero_of(et));
       }
       return emit_op(IKind::MakeTuple, ty, std::move(args));
     }
@@ -1906,8 +1894,12 @@ private:
         // Look up the variant's payload field types so each sub-pattern
         // is tested against the value at its real declared type rather
         // than a flat i64 slot.
-        const std::vector<SType> *payload =
-            union_variant_payload(uvr->second.union_id, uvr->second.tag);
+        const std::vector<SType> *payload = nullptr;
+        auto uinfo_it = out_->union_info.find(uvr->second.union_id);
+        if (uinfo_it != out_->union_info.end() &&
+            size_t(uvr->second.tag) < uinfo_it->second.size()) {
+          payload = &uinfo_it->second[size_t(uvr->second.tag)];
+        }
         for (u32 i = 0; i < p->n_children; i++) {
           SType ety = (payload && i < payload->size()) ? (*payload)[i]
                                                        : st(SKind::FInt, 64);
@@ -2064,8 +2056,12 @@ private:
       // declared SIR type via UnionGetField.
       auto uvr = prog_.union_variant_ref.find(p->name.id);
       if (uvr != prog_.union_variant_ref.end() && scrut_ty.k == SKind::Union) {
-        const std::vector<SType> *payload =
-            union_variant_payload(uvr->second.union_id, uvr->second.tag);
+        const std::vector<SType> *payload = nullptr;
+        auto uinfo_it = out_->union_info.find(uvr->second.union_id);
+        if (uinfo_it != out_->union_info.end() &&
+            size_t(uvr->second.tag) < uinfo_it->second.size()) {
+          payload = &uinfo_it->second[size_t(uvr->second.tag)];
+        }
         for (u32 i = 0; i < p->n_children; i++) {
           SType ety = (payload && i < payload->size()) ? (*payload)[i]
                                                        : st(SKind::FInt, 64);
@@ -2240,10 +2236,12 @@ private:
       // Register read: load from the global @<reg>.
       auto rit = prog_.registers.find(e->name.id);
       if (rit != prog_.registers.end()) {
+        SType rty = lower_type_into(out_, rit->second);
         // Registers whose declared type is Unit (unknown / vector /
         // unsupported) get a placeholder i64 layout — see the
         // emitter's matching fallback for global declarations.
-        SType rty = unit_to_i64(lower_type_into(out_, rit->second));
+        if (rty.k == SKind::Unit)
+          rty = st(SKind::FInt, 64);
         return emit_reg_load(e->name.id, rty);
       }
       // Top-level let constant: inline the value. If the constant
@@ -2740,8 +2738,12 @@ private:
       auto uvr = prog_.union_variant_ref.find(e->name.id);
       if (uvr != prog_.union_variant_ref.end()) {
         const auto &uref = uvr->second;
-        const std::vector<SType> *expected_tys =
-            union_variant_payload(uref.union_id, uref.tag);
+        auto uinfo_it = out_->union_info.find(uref.union_id);
+        const std::vector<SType> *expected_tys = nullptr;
+        if (uinfo_it != out_->union_info.end() &&
+            size_t(uref.tag) < uinfo_it->second.size()) {
+          expected_tys = &uinfo_it->second[size_t(uref.tag)];
+        }
         std::vector<ValueId> vals;
         vals.reserve(e->n_children);
         for (u32 i = 0; i < e->n_children; i++) {
@@ -3250,8 +3252,8 @@ private:
         return emit(std::move(c));
       } else if ((name == "concat_str" || name == "string_append") &&
                  e->n_children == 2) {
-        // Sail prelude function-form aliases for the `^` operator.
-        // Both lower to the same runtime helper as the binop path.
+        // Both Sail prelude aliases for string concatenation
+        // route through the runtime sail_string_concat helper.
         ValueId a = lower_expr(e->children[0]);
         ValueId b = lower_expr(e->children[1]);
         SInstr c;
@@ -3365,12 +3367,68 @@ private:
     }
     case ExprKind::Return: {
       ValueId v = e->value ? lower_expr(e->value) : kInvalidValue;
-      SInstr ret;
-      ret.k = IKind::Ret;
-      ret.ty = cur_->return_ty;
-      if (v != kInvalidValue && cur_->return_ty.k != SKind::Unit)
-        ret.args.push_back(v);
-      cur_->instrs.push_back(std::move(ret));
+      // If the current function may throw, its return type was
+      // wrapped to {T, payload, status} by enqueue_spec. A bare
+      // `return X` means a *successful* return, so wrap X in
+      // {X, 0, 0} the same way build_specialization's success
+      // path does for the body's tail expression. Without this
+      // wrap, the early return inside an if-then arm of a
+      // may_throw function (e.g. sail-x86's modrm_rm:
+      //   if asize == 16 then { return modrm_rm_16(...) };
+      // ) emitted `ret <user_ty>` into a function whose LLVM
+      // signature is `{user_ty, i64, i64}` — the type mismatch
+      // collapsed to `ret undef` and every modrm decode came back
+      // as a zero union.
+      bool may_throw =
+          cur_user_ret_ty_.k != SKind::Unit ||
+          (cur_->return_ty.k == SKind::Tuple && cur_->return_ty.n_elems == 3);
+      if (may_throw && cur_->return_ty.k == SKind::Tuple &&
+          cur_->return_ty.n_elems == 3) {
+        ValueId vv;
+        if (v == kInvalidValue || cur_user_ret_ty_.k == SKind::Unit) {
+          vv = (cur_user_ret_ty_.k == SKind::Unit)
+                   ? emit_const_int(0)
+                   : emit_zero_of(cur_user_ret_ty_);
+        } else {
+          // Match build_specialization's tuple-extract escape:
+          // if the body produced a tuple but user expects a
+          // scalar, take element 0.
+          SType body_ty = value_ty_for(v);
+          if (body_ty.k == SKind::Tuple && cur_user_ret_ty_.k != SKind::Tuple &&
+              body_ty.n_elems > 0) {
+            SInstr ext;
+            ext.k = IKind::TupleField;
+            ext.args = {v};
+            ext.int_val = 0;
+            ext.ty = body_ty.elems[0];
+            v = emit(std::move(ext));
+          }
+          vv = coerce(v, cur_user_ret_ty_);
+        }
+        ValueId zero_payload = emit_const_int(0, 64);
+        ValueId ok_status = emit_const_int(0, 64);
+        SInstr mk;
+        mk.k = IKind::MakeTuple;
+        mk.ty = cur_->return_ty;
+        mk.args = {vv, zero_payload, ok_status};
+        ValueId ok = emit(std::move(mk));
+        SInstr ret;
+        ret.k = IKind::Ret;
+        ret.ty = cur_->return_ty;
+        ret.args = {ok};
+        cur_->instrs.push_back(std::move(ret));
+      } else {
+        SInstr ret;
+        ret.k = IKind::Ret;
+        ret.ty = cur_->return_ty;
+        if (v != kInvalidValue && cur_->return_ty.k != SKind::Unit)
+          ret.args.push_back(v);
+        cur_->instrs.push_back(std::move(ret));
+      }
+      // Open a fresh dead block so subsequent statements in the
+      // enclosing Block don't try to insert into the now-terminated
+      // current block.
+      emit_label(cur_->fresh_block());
       return kInvalidValue;
     }
     case ExprKind::Assign: {
@@ -3388,8 +3446,9 @@ private:
           // Unit (couldn't infer a real type), substitute a zero of
           // the register's type so we don't end up with an LLVM
           // `store void` which is illegal.
-          SType rty = unit_to_i64(
-              lower_type_into(out_, prog_.registers.at(lhs->name.id)));
+          SType rty = lower_type_into(out_, prog_.registers.at(lhs->name.id));
+          if (rty.k == SKind::Unit)
+            rty = st(SKind::FInt, 64);
           ValueId rhs2 = rhs;
           SType src_ty = value_ty_for(rhs);
           if (src_ty.k == SKind::Unit) {
@@ -3847,7 +3906,9 @@ private:
       // type so insertvalue gets matching widths.
       std::vector<SType> elem_tys;
       for (size_t i = 0; i < si->field_types.size(); i++) {
-        SType etyp = unit_to_i64(lower_type_into(out_, si->field_types[i]));
+        SType etyp = lower_type_into(out_, si->field_types[i]);
+        if (etyp.k == SKind::Unit)
+          etyp = st(SKind::FInt, 64);
         elem_tys.push_back(etyp);
         if (vals[i] == kInvalidValue) {
           u32 w = etyp.width ? etyp.width : 64;
@@ -4326,9 +4387,10 @@ private:
       // already elaborated e->type from the TypeNode.
       SType target = st(SKind::FInt, 64);
       if (e->type) {
-        target =
-            unit_to_i64(lower_type_into(out_, static_cast<Type *>(e->type)));
+        target = lower_type_into(out_, static_cast<Type *>(e->type));
       }
+      if (target.k == SKind::Unit)
+        target = st(SKind::FInt, 64);
       expected_ty_stack_.push_back(target);
       ValueId v = lower_expr(e->value);
       expected_ty_stack_.pop_back();
