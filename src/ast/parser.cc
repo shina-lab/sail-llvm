@@ -1140,11 +1140,9 @@ private:
     expect(TokKind::Kw_default);
     Decl *d = make_decl(DeclKind::Default);
     if (consume(TokKind::Kw_Order)) {
-      if (consume(TokKind::Kw_dec))
-        d->default_dec = true;
-      else if (consume(TokKind::Kw_inc))
-        d->default_dec = false;
-      else
+      // Phase 2 doesn't model the bit-order direction; we still need
+      // to consume the keyword so the rest of the file parses cleanly.
+      if (!consume(TokKind::Kw_dec) && !consume(TokKind::Kw_inc))
         diag_.error(peek().loc, "expected 'dec' or 'inc'");
     } else {
       // Skip unrecognised default for now.

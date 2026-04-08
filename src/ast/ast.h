@@ -281,8 +281,6 @@ struct Decl {
   u32 n_enum_vars = 0;
   UnionVariant *union_vars = nullptr;
   u32 n_union_vars = 0;
-  // Default order direction (true = dec)
-  bool default_dec = true;
   // Pragma payload
   Symbol pragma_text;
   // Bitfield payload (DeclKind::Bitfield).
