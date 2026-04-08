@@ -1432,6 +1432,43 @@ private:
       return emit_const_int(0, w);
     }
     SType src = value_ty_for(v);
+    // Tuple → Tuple of same arity: do an element-wise coerce
+    // through extract / coerce / rebuild. Necessary for the
+    // alu_compute pattern where the body computes
+    // \`{i64-add-result, true}\` but the function's declared
+    // return is \`{bits('os), bool}\` resolved to {i8, i1}; without
+    // the per-element conversion the wider tuple gets stored
+    // into the narrower alloca with a type mismatch and the
+    // downstream load reads garbage.
+    if (src.k == SKind::Tuple && target.k == SKind::Tuple &&
+        src.n_elems == target.n_elems && src.n_elems > 0) {
+      bool any_diff = false;
+      for (u32 i = 0; i < src.n_elems; i++) {
+        if (src.elems[i].k != target.elems[i].k ||
+            src.elems[i].width != target.elems[i].width) {
+          any_diff = true;
+          break;
+        }
+      }
+      if (!any_diff)
+        return v;
+      std::vector<ValueId> coerced_elems;
+      coerced_elems.reserve(src.n_elems);
+      for (u32 i = 0; i < src.n_elems; i++) {
+        SInstr ext;
+        ext.k = IKind::TupleField;
+        ext.args = {v};
+        ext.int_val = i64(i);
+        ext.ty = src.elems[i];
+        ValueId fv = emit(std::move(ext));
+        coerced_elems.push_back(coerce(fv, target.elems[i]));
+      }
+      SInstr mk;
+      mk.k = IKind::MakeTuple;
+      mk.ty = target;
+      mk.args = std::move(coerced_elems);
+      return emit(std::move(mk));
+    }
     // Non-numeric source/target (Str, Tuple, Vector) — pass through if
     // the kinds match. Otherwise we can't represent the conversion at
     // SIR level, so fall back to a zero placeholder.
