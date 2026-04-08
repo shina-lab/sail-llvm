@@ -2343,11 +2343,8 @@ private:
         ValueId zb_v = emit_op(IKind::ZExt, st(SKind::FBits, wr), {b});
         // shamt = wb
         ValueId shamt = emit_const_int(i64(wb), wr);
-        SInstr sh;
-        sh.k = IKind::Shl;
-        sh.ty = st(SKind::FBits, wr);
-        sh.args = {za_v, shamt};
-        ValueId shifted = emit(std::move(sh));
+        ValueId shifted =
+            emit_op(IKind::Shl, st(SKind::FBits, wr), {za_v, shamt});
         return emit_op(IKind::Or, st(SKind::FBits, wr), {shifted, zb_v});
       }
       // Built-in arithmetic / comparison operators.
@@ -3147,11 +3144,8 @@ private:
           ValueId status =
               emit_tuple_field(call_result, 2, st(SKind::FInt, 64));
           ValueId zero = emit_const_int(0, 64);
-          SInstr cmp;
-          cmp.k = IKind::ICmpNe;
-          cmp.ty = st(SKind::Bool);
-          cmp.args = {status, zero};
-          ValueId cond = emit(std::move(cmp));
+          ValueId cond =
+              emit_op(IKind::ICmpNe, st(SKind::Bool), {status, zero});
           u32 bb_err = cur_->fresh_block();
           u32 bb_cont = cur_->fresh_block();
           emit_cond_br(cond, bb_err, bb_cont);
@@ -3358,12 +3352,7 @@ private:
           SType body_ty = value_ty_for(v);
           if (body_ty.k == SKind::Tuple && cur_user_ret_ty_.k != SKind::Tuple &&
               body_ty.n_elems > 0) {
-            SInstr ext;
-            ext.k = IKind::TupleField;
-            ext.args = {v};
-            ext.int_val = 0;
-            ext.ty = body_ty.elems[0];
-            v = emit(std::move(ext));
+            v = emit_tuple_field(v, 0, body_ty.elems[0]);
           }
           vv = coerce(v, cur_user_ret_ty_);
         }
@@ -4010,11 +3999,7 @@ private:
             std::tie(hi, lo, total_w) = bf_it->second;
             u32 result_w = u32(hi - lo + 1);
             ValueId shamt = emit_const_int(i64(lo), vt.width);
-            SInstr sh;
-            sh.k = IKind::LShr;
-            sh.ty = vt;
-            sh.args = {v, shamt};
-            ValueId shifted = emit(std::move(sh));
+            ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});
             if (result_w < vt.width) {
               return emit_op(IKind::Trunc, st(SKind::FBits, result_w),
                              {shifted});
@@ -4053,17 +4038,13 @@ private:
       ValueId v = lower_expr(e->value);
       SType vt = value_ty_for(v);
       if (vt.k == SKind::Vector && e->idx_lo) {
-        // Vector access. Element type is vt.elems[0].
+        // Vector access. Element type is vt.elems[0]. The original
+        // vector value's type is also needed at emit time; the LLVM
+        // emitter looks it up via value_ty_[args[0]].
         ValueId idx = lower_expr(e->idx_lo);
         SType ety =
             (vt.n_elems > 0 && vt.elems) ? vt.elems[0] : st(SKind::FInt, 64);
-        SInstr va;
-        va.k = IKind::VecAccess;
-        va.ty = ety;
-        va.args = {v, idx};
-        // The original vector value's type is also needed at emit
-        // time; the LLVM emitter looks it up via value_ty_[args[0]].
-        return emit(std::move(va));
+        return emit_op(IKind::VecAccess, ety, {v, idx});
       }
       // Dynamic single-bit access bv[i] on FBits: lower as
       // trunc((bv >> i) & 1, 1). Used by popcount-style loops.
@@ -4071,17 +4052,9 @@ private:
           e->idx_lo->kind != ExprKind::IntLit) {
         ValueId idx = lower_expr(e->idx_lo);
         ValueId shamt = coerce(idx, vt);
-        SInstr sh;
-        sh.k = IKind::LShr;
-        sh.ty = vt;
-        sh.args = {v, shamt};
-        ValueId shifted = emit(std::move(sh));
+        ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});
         ValueId one = emit_const_int(1, vt.width);
-        SInstr a;
-        a.k = IKind::And;
-        a.ty = vt;
-        a.args = {shifted, one};
-        ValueId masked = emit(std::move(a));
+        ValueId masked = emit_op(IKind::And, vt, {shifted, one});
         if (vt.width > 1) {
           return emit_op(IKind::Trunc, st(SKind::FBits, 1), {masked});
         }
@@ -4109,11 +4082,7 @@ private:
       u32 result_w = u32(hi - lo + 1);
       // Shift right by lo
       ValueId shamt = emit_const_int(lo, vt.width);
-      SInstr sh;
-      sh.k = IKind::LShr;
-      sh.ty = vt;
-      sh.args = {v, shamt};
-      ValueId shifted = emit(std::move(sh));
+      ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});
       // Truncate to result width
       if (result_w < vt.width) {
         return emit_op(IKind::Trunc, st(SKind::FBits, result_w), {shifted});
