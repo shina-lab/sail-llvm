@@ -869,40 +869,35 @@ private:
     //   }
     // where `os` is a regular function parameter rather than a
     // let-bound name.
+    //
+    // Two sources for an int_var_set_ entry on a parameter:
+    //
+    //   1. A `Set` type annotation (e.g. `os : {8, 16, 32, 64}`) — copy
+    //      the set values directly.
+    //   2. An `implicit('os)` whose typevar binding was already populated
+    //      by the param/return walks above. The spec is built once per
+    //      concrete 'os value, so we know `os` is statically equal to
+    //      that bound width. A single-element set lets the
+    //      case-split-on-bounded-set rewrite fire on `result[(os-1)..0]`
+    //      and similar shapes inside the body.
     if (sig && sig->kind == TypeNodeKind::Fn) {
       for (u32 i = 0; i < fd->n_params; i++) {
         const TypeNode *pt = sig_param(i);
-        if (!pt || pt->kind != TypeNodeKind::Set || !pt->set_vals)
+        if (!pt || !fd->params[i]->name.valid())
           continue;
-        if (!fd->params[i]->name.valid())
+        u32 nm = fd->params[i]->name.id;
+        if (pt->kind == TypeNodeKind::Set && pt->set_vals) {
+          int_var_set_[nm] =
+              std::vector<i64>(pt->set_vals, pt->set_vals + pt->n_set);
           continue;
-        std::vector<i64> s;
-        s.reserve(pt->n_set);
-        for (u32 si = 0; si < pt->n_set; si++)
-          s.push_back(pt->set_vals[si]);
-        int_var_set_[fd->params[i]->name.id] = std::move(s);
-      }
-      // Implicit params: bind a single-element set from the
-      // typevar_bindings_ that the param/return walks above set up.
-      // For sail-x86's `forall 'os, 'os in {8,16,32,64}.
-      //   (implicit('os), bits('os)) -> ...` the spec is built once
-      // per concrete 'os value, so we know `os` is statically equal
-      // to that bound width. Recording it in int_var_set_ lets the
-      // case-split-on-bounded-set rewrite fire on `result[(os-1)..0]`
-      // and similar shapes inside the body.
-      for (u32 i = 0; i < fd->n_params; i++) {
-        const TypeNode *pt = sig_param(i);
-        if (!pt || pt->kind != TypeNodeKind::Implicit || !pt->width_nexp)
-          continue;
-        if (!fd->params[i]->name.valid())
-          continue;
-        if (pt->width_nexp->kind != NExpKind::Var ||
-            !pt->width_nexp->name.valid())
-          continue;
-        auto bit = typevar_bindings_.find(pt->width_nexp->name.id);
-        if (bit == typevar_bindings_.end())
-          continue;
-        int_var_set_[fd->params[i]->name.id] = {bit->second};
+        }
+        if (pt->kind == TypeNodeKind::Implicit && pt->width_nexp &&
+            pt->width_nexp->kind == NExpKind::Var &&
+            pt->width_nexp->name.valid()) {
+          auto bit = typevar_bindings_.find(pt->width_nexp->name.id);
+          if (bit != typevar_bindings_.end())
+            int_var_set_[nm] = {bit->second};
+        }
       }
     }
     // If this function may throw, its return type was wrapped to
