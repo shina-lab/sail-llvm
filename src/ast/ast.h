@@ -41,36 +41,6 @@ struct NExp {
 };
 
 // ----------------------------------------------------------------------
-// Type-level constraints: 'n >= 0, 'n + 'm == 64, 'n in {8,16,32,64}, ...
-// ----------------------------------------------------------------------
-enum class NCKind : u8 {
-  True,
-  False,
-  Eq,
-  Ne,
-  Le,
-  Lt,
-  Ge,
-  Gt,
-  And,
-  Or,
-  Set,
-  Not,
-};
-
-struct NConstraint {
-  NCKind kind;
-  SourceRange range;
-  NExp *l = nullptr;
-  NExp *r = nullptr;
-  // For Set membership: l in {set[0], set[1], ...}
-  i64 *set_vals = nullptr;
-  u32 n_set = 0;
-  NConstraint *cl = nullptr;
-  NConstraint *cr = nullptr;
-};
-
-// ----------------------------------------------------------------------
 // Type expressions in source code (distinct from semantic Type).
 // ----------------------------------------------------------------------
 enum class TypeNodeKind : u8 {
@@ -110,9 +80,6 @@ struct TypeNode {
   // Range payload
   NExp *range_lo = nullptr;
   NExp *range_hi = nullptr;
-  // Set payload
-  i64 *set_vals = nullptr;
-  u32 n_set = 0;
   // Vector element
   TypeNode *elem = nullptr;
   // For function types: associated effects (Phase 2 ignores).
@@ -280,7 +247,6 @@ struct KindedVar {
 struct TypeScheme {
   KindedVar *quants = nullptr;
   u32 n_quants = 0;
-  NConstraint *constr = nullptr;
   TypeNode *body = nullptr;
 };
 

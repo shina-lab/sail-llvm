@@ -1412,19 +1412,14 @@ private:
     s->n_quants = u32(qs.size());
     s->quants = arena_.copy_vec(qs);
     if (consume(TokKind::Comma)) {
-      s->constr = parse_constraint();
+      // Phase 2 minimal: skip the constraint clause's tokens up to the
+      // closing '.'. We don't yet model NConstraint values; the dot
+      // terminator below consumes the rest of the type-scheme header.
+      skip_balanced_until([&] { return at(TokKind::Dot); },
+                          /*stop_on_unbalanced_close=*/true);
     }
     expect(TokKind::Dot);
     return s;
-  }
-
-  // Phase 2 minimal: skip constraints. Parse them as nested tokens until '.'.
-  NConstraint *parse_constraint() {
-    NConstraint *c = arena_.make<NConstraint>();
-    c->kind = NCKind::True;
-    skip_balanced_until([&] { return at(TokKind::Dot); },
-                        /*stop_on_unbalanced_close=*/true);
-    return c;
   }
 
   Decl *parse_let_decl(SourceLoc start) {
@@ -1703,18 +1698,16 @@ private:
     case TokKind::LBrace: {
       // Set type {8, 16, 32, 64} or existential {'n, C. T}
       advance();
-      // Heuristic: if first token is IntLit, it's a set.
+      // Heuristic: if first token is IntLit, it's a set. We skip past
+      // the elements (TypeNodeKind::Set has no readers yet).
       if (at(TokKind::IntLit)) {
-        std::vector<i64> vals;
         while (at(TokKind::IntLit)) {
-          vals.push_back(consume_int_lit_value());
+          consume_int_lit_value();
           if (!consume(TokKind::Comma))
             break;
         }
         expect(TokKind::RBrace);
         t->kind = TypeNodeKind::Set;
-        t->n_set = u32(vals.size());
-        t->set_vals = arena_.copy_vec(vals);
       } else {
         // Existential — Phase 2 skip body.
         drain_to_close(TokKind::RBrace);
