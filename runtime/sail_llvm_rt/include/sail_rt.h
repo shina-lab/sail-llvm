@@ -15,6 +15,7 @@ const char *sail_string_concat(const char *a, const char *b);
 int sail_string_eq(const char *a, const char *b);
 const char *sail_dec_str(long long n);
 const char *sail_hex_str(long long n);
+const char *sail_string_of_bits(unsigned long long val, int width);
 
 /* Exception handling. Phase 3: thread-local pending flag set by `throw`
  * and checked at try boundaries. The full plan calls for an explicit

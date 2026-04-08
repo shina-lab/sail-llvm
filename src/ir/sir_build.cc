@@ -99,6 +99,8 @@ public:
     add_extern("sail_hex_str", st(SKind::Str), {st(SKind::FInt, 64)});
     add_extern("sail_string_eq", st(SKind::FInt, 32),
                {st(SKind::Str), st(SKind::Str)});
+    add_extern("sail_string_of_bits", st(SKind::Str),
+               {st(SKind::FInt, 64), st(SKind::FInt, 32)});
 
     // Build a name -> FunDef map so Call lowering can find callees
     // without iterating prog_.functions linearly.
@@ -1432,6 +1434,27 @@ private:
           c.k = IKind::Call;
           c.callee = interner_.intern("sail_print_bits");
           c.ty = st(SKind::Unit);
+          c.args = {zarg, wval};
+          return emit(std::move(c));
+        }
+        else if ((name == "string_of_bits" || name == "BitStr" ||
+                  name == "bits_str") && e->n_children == 1) {
+          ValueId arg = lower_expr(e->children[0]);
+          SType vt = value_ty_for(arg);
+          uint32_t width = (vt.k == SKind::FBits && vt.width) ? vt.width : 64;
+          ValueId zarg = arg;
+          if (vt.k == SKind::FBits && width < 64) {
+            SInstr z;
+            z.k = IKind::ZExt;
+            z.ty = st(SKind::FInt, 64);
+            z.args = {arg};
+            zarg = emit(std::move(z));
+          }
+          ValueId wval = emit_const_int(int64_t(width), 32);
+          SInstr c;
+          c.k = IKind::Call;
+          c.callee = interner_.intern("sail_string_of_bits");
+          c.ty = st(SKind::Str);
           c.args = {zarg, wval};
           return emit(std::move(c));
         }

@@ -11,6 +11,16 @@ const char *sail_dec_str(long long n) {
   return out;
 }
 
+const char *sail_string_of_bits(unsigned long long val, int width) {
+  /* Match sail_print_bits format: 0xNN with width-padded hex digits. */
+  int hex_digits = (width + 3) / 4;
+  char buf[64];
+  int len = snprintf(buf, sizeof(buf), "0x%0*llX", hex_digits, val);
+  char *out = (char *)malloc(len + 1);
+  memcpy(out, buf, len + 1);
+  return out;
+}
+
 const char *sail_hex_str(long long n) {
   char buf[32];
   /* Sail's hex_str prints "0x" prefix and lowercase hex with no padding. */
