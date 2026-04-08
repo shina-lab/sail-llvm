@@ -250,6 +250,24 @@ private:
     while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
       MatchArm a;
       a.pat = parse_pattern();
+      // Or-pattern alternatives: `p1 | p2 | p3 => body`. Gather every
+      // pipe-separated alternative into a single PatKind::Or pattern.
+      // The IR builder ORs each child's test_pattern result, so the
+      // arm fires if any alternative matches. Variable bindings inside
+      // alternatives are best-effort (the first child is the only one
+      // bind_pattern_locals walks).
+      if (at(TokKind::Pipe)) {
+        std::vector<Pattern *> alts;
+        alts.push_back(a.pat);
+        while (consume(TokKind::Pipe)) {
+          alts.push_back(parse_pattern());
+        }
+        Pattern *or_pat = arena_.make<Pattern>();
+        or_pat->kind = PatKind::Or;
+        or_pat->n_children = u32(alts.size());
+        or_pat->children = arena_.copy_vec(alts);
+        a.pat = or_pat;
+      }
       if (consume(TokKind::Kw_if))
         a.guard = parse_expr();
       expect(TokKind::FatArrow);

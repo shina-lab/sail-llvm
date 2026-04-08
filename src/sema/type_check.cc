@@ -1041,6 +1041,12 @@ private:
       for (u32 i = 0; i < p->n_children; i++)
         bind_pattern(p->children[i], unknown());
       break;
+    case PatKind::Or:
+      // Bind any vars from the first alternative — see the matching
+      // best-effort comment in the IR builder's bind_pattern_locals.
+      if (p->n_children > 0)
+        bind_pattern(p->children[0], t);
+      break;
     case PatKind::Typed:
       if (p->inner)
         bind_pattern(p->inner, t);

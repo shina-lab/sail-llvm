@@ -99,6 +99,7 @@ enum class PatKind : u8 {
   As,          // pat as name
   Typed,       // (pat : ty)
   BitsConcat,  // p1 @ p2 @ ... @ pN on bits(N)
+  Or,          // p1 | p2 | ... | pN — alternatives in match arms
 };
 
 struct Pattern;

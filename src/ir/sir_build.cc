@@ -2197,6 +2197,20 @@ private:
       // bind_pattern_locals afterwards.
       return p->inner ? test_pattern(p->inner, scrut, scrut_ty)
                       : emit_const_int(1, 1);
+    case PatKind::Or: {
+      // p1 | p2 | ... | pN — alternative patterns in a match arm.
+      // The arm fires if any alternative matches; OR each child's
+      // test together. Variable bindings inside alternatives are
+      // best-effort: bind_pattern_locals only walks the first child.
+      if (p->n_children == 0)
+        return emit_const_int(0, 1);
+      ValueId acc = test_pattern(p->children[0], scrut, scrut_ty);
+      for (u32 i = 1; i < p->n_children; i++) {
+        ValueId sub = test_pattern(p->children[i], scrut, scrut_ty);
+        acc = emit_bool_op(IKind::Or, acc, sub);
+      }
+      return acc;
+    }
     case PatKind::BitsConcat: {
       // p0 @ p1 @ ... @ pN on a bitvector scrutinee. Each child has
       // a known static width; walk left-to-right laying them out
@@ -2343,6 +2357,16 @@ private:
         ValueId zero = emit_const_int(0);
         bind_pattern_locals(p->children[i], zero, st(SKind::FInt, 64));
       }
+    }
+    if (p->kind == PatKind::Or) {
+      // Best-effort: bind any Vars from the first alternative. Real
+      // Sail or-patterns over literal alternatives don't bind, so
+      // this is fine for the common case. If user code writes
+      // `Some(x) | Just(x) => use(x)` and the second alternative
+      // is the one that matched, x will be wrong — that's the
+      // documented limitation.
+      if (p->n_children > 0)
+        bind_pattern_locals(p->children[0], scrut, scrut_ty);
     }
     if (p->kind == PatKind::BitsConcat) {
       // Bind each sub-pattern's Vars to the corresponding slice. The
