@@ -1,0 +1,50 @@
+// Regression: real Sail allows the implicit-clause form
+//   function f(0) = body0
+//   function f(n) = bodyN
+// — multiple definitions of the same function whose parameters use
+// literal / constructor patterns are merged into a single match-
+// dispatched body, exactly like `function clause f(pat) = body`.
+// The parser only entered pattern-parsing mode for the explicit
+// `function clause` keyword, so the literal-pattern definitions
+// silently became wildcard-parameter functions whose bodies were
+// dropped by the merge pass; only the last (Var-pattern) clause
+// survived, and it was attached as a wildcard arm whose body's
+// reference to the original parameter name resolved to const-0.
+//
+// Two-part fix:
+//   parser: when the first parameter token is a literal, switch
+//   the whole parameter list into clause-pattern parsing mode so
+//   the literal patterns survive into sema.
+//   sema:   in the merge pass, when a non-clause FunDef is
+//   absorbed as the fallback arm, build the arm's pattern from
+//   the original parameter names (Var or Tuple-of-Vars) instead
+//   of a Wildcard, so the body's references resolve.
+
+default Order dec
+
+val classify_int : int -> int
+function classify_int(0)  = 100
+function classify_int(1)  = 200
+function classify_int(n)  = n * 10
+
+val classify_str : int -> string
+function classify_str(0) = "zero"
+function classify_str(1) = "one"
+function classify_str(n) = "many"
+
+function main() = {
+  print_int(classify_int(0));                    // 100
+  print_int(classify_int(1));                    // 200
+  print_int(classify_int(7));                    // 70
+  print_int(string_length(classify_str(0)));     // 4
+  print_int(string_length(classify_str(1)));     // 3
+  print_int(string_length(classify_str(99)))     // 4
+}
+
+// EXPECT:
+// 100
+// 200
+// 70
+// 4
+// 3
+// 4

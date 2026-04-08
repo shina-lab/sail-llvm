@@ -1225,6 +1225,21 @@ private:
     std::vector<Pattern *> clause_arg_pats;
     Pattern *param_pat = nullptr;
     if (consume(TokKind::LParen)) {
+      // Real Sail also accepts the implicit-clause form
+      //   function f(0) = body
+      //   function f(n) = body
+      // — multiple definitions of the same function whose
+      // parameters use literal / constructor patterns are merged
+      // into a single match-dispatched body, exactly like
+      // `function clause f(pat) = body`. Detect "this parameter
+      // is a non-Var/Underscore pattern" up front and switch the
+      // whole parameter list into clause-pattern parsing mode so
+      // the literal patterns survive into sema's merge pass.
+      if (!is_clause && (at(TokKind::IntLit) || at(TokKind::StringLit) ||
+                         at(TokKind::BitsLit) || at(TokKind::Kw_true) ||
+                         at(TokKind::Kw_false))) {
+        is_clause = true;
+      }
       while (!at(TokKind::RParen) && !at(TokKind::Eof)) {
         Param *p = arena_.make<Param>();
         if (is_clause) {

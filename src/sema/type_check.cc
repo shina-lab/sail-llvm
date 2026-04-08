@@ -534,23 +534,49 @@ public:
         tup->n_children = arity;
         scrut = tup;
       }
-      // Build match arms. For clauses, use param_pat; for any
-      // non-clause FunDef with the same name (unusual), use a
-      // wildcard arm whose body is the FunDef body — lets the
-      // pre-existing definition act as a catch-all fallback.
+      // Build match arms. For clauses, use param_pat. For any
+      // non-clause FunDef with the same name (which happens when
+      // the user wrote `function f(0) = ... function f(n) = ...`
+      // without the `clause` keyword), build a pattern from the
+      // original parameter names so the body's references to those
+      // names still resolve. A single-parameter non-clause function
+      // becomes a Var arm; a multi-parameter one becomes a Tuple of
+      // Vars. If the param has no name (anonymous), fall back to a
+      // Wildcard.
       auto wildcard = [&] {
         Pattern *wc = arena_.make<Pattern>();
         wc->kind = PatKind::Wildcard;
         return wc;
       };
+      auto var_pat = [&](Symbol name) {
+        Pattern *p = arena_.make<Pattern>();
+        p->kind = PatKind::Var;
+        p->name = name;
+        return p;
+      };
       std::vector<MatchArm> arm_vec;
       for (size_t i : idxs) {
         FunDef *c = out_->functions[i];
         MatchArm a;
-        if (c->is_clause && c->param_pat)
+        if (c->is_clause && c->param_pat) {
           a.pat = c->param_pat;
-        else
+        } else if (c->n_params == 1 && c->params &&
+                   c->params[0]->name.valid()) {
+          a.pat = var_pat(c->params[0]->name);
+        } else if (c->n_params > 1) {
+          Pattern *tp = arena_.make<Pattern>();
+          tp->kind = PatKind::Tuple;
+          tp->n_children = c->n_params;
+          Pattern **kids = arena_.make_array<Pattern *>(c->n_params);
+          for (u32 k = 0; k < c->n_params; k++) {
+            kids[k] = c->params[k]->name.valid() ? var_pat(c->params[k]->name)
+                                                 : wildcard();
+          }
+          tp->children = kids;
+          a.pat = tp;
+        } else {
           a.pat = wildcard();
+        }
         a.body = c->body;
         // Thread `function clause f(pat) if guard = body` through to
         // the synthetic match arm.
