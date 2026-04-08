@@ -144,6 +144,28 @@ private:
     return call;
   }
 
+  // Parse the brace-delimited arm list shared by `match` and `try /
+  // catch`: `{ pat [if guard] => body, pat => body, ... }`. Caller has
+  // not yet consumed the LBrace; this helper expects and consumes both
+  // braces. A trailing comma is tolerated.
+  std::vector<MatchArm> parse_match_arms() {
+    expect(TokKind::LBrace);
+    std::vector<MatchArm> arms;
+    while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+      MatchArm a;
+      a.pat = parse_pattern();
+      if (consume(TokKind::Kw_if))
+        a.guard = parse_expr();
+      expect(TokKind::FatArrow);
+      a.body = parse_expr();
+      arms.push_back(a);
+      if (!consume(TokKind::Comma))
+        break;
+    }
+    expect(TokKind::RBrace);
+    return arms;
+  }
+
   // Parse a comma-separated list of elements terminated by `close`. The
   // caller has already consumed the opening bracket; this helper consumes
   // the matching `close`. An empty list (immediate `close`) is fine.
@@ -2105,20 +2127,7 @@ private:
     }
     if (consume(TokKind::Kw_match)) {
       Expr *scrut = parse_expr();
-      expect(TokKind::LBrace);
-      std::vector<MatchArm> arms;
-      while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
-        MatchArm a;
-        a.pat = parse_pattern();
-        if (consume(TokKind::Kw_if))
-          a.guard = parse_expr();
-        expect(TokKind::FatArrow);
-        a.body = parse_expr();
-        arms.push_back(a);
-        if (!consume(TokKind::Comma))
-          break;
-      }
-      expect(TokKind::RBrace);
+      auto arms = parse_match_arms();
       Expr *e = make_expr(ExprKind::Match);
       e->body = scrut;
       e->n_arms = u32(arms.size());
@@ -2136,20 +2145,7 @@ private:
     if (consume(TokKind::Kw_try)) {
       Expr *body = parse_expr();
       expect(TokKind::Kw_catch);
-      expect(TokKind::LBrace);
-      std::vector<MatchArm> arms;
-      while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
-        MatchArm a;
-        a.pat = parse_pattern();
-        if (consume(TokKind::Kw_if))
-          a.guard = parse_expr();
-        expect(TokKind::FatArrow);
-        a.body = parse_expr();
-        arms.push_back(a);
-        if (!consume(TokKind::Comma))
-          break;
-      }
-      expect(TokKind::RBrace);
+      auto arms = parse_match_arms();
       Expr *e = make_expr(ExprKind::Try);
       e->body = body;
       e->n_arms = u32(arms.size());
@@ -2160,13 +2156,7 @@ private:
     if (consume(TokKind::Kw_assert)) {
       // assert(e1[, e2])
       expect(TokKind::LParen);
-      std::vector<Expr *> args;
-      if (!at(TokKind::RParen)) {
-        args.push_back(parse_expr());
-        while (consume(TokKind::Comma))
-          args.push_back(parse_expr());
-      }
-      expect(TokKind::RParen);
+      auto args = parse_comma_list(TokKind::RParen, &Parser::parse_expr);
       return make_call(interner_.intern("sail_assert"), args,
                        range_from(start));
     }
