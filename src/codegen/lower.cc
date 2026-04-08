@@ -846,27 +846,26 @@ private:
       break;
     }
     case IKind::Ret: {
-      if (i.args.empty() || fn.return_ty.k == SKind::Unit) {
-        if (fn.return_ty.k == SKind::Unit) {
-          b.CreateRetVoid();
-        } else {
-          b.CreateRet(llvm::Constant::getNullValue(llvm_type(fn.return_ty)));
-        }
+      if (fn.return_ty.k == SKind::Unit) {
+        b.CreateRetVoid();
         break;
       }
       llvm::Type *rt = llvm_type(fn.return_ty);
+      if (i.args.empty()) {
+        b.CreateRet(llvm::Constant::getNullValue(rt));
+        break;
+      }
       llvm::Value *v = val_for(i.args[0], rt);
-      // For aggregate returns, only emit if the types match exactly;
-      // otherwise return undef. This mirrors the original text emitter.
+      // Aggregate returns require an exact type match — otherwise the
+      // text emitter would produce ill-typed IR — so substitute an
+      // undef of the declared return type when the SSA value drifted.
       if (rt->isStructTy() || rt->isArrayTy()) {
         b.CreateRet(as_or_undef(v, rt));
       } else if (rt->isPointerTy()) {
-        if (v->getType()->isPointerTy()) {
-          b.CreateRet(v);
-        } else {
-          b.CreateRet(llvm::ConstantPointerNull::get(
-              llvm::cast<llvm::PointerType>(rt)));
-        }
+        b.CreateRet(v->getType()->isPointerTy()
+                        ? v
+                        : llvm::ConstantPointerNull::get(
+                              llvm::cast<llvm::PointerType>(rt)));
       } else {
         b.CreateRet(coerce_to(b, v, rt));
       }
@@ -887,17 +886,14 @@ private:
       llvm::Type *srct = value_llvm_type(src_ty);
       llvm::Value *v = val_for(i.args[0], srct);
       v = coerce_to(b, v, srct);
-      if (sw == dw) {
+      if (sw == dw)
         value_map_[i.result] = v;
-      } else if (sw < dw) {
-        if (i.k == IKind::SExt) {
-          value_map_[i.result] = b.CreateSExt(v, dt);
-        } else {
-          value_map_[i.result] = b.CreateZExt(v, dt);
-        }
-      } else {
+      else if (sw > dw)
         value_map_[i.result] = b.CreateTrunc(v, dt);
-      }
+      else if (i.k == IKind::SExt)
+        value_map_[i.result] = b.CreateSExt(v, dt);
+      else
+        value_map_[i.result] = b.CreateZExt(v, dt);
       break;
     }
     case IKind::Alloca:
