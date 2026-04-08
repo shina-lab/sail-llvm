@@ -93,6 +93,18 @@ const char *string_of_bool(int b) { return b ? "true" : "false"; }
 /* Decimal rendering, alias for sail_dec_str under the bare prelude name. */
 const char *string_of_int(long long n) { return sail_dec_str(n); }
 
+/* Sail prelude `assert(cond, msg)`. Aborts the process when cond is
+ * zero, printing the message to stderr first. The Sail parser
+ * desugars `assert(...)` to `sail_assert(...)` so this matches what
+ * the SIR Call lowering emits at link time. */
+void sail_assert(int cond, const char *msg) {
+  if (cond) return;
+  fputs("sail: assertion failed: ", stderr);
+  if (msg) fputs(msg, stderr);
+  fputc('\n', stderr);
+  abort();
+}
+
 /* sail_zeros / sail_ones: produce an i64 of all-zero or all-one
  * bits. Used by Sail's bit-vector helpers when the width is a
  * runtime quantity. We treat them as i64 since the SIR builder

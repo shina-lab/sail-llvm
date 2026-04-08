@@ -38,6 +38,11 @@ const char *string_take(const char *s, long long n);
 const char *string_of_bool(int b);
 const char *string_of_int(long long n);
 
+/* Sail prelude `assert(cond, msg)`. Aborts the process when cond is
+ * zero, printing msg to stderr first. The parser desugars
+ * `assert(...)` to `sail_assert(...)`. */
+void sail_assert(int cond, const char *msg);
+
 /* Sail `list(int)` support. The runtime represents a list as a
  * NULL-terminated singly-linked chain of cons cells. Cells are
  * heap-allocated and never freed — short-running spec programs are
