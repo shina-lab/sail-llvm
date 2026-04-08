@@ -745,6 +745,26 @@ private:
           git->second->kind == TypeKind::Fn) {
         return lower_type_into(out_, git->second->result);
       }
+      // Overload set: walk every alternative and return the first
+      // alt with a non-Unit declared return. Without this,
+      // \`function read_memref_val(os, m) = read_mem(m)\` would
+      // body-infer to Unit (because \`read_mem\` is the overload
+      // set name with no global Type), the spec would emit
+      // \`define void @read_memref_val\`, and every caller's value
+      // would be lost — exec_movs's \`v(dst) = v(os, src)\` then
+      // wrote \`i64 0\` to memory instead of the loaded value.
+      auto oit = prog_.overloads.find(body->name.id);
+      if (oit != prog_.overloads.end()) {
+        for (u32 alt_id : oit->second) {
+          auto fit = prog_.globals.find(alt_id);
+          if (fit == prog_.globals.end() || !fit->second ||
+              fit->second->kind != TypeKind::Fn || !fit->second->result)
+            continue;
+          SType t = lower_type_into(out_, fit->second->result);
+          if (t.k != SKind::Unit)
+            return t;
+        }
+      }
       return st(SKind::Unit);
     }
     default:
