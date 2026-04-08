@@ -30,31 +30,32 @@ int main(int argc, char **argv) {
   enable_features_all();
 
   /* Park a small ALU program at 0x1000 that exercises every
-   * `OP AL, imm8` opcode plus a tail of NOPs and HLT:
+   * `OP AL, imm8` opcode, a MODRM-encoded reg-to-reg MOV, plus a
+   * tail of NOPs and HLT:
    *   b0 10      mov al, 0x10        ; AL = 0x10
    *   04 05      add al, 0x05        ; AL = 0x15
    *   2c 03      sub al, 0x03        ; AL = 0x12
    *   24 0f      and al, 0x0f        ; AL = 0x02
    *   0c 80      or  al, 0x80        ; AL = 0x82
    *   34 80      xor al, 0x80        ; AL = 0x02
+   *   88 c3      mov bl, al          ; BL = 0x02 (MODRM: mod=11 reg=AL rm=BL)
    *   90 90 ...  NOPs (filler)
    *   f4         hlt
    */
   uint8_t *ram = sail_x86_host_ram();
   static const uint8_t prog[] = {
-    0xb0, 0x10,
-    0x04, 0x05,
-    0x2c, 0x03,
-    0x24, 0x0f,
-    0x0c, 0x80,
-    0x34, 0x80,
+      0xb0, 0x10, 0x04, 0x05, 0x2c, 0x03, 0x24,
+      0x0f, 0x0c, 0x80, 0x34, 0x80, 0x88, 0xc3,
   };
-  for (size_t i = 0; i < sizeof(prog); i++) ram[0x1000 + i] = prog[i];
-  for (size_t i = sizeof(prog); i < 64; i++) ram[0x1000 + i] = 0x90;
-  ram[0x1000 + 64] = 0xf4;  /* HLT */
+  for (size_t i = 0; i < sizeof(prog); i++)
+    ram[0x1000 + i] = prog[i];
+  for (size_t i = sizeof(prog); i < 64; i++)
+    ram[0x1000 + i] = 0x90;
+  ram[0x1000 + 64] = 0xf4; /* HLT */
   RIP = 0x1000;
 
-  if (getenv("SAIL_X86_TRACE")) sail_x86_host_trace = 1;
+  if (getenv("SAIL_X86_TRACE"))
+    sail_x86_host_trace = 1;
   long max_steps = (argc > 1) ? atol(argv[1]) : 4;
   uint64_t start_rip = RIP;
   long ran = 0;
@@ -63,16 +64,16 @@ int main(int argc, char **argv) {
     step();
     ran++;
     if (fault_pending) {
-      fprintf(stderr, "step %ld: fault vec=%ld at RIP=0x%lx (was 0x%lx)\n",
-              i, (long)fault_vector, (unsigned long)RIP,
-              (unsigned long)before);
+      fprintf(stderr, "step %ld: fault vec=%ld at RIP=0x%lx (was 0x%lx)\n", i,
+              (long)fault_vector, (unsigned long)RIP, (unsigned long)before);
       break;
     }
   }
   uint64_t end_rip = RIP;
-  printf("ran %ld steps, RIP 0x%lx -> 0x%lx (+%ld), system_state=%ld, AL=0x%lx\n",
-         ran, (unsigned long)start_rip,
-         (unsigned long)end_rip, (long)(end_rip - start_rip),
-         (long)system_state, (unsigned long)(GPR[0] & 0xff));
+  printf("ran %ld steps, RIP 0x%lx -> 0x%lx (+%ld), system_state=%ld, "
+         "AL=0x%lx, BL=0x%lx\n",
+         ran, (unsigned long)start_rip, (unsigned long)end_rip,
+         (long)(end_rip - start_rip), (long)system_state,
+         (unsigned long)(GPR[0] & 0xff), (unsigned long)(GPR[3] & 0xff));
   return 0;
 }
