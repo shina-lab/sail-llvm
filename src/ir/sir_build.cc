@@ -690,6 +690,73 @@ private:
     return i.result;
   }
 
+  // Update the value at `lhs` to `new_val`. lhs may be a Var (write
+  // through register / mutable / immutable rebind) or a nested Field
+  // chain rooted at a Var. Used by Field-LHS assignment lowering to
+  // handle `state.inner.x = ...` recursively.
+  ValueId update_field_chain(Expr *lhs, ValueId new_val) {
+    if (!lhs) return kInvalidValue;
+    if (lhs->kind == ExprKind::Var) {
+      uint32_t base_id = lhs->name.id;
+      if (prog_.registers.find(base_id) != prog_.registers.end()) {
+        SType rty = lower_type_into(out_, prog_.registers.at(base_id));
+        ValueId v = coerce(new_val, rty);
+        SInstr st_;
+        st_.k = IKind::RegStore;
+        st_.ty = rty;
+        st_.args = {v};
+        st_.str_val = Symbol{base_id};
+        cur_->instrs.push_back(std::move(st_));
+        return kInvalidValue;
+      }
+      auto mit = mutables_.find(base_id);
+      if (mit != mutables_.end()) {
+        ValueId v = coerce(new_val, mit->second.ty);
+        emit_store(mit->second.slot, v, mit->second.ty);
+        return kInvalidValue;
+      }
+      locals_[base_id] = new_val;
+      return kInvalidValue;
+    }
+    if (lhs->kind == ExprKind::Field && lhs->value) {
+      // Read the parent, update this field, recurse into the parent.
+      Expr *parent = lhs->value;
+      ValueId parent_val = lower_expr(parent);
+      SType parent_ty = value_ty_for(parent_val);
+      if (parent_ty.k != SKind::Tuple || parent_ty.struct_name_id == 0) {
+        return kInvalidValue;
+      }
+      auto si_it = prog_.structs.find(parent_ty.struct_name_id);
+      if (si_it == prog_.structs.end()) return kInvalidValue;
+      const StructInfo &si = si_it->second;
+      auto fi = si.field_index.find(lhs->name.id);
+      if (fi == si.field_index.end()) return kInvalidValue;
+      uint32_t fidx = fi->second;
+      std::vector<ValueId> vals(si.field_names.size(), kInvalidValue);
+      std::vector<SType> elem_tys;
+      for (uint32_t i = 0; i < si.field_names.size(); i++) {
+        SInstr ext;
+        ext.k = IKind::TupleField;
+        ext.args = {parent_val};
+        ext.int_val = int64_t(i);
+        ext.ty = (i < parent_ty.n_elems) ? parent_ty.elems[i]
+                                         : st(SKind::FInt, 64);
+        vals[i] = emit(std::move(ext));
+        elem_tys.push_back(ext.ty);
+      }
+      vals[fidx] = coerce(new_val, elem_tys[fidx]);
+      SType tt = out_->make_tuple_ty(elem_tys);
+      tt.struct_name_id = parent_ty.struct_name_id;
+      SInstr mk;
+      mk.k = IKind::MakeTuple;
+      mk.ty = tt;
+      mk.args = vals;
+      ValueId new_parent = emit(std::move(mk));
+      return update_field_chain(parent, new_parent);
+    }
+    return kInvalidValue;
+  }
+
   void emit_store(ValueId ptr, ValueId val, SType ty) {
     SInstr i;
     i.k = IKind::Store;
@@ -2001,6 +2068,14 @@ private:
             }
             return kInvalidValue;
           }
+        }
+        // Nested field assignment: x.a.b...f = rhs. update_field_chain
+        // walks the Field chain, building the updated value at every
+        // level via extract+insertvalue+rebuild, and finally writes
+        // the outermost result to the root Var.
+        if (lhs && lhs->kind == ExprKind::Field && lhs->value &&
+            lhs->value->kind == ExprKind::Field) {
+          return update_field_chain(lhs, rhs);
         }
         // Field assignment: x.f = rhs. Currently only supports a Var
         // base that is either a register, a mutable local, or an
