@@ -31,7 +31,6 @@ enum class NExpKind : u8 {
 
 struct NExp {
   NExpKind kind;
-  SourceRange range;
   i64 int_val = 0;
   Symbol name; // Var, App
   NExp *l = nullptr;
