@@ -497,6 +497,19 @@ private:
         if (e->type)
           return lower_type_into(out_, static_cast<Type *>(e->type));
         return st(SKind::Unit);
+      case ExprKind::Tuple: {
+        // Infer the tuple's element types from the children. Used by
+        // Match result-type determination so a match arm body that
+        // returns a tuple expression `(x, y)` produces the right
+        // SIR Tuple shape instead of falling through to the
+        // declared (possibly polymorphic-default) type.
+        std::vector<SType> elems;
+        for (uint32_t i = 0; i < e->n_children; i++) {
+          elems.push_back(infer_expr_type(e->children[i]));
+        }
+        if (elems.empty()) return st(SKind::Unit);
+        return out_->make_tuple_ty(std::move(elems));
+      }
       default:
         return st(SKind::Unit);
     }
