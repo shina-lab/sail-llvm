@@ -1899,6 +1899,20 @@ private:
     return interner_.intern(std::string(interner_.str(name)) + "_backwards");
   }
 
+  // If `name` is an apostrophe-spelled identifier (e.g. `'os`), intern
+  // and return its bare-name companion (`os`). Sail-x86 references the
+  // same `let 'os = ...` binding as both `'os` and `os`, so locals_
+  // entries are mirrored under both spellings. Returns an invalid
+  // Symbol when `name` doesn't start with `'`.
+  Symbol bare_alias_for_typevar_name(Symbol name) {
+    if (!name.valid())
+      return Symbol{};
+    std::string_view raw = interner_.str(name);
+    if (raw.size() < 2 || raw[0] != '\'')
+      return Symbol{};
+    return interner_.intern(std::string(raw.substr(1)));
+  }
+
   // True if `name` is a Sail mapping — i.e. parse_mapping synthesised
   // both a forward function called `name` and a `<name>_backwards`
   // companion. Used by test_pattern / bind_pattern_locals to detect
@@ -2688,22 +2702,14 @@ private:
           if (rt->kind == TypeNodeKind::Set && rt->set_vals && rt->n_set > 0) {
             ValueId xv = lower_expr(let_e->value);
             xv = coerce(xv, st(SKind::FInt, 64));
-            std::vector<i64> vals;
-            vals.reserve(rt->n_set);
-            for (u32 si = 0; si < rt->n_set; si++)
-              vals.push_back(rt->set_vals[si]);
+            std::vector<i64> vals(rt->set_vals, rt->set_vals + rt->n_set);
             // If the let pattern uses an apostrophe-spelled name
             // (`let 'os = ...`), also bind the bare alias `os` so
             // both spellings resolve in the body.
-            u32 alias_id = 0;
-            std::string_view raw = interner_.str(let_e->pat->name);
-            if (raw.size() >= 2 && raw[0] == '\'') {
-              Symbol bare = interner_.intern(std::string(raw.substr(1)));
-              alias_id = bare.id;
-            }
+            Symbol alias = bare_alias_for_typevar_name(let_e->pat->name);
             replication_result = run_replication(
                 i + 1, let_e->pat->name.id, xv, vals, let_e->pat->name.id,
-                /*bind_let_value=*/true, alias_id);
+                /*bind_let_value=*/true, alias.id);
             return true;
           }
         }
@@ -3979,14 +3985,11 @@ private:
           // 0x6B IMUL dispatch: `let 'os = opsize(pfx); v(os, src)`),
           // and the bare-name lookup would otherwise fall through to
           // a degraded zero.
-          {
-            std::string_view raw = interner_.str(pat->name);
-            if (raw.size() >= 2 && raw[0] == '\'') {
-              Symbol bare = interner_.intern(std::string(raw.substr(1)));
-              locals_[bare.id] = v;
-              if (!bind_set.empty())
-                int_var_set_[bare.id] = std::move(bind_set);
-            }
+          if (Symbol bare = bare_alias_for_typevar_name(pat->name);
+              bare.valid()) {
+            locals_[bare.id] = v;
+            if (!bind_set.empty())
+              int_var_set_[bare.id] = std::move(bind_set);
           }
         }
       } else if (e->pat && e->pat->kind == PatKind::Tuple) {
