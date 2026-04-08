@@ -9,6 +9,7 @@
 
 #include <cstring>
 #include <format>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -98,29 +99,17 @@ constexpr OpEntry kCmpOps[] = {
     {">_u", IKind::ICmpUGt}, {">=_u", IKind::ICmpUGe},
 };
 
-bool is_known_arith_op(const std::string &name) {
-  for (const auto &e : kArithOps)
-    if (e.name == name)
-      return true;
-  return false;
-}
-bool is_known_cmp_op(const std::string &name) {
-  for (const auto &e : kCmpOps)
-    if (e.name == name)
-      return true;
-  return false;
-}
-IKind arith_op_kind(const std::string &name) {
+std::optional<IKind> lookup_arith_op(std::string_view name) {
   for (const auto &e : kArithOps)
     if (e.name == name)
       return e.k;
-  return IKind::Add; // unreachable: caller guards with is_known_arith_op.
+  return std::nullopt;
 }
-IKind cmp_op_kind(const std::string &name) {
+std::optional<IKind> lookup_cmp_op(std::string_view name) {
   for (const auto &e : kCmpOps)
     if (e.name == name)
       return e.k;
-  return IKind::ICmpEq; // unreachable: caller guards with is_known_cmp_op.
+  return std::nullopt;
 }
 
 class Builder {
@@ -738,14 +727,14 @@ private:
     case ExprKind::Call: {
       // Built-in arithmetic or comparison: result type matches the
       // first arg's type (which may itself be a parameter).
-      std::string n(interner_.str(body->name));
-      if (is_known_arith_op(n) && body->n_children == 2) {
+      std::string_view n = interner_.str(body->name);
+      if (lookup_arith_op(n) && body->n_children == 2) {
         SType ta =
             infer_body_return_type(body->children[0], params, fd, depth + 1);
         if (ta.k != SKind::Unit)
           return ta;
       }
-      if (is_known_cmp_op(n))
+      if (lookup_cmp_op(n))
         return st(SKind::Bool);
       // Look up declared return type.
       auto git = prog_.globals.find(body->name.id);
@@ -828,11 +817,11 @@ private:
       return st(SKind::Unit);
     }
     case ExprKind::Call: {
-      std::string n(interner_.str(e->name));
-      if (is_known_arith_op(n) && e->n_children >= 1) {
+      std::string_view n = interner_.str(e->name);
+      if (lookup_arith_op(n) && e->n_children >= 1) {
         return infer_expr_type(e->children[0]);
       }
-      if (is_known_cmp_op(n))
+      if (lookup_cmp_op(n))
         return st(SKind::Bool);
       // User function: peek at the declared return type if it's
       // concrete.
@@ -2690,8 +2679,8 @@ private:
         ValueId b = coerce(lower_expr(e->children[1]), st(SKind::Bool));
         return emit_bool_op((name == "&&") ? IKind::And : IKind::Or, a, b);
       }
-      if (is_known_arith_op(name) && e->n_children == 2 &&
-          !dispatch_via_overload) {
+      if (auto arith_k = lookup_arith_op(name);
+          arith_k && e->n_children == 2 && !dispatch_via_overload) {
         ValueId a = lower_expr(e->children[0]);
         ValueId b = lower_expr(e->children[1]);
         // String concatenation: `^` on string operands lowers to a
@@ -2744,9 +2733,9 @@ private:
         // Coerce both operands to match rty so LLVM accepts the binop.
         a = coerce(a, rty);
         b = coerce(b, rty);
-        return emit_op(arith_op_kind(name), rty, {a, b});
+        return emit_op(*arith_k, rty, {a, b});
       }
-      if (is_known_cmp_op(name) && e->n_children == 2) {
+      if (auto cmp_k = lookup_cmp_op(name); cmp_k && e->n_children == 2) {
         ValueId a = lower_expr(e->children[0]);
         ValueId b = lower_expr(e->children[1]);
         // String equality / inequality: dispatch to a runtime helper
@@ -2773,7 +2762,7 @@ private:
                            : st(SKind::FInt, w);
         a = coerce(a, common);
         b = coerce(b, common);
-        return emit_op(cmp_op_kind(name), st(SKind::Bool), {a, b});
+        return emit_op(*cmp_k, st(SKind::Bool), {a, b});
       }
       // Unary built-ins
       if (name == "neg" && e->n_children == 1) {
