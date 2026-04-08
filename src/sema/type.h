@@ -19,6 +19,7 @@ enum class TypeKind : uint8_t {
   Tuple,
   Fn,
   Vector,      // fixed-size array of T (length in `width`)
+  Union,       // tagged union; struct_name_id identifies the UnionInfo
   Unknown,
 };
 

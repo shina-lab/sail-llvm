@@ -36,6 +36,8 @@ const char *type_name(TypeKind k) {
     case TypeKind::Bits: return "bits";
     case TypeKind::Tuple: return "tuple";
     case TypeKind::Fn: return "fn";
+    case TypeKind::Vector: return "vector";
+    case TypeKind::Union: return "union";
     case TypeKind::Unknown: return "?";
   }
   return "?";
@@ -132,14 +134,14 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
         }
         auto uit = prog->unions.find(tn->name.id);
         if (uit != prog->unions.end()) {
-          // Layout: i64 tag + max_payload * i64 slots.
-          uint32_t n = 1 + uit->second.max_payload;
-          Type *t = make_simple(a, TypeKind::Tuple);
-          t->n_children = n;
-          Type **kids = a.make_array<Type *>(n);
-          for (uint32_t i = 0; i < n; i++)
-            kids[i] = make_simple(a, TypeKind::Int);
-          t->children = kids;
+          // Tagged union: the real per-variant payload layout is held in
+          // prog->unions and lowered into SIR by the builder. We surface
+          // the named type here as TypeKind::Union with struct_name_id
+          // pointing at the UnionInfo entry. The old representation
+          // (Tuple with `1 + max_payload` i64 slots) forced every payload
+          // through an i64 slot, which silently truncated wide bitvectors
+          // and zeroed out aggregate payloads.
+          Type *t = make_simple(a, TypeKind::Union);
           t->struct_name_id = tn->name.id;
           return t;
         }

@@ -47,22 +47,12 @@ SType lower_type_into(SModule *out, const Type *t) {
       }
       return s;
     }
-    default: return st(SKind::Unit);
-  }
-}
-
-SType lower_type(const Type *t) {
-  // Compatibility shim for places that don't have an SModule handy:
-  // tuples still degrade to unit. The Builder uses lower_type_into
-  // when the SModule is in scope.
-  if (!t) return st(SKind::Unit);
-  switch (t->kind) {
-    case TypeKind::Unit: return st(SKind::Unit);
-    case TypeKind::Bool: return st(SKind::Bool);
-    case TypeKind::Int: return st(SKind::FInt, 64);
-    case TypeKind::String: return st(SKind::Str);
-    case TypeKind::Bits:
-      return st(SKind::FBits, uint32_t(t->width ? t->width : 64));
+    case TypeKind::Union: {
+      // Builder owns the variant-info registration; here we just stamp
+      // the union name id and let value_ty_for sites pick it up. The
+      // registry is populated lazily by Builder::ensure_union_info().
+      return out->make_union_ty(t->struct_name_id);
+    }
     default: return st(SKind::Unit);
   }
 }
@@ -105,6 +95,25 @@ public:
                {st(SKind::Str), st(SKind::Str)});
     add_extern("sail_string_of_bits", st(SKind::Str),
                {st(SKind::FInt, 64), st(SKind::FInt, 32)});
+
+    // Pre-populate the per-variant payload registry for every declared
+    // union. Done here so that any downstream lowering (parameter
+    // types, register types, codegen) can look up variant payload
+    // STypes by union name id without re-walking the sema layer.
+    for (const auto &kv : prog_.unions) {
+      const UnionInfo &ui = kv.second;
+      auto &slot = out_->union_info[kv.first];
+      slot.clear();
+      slot.reserve(ui.variants.size());
+      for (const UnionVariantInfo &v : ui.variants) {
+        std::vector<SType> payload;
+        payload.reserve(v.payload_types.size());
+        for (const Type *pt : v.payload_types) {
+          payload.push_back(lower_type_into(out_, pt));
+        }
+        slot.push_back(std::move(payload));
+      }
+    }
 
     // Build a name -> FunDef map so Call lowering can find callees
     // without iterating prog_.functions linearly.
@@ -239,6 +248,12 @@ private:
       s += "<";
       if (p.n_elems > 0 && p.elems) append_type_key(s, p.elems[0]);
       s += ">";
+    } else if (p.k == SKind::Union) {
+      // The union name id is the only structural disambiguator we
+      // need: variants and their payloads come from the SModule
+      // registry, and a single union name maps to exactly one layout.
+      s += "U";
+      s += std::to_string(p.struct_name_id);
     }
   }
 
@@ -283,6 +298,9 @@ private:
           }
           if (s.back() == '_') s.pop_back();
         }
+        break;
+      case SKind::Union:
+        s += "U" + std::to_string(p.struct_name_id);
         break;
     }
   }
@@ -807,7 +825,8 @@ private:
     // the kinds match. Otherwise we can't represent the conversion at
     // SIR level, so fall back to a zero placeholder.
     if (src.k == target.k && (src.k == SKind::Str || src.k == SKind::Tuple ||
-                              src.k == SKind::Vector || src.k == SKind::Unit)) {
+                              src.k == SKind::Vector || src.k == SKind::Unit ||
+                              src.k == SKind::Union)) {
       return v;
     }
     uint32_t sw = width_of(src);
@@ -1089,27 +1108,36 @@ private:
         // Union variant pattern: tag check AND each payload sub-pattern.
         auto uvr = prog_.union_variant_ref.find(p->name.id);
         if (uvr != prog_.union_variant_ref.end() &&
-            scrut_ty.k == SKind::Tuple) {
-          SInstr ext;
-          ext.k = IKind::TupleField;
-          ext.args = {scrut};
-          ext.int_val = 0;
-          ext.ty = st(SKind::FInt, 64);
-          ValueId tag = emit(std::move(ext));
+            scrut_ty.k == SKind::Union) {
+          SInstr tagi;
+          tagi.k = IKind::UnionTag;
+          tagi.ty = st(SKind::FInt, 64);
+          tagi.args = {scrut};
+          ValueId tag = emit(std::move(tagi));
           ValueId k = emit_const_int(uvr->second.tag);
           SInstr cmp;
           cmp.k = IKind::ICmpEq;
           cmp.ty = st(SKind::Bool);
           cmp.args = {tag, k};
           ValueId acc = emit(std::move(cmp));
+          // Look up the variant's payload field types so each sub-pattern
+          // is tested against the value at its real declared type rather
+          // than a flat i64 slot.
+          const std::vector<SType> *payload = nullptr;
+          auto uinfo_it = out_->union_info.find(uvr->second.union_id);
+          if (uinfo_it != out_->union_info.end() &&
+              size_t(uvr->second.tag) < uinfo_it->second.size()) {
+            payload = &uinfo_it->second[size_t(uvr->second.tag)];
+          }
           for (uint32_t i = 0; i < p->n_children; i++) {
-            uint32_t field_idx = i + 1;
-            if (field_idx >= scrut_ty.n_elems) break;
-            SType ety = scrut_ty.elems[field_idx];
+            SType ety = (payload && i < payload->size())
+                            ? (*payload)[i]
+                            : st(SKind::FInt, 64);
             SInstr ext2;
-            ext2.k = IKind::TupleField;
+            ext2.k = IKind::UnionGetField;
             ext2.args = {scrut};
-            ext2.int_val = int64_t(field_idx);
+            ext2.int_val = int64_t(uvr->second.tag);
+            ext2.int_val2 = int64_t(i);
             ext2.ty = ety;
             ValueId child = emit(std::move(ext2));
             ValueId sub = test_pattern(p->children[i], child, ety);
@@ -1224,24 +1252,32 @@ private:
       }
     }
     if (p->kind == PatKind::Constructor) {
-      // Union pattern: payload fields start at scrut[1] (field 0 = tag).
+      // Union pattern: extract each payload field at the variant's
+      // declared SIR type via UnionGetField.
       auto uvr = prog_.union_variant_ref.find(p->name.id);
       if (uvr != prog_.union_variant_ref.end() &&
-          scrut_ty.k == SKind::Tuple) {
+          scrut_ty.k == SKind::Union) {
+        const std::vector<SType> *payload = nullptr;
+        auto uinfo_it = out_->union_info.find(uvr->second.union_id);
+        if (uinfo_it != out_->union_info.end() &&
+            size_t(uvr->second.tag) < uinfo_it->second.size()) {
+          payload = &uinfo_it->second[size_t(uvr->second.tag)];
+        }
         for (uint32_t i = 0; i < p->n_children; i++) {
-          uint32_t field_idx = i + 1;
-          if (field_idx >= scrut_ty.n_elems) break;
-          SType ety = scrut_ty.elems[field_idx];
+          SType ety = (payload && i < payload->size())
+                          ? (*payload)[i]
+                          : st(SKind::FInt, 64);
           SInstr ext;
-          ext.k = IKind::TupleField;
+          ext.k = IKind::UnionGetField;
           ext.args = {scrut};
-          ext.int_val = int64_t(field_idx);
+          ext.int_val = int64_t(uvr->second.tag);
+          ext.int_val2 = int64_t(i);
           ext.ty = ety;
           ValueId child = emit(std::move(ext));
           bind_pattern_locals(p->children[i], child, ety);
         }
       } else {
-        // Extraction isn't possible (scrut is not a proper tuple).
+        // Extraction isn't possible (scrut isn't a union value).
         // Bind each sub-pattern to a fresh zero so the body can lower.
         for (uint32_t i = 0; i < p->n_children; i++) {
           ValueId zero = emit_const_int(0);
@@ -1403,29 +1439,18 @@ private:
         if (eit != prog_.enum_variant_value.end()) {
           return emit_const_int(eit->second);
         }
-        // Nullary union variant in expression position: build the
-        // union value with just the tag set and zero payloads.
+        // Nullary union variant in expression position: emit a
+        // UnionMake with no payload arguments. The codegen layer
+        // sizes the union storage from the SModule registry, so we
+        // don't need to know variant byte sizes here.
         auto uvr = prog_.union_variant_ref.find(e->name.id);
         if (uvr != prog_.union_variant_ref.end() &&
             uvr->second.arity == 0) {
-          auto ui = prog_.unions.find(uvr->second.union_id);
-          if (ui != prog_.unions.end()) {
-            std::vector<ValueId> vals;
-            std::vector<SType> tys;
-            vals.push_back(emit_const_int(uvr->second.tag));
-            tys.push_back(st(SKind::FInt, 64));
-            for (uint32_t i = 0; i < ui->second.max_payload; i++) {
-              vals.push_back(emit_const_int(0));
-              tys.push_back(st(SKind::FInt, 64));
-            }
-            SType tt = out_->make_tuple_ty(tys);
-            tt.struct_name_id = uvr->second.union_id;
-            SInstr mk;
-            mk.k = IKind::MakeTuple;
-            mk.ty = tt;
-            mk.args = vals;
-            return emit(std::move(mk));
-          }
+          SInstr mk;
+          mk.k = IKind::UnionMake;
+          mk.ty = out_->make_union_ty(uvr->second.union_id);
+          mk.int_val = uvr->second.tag;
+          return emit(std::move(mk));
         }
         // Type variable in expression position (`'n`, `'eb`, ...).
         // If the current spec bound this typevar to a width, return
@@ -1835,50 +1860,43 @@ private:
           }
           return v;
         }
-        // Union variant constructor: lower as a struct {tag, payloads...}.
+        // Union variant constructor: emit a UnionMake whose args carry
+        // the variant's payload field values in declaration order. The
+        // codegen layer is responsible for sizing the union storage and
+        // bitcasting the payload through the variant's struct type, so
+        // we don't widen or i64-coerce the payload values here.
         auto uvr = prog_.union_variant_ref.find(e->name.id);
         if (uvr != prog_.union_variant_ref.end()) {
           const auto &uref = uvr->second;
-          auto ui = prog_.unions.find(uref.union_id);
-          if (ui != prog_.unions.end()) {
-            // Layout: i64 tag + i64 * max_payload. Pad missing args with 0.
-            std::vector<ValueId> vals;
-            std::vector<SType> tys;
-            vals.push_back(emit_const_int(uref.tag));
-            tys.push_back(st(SKind::FInt, 64));
-            uint32_t max_p = ui->second.max_payload;
-            for (uint32_t i = 0; i < max_p; i++) {
-              if (i < e->n_children) {
-                ValueId v = lower_expr(e->children[i]);
-                SType vt = value_ty_for(v);
-                // Widen narrow ints / bits to i64 for the payload slot.
-                if (vt.k == SKind::FBits && vt.width < 64) {
-                  SInstr z;
-                  z.k = IKind::ZExt;
-                  z.ty = st(SKind::FInt, 64);
-                  z.args = {v};
-                  v = emit(std::move(z));
-                } else if (vt.k == SKind::Bool) {
-                  SInstr z;
-                  z.k = IKind::ZExt;
-                  z.ty = st(SKind::FInt, 64);
-                  z.args = {v};
-                  v = emit(std::move(z));
-                }
-                vals.push_back(v);
-              } else {
-                vals.push_back(emit_const_int(0));
-              }
-              tys.push_back(st(SKind::FInt, 64));
-            }
-            SType tt = out_->make_tuple_ty(tys);
-            tt.struct_name_id = uref.union_id;
-            SInstr mk;
-            mk.k = IKind::MakeTuple;
-            mk.ty = tt;
-            mk.args = vals;
-            return emit(std::move(mk));
+          auto uinfo_it = out_->union_info.find(uref.union_id);
+          const std::vector<SType> *expected_tys = nullptr;
+          if (uinfo_it != out_->union_info.end() &&
+              size_t(uref.tag) < uinfo_it->second.size()) {
+            expected_tys = &uinfo_it->second[size_t(uref.tag)];
           }
+          std::vector<ValueId> vals;
+          vals.reserve(e->n_children);
+          for (uint32_t i = 0; i < e->n_children; i++) {
+            ValueId v = lower_expr(e->children[i]);
+            // Coerce numeric payload fields to the variant's declared
+            // SIR type so e.g. an int literal supplied for a bits(N)
+            // payload gets a width-correct ZExt/Trunc inserted now,
+            // before codegen sees a width mismatch.
+            if (expected_tys && i < expected_tys->size()) {
+              const SType &want = (*expected_tys)[i];
+              if (want.k == SKind::FBits || want.k == SKind::FInt ||
+                  want.k == SKind::Bool) {
+                v = coerce(v, want);
+              }
+            }
+            vals.push_back(v);
+          }
+          SInstr mk;
+          mk.k = IKind::UnionMake;
+          mk.ty = out_->make_union_ty(uref.union_id);
+          mk.int_val = uref.tag;
+          mk.args = std::move(vals);
+          return emit(std::move(mk));
         }
         // Overload resolution: if `name` is an overload set, pick the
         // first alternative whose first param type matches the call's

@@ -9,6 +9,7 @@
 
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
+#include <llvm/IR/DataLayout.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalVariable.h>
@@ -17,6 +18,10 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Verifier.h>
+#include <llvm/MC/TargetRegistry.h>
+#include <llvm/Support/TargetSelect.h>
+#include <llvm/Target/TargetMachine.h>
+#include <llvm/Target/TargetOptions.h>
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 
@@ -60,7 +65,28 @@ public:
         mod_(std::make_unique<llvm::Module>("sail", *ctx_)) {}
 
   EmittedModule run() {
-    mod_->setTargetTriple(llvm::Triple(llvm::sys::getDefaultTargetTriple()));
+    llvm::Triple triple(llvm::sys::getDefaultTargetTriple());
+    mod_->setTargetTriple(triple);
+    // The driver re-creates a TargetMachine per partition for codegen,
+    // but the SIR-to-LLVM lowering itself needs a real DataLayout up
+    // front so union storage sizes can be computed via
+    // DataLayout::getTypeAllocSize. We initialise the native target
+    // (idempotent across calls) and copy its DataLayout onto the
+    // module. If target lookup fails for some reason we leave the
+    // module's DataLayout empty — union sizing will fall back to a
+    // single-byte slot, which is wrong but at least doesn't crash.
+    llvm::InitializeNativeTarget();
+    llvm::InitializeNativeTargetAsmPrinter();
+    llvm::InitializeNativeTargetAsmParser();
+    std::string lookup_err;
+    if (const llvm::Target *target =
+            llvm::TargetRegistry::lookupTarget(triple, lookup_err)) {
+      llvm::TargetOptions topts;
+      std::unique_ptr<llvm::TargetMachine> tm(target->createTargetMachine(
+          triple, /*CPU=*/"generic", /*Features=*/"", topts,
+          llvm::Reloc::PIC_, std::nullopt, llvm::CodeGenOptLevel::Default));
+      if (tm) mod_->setDataLayout(tm->createDataLayout());
+    }
 
     collect_strings();
     emit_string_globals();
@@ -147,9 +173,72 @@ private:
         }
         return llvm::StructType::get(*ctx_, fields);
       }
+      case SKind::Union:
+        return union_storage_type(t.struct_name_id);
     }
     return llvm::Type::getVoidTy(*ctx_);
   }
+
+  // Build (or look up) the LLVM struct type used to represent values of
+  // a tagged Sail union: `{i64 tag, [N x i8] payload}`. N is the maximum
+  // allocation size in bytes across all variants' payload structs, so
+  // any variant's payload struct fits in the buffer; UnionMake /
+  // UnionGetField bitcast the buffer to the variant's struct type to
+  // store / load through it. The result is cached so the SModule's
+  // single union name id always maps to the same llvm::StructType.
+  //
+  // Recursive unions (a variant payload that mentions the union itself)
+  // are handled by creating the named StructType up front with an
+  // opaque body, inserting it in the cache, and only filling in the
+  // body after the recursive variant_payload_type calls have completed.
+  // That way `union List = { Nil, Cons : (int, List) }` terminates: the
+  // inner reference resolves to the already-cached opaque type, and
+  // setBody at the end installs the real `{i64, [N x i8]}` shape. Note
+  // that storing a List inside itself by value still produces an
+  // ill-defined infinite size — Sail programs that need self-recursive
+  // unions must indirect through a list/vector — but the type machinery
+  // at least won't loop.
+  llvm::StructType *union_storage_type(uint32_t union_name_id) {
+    auto it = union_storage_cache_.find(union_name_id);
+    if (it != union_storage_cache_.end()) return it->second;
+    std::string name = "sail.union." + std::to_string(union_name_id);
+    llvm::StructType *st_ty = llvm::StructType::create(*ctx_, name);
+    union_storage_cache_[union_name_id] = st_ty;
+    auto info_it = module_.union_info.find(union_name_id);
+    uint64_t max_bytes = 0;
+    if (info_it != module_.union_info.end()) {
+      const llvm::DataLayout &dl = mod_->getDataLayout();
+      for (const auto &variant : info_it->second) {
+        llvm::StructType *vt = variant_payload_type(variant);
+        if (!vt || vt->isOpaque()) continue;
+        uint64_t sz = dl.getTypeAllocSize(vt).getFixedValue();
+        if (sz > max_bytes) max_bytes = sz;
+      }
+    }
+    if (max_bytes == 0) max_bytes = 1;  // empty union: still need a slot
+    std::vector<llvm::Type *> fields = {
+        llvm::Type::getInt64Ty(*ctx_),
+        llvm::ArrayType::get(llvm::Type::getInt8Ty(*ctx_), max_bytes),
+    };
+    st_ty->setBody(fields);
+    return st_ty;
+  }
+
+  // LLVM struct type for one variant's payload tuple. Variants with no
+  // payload return a literal `{}` (zero-sized struct). Cached per
+  // (union name id, variant tag) pair via the storage cache below.
+  llvm::StructType *variant_payload_type(const std::vector<SType> &fields) {
+    std::vector<llvm::Type *> ll_fields;
+    ll_fields.reserve(fields.size());
+    for (const SType &f : fields) {
+      SType ft = f;
+      if (ft.k == SKind::Unit) ft = st(SKind::FInt, 64);
+      ll_fields.push_back(llvm_type(ft, /*for_value=*/true));
+    }
+    return llvm::StructType::get(*ctx_, ll_fields);
+  }
+
+  std::unordered_map<uint32_t, llvm::StructType *> union_storage_cache_;
 
   static uint32_t type_width(SType t) {
     switch (t.k) {
@@ -801,6 +890,106 @@ private:
       case IKind::Phi:
         // Phase 1 didn't emit phis from the text emitter; skip.
         break;
+      case IKind::UnionMake: {
+        // Build a value of `{i64 tag, [N x i8]}` for the requested
+        // variant. The payload is constructed as the variant's own
+        // struct type, then stored through a pointer bitcast onto the
+        // union's payload buffer so the bytes are laid out exactly
+        // where the matching UnionGetField will read them.
+        SType union_ty = i.ty;
+        llvm::StructType *storage =
+            union_storage_type(union_ty.struct_name_id);
+        llvm::Value *slot = b.CreateAlloca(storage);
+        llvm::Type *i64 = llvm::Type::getInt64Ty(*ctx_);
+        // Store the tag at field 0.
+        llvm::Value *tag_ptr = b.CreateStructGEP(storage, slot, 0);
+        b.CreateStore(llvm::ConstantInt::get(i64, (uint64_t)i.int_val), tag_ptr);
+        // Build the variant's payload struct value (or skip if it's a
+        // nullary variant).
+        const std::vector<SType> *variant_fields = nullptr;
+        auto info_it = module_.union_info.find(union_ty.struct_name_id);
+        if (info_it != module_.union_info.end() &&
+            size_t(i.int_val) < info_it->second.size()) {
+          variant_fields = &info_it->second[size_t(i.int_val)];
+        }
+        if (variant_fields && !variant_fields->empty()) {
+          llvm::StructType *vt = variant_payload_type(*variant_fields);
+          llvm::Value *agg = llvm::UndefValue::get(vt);
+          for (uint32_t k = 0; k < i.args.size() && k < vt->getNumElements();
+               k++) {
+            llvm::Type *ft = vt->getElementType(k);
+            llvm::Value *v = val_for(i.args[k], ft);
+            if (ft->isIntegerTy()) {
+              v = coerce_to(b, v, ft);
+            } else if (v->getType() != ft) {
+              // Aggregate field type mismatch: fall back to a null of
+              // the field type so insertvalue stays well-typed. Real
+              // mismatches here indicate a sir_build/codegen disagreement
+              // about variant layout and would surface as test failures.
+              v = llvm::Constant::getNullValue(ft);
+            }
+            agg = b.CreateInsertValue(agg, v, k);
+          }
+          // Bitcast the payload buffer pointer (the [N x i8] array
+          // field) to a pointer-to-variant-struct and store. With
+          // opaque pointers the bitcast is a no-op at the IR level —
+          // we just need a pointer to that field.
+          llvm::Value *payload_ptr = b.CreateStructGEP(storage, slot, 1);
+          b.CreateStore(agg, payload_ptr);
+        }
+        // Load the freshly-built union back as a value so downstream
+        // ops see an SSA value instead of the alloca pointer.
+        value_map_[i.result] = b.CreateLoad(storage, slot);
+        break;
+      }
+      case IKind::UnionTag: {
+        SType union_ty = sty_for(i.args[0]);
+        llvm::StructType *storage =
+            union_storage_type(union_ty.struct_name_id);
+        llvm::Value *uv = val_for(i.args[0], storage);
+        if (uv->getType() != storage) uv = llvm::UndefValue::get(storage);
+        value_map_[i.result] = b.CreateExtractValue(uv, 0);
+        break;
+      }
+      case IKind::UnionGetField: {
+        SType union_ty = sty_for(i.args[0]);
+        llvm::StructType *storage =
+            union_storage_type(union_ty.struct_name_id);
+        llvm::Value *uv = val_for(i.args[0], storage);
+        if (uv->getType() != storage) uv = llvm::UndefValue::get(storage);
+        // Materialise the union value into stack memory so we can take
+        // a pointer to its payload buffer and reload through the
+        // variant's struct type.
+        llvm::Value *slot = b.CreateAlloca(storage);
+        b.CreateStore(uv, slot);
+        const std::vector<SType> *variant_fields = nullptr;
+        auto info_it = module_.union_info.find(union_ty.struct_name_id);
+        if (info_it != module_.union_info.end() &&
+            size_t(i.int_val) < info_it->second.size()) {
+          variant_fields = &info_it->second[size_t(i.int_val)];
+        }
+        llvm::Type *result_ty = llvm_type(i.ty.k == SKind::Unit
+                                              ? st(SKind::FInt, 64)
+                                              : i.ty,
+                                          /*for_value=*/true);
+        if (!variant_fields ||
+            size_t(i.int_val2) >= variant_fields->size()) {
+          value_map_[i.result] = llvm::Constant::getNullValue(result_ty);
+          break;
+        }
+        llvm::StructType *vt = variant_payload_type(*variant_fields);
+        llvm::Value *payload_ptr = b.CreateStructGEP(storage, slot, 1);
+        // Load the entire variant payload struct, then extract the
+        // requested field. We could GEP into a single element instead,
+        // but loading the whole struct is simpler and lets mem2reg
+        // collapse the alloca later. With opaque pointers the bitcast
+        // from the i8-array-field pointer to a variant-struct pointer
+        // is a no-op.
+        llvm::Value *full = b.CreateLoad(vt, payload_ptr);
+        value_map_[i.result] =
+            b.CreateExtractValue(full, (unsigned)i.int_val2);
+        break;
+      }
     }
   }
 };

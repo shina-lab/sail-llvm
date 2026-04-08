@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "support/intern.h"
@@ -15,7 +16,7 @@ namespace sail {
 // we only need straight-line statements.
 
 enum class SKind : uint8_t {
-  Unit, Bool, FBits, FInt, Str, Tuple, Vector,
+  Unit, Bool, FBits, FInt, Str, Tuple, Vector, Union,
 };
 
 struct SType {
@@ -29,6 +30,8 @@ struct SType {
   // For Tuple: optional name of the originating Sail struct (Symbol id),
   // 0 if it's an anonymous tuple. Used by Field access to find the
   // field index via the sema StructInfo registry.
+  // For Union: name id of the originating Sail union — used to look up
+  // the per-variant payload layout in SModule::union_info.
   uint32_t struct_name_id = 0;
 };
 
@@ -82,6 +85,21 @@ enum class IKind : uint8_t {
   // with element args[1] (the index) replaced by args[2]. Lowered
   // via alloca + store + GEP + element store + load.
   VecUpdate,
+  // Tagged union construction. int_val is the variant tag; ty is the
+  // owning union SType (SKind::Union, struct_name_id = union name);
+  // args carry the variant's payload field values in declaration
+  // order. Each variant's payload field types are looked up in the
+  // SModule::union_info registry under ty.struct_name_id.
+  UnionMake,
+  // Read the i64 tag out of a union value. args[0] = union value;
+  // ty is FInt(64).
+  UnionTag,
+  // Extract a single payload field from a union value. int_val is
+  // the variant tag (i.e. which variant's layout to read at), int_val2
+  // is the field index within that variant's payload tuple, and
+  // args[0] is the union value. ty is the field's SIR type, looked up
+  // in SModule::union_info at int_val/int_val2.
+  UnionGetField,
 };
 
 struct SInstr {
@@ -142,6 +160,22 @@ struct SModule {
     t.k = SKind::Tuple;
     t.elems = tuple_element_pool.back().data();
     t.n_elems = uint32_t(tuple_element_pool.back().size());
+    return t;
+  }
+
+  // Per-variant payload type info for tagged unions. Keyed by union
+  // name id (matches SType::struct_name_id when k == Union). The
+  // outer vector is indexed by variant tag; the inner vector lists
+  // each variant's payload field SIR types in declaration order.
+  // Populated by the SIR builder the first time it lowers a union
+  // type, and consumed by codegen to compute the storage size and
+  // bitcast targets for UnionMake / UnionGetField.
+  std::unordered_map<uint32_t, std::vector<std::vector<SType>>> union_info;
+
+  SType make_union_ty(uint32_t union_name_id) {
+    SType t;
+    t.k = SKind::Union;
+    t.struct_name_id = union_name_id;
     return t;
   }
 };
