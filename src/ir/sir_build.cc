@@ -1487,15 +1487,7 @@ private:
     }
     if (tw == 0 || sw == tw)
       return v;
-    SInstr i;
-    if (tw > sw) {
-      i.k = IKind::ZExt;
-    } else {
-      i.k = IKind::Trunc;
-    }
-    i.ty = target;
-    i.args = {v};
-    return emit(std::move(i));
+    return emit_op(tw > sw ? IKind::ZExt : IKind::Trunc, target, {v});
   }
 
   // Emit an entry-block alloca for a value of type `ty`. Returns the
@@ -1579,11 +1571,8 @@ private:
                           ? parent_ty.elems[0]
                           : st(SKind::FInt, 64);
       ValueId new_elem = coerce(new_val, elem_ty);
-      SInstr upd;
-      upd.k = IKind::VecUpdate;
-      upd.ty = parent_ty;
-      upd.args = {parent_val, idx, new_elem};
-      ValueId updated = emit(std::move(upd));
+      ValueId updated =
+          emit_op(IKind::VecUpdate, parent_ty, {parent_val, idx, new_elem});
       return update_field_chain(parent, updated);
     }
     return kInvalidValue;
