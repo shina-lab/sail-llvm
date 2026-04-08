@@ -33,9 +33,6 @@ public:
   // Returns a file id (>=1). Reads the file from disk; on failure returns 0.
   u32 load_file(const std::string &path);
 
-  // Add an in-memory source (for tests).
-  u32 add_memory(std::string name, std::string content);
-
   const std::string &path(u32 id) const { return files_.at(id - 1).path; }
   const std::string &text(u32 id) const { return files_.at(id - 1).text; }
   size_t file_count() const { return files_.size(); }

@@ -1653,16 +1653,18 @@ private:
     case TokKind::LBrace: {
       // Set type {8, 16, 32, 64} or existential {'n, C. T}
       advance();
-      // Heuristic: if first token is IntLit, it's a set. We skip past
-      // the elements (TypeNodeKind::Set has no readers yet).
+      // Heuristic: if first token is IntLit, it's a set.
       if (at(TokKind::IntLit)) {
+        std::vector<i64> vals;
         while (at(TokKind::IntLit)) {
-          consume_int_lit_value();
+          vals.push_back(consume_int_lit_value());
           if (!consume(TokKind::Comma))
             break;
         }
         expect(TokKind::RBrace);
         t->kind = TypeNodeKind::Set;
+        t->n_set = u32(vals.size());
+        t->set_vals = arena_.copy_vec(vals);
       } else {
         // Existential — Phase 2 skip body.
         drain_to_close(TokKind::RBrace);

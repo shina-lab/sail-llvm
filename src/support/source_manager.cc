@@ -15,11 +15,6 @@ u32 SourceManager::load_file(const std::string &path) {
   return u32(files_.size());
 }
 
-u32 SourceManager::add_memory(std::string name, std::string content) {
-  files_.push_back(File{std::move(name), std::move(content)});
-  return u32(files_.size());
-}
-
 void SourceManager::loc_to_line_col(SourceLoc loc, u32 *line, u32 *col) const {
   *line = 1;
   *col = 1;
