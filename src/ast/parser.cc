@@ -2290,7 +2290,7 @@ private:
         if (consume(TokKind::Kw_to)) {
           e->iter_hi = parse_expr();
         } else if (at(TokKind::Ident) &&
-                   std::string(interner_.str(peek().value)) == "downto") {
+                   interner_.str(peek().value) == "downto") {
           advance();
           e->iter_hi = parse_expr();
           e->iter_downto = true;
