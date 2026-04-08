@@ -101,6 +101,8 @@ const char *pat_kind_str(PatKind k) {
     return "Typed";
   case PatKind::BitsConcat:
     return "BitsConcat";
+  case PatKind::Or:
+    return "Or";
   }
   return "?";
 }
