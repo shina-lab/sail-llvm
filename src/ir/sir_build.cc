@@ -412,6 +412,96 @@ private:
     }
   }
 
+  // Lightweight type inference for an expression, used by Match
+  // result-type determination so we can pre-allocate the merge slot
+  // without committing to a specific arm body. Doesn't emit IR.
+  SType infer_expr_type(Expr *e) {
+    if (!e) return st(SKind::Unit);
+    switch (e->kind) {
+      case ExprKind::IntLit: return st(SKind::FInt, 64);
+      case ExprKind::BoolLit: return st(SKind::Bool);
+      case ExprKind::StringLit: return st(SKind::Str);
+      case ExprKind::UnitLit: return st(SKind::Unit);
+      case ExprKind::BitsLit: return st(SKind::FBits, 0);
+      case ExprKind::Var: {
+        // Could be a local, register, or global. Best-effort lookup.
+        auto lit = locals_.find(e->name.id);
+        if (lit != locals_.end()) return value_ty_for(lit->second);
+        auto rit = prog_.registers.find(e->name.id);
+        if (rit != prog_.registers.end())
+          return lower_type_into(out_, rit->second);
+        return st(SKind::Unit);
+      }
+      case ExprKind::Block:
+        if (e->n_children > 0)
+          return infer_expr_type(e->children[e->n_children - 1]);
+        return st(SKind::Unit);
+      case ExprKind::Let:
+        return infer_expr_type(e->body);
+      case ExprKind::If: {
+        SType t = infer_expr_type(e->then_e);
+        if (t.k != SKind::Unit) return t;
+        return infer_expr_type(e->else_e);
+      }
+      case ExprKind::Match: {
+        for (uint32_t i = 0; i < e->n_arms; i++) {
+          SType t = infer_expr_type(e->arms[i].body);
+          if (t.k != SKind::Unit) return t;
+        }
+        return st(SKind::Unit);
+      }
+      case ExprKind::Call: {
+        std::string n(interner_.str(e->name));
+        if (is_known_arith_op(n) && e->n_children >= 1) {
+          return infer_expr_type(e->children[0]);
+        }
+        if (is_known_cmp_op(n)) return st(SKind::Bool);
+        // User function: peek at the declared return type if it's
+        // concrete.
+        auto git = prog_.globals.find(e->name.id);
+        if (git != prog_.globals.end() && git->second &&
+            git->second->kind == TypeKind::Fn) {
+          return lower_type_into(out_, git->second->result);
+        }
+        return st(SKind::Unit);
+      }
+      case ExprKind::Field: {
+        // Try to walk the receiver type and look up the field.
+        SType rt = infer_expr_type(e->value);
+        if (rt.k == SKind::Tuple && rt.struct_name_id != 0) {
+          auto sit = prog_.structs.find(rt.struct_name_id);
+          if (sit != prog_.structs.end()) {
+            auto fi = sit->second.field_index.find(e->name.id);
+            if (fi != sit->second.field_index.end() &&
+                fi->second < rt.n_elems) {
+              return rt.elems[fi->second];
+            }
+          }
+        }
+        // Bitfield field: produce a slice-width FBits.
+        auto bf = prog_.bitfield_field.find(e->name.id);
+        if (bf != prog_.bitfield_field.end()) {
+          int32_t hi, lo;
+          uint32_t total_w;
+          std::tie(hi, lo, total_w) = bf->second;
+          return st(SKind::FBits, uint32_t(hi - lo + 1));
+        }
+        return st(SKind::Unit);
+      }
+      case ExprKind::Cast:
+        if (e->type)
+          return lower_type_into(out_, static_cast<Type *>(e->type));
+        return st(SKind::Unit);
+      case ExprKind::StructLit:
+      case ExprKind::StructUpdate:
+        if (e->type)
+          return lower_type_into(out_, static_cast<Type *>(e->type));
+        return st(SKind::Unit);
+      default:
+        return st(SKind::Unit);
+    }
+  }
+
   void drain_worklist() {
     while (!spec_worklist_.empty()) {
       PendingSpec ps = std::move(spec_worklist_.back());
@@ -2838,8 +2928,25 @@ private:
         return shifted;
       }
       case ExprKind::Match: {
+        // Determine result_ty in stages, mirroring the If handler:
+        // 1) sema's elaborated e->type (best when present),
+        // 2) walk arm bodies via body inference for a better guess,
+        // 3) surrounding expected type only as a last resort.
         Type *eat = static_cast<Type *>(e->type);
         SType result_ty = lower_type_into(out_, eat);
+        // Body-shape inference: walk arm bodies until one yields a
+        // non-Unit type. We DON'T lower them — that would emit
+        // instructions before the scrutinee block.
+        if (result_ty.k == SKind::Unit) {
+          for (uint32_t i = 0; i < e->n_arms; i++) {
+            if (!e->arms[i].body) continue;
+            SType arm_t = infer_expr_type(e->arms[i].body);
+            if (arm_t.k != SKind::Unit) {
+              result_ty = arm_t;
+              break;
+            }
+          }
+        }
         if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
             expected_ty_stack_.back().k != SKind::Unit) {
           result_ty = expected_ty_stack_.back();
@@ -2872,8 +2979,10 @@ private:
             emit_label(bb_armbody);
           }
           ValueId av = lower_expr(a->body);
-          if (slot != kInvalidValue && av != kInvalidValue)
+          if (slot != kInvalidValue && av != kInvalidValue) {
+            av = coerce(av, result_ty);
             emit_store(slot, av, result_ty);
+          }
           emit_br(bb_join);
           emit_label(bb_next);
         }
