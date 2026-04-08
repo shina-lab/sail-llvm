@@ -4512,6 +4512,20 @@ private:
       // bv[hi..lo] -> trunc((bv >> lo), hi - lo + 1)
       // bv[i]      -> trunc((bv >> i), 1)
       // vector[i]  -> alloca + store + GEP + load
+      // bitfield[field_name] -> bits_slice at that field's hi..lo
+      //   (Sail's `c[fname]` accessor; the alternative `c.fname`
+      //   shape is handled by the ExprKind::Field path above.)
+      if (e->idx_lo && !e->idx_hi && e->idx_lo->kind == ExprKind::Var) {
+        auto bf_it = prog_.bitfield_field.find(e->idx_lo->name.id);
+        if (bf_it != prog_.bitfield_field.end()) {
+          ValueId v = lower_expr(e->value);
+          SType vt = value_ty_for(v);
+          if (vt.k == SKind::FBits) {
+            auto [hi, lo, _] = bf_it->second;
+            return emit_bits_slice(v, vt, u32(lo), u32(hi - lo + 1));
+          }
+        }
+      }
       ValueId v = lower_expr(e->value);
       SType vt = value_ty_for(v);
       if (vt.k == SKind::Vector && e->idx_lo) {
