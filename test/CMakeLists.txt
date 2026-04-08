@@ -10,9 +10,14 @@
 
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/e2e)
 
-# add_e2e_test(<name> [EXTRA_C <c-file>])
+# add_e2e_test(<name> [EXTRA_C <c-file>] [RUNNER <cmake-script>])
+#
+# RUNNER defaults to run_e2e.cmake (or run_extern_e2e.cmake when EXTRA_C
+# is given). Override it for tests that need a bespoke pipeline — e.g.
+# struct_call uses run_x86_call.cmake, which links against a C harness
+# that asserts return values directly instead of comparing stdout.
 function(add_e2e_test name)
-  cmake_parse_arguments(arg "" "EXTRA_C" "" ${ARGN})
+  cmake_parse_arguments(arg "" "EXTRA_C;RUNNER" "" ${ARGN})
   set(_cmd
     ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
@@ -21,10 +26,15 @@ function(add_e2e_test name)
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/e2e/${name})
   if(arg_EXTRA_C)
     list(APPEND _cmd -DEXTRA_C=${CMAKE_CURRENT_SOURCE_DIR}/e2e/${arg_EXTRA_C})
-    list(APPEND _cmd -P ${CMAKE_CURRENT_SOURCE_DIR}/run_extern_e2e.cmake)
-  else()
-    list(APPEND _cmd -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake)
   endif()
+  if(NOT arg_RUNNER)
+    if(arg_EXTRA_C)
+      set(arg_RUNNER run_extern_e2e.cmake)
+    else()
+      set(arg_RUNNER run_e2e.cmake)
+    endif()
+  endif()
+  list(APPEND _cmd -P ${CMAKE_CURRENT_SOURCE_DIR}/${arg_RUNNER})
   add_test(NAME e2e_${name} COMMAND ${_cmd})
 endfunction()
 
@@ -75,15 +85,7 @@ if(EXISTS /home/ruiu/sail-x86/model)
   # from a C harness that just reads an int. Demonstrates calling
   # sailc-compiled code from external C without having to match LLVM
   # struct layout on the C side.
-  add_test(
-    NAME e2e_struct_call
-    COMMAND ${CMAKE_COMMAND}
-      -DSAILC=$<TARGET_FILE:sailc>
-      -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/struct_call.sail
-      -DEXTRA_C=${CMAKE_CURRENT_SOURCE_DIR}/e2e/struct_call.c
-      -DOUT=${CMAKE_CURRENT_BINARY_DIR}/struct_call
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_x86_call.cmake
-  )
+  add_e2e_test(struct_call EXTRA_C struct_call.c RUNNER run_x86_call.cmake)
   # Phase 3 milestone: end-to-end LLVM IR generation for the entire
   # 25k-line sail-x86 spec, validated by llc.
   add_test(
