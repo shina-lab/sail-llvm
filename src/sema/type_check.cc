@@ -25,6 +25,8 @@
 #include <string>
 #include <unordered_set>
 
+#include "support/bits_lit.h"
+
 namespace sail {
 
 const char *type_name(TypeKind k) {
@@ -245,37 +247,7 @@ public:
       return true;
     }
     if (e->kind == ExprKind::BitsLit) {
-      std::string text(interner_.str(e->name));
-      i64 v = 0;
-      if (text.size() >= 2 && text[0] == '0' &&
-          (text[1] == 'x' || text[1] == 'X')) {
-        for (size_t i = 2; i < text.size(); i++) {
-          char c = text[i];
-          if (c == '_')
-            continue;
-          int dgt;
-          if (c >= '0' && c <= '9')
-            dgt = c - '0';
-          else if (c >= 'a' && c <= 'f')
-            dgt = 10 + c - 'a';
-          else if (c >= 'A' && c <= 'F')
-            dgt = 10 + c - 'A';
-          else
-            continue;
-          v = (v << 4) | i64(dgt);
-        }
-      } else if (text.size() >= 2 && text[0] == '0' &&
-                 (text[1] == 'b' || text[1] == 'B')) {
-        for (size_t i = 2; i < text.size(); i++) {
-          char c = text[i];
-          if (c == '_')
-            continue;
-          if (c != '0' && c != '1')
-            continue;
-          v = (v << 1) | i64(c - '0');
-        }
-      }
-      *out_val = v;
+      *out_val = i64(parse_bits_literal(interner_.str(e->name)).value);
       return true;
     }
     if (e->kind == ExprKind::Var) {

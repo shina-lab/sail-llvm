@@ -14,6 +14,8 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "support/bits_lit.h"
+
 namespace sail {
 
 namespace {
@@ -1986,32 +1988,7 @@ private:
   // Number of bits in a BitsLit literal's source text (`0x12` -> 8,
   // `0b1010` -> 4). Returns 0 for anything unrecognised.
   u32 bits_lit_width(Symbol text_sym) const {
-    std::string text(interner_.str(text_sym));
-    if (text.size() < 2 || text[0] != '0')
-      return 0;
-    u32 w = 0;
-    if (text[1] == 'x' || text[1] == 'X') {
-      for (size_t i = 2; i < text.size(); i++) {
-        char c = text[i];
-        if (c == '_')
-          continue;
-        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
-            (c >= 'A' && c <= 'F'))
-          w += 4;
-      }
-      return w;
-    }
-    if (text[1] == 'b' || text[1] == 'B') {
-      for (size_t i = 2; i < text.size(); i++) {
-        char c = text[i];
-        if (c == '_')
-          continue;
-        if (c == '0' || c == '1')
-          w += 1;
-      }
-      return w;
-    }
-    return 0;
+    return parse_bits_literal(interner_.str(text_sym)).width;
   }
 
   // Width of a sub-pattern inside a BitsConcat. Returns 0 if the
@@ -2477,41 +2454,9 @@ private:
       return emit_const_unit();
     case ExprKind::BitsLit: {
       // The parser stored the literal text in e->name (e.g., "0xff", "0b1010").
-      std::string text(interner_.str(e->name));
-      u32 width = 0;
-      u64 value = 0;
-      if (text.size() >= 2 && text[0] == '0' &&
-          (text[1] == 'x' || text[1] == 'X')) {
-        for (size_t i = 2; i < text.size(); i++) {
-          char c = text[i];
-          if (c == '_')
-            continue;
-          int d = 0;
-          if (c >= '0' && c <= '9')
-            d = c - '0';
-          else if (c >= 'a' && c <= 'f')
-            d = 10 + c - 'a';
-          else if (c >= 'A' && c <= 'F')
-            d = 10 + c - 'A';
-          else
-            continue;
-          value = (value << 4) | u64(d);
-          width += 4;
-        }
-      } else if (text.size() >= 2 && text[0] == '0' &&
-                 (text[1] == 'b' || text[1] == 'B')) {
-        for (size_t i = 2; i < text.size(); i++) {
-          char c = text[i];
-          if (c == '_')
-            continue;
-          if (c != '0' && c != '1')
-            continue;
-          value = (value << 1) | u64(c - '0');
-          width += 1;
-        }
-      }
-      if (width == 0)
-        width = 1;
+      BitsLitVal bl = parse_bits_literal(interner_.str(e->name));
+      u64 value = bl.value;
+      u32 width = bl.width ? bl.width : 1;
       // If the surrounding context expects a wider FBits, widen the
       // literal up to that width. The literal value is the same;
       // only the SIR width changes. Avoids the trap where
