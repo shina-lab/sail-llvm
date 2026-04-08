@@ -189,12 +189,7 @@ public:
       ValueId v = lower_expr(init);
       expected_ty_stack_.pop_back();
       v = coerce(v, rty);
-      SInstr st_;
-      st_.k = IKind::RegStore;
-      st_.ty = rty;
-      st_.args = {v};
-      st_.str_val = Symbol{reg_id};
-      cur_->instrs.push_back(std::move(st_));
+      emit_reg_store(reg_id, rty, v);
     }
     SInstr ret;
     ret.k = IKind::Ret;
@@ -1325,12 +1320,7 @@ private:
       if (prog_.registers.find(base_id) != prog_.registers.end()) {
         SType rty = lower_type_into(out_, prog_.registers.at(base_id));
         ValueId v = coerce(new_val, rty);
-        SInstr st_;
-        st_.k = IKind::RegStore;
-        st_.ty = rty;
-        st_.args = {v};
-        st_.str_val = Symbol{base_id};
-        cur_->instrs.push_back(std::move(st_));
+        emit_reg_store(base_id, rty, v);
         return kInvalidValue;
       }
       auto mit = mutables_.find(base_id);
@@ -1400,6 +1390,86 @@ private:
       return update_field_chain(parent, updated);
     }
     return kInvalidValue;
+  }
+
+  ValueId emit_reg_load(uint32_t reg_id, SType ty) {
+    SInstr i;
+    i.k = IKind::RegLoad;
+    i.ty = ty;
+    i.str_val = Symbol{reg_id};
+    return emit(std::move(i));
+  }
+
+  void emit_reg_store(uint32_t reg_id, SType ty, ValueId v) {
+    SInstr i;
+    i.k = IKind::RegStore;
+    i.ty = ty;
+    i.args = {v};
+    i.str_val = Symbol{reg_id};
+    cur_->instrs.push_back(std::move(i));
+  }
+
+  // A loaded "lvalue base" — a Var that names either a register, a
+  // mutable local, or an immutable local — together with the bookkeeping
+  // the writeback step needs. Used by every assignment lowering that
+  // edits part of an existing value (slice writes, field writes, etc.):
+  // the load/sink machinery would otherwise be open-coded at every
+  // site. .ok is false if the name doesn't resolve to any of the three.
+  struct VarSink {
+    bool ok = false;
+    enum Kind { kReg, kMut, kImm } kind = kImm;
+    uint32_t base_id = 0;
+    ValueId value = kInvalidValue;
+    SType ty;
+    ValueId mut_slot = kInvalidValue;  // only valid when kind == kMut
+  };
+
+  VarSink load_var_sink(uint32_t base_id) {
+    VarSink s;
+    s.base_id = base_id;
+    if (prog_.registers.find(base_id) != prog_.registers.end()) {
+      s.ty = lower_type_into(out_, prog_.registers.at(base_id));
+      s.value = emit_reg_load(base_id, s.ty);
+      s.kind = VarSink::kReg;
+      s.ok = true;
+      return s;
+    }
+    auto mit = mutables_.find(base_id);
+    if (mit != mutables_.end()) {
+      s.ty = mit->second.ty;
+      s.value = emit_load(mit->second.slot, s.ty);
+      s.mut_slot = mit->second.slot;
+      s.kind = VarSink::kMut;
+      s.ok = true;
+      return s;
+    }
+    auto lit = locals_.find(base_id);
+    if (lit != locals_.end()) {
+      s.value = lit->second;
+      s.ty = value_ty_for(s.value);
+      s.kind = VarSink::kImm;
+      s.ok = true;
+      return s;
+    }
+    return s;
+  }
+
+  // Write `new_val` (typed `new_ty`) back to the place a previous
+  // load_var_sink() read from. For Reg/Mut sinks the type matters
+  // (codegen needs the SIR type at the store); for Imm sinks the value
+  // simply rebinds the local name and `new_ty` is unused.
+  void store_var_sink(const VarSink &s, ValueId new_val, SType new_ty) {
+    switch (s.kind) {
+      case VarSink::kReg:
+        emit_reg_store(s.base_id, new_ty, new_val);
+        break;
+      case VarSink::kMut:
+        emit_store(s.mut_slot, new_val, new_ty);
+        break;
+      case VarSink::kImm:
+        locals_[s.base_id] = new_val;
+        break;
+    }
   }
 
   void emit_store(ValueId ptr, ValueId val, SType ty) {
@@ -2005,11 +2075,7 @@ private:
           // unsupported) get a placeholder i64 layout — see the
           // emitter's matching fallback for global declarations.
           if (rty.k == SKind::Unit) rty = st(SKind::FInt, 64);
-          SInstr i;
-          i.k = IKind::RegLoad;
-          i.ty = rty;
-          i.str_val = Symbol{e->name.id};
-          return emit(std::move(i));
+          return emit_reg_load(e->name.id, rty);
         }
         // Top-level let constant: inline the value. If the constant
         // was declared with a bits(N) annotation, emit a fixed-width
@@ -3136,12 +3202,7 @@ private:
             } else {
               rhs2 = coerce(rhs, rty);
             }
-            SInstr i;
-            i.k = IKind::RegStore;
-            i.ty = rty;
-            i.args = {rhs2};
-            i.str_val = Symbol{lhs->name.id};
-            cur_->instrs.push_back(std::move(i));
+            emit_reg_store(lhs->name.id, rty, rhs2);
           } else {
             locals_[lhs->name.id] = rhs;
           }
@@ -3153,34 +3214,10 @@ private:
             lhs->value->kind == ExprKind::Var) {
           auto bf_it = prog_.bitfield_field.find(lhs->name.id);
           if (bf_it != prog_.bitfield_field.end()) {
-            uint32_t base_id = lhs->value->name.id;
-            ValueId base_val = kInvalidValue;
-            SType base_ty;
-            enum { kReg, kMut, kImm } sink_kind = kImm;
-            ValueId mut_slot = kInvalidValue;
-            if (prog_.registers.find(base_id) != prog_.registers.end()) {
-              base_ty = lower_type_into(out_, prog_.registers.at(base_id));
-              SInstr ld;
-              ld.k = IKind::RegLoad;
-              ld.ty = base_ty;
-              ld.str_val = Symbol{base_id};
-              base_val = emit(std::move(ld));
-              sink_kind = kReg;
-            } else {
-              auto mit = mutables_.find(base_id);
-              if (mit != mutables_.end()) {
-                base_ty = mit->second.ty;
-                base_val = emit_load(mit->second.slot, base_ty);
-                mut_slot = mit->second.slot;
-                sink_kind = kMut;
-              } else {
-                auto lit = locals_.find(base_id);
-                if (lit == locals_.end()) return kInvalidValue;
-                base_val = lit->second;
-                base_ty = value_ty_for(base_val);
-                sink_kind = kImm;
-              }
-            }
+            VarSink sink = load_var_sink(lhs->value->name.id);
+            if (!sink.ok) return kInvalidValue;
+            ValueId base_val = sink.value;
+            SType base_ty = sink.ty;
             if (base_ty.k != SKind::FBits) return kInvalidValue;
             int32_t hi, lo;
             uint32_t total_w;
@@ -3214,18 +3251,7 @@ private:
             o1.ty = base_ty;
             o1.args = {cleared, shifted};
             ValueId merged = emit(std::move(o1));
-            if (sink_kind == kReg) {
-              SInstr st_;
-              st_.k = IKind::RegStore;
-              st_.ty = base_ty;
-              st_.args = {merged};
-              st_.str_val = Symbol{base_id};
-              cur_->instrs.push_back(std::move(st_));
-            } else if (sink_kind == kMut) {
-              emit_store(mut_slot, merged, base_ty);
-            } else {
-              locals_[base_id] = merged;
-            }
+            store_var_sink(sink, merged, base_ty);
             return kInvalidValue;
           }
         }
@@ -3244,38 +3270,14 @@ private:
         // load + insertvalue + store.
         if (lhs && lhs->kind == ExprKind::Field && lhs->value &&
             lhs->value->kind == ExprKind::Var) {
-          uint32_t base_id = lhs->value->name.id;
           uint32_t field_name_id = lhs->name.id;
           // Resolve the base value and its tuple type, plus a writeback
           // closure that stores an updated tuple value back to wherever
           // the base lives.
-          ValueId base_val = kInvalidValue;
-          SType base_ty;
-          enum { kReg, kMut, kImm } sink_kind = kImm;
-          ValueId mut_slot = kInvalidValue;
-          if (prog_.registers.find(base_id) != prog_.registers.end()) {
-            base_ty = lower_type_into(out_, prog_.registers.at(base_id));
-            SInstr ld;
-            ld.k = IKind::RegLoad;
-            ld.ty = base_ty;
-            ld.str_val = Symbol{base_id};
-            base_val = emit(std::move(ld));
-            sink_kind = kReg;
-          } else {
-            auto mit = mutables_.find(base_id);
-            if (mit != mutables_.end()) {
-              base_ty = mit->second.ty;
-              base_val = emit_load(mit->second.slot, base_ty);
-              mut_slot = mit->second.slot;
-              sink_kind = kMut;
-            } else {
-              auto lit = locals_.find(base_id);
-              if (lit == locals_.end()) return kInvalidValue;
-              base_val = lit->second;
-              base_ty = value_ty_for(base_val);
-              sink_kind = kImm;
-            }
-          }
+          VarSink sink = load_var_sink(lhs->value->name.id);
+          if (!sink.ok) return kInvalidValue;
+          ValueId base_val = sink.value;
+          SType base_ty = sink.ty;
           if (base_ty.k != SKind::Tuple || base_ty.struct_name_id == 0) {
             return kInvalidValue;
           }
@@ -3308,21 +3310,10 @@ private:
           mk.ty = tt;
           mk.args = vals;
           ValueId updated = emit(std::move(mk));
-          // Write back.
-          if (sink_kind == kReg) {
-            SInstr st_;
-            st_.k = IKind::RegStore;
-            st_.ty = tt;
-            st_.args = {updated};
-            st_.str_val = Symbol{base_id};
-            cur_->instrs.push_back(std::move(st_));
-          } else if (sink_kind == kMut) {
-            emit_store(mut_slot, updated, tt);
-          } else {
-            // Rebind the immutable local to the updated value. This
-            // matches Sail's let-bound semantics for in-place updates.
-            locals_[base_id] = updated;
-          }
+          // Write back. For Imm sinks this rebinds the local to the
+          // updated value, matching Sail's let-bound semantics for
+          // in-place updates.
+          store_var_sink(sink, updated, tt);
           return kInvalidValue;
         }
         // Field-of-Index slice assignment: x.field[hi..lo] = rhs
@@ -3444,34 +3435,10 @@ private:
           }
         }
         if (is_vector_base) {
-          uint32_t base_id = lhs->value->name.id;
-          ValueId base_val = kInvalidValue;
-          SType base_ty;
-          enum { kReg, kMut, kImm } sink_kind = kImm;
-          ValueId mut_slot = kInvalidValue;
-          if (prog_.registers.find(base_id) != prog_.registers.end()) {
-            base_ty = lower_type_into(out_, prog_.registers.at(base_id));
-            SInstr ld;
-            ld.k = IKind::RegLoad;
-            ld.ty = base_ty;
-            ld.str_val = Symbol{base_id};
-            base_val = emit(std::move(ld));
-            sink_kind = kReg;
-          } else {
-            auto mit = mutables_.find(base_id);
-            if (mit != mutables_.end()) {
-              base_ty = mit->second.ty;
-              base_val = emit_load(mit->second.slot, base_ty);
-              mut_slot = mit->second.slot;
-              sink_kind = kMut;
-            } else {
-              auto lit = locals_.find(base_id);
-              if (lit == locals_.end()) return kInvalidValue;
-              base_val = lit->second;
-              base_ty = value_ty_for(base_val);
-              sink_kind = kImm;
-            }
-          }
+          VarSink sink = load_var_sink(lhs->value->name.id);
+          if (!sink.ok) return kInvalidValue;
+          ValueId base_val = sink.value;
+          SType base_ty = sink.ty;
           if (base_ty.k != SKind::Vector) return kInvalidValue;
           ValueId idx_v = lower_expr(lhs->idx_lo);
           idx_v = coerce(idx_v, st(SKind::FInt, 64));
@@ -3484,18 +3451,7 @@ private:
           upd.ty = base_ty;
           upd.args = {base_val, idx_v, new_elem};
           ValueId updated = emit(std::move(upd));
-          if (sink_kind == kReg) {
-            SInstr st_;
-            st_.k = IKind::RegStore;
-            st_.ty = base_ty;
-            st_.args = {updated};
-            st_.str_val = Symbol{base_id};
-            cur_->instrs.push_back(std::move(st_));
-          } else if (sink_kind == kMut) {
-            emit_store(mut_slot, updated, base_ty);
-          } else {
-            locals_[base_id] = updated;
-          }
+          store_var_sink(sink, updated, base_ty);
           return kInvalidValue;
         }
         // Slice assignment whose base is *itself* an indexing
@@ -3558,34 +3514,10 @@ private:
         if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
             lhs->value->kind == ExprKind::Var && lhs->idx_lo &&
             lhs->idx_lo->kind == ExprKind::IntLit) {
-          uint32_t base_id = lhs->value->name.id;
-          ValueId base_val = kInvalidValue;
-          SType base_ty;
-          enum { kReg, kMut, kImm } sink_kind = kImm;
-          ValueId mut_slot = kInvalidValue;
-          if (prog_.registers.find(base_id) != prog_.registers.end()) {
-            base_ty = lower_type_into(out_, prog_.registers.at(base_id));
-            SInstr ld;
-            ld.k = IKind::RegLoad;
-            ld.ty = base_ty;
-            ld.str_val = Symbol{base_id};
-            base_val = emit(std::move(ld));
-            sink_kind = kReg;
-          } else {
-            auto mit = mutables_.find(base_id);
-            if (mit != mutables_.end()) {
-              base_ty = mit->second.ty;
-              base_val = emit_load(mit->second.slot, base_ty);
-              mut_slot = mit->second.slot;
-              sink_kind = kMut;
-            } else {
-              auto lit = locals_.find(base_id);
-              if (lit == locals_.end()) return kInvalidValue;
-              base_val = lit->second;
-              base_ty = value_ty_for(base_val);
-              sink_kind = kImm;
-            }
-          }
+          VarSink sink = load_var_sink(lhs->value->name.id);
+          if (!sink.ok) return kInvalidValue;
+          ValueId base_val = sink.value;
+          SType base_ty = sink.ty;
           if (base_ty.k != SKind::FBits) return kInvalidValue;
           uint32_t total_w = base_ty.width;
           int64_t hi, lo;
@@ -3631,19 +3563,7 @@ private:
           o1.ty = base_ty;
           o1.args = {cleared, shifted};
           ValueId merged = emit(std::move(o1));
-          // Writeback.
-          if (sink_kind == kReg) {
-            SInstr st_;
-            st_.k = IKind::RegStore;
-            st_.ty = base_ty;
-            st_.args = {merged};
-            st_.str_val = Symbol{base_id};
-            cur_->instrs.push_back(std::move(st_));
-          } else if (sink_kind == kMut) {
-            emit_store(mut_slot, merged, base_ty);
-          } else {
-            locals_[base_id] = merged;
-          }
+          store_var_sink(sink, merged, base_ty);
           return kInvalidValue;
         }
         // Setter-form assignment: f(args...) = rhs becomes a call
