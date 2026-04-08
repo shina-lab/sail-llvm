@@ -1274,12 +1274,8 @@ private:
         // (good enough because field names are typically unique
         // across bitfields in real Sail).
         auto bf = out_->bitfield_field.find(e->name.id);
-        if (bf != out_->bitfield_field.end()) {
-          i32 hi, lo;
-          u32 total_w;
-          std::tie(hi, lo, total_w) = bf->second;
-          ft = bits_t(hi - lo + 1);
-        }
+        if (bf != out_->bitfield_field.end())
+          ft = bits_t(bf->second.hi - bf->second.lo + 1);
       }
       t = ft ? ft : unknown();
       break;
