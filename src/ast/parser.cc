@@ -144,6 +144,31 @@ private:
     return call;
   }
 
+  // Parse a brace-delimited list of `field = expr` pairs, used by both
+  // `struct { ... }` literals and `{ base with ... }` updates. The
+  // caller has already consumed the opening LBrace; this helper consumes
+  // the matching RBrace. A trailing comma is tolerated.
+  std::vector<StructFieldInit> parse_struct_field_inits() {
+    std::vector<StructFieldInit> fields;
+    while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+      if (!at(TokKind::Ident)) {
+        diag_.error(peek().loc, "expected field name");
+        advance();
+        continue;
+      }
+      StructFieldInit f;
+      f.name = peek().value;
+      advance();
+      expect(TokKind::Equal);
+      f.value = parse_expr();
+      fields.push_back(f);
+      if (!consume(TokKind::Comma))
+        break;
+    }
+    expect(TokKind::RBrace);
+    return fields;
+  }
+
   // Parse the brace-delimited arm list shared by `match` and `try /
   // catch`: `{ pat [if guard] => body, pat => body, ... }`. Caller has
   // not yet consumed the LBrace; this helper expects and consumes both
@@ -2074,22 +2099,7 @@ private:
             std::string(interner_.str(peek().value)) == "with") {
           advance();
         }
-        std::vector<StructFieldInit> fields;
-        while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
-          if (!at(TokKind::Ident)) {
-            advance();
-            continue;
-          }
-          StructFieldInit f;
-          f.name = peek().value;
-          advance();
-          expect(TokKind::Equal);
-          f.value = parse_expr();
-          fields.push_back(f);
-          if (!consume(TokKind::Comma))
-            break;
-        }
-        expect(TokKind::RBrace);
+        auto fields = parse_struct_field_inits();
         Expr *e = make_expr(ExprKind::StructUpdate);
         e->value = base;
         e->n_fields = u32(fields.size());
@@ -2102,23 +2112,7 @@ private:
     if (consume(TokKind::Kw_struct)) {
       // struct { f = e, ... }
       expect(TokKind::LBrace);
-      std::vector<StructFieldInit> fields;
-      while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
-        if (!at(TokKind::Ident)) {
-          diag_.error(peek().loc, "expected field name");
-          advance();
-          continue;
-        }
-        StructFieldInit f;
-        f.name = peek().value;
-        advance();
-        expect(TokKind::Equal);
-        f.value = parse_expr();
-        fields.push_back(f);
-        if (!consume(TokKind::Comma))
-          break;
-      }
-      expect(TokKind::RBrace);
+      auto fields = parse_struct_field_inits();
       Expr *e = make_expr(ExprKind::StructLit);
       e->n_fields = u32(fields.size());
       e->fields = arena_.copy_vec(fields);
