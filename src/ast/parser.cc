@@ -1116,6 +1116,15 @@ private:
       return nullptr;
     }
 
+    // Optional inline type scheme: `function f forall 'n, 'n >= 0. ...`.
+    // Real Sail specs sometimes attach the quantifier list directly to
+    // the function definition rather than rely on a separate val spec.
+    // Parse and discard — sema picks up parameter / return types from
+    // the explicit annotations on each Param.
+    if (at(TokKind::Kw_forall)) {
+      (void)parse_type_scheme();
+    }
+
     // Optional parameter list. The form `function f x = ...` (single
     // identifier without parens) is also legal.
     std::vector<Param *> params;
