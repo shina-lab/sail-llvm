@@ -84,6 +84,7 @@ endforeach()
 
 ExternalProject_Add(sail_llvm_external
   URL              ${_sail_llvm_url}
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
   PREFIX           ${_sail_llvm_prefix}
   SOURCE_SUBDIR    llvm
   CMAKE_ARGS
