@@ -121,17 +121,33 @@ private:
     return d;
   }
 
+  // Drain tokens until the matching close, tracking nesting of all
+  // bracket pairs (`()`, `[]`, `{}`). The opening bracket must already
+  // have been consumed by the caller; the matching `close` is consumed
+  // before returning. Used by every "Phase 2: skip the body" site.
+  void drain_to_close(TokKind close) {
+    int depth = 1;
+    while (!at(TokKind::Eof) && depth > 0) {
+      if (at(TokKind::LParen) || at(TokKind::LBrace) || at(TokKind::LBracket)) {
+        depth++;
+      } else if (at(TokKind::RParen) || at(TokKind::RBrace) ||
+                 at(TokKind::RBracket)) {
+        depth--;
+        if (depth == 0)
+          break;
+      }
+      advance();
+    }
+    expect(close);
+  }
+
   // If the next token is '(', advance past it and every token up to
   // the matching ')'. Used by decl heads (struct / union / scattered)
   // to drop a type-parameter or kind-constraint list whose contents we
-  // don't yet model. The body is consumed without bracket nesting,
-  // matching the pre-existing inline loops at every call site.
+  // don't yet model.
   void skip_paren_group() {
-    if (!consume(TokKind::LParen))
-      return;
-    while (!at(TokKind::RParen) && !at(TokKind::Eof))
-      advance();
-    expect(TokKind::RParen);
+    if (consume(TokKind::LParen))
+      drain_to_close(TokKind::RParen);
   }
 
   // Advance past bracket-balanced tokens, tracking `()`, `[]`, and `{}`
@@ -1074,19 +1090,8 @@ private:
 
   // Skip a brace-delimited block (extern annotation, etc.).
   void skip_braced() {
-    if (!consume(TokKind::LBrace))
-      return;
-    int depth = 1;
-    while (!at(TokKind::Eof) && depth > 0) {
-      if (at(TokKind::LBrace))
-        depth++;
-      else if (at(TokKind::RBrace))
-        depth--;
-      if (depth == 0)
-        break;
-      advance();
-    }
-    expect(TokKind::RBrace);
+    if (consume(TokKind::LBrace))
+      drain_to_close(TokKind::RBrace);
   }
 
   Decl *parse_val(SourceLoc start) {
@@ -1236,17 +1241,7 @@ private:
     TypeNode *ty = nullptr;
     if (consume(TokKind::LParen)) {
       // Pattern form — for Phase 2 we skip until ')'.
-      int depth = 1;
-      while (!at(TokKind::Eof) && depth > 0) {
-        if (at(TokKind::LParen))
-          depth++;
-        else if (at(TokKind::RParen))
-          depth--;
-        if (depth == 0)
-          break;
-        advance();
-      }
-      expect(TokKind::RParen);
+      drain_to_close(TokKind::RParen);
     } else {
       if (!at(TokKind::Ident)) {
         diag_.error(peek().loc, "expected name in let");
@@ -1328,17 +1323,7 @@ private:
       advance();
       if (consume(TokKind::LParen)) {
         // Skip args; we record only the function name for Phase 2.
-        int depth = 1;
-        while (!at(TokKind::Eof) && depth > 0) {
-          if (at(TokKind::LParen))
-            depth++;
-          else if (at(TokKind::RParen))
-            depth--;
-          if (depth == 0)
-            break;
-          advance();
-        }
-        expect(TokKind::RParen);
+        drain_to_close(TokKind::RParen);
       }
       e->kind = NExpKind::App;
       e->name = name;
@@ -1541,17 +1526,7 @@ private:
         t->set_vals = arena_.copy_vec(vals);
       } else {
         // Existential — Phase 2 skip body.
-        int depth = 1;
-        while (!at(TokKind::Eof) && depth > 0) {
-          if (at(TokKind::LBrace))
-            depth++;
-          else if (at(TokKind::RBrace))
-            depth--;
-          if (depth == 0)
-            break;
-          advance();
-        }
-        expect(TokKind::RBrace);
+        drain_to_close(TokKind::RBrace);
         t->kind = TypeNodeKind::Unit; // placeholder
       }
       break;
