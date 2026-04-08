@@ -3879,21 +3879,12 @@ private:
           return kInvalidValue;
         }
       }
-      // General Field LHS chain: any Field whose receiver is itself
-      // a Field or an Index. Delegate to update_field_chain which
-      // walks the chain, builds new values at every level, and
-      // writes the outermost result to the root Var.
-      if (lhs && lhs->kind == ExprKind::Field && lhs->value &&
-          (lhs->value->kind == ExprKind::Field ||
-           lhs->value->kind == ExprKind::Index)) {
-        return update_field_chain(lhs, rhs);
-      }
-      // Field assignment: x.f = rhs. The Var-base case has the same
-      // shape as a deeper Field-of-Field chain, so it's handled by the
-      // same update_field_chain walker that owns the per-field rebuild
-      // and writeback to the root sink.
-      if (lhs && lhs->kind == ExprKind::Field && lhs->value &&
-          lhs->value->kind == ExprKind::Var) {
+      // Field LHS assignment: x.f = rhs (or `s.inner.f = rhs`,
+      // `arr[i].f = rhs`, etc.). Hand off to update_field_chain, which
+      // walks the chain, rebuilds values at every level, and writes
+      // the outermost result back to the root sink. Bitfield-field
+      // assignment is handled by the Var-receiver branch above.
+      if (lhs && lhs->kind == ExprKind::Field) {
         return update_field_chain(lhs, rhs);
       }
       // Field-of-Index slice assignment: x.field[hi..lo] = rhs
