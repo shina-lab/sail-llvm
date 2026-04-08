@@ -1908,6 +1908,23 @@ private:
       e->range = range_from(start);
       return e;
     }
+    // Sail's `internal_plet pat = e in body` form, used by lowered
+    // output and some hand-written specs. Check before the generic
+    // Ident path so it isn't swallowed as a Var lookup.
+    if (at(TokKind::Ident) && interner_.str(peek().value) == "internal_plet") {
+      advance();
+      Pattern *p = parse_pattern();
+      expect(TokKind::Equal);
+      Expr *value = parse_expr();
+      expect(TokKind::Kw_in);
+      Expr *body = parse_expr();
+      Expr *e = make_expr(ExprKind::Let);
+      e->pat = p;
+      e->value = value;
+      e->body = body;
+      e->range = range_from(start);
+      return e;
+    }
     if (at(TokKind::Ident)) {
       Expr *e = make_expr(ExprKind::Var);
       e->name = peek().value;
