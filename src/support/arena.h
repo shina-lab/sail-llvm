@@ -40,7 +40,7 @@ public:
     return new (p) T(std::forward<Args>(args)...);
   }
 
-  // Allocate an array of N copies of `value` (or default-constructed).
+  // Allocate an arena array of N default-constructed T.
   template <class T> T *make_array(size_t n) {
     static_assert(std::is_trivially_destructible_v<T>);
     void *p = allocate(sizeof(T) * n, alignof(T));
@@ -68,15 +68,6 @@ public:
     if (n)
       std::memcpy(p, src, sizeof(T) * n);
     return static_cast<T *>(p);
-  }
-
-  // Copy a string into the arena and return a NUL-terminated pointer.
-  char *strdup(const char *s, size_t n) {
-    char *p = static_cast<char *>(allocate(n + 1, 1));
-    if (n)
-      std::memcpy(p, s, n);
-    p[n] = 0;
-    return p;
   }
 
 private:
