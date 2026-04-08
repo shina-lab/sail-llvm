@@ -1144,6 +1144,18 @@ private:
   // Look up the SIR type of a previously-emitted ValueId. We walk the
   // current function's instruction list backward — fine because most
   // operands are recently produced. Phase 4 will track this in a map.
+  // Read sema's elaborated `e->type` and lower it through the
+  // sema-Type → SIR-SType bridge. Returns Unit when sema didn't
+  // annotate the expression. Same expansion as the early-return at
+  // the top of `infer_expr_type`, factored out so the half-dozen
+  // sites that mix it with their own fallback logic don't have to
+  // restate the cast.
+  SType sema_ty(const Expr *e) {
+    if (!e || !e->type)
+      return st(SKind::Unit);
+    return lower_type_into(out_, static_cast<const Type *>(e->type));
+  }
+
   SType value_ty_for(ValueId v) {
     if (v == kInvalidValue)
       return st(SKind::Unit);
@@ -2774,10 +2786,9 @@ private:
         if (e->n_children == 1 && e->children[0] &&
             e->children[0]->kind == ExprKind::IntLit) {
           w = u32(e->children[0]->int_val);
-        } else if (e->type) {
-          SType tt = lower_type_into(out_, static_cast<Type *>(e->type));
-          if (tt.k == SKind::FBits && tt.width > 0)
-            w = tt.width;
+        } else if (SType tt = sema_ty(e);
+                   tt.k == SKind::FBits && tt.width > 0) {
+          w = tt.width;
         } else if (!expected_ty_stack_.empty() &&
                    expected_ty_stack_.back().k == SKind::FBits &&
                    expected_ty_stack_.back().width > 0) {
@@ -2837,8 +2848,8 @@ private:
         if (width_child && width_child->kind == ExprKind::IntLit) {
           target_w = u32(width_child->int_val);
         }
-        if (target_w == 0 && e->type) {
-          SType tt = lower_type_into(out_, static_cast<Type *>(e->type));
+        if (target_w == 0) {
+          SType tt = sema_ty(e);
           if (tt.k == SKind::FBits)
             target_w = tt.width;
         }
@@ -3513,7 +3524,7 @@ private:
           if (decl_concrete) {
             ret_ty = lower_type_into(out_, git->second->result);
           } else if (sema_concrete) {
-            ret_ty = lower_type_into(out_, static_cast<Type *>(e->type));
+            ret_ty = sema_ty(e);
           } else {
             ret_ty =
                 infer_body_return_type(callee_fd->body, arg_tys, callee_fd);
@@ -3623,8 +3634,8 @@ private:
       if (git != prog_.globals.end() && git->second &&
           git->second->kind == TypeKind::Fn) {
         ret_ty = lower_type_into(out_, git->second->result);
-      } else if (e->type) {
-        ret_ty = lower_type_into(out_, static_cast<Type *>(e->type));
+      } else {
+        ret_ty = sema_ty(e);
       }
       // Last-ditch: look up the callee in the runtime extern table.
       // Compiler-builtin externs like `pow2` aren't in prog_.globals
@@ -4829,10 +4840,7 @@ private:
       // this becomes a zext/sext/trunc; for unrelated types it
       // falls through to the existing coerce placeholder. Sema
       // already elaborated e->type from the TypeNode.
-      SType target = st(SKind::FInt, 64);
-      if (e->type) {
-        target = lower_type_into(out_, static_cast<Type *>(e->type));
-      }
+      SType target = sema_ty(e);
       if (target.k == SKind::Unit)
         target = st(SKind::FInt, 64);
       expected_ty_stack_.push_back(target);
