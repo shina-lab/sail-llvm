@@ -65,9 +65,9 @@ set(_sail_llvm_url
 set(_sail_llvm_static_libs
   LLVMPasses
   LLVMCodeGen LLVMAsmPrinter LLVMSelectionDAG
+  LLVMScalarOpts LLVMInstCombine LLVMAggressiveInstCombine LLVMVectorize
+  LLVMipo LLVMFrontendOpenMP LLVMFrontendOffloading
   LLVMX86CodeGen LLVMX86AsmParser LLVMX86Desc LLVMX86Disassembler LLVMX86Info
-  LLVMAArch64CodeGen LLVMAArch64AsmParser LLVMAArch64Desc
-  LLVMAArch64Disassembler LLVMAArch64Info LLVMAArch64Utils
   LLVMTarget LLVMGlobalISel
   LLVMMCDisassembler LLVMMCParser LLVMMC
   LLVMBitWriter LLVMBitReader LLVMBitstreamReader
@@ -75,7 +75,7 @@ set(_sail_llvm_static_libs
   LLVMTransformUtils LLVMAnalysis
   LLVMObject LLVMTextAPI LLVMProfileData
   LLVMCore LLVMRemarks LLVMBinaryFormat
-  LLVMSupport LLVMDemangle
+  LLVMTargetParser LLVMSupport LLVMDemangle
 )
 set(_sail_llvm_lib_files)
 foreach(_lib ${_sail_llvm_static_libs})
