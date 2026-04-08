@@ -491,22 +491,21 @@ public:
         ps[k] = p;
       }
       // Scrutinee: single Var when arity == 1, else a tuple of Vars.
-      Expr *scrut = nullptr;
-      if (arity == 1) {
+      auto make_var = [&](Symbol name) {
         Expr *v = arena_.make<Expr>();
         v->kind = ExprKind::Var;
-        v->name = ps[0]->name;
-        scrut = v;
+        v->name = name;
+        return v;
+      };
+      Expr *scrut = nullptr;
+      if (arity == 1) {
+        scrut = make_var(ps[0]->name);
       } else {
         Expr *tup = arena_.make<Expr>();
         tup->kind = ExprKind::Tuple;
         Expr **kids = arena_.make_array<Expr *>(arity);
-        for (u32 k = 0; k < arity; k++) {
-          Expr *v = arena_.make<Expr>();
-          v->kind = ExprKind::Var;
-          v->name = ps[k]->name;
-          kids[k] = v;
-        }
+        for (u32 k = 0; k < arity; k++)
+          kids[k] = make_var(ps[k]->name);
         tup->children = kids;
         tup->n_children = arity;
         scrut = tup;
@@ -515,23 +514,19 @@ public:
       // non-clause FunDef with the same name (unusual), use a
       // wildcard arm whose body is the FunDef body — lets the
       // pre-existing definition act as a catch-all fallback.
+      auto wildcard = [&] {
+        Pattern *wc = arena_.make<Pattern>();
+        wc->kind = PatKind::Wildcard;
+        return wc;
+      };
       std::vector<MatchArm> arm_vec;
       for (size_t i : idxs) {
         FunDef *c = out_->functions[i];
         MatchArm a;
-        if (c->is_clause) {
-          if (c->param_pat) {
-            a.pat = c->param_pat;
-          } else {
-            Pattern *wc = arena_.make<Pattern>();
-            wc->kind = PatKind::Wildcard;
-            a.pat = wc;
-          }
-        } else {
-          Pattern *wc = arena_.make<Pattern>();
-          wc->kind = PatKind::Wildcard;
-          a.pat = wc;
-        }
+        if (c->is_clause && c->param_pat)
+          a.pat = c->param_pat;
+        else
+          a.pat = wildcard();
         a.body = c->body;
         // Thread `function clause f(pat) if guard = body` through to
         // the synthetic match arm.
