@@ -110,6 +110,20 @@ Type **lower_children(TypeNode *const *src, u32 n, Arena &a,
   return kids;
 }
 
+// Plant `elem` lowered as the single child of `t`. Used by the Vector
+// and List cases of lower_type_node — both wrap an element type in a
+// 1-slot children array — but the rest of the surrounding payload
+// (Vector's width) lives on the caller side.
+void set_single_elem_child(Type *t, const TypeNode *elem, Arena &a,
+                           const ElaboratedProgram *prog) {
+  if (!elem)
+    return;
+  Type **kids = a.make_array<Type *>(1);
+  kids[0] = lower_type_node(elem, a, prog);
+  t->children = kids;
+  t->n_children = 1;
+}
+
 Type *lower_type_node(const TypeNode *tn, Arena &a,
                       const ElaboratedProgram *prog) {
   if (!tn)
@@ -154,28 +168,14 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     // element type. Length comes from the literal nexp constant if
     // available; otherwise default 0 (unknown).
     Type *t = make_simple(a, TypeKind::Vector);
-    i64 len = 0;
     if (tn->width_nexp && tn->width_nexp->kind == NExpKind::Const)
-      len = tn->width_nexp->int_val;
-    t->width = len;
-    if (tn->elem) {
-      Type *et = lower_type_node(tn->elem, a, prog);
-      Type **kids = a.make_array<Type *>(1);
-      kids[0] = et;
-      t->children = kids;
-      t->n_children = 1;
-    }
+      t->width = tn->width_nexp->int_val;
+    set_single_elem_child(t, tn->elem, a, prog);
     return t;
   }
   case TypeNodeKind::List: {
     Type *t = make_simple(a, TypeKind::List);
-    if (tn->elem) {
-      Type *et = lower_type_node(tn->elem, a, prog);
-      Type **kids = a.make_array<Type *>(1);
-      kids[0] = et;
-      t->children = kids;
-      t->n_children = 1;
-    }
+    set_single_elem_child(t, tn->elem, a, prog);
     return t;
   }
   case TypeNodeKind::Named: {
