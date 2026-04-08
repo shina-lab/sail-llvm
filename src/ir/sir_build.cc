@@ -1995,6 +1995,12 @@ private:
         for (u32 i = 0; i < n_children; i++) {
           SType ety = (payload && i < payload->size()) ? (*payload)[i]
                                                        : st(SKind::FInt, 64);
+          // Polymorphic variant payload ('a) lowers to Unit; the actual
+          // i64 storage carries an int / pointer just fine, so re-read
+          // it as i64 here. Without this the bind site stores a Unit
+          // value and downstream loads return zero.
+          if (ety.k == SKind::Unit)
+            ety = st(SKind::FInt, 64);
           ValueId child = emit_union_get_field(scrut, uvr->second.tag, i, ety);
           ValueId sub = test_pattern(children[i], child, ety);
           sub_acc = emit_bool_op(IKind::And, sub_acc, sub);
@@ -2185,6 +2191,12 @@ private:
         for (u32 i = 0; i < n_children; i++) {
           SType ety = (payload && i < payload->size()) ? (*payload)[i]
                                                        : st(SKind::FInt, 64);
+          // See test_pattern's matching comment: a polymorphic 'a
+          // payload type lowers to Unit, but the underlying storage
+          // is a plain i64. Read it as such so the binding carries a
+          // real value instead of a vacuous Unit.
+          if (ety.k == SKind::Unit)
+            ety = st(SKind::FInt, 64);
           ValueId child = emit_union_get_field(scrut, uvr->second.tag, i, ety);
           bind_pattern_locals(children[i], child, ety);
         }
