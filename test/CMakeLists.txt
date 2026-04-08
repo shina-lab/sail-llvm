@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_field_slice_lhs
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/field_slice_lhs.sail
+    -DEXPECT=0xDEADCDAB\n7\n0xDEAD1234\n7
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/field_slice_lhs
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_stack_struct
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>

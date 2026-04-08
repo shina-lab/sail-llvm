@@ -2164,6 +2164,57 @@ private:
           }
           return kInvalidValue;
         }
+        // Field-of-Index slice assignment: x.field[hi..lo] = rhs
+        // where field is a fixed-width FBits. Read the current bv,
+        // mask the slice window, OR the new bits, write back via
+        // update_field_chain.
+        if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
+            lhs->value->kind == ExprKind::Field && lhs->idx_lo &&
+            lhs->idx_lo->kind == ExprKind::IntLit) {
+          ValueId bv_v = lower_expr(lhs->value);
+          SType bv_ty = value_ty_for(bv_v);
+          if (bv_ty.k == SKind::FBits) {
+            int64_t hi, lo;
+            if (lhs->idx_hi && lhs->idx_hi->kind == ExprKind::IntLit) {
+              hi = lhs->idx_lo->int_val;
+              lo = lhs->idx_hi->int_val;
+            } else {
+              hi = lo = lhs->idx_lo->int_val;
+            }
+            if (lo >= 0 && hi >= lo && hi < int64_t(bv_ty.width)) {
+              uint32_t slice_w = uint32_t(hi - lo + 1);
+              uint64_t mask = (slice_w >= 64) ? ~uint64_t(0)
+                                              : ((uint64_t(1) << slice_w) - 1);
+              uint64_t shifted_mask = mask << lo;
+              uint64_t cleared_mask = ~shifted_mask;
+              ValueId cm = emit_const_int(int64_t(cleared_mask), bv_ty.width);
+              SInstr a1;
+              a1.k = IKind::And;
+              a1.ty = bv_ty;
+              a1.args = {bv_v, cm};
+              ValueId cleared = emit(std::move(a1));
+              ValueId rhs_w = coerce(rhs, bv_ty);
+              ValueId mc = emit_const_int(int64_t(mask), bv_ty.width);
+              SInstr a2;
+              a2.k = IKind::And;
+              a2.ty = bv_ty;
+              a2.args = {rhs_w, mc};
+              ValueId masked = emit(std::move(a2));
+              ValueId shamt = emit_const_int(lo, bv_ty.width);
+              SInstr s1;
+              s1.k = IKind::Shl;
+              s1.ty = bv_ty;
+              s1.args = {masked, shamt};
+              ValueId shifted = emit(std::move(s1));
+              SInstr o1;
+              o1.k = IKind::Or;
+              o1.ty = bv_ty;
+              o1.args = {cleared, shifted};
+              ValueId merged = emit(std::move(o1));
+              return update_field_chain(lhs->value, merged);
+            }
+          }
+        }
         // Field-of-Index assignment: x.field[i] = rhs. Read the
         // current vector value via lowering the Field receiver,
         // build a VecUpdate, then write back via update_field_chain.
