@@ -2606,14 +2606,24 @@ private:
         }
         return false;
       };
+      // Block scoping: snapshot locals_ on entry, restore on exit so
+      // any `let` introduced inside the block (including a let inside
+      // a nested sub-block) doesn't shadow the outer environment past
+      // the block's end. Mutation through allocas is unaffected — the
+      // alloca pointer lives in locals_, but stores write to the
+      // alloca itself, which is heap-state, so save/restore here only
+      // pops bindings.
+      auto saved_block_locals = locals_;
       ValueId last = kInvalidValue;
       for (u32 i = 0; i < e->n_children; i++) {
         if (try_replicate_let(i)) {
           // The replica handled the rest of the block.
+          locals_ = saved_block_locals;
           return kInvalidValue;
         }
         last = lower_expr(e->children[i]);
       }
+      locals_ = saved_block_locals;
       return last;
     }
     case ExprKind::Call: {
