@@ -749,7 +749,7 @@ private:
           cmp.args = {scrut, k};
           return emit(std::move(cmp));
         }
-        // Union variant pattern: compare the tag (field 0).
+        // Union variant pattern: tag check AND each payload sub-pattern.
         auto uvr = prog_.union_variant_ref.find(p->name.id);
         if (uvr != prog_.union_variant_ref.end() &&
             scrut_ty.k == SKind::Tuple) {
@@ -764,7 +764,25 @@ private:
           cmp.k = IKind::ICmpEq;
           cmp.ty = st(SKind::Bool);
           cmp.args = {tag, k};
-          return emit(std::move(cmp));
+          ValueId acc = emit(std::move(cmp));
+          for (uint32_t i = 0; i < p->n_children; i++) {
+            uint32_t field_idx = i + 1;
+            if (field_idx >= scrut_ty.n_elems) break;
+            SType ety = scrut_ty.elems[field_idx];
+            SInstr ext2;
+            ext2.k = IKind::TupleField;
+            ext2.args = {scrut};
+            ext2.int_val = int64_t(field_idx);
+            ext2.ty = ety;
+            ValueId child = emit(std::move(ext2));
+            ValueId sub = test_pattern(p->children[i], child, ety);
+            SInstr andit;
+            andit.k = IKind::And;
+            andit.ty = st(SKind::Bool);
+            andit.args = {acc, sub};
+            acc = emit(std::move(andit));
+          }
+          return acc;
         }
         return emit_const_int(0, 1);
       }

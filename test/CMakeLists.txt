@@ -58,6 +58,17 @@ add_test(
 )
 
 add_test(
+  NAME e2e_union_payload_pat
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/union_payload_pat.sail
+    -DEXPECT=42\n10\n20\n307
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/union_payload_pat
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_e2e.cmake
+)
+
+add_test(
   NAME e2e_struct_pattern
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
