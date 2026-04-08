@@ -1344,6 +1344,68 @@ private:
     d->name = name;
     d->fun = fd;
     d->range = range_from(start);
+    // Mutually-recursive function group: `function f(x) = ... and
+    // g(y) = ... and h(z) = ...`. Each `and` introduces another
+    // FunDef that shares the outer `function` keyword. We push the
+    // continuations into pending_decls_ so the parse() loop drains
+    // them as separate top-level decls.
+    while (consume(TokKind::Kw_and)) {
+      Decl *cont = parse_function_continuation(start);
+      if (cont)
+        pending_decls_.push_back(cont);
+    }
+    return d;
+  }
+
+  // Parse a continuation `<name>(params) [-> ty] = body` after an
+  // `and` keyword in a `function f and g and h` group. Same shape as
+  // parse_function but skips the leading `function` keyword and
+  // doesn't recurse into another `and` chain itself (the outer loop
+  // in parse_function handles that).
+  Decl *parse_function_continuation(SourceLoc start) {
+    Symbol name;
+    if (at(TokKind::Ident)) {
+      name = peek().value;
+      advance();
+    } else {
+      diag_.error(peek().loc, "expected function name after 'and'");
+      return nullptr;
+    }
+    std::vector<Param *> params;
+    if (consume(TokKind::LParen)) {
+      while (!at(TokKind::RParen) && !at(TokKind::Eof)) {
+        Param *p = arena_.make<Param>();
+        p->range.begin = peek().loc;
+        if (at(TokKind::Ident)) {
+          p->name = peek().value;
+          advance();
+        } else if (at(TokKind::Underscore)) {
+          advance();
+        }
+        if (consume(TokKind::Colon))
+          p->ty = parse_type();
+        p->range.end = peek().loc;
+        params.push_back(p);
+        if (!consume(TokKind::Comma))
+          break;
+      }
+      expect(TokKind::RParen);
+    }
+    TypeNode *ret_ty = nullptr;
+    if (consume(TokKind::Arrow))
+      ret_ty = parse_type();
+    expect(TokKind::Equal);
+    Expr *body = parse_expr();
+    FunDef *fd = arena_.make<FunDef>();
+    fd->name = name;
+    fd->n_params = u32(params.size());
+    fd->params = arena_.copy_vec(params);
+    fd->return_ty = ret_ty;
+    fd->body = body;
+    Decl *d = make_decl(DeclKind::FunDef);
+    d->name = name;
+    d->fun = fd;
+    d->range = range_from(start);
     return d;
   }
 
