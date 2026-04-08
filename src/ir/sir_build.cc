@@ -1013,12 +1013,11 @@ private:
         }
         auto uvr = prog_.union_variant_ref.find(p->name.id);
         if (uvr != prog_.union_variant_ref.end() &&
-            uvr->second.arity == 0 && scrut_ty.k == SKind::Tuple) {
-          // Nullary union variant: just compare the tag (field 0).
+            uvr->second.arity == 0 && scrut_ty.k == SKind::Union) {
+          // Nullary union variant: just compare the tag.
           SInstr ext;
-          ext.k = IKind::TupleField;
+          ext.k = IKind::UnionTag;
           ext.args = {scrut};
-          ext.int_val = 0;
           ext.ty = st(SKind::FInt, 64);
           ValueId tag = emit(std::move(ext));
           ValueId k = emit_const_int(uvr->second.tag);
