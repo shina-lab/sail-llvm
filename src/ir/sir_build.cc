@@ -4043,11 +4043,37 @@ private:
       // alloca to SSA registers post-lowering, so the payload flows
       // as a phi at the LLVM level despite the SIR using memory.
       ValueId payload_slot = emit_alloca(st(SKind::FInt, 64));
+      // Try-as-expression result slot: the body's value on the
+      // success path, the catch arm body's value on the catch path.
+      // Pre-allocated so both paths converge through memory and
+      // mem2reg phis it later. Result type comes from sema's
+      // elaborated e->type when present, else from a body-shape
+      // inference walk, else from the surrounding expected type;
+      // mirrors the If / Match handlers below.
+      Type *eat = static_cast<Type *>(e->type);
+      SType result_ty = lower_type_into(out_, eat);
+      if (result_ty.k == SKind::Unit) {
+        SType inferred = infer_expr_type(e->body);
+        if (inferred.k != SKind::Unit)
+          result_ty = inferred;
+      }
+      if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
+          expected_ty_stack_.back().k != SKind::Unit) {
+        result_ty = expected_ty_stack_.back();
+      }
+      ValueId result_slot = kInvalidValue;
+      if (result_ty.k != SKind::Unit)
+        result_slot = emit_alloca(result_ty);
+
       u32 bb_handler = cur_->fresh_block();
       u32 bb_join = cur_->fresh_block();
       exn_landing_stack_.push_back({bb_handler, payload_slot});
       ValueId bv = lower_expr(e->body);
       exn_landing_stack_.pop_back();
+      if (result_slot != kInvalidValue && bv != kInvalidValue) {
+        bv = coerce(bv, result_ty);
+        emit_store(result_slot, bv, result_ty);
+      }
       emit_br(bb_join);
       // Catch handler block: load the payload, bind catch-pattern
       // variables to it, run the (first) catch arm. Multi-arm
@@ -4060,13 +4086,17 @@ private:
           bind_pattern_locals(a->pat, payload, st(SKind::FInt, 64));
         }
       }
-      if (e->n_arms > 0 && e->arms[0].body)
-        lower_expr(e->arms[0].body);
+      if (e->n_arms > 0 && e->arms[0].body) {
+        ValueId av = lower_expr(e->arms[0].body);
+        if (result_slot != kInvalidValue && av != kInvalidValue) {
+          av = coerce(av, result_ty);
+          emit_store(result_slot, av, result_ty);
+        }
+      }
       emit_br(bb_join);
       emit_label(bb_join);
-      // Try-as-expression value isn't modeled (matches the previous
-      // placeholder's behavior — it returned the body's value, which
-      // is undefined on the catch path).
+      if (result_slot != kInvalidValue)
+        return emit_load(result_slot, result_ty);
       return bv;
     }
     case ExprKind::StructUpdate: {
