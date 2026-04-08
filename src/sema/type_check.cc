@@ -1398,11 +1398,29 @@ private:
         check_expr(e->body);
       t = unit_t();
       break;
-    case ExprKind::Vector:
-      for (u32 i = 0; i < e->n_children; i++)
-        check_expr(e->children[i]);
-      t = unknown();
+    case ExprKind::Vector: {
+      // Vector literal `[e1, e2, ...]`. Take the first child's type
+      // as the element type — every element is supposed to share
+      // it. The IR builder uses this to set the SIR Vector layout.
+      Type *et = nullptr;
+      for (u32 i = 0; i < e->n_children; i++) {
+        Type *ct = check_expr(e->children[i]);
+        if (!et && ct && ct->kind != TypeKind::Unknown)
+          et = ct;
+      }
+      if (et) {
+        Type *vt = make_simple(arena_, TypeKind::Vector);
+        vt->width = i64(e->n_children);
+        Type **kids = arena_.make_array<Type *>(1);
+        kids[0] = et;
+        vt->children = kids;
+        vt->n_children = 1;
+        t = vt;
+      } else {
+        t = unknown();
+      }
       break;
+    }
     }
     e->type = t;
     return t;
