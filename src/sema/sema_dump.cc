@@ -1,7 +1,7 @@
 #include "sema/sema_dump.h"
 
 #include <algorithm>
-#include <cstdio>
+#include <format>
 #include <map>
 #include <string>
 
@@ -16,23 +16,17 @@ void format_type(std::string &out, const Type *t) {
   }
   out += type_name(t->kind);
   switch (t->kind) {
-  case TypeKind::Bits: {
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "(%lld)", (long long)t->width);
-    out += buf;
+  case TypeKind::Bits:
+    out += std::format("({})", t->width);
     break;
-  }
-  case TypeKind::Vector: {
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "[%lld]", (long long)t->width);
-    out += buf;
+  case TypeKind::Vector:
+    out += std::format("[{}]", t->width);
     if (t->n_children > 0 && t->children) {
       out += "<";
       format_type(out, t->children[0]);
       out += ">";
     }
     break;
-  }
   case TypeKind::List:
     if (t->n_children > 0 && t->children) {
       out += "<";
@@ -59,12 +53,9 @@ void format_type(std::string &out, const Type *t) {
     out += ") -> ";
     format_type(out, t->result);
     break;
-  case TypeKind::Union: {
-    char buf[24];
-    std::snprintf(buf, sizeof(buf), "#%u", t->struct_name_id);
-    out += buf;
+  case TypeKind::Union:
+    out += std::format("#{}", t->struct_name_id);
     break;
-  }
   default:
     break;
   }
@@ -184,11 +175,9 @@ std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
   out += "\n; --- bitfields ---\n";
   for (auto &kv : sorted_view(prog.bitfields, interner)) {
     const auto &bi = kv.second->second;
-    char wbuf[32];
-    std::snprintf(wbuf, sizeof(wbuf), " : bits(%u)", bi.width);
     out += "bitfield ";
     out += kv.first;
-    out += wbuf;
+    out += std::format(" : bits({})", bi.width);
     out += " { ";
     bool first = true;
     for (const auto &fr : bi.field_range) {
@@ -196,22 +185,16 @@ std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
         out += ", ";
       first = false;
       out += interner.str(Symbol{fr.first});
-      char rbuf[32];
-      std::snprintf(rbuf, sizeof(rbuf), "[%d..%d]", fr.second.first,
-                    fr.second.second);
-      out += rbuf;
+      out += std::format("[{}..{}]", fr.second.first, fr.second.second);
     }
     out += " }\n";
   }
 
   out += "\n; --- let constants ---\n";
   for (auto &kv : sorted_view(prog.let_const_value, interner)) {
-    char buf[40];
-    std::snprintf(buf, sizeof(buf), " = %lld", (long long)kv.second->second);
     out += "let ";
     out += kv.first;
-    out += buf;
-    out += "\n";
+    out += std::format(" = {}\n", kv.second->second);
   }
 
   out += "\n; --- functions (codegen order) ---\n";
@@ -219,10 +202,7 @@ std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
     if (!fd)
       continue;
     out += interner.str(fd->name);
-    out += "/";
-    char arity[16];
-    std::snprintf(arity, sizeof(arity), "%u", fd->n_params);
-    out += arity;
+    out += std::format("/{}", fd->n_params);
     if (fd->is_clause)
       out += " [clause]";
     out += "\n";

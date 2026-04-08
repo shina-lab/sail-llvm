@@ -8,6 +8,7 @@
 #include "ir/sir_build.h"
 
 #include <cstring>
+#include <format>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -3789,10 +3790,8 @@ private:
         // nodes leak (parser arena would be cleaner, but the SIR
         // builder doesn't own one) — fine, lowering is one-shot.
         static thread_local u64 setter_seq = 0;
-        char buf[40];
-        std::snprintf(buf, sizeof(buf), "$setter_rhs_%llu",
-                      (unsigned long long)(++setter_seq));
-        Symbol rhs_sym = interner_.intern(buf);
+        Symbol rhs_sym =
+            interner_.intern(std::format("$setter_rhs_{}", ++setter_seq));
         locals_[rhs_sym.id] = rhs;
         u32 old_n = lhs->n_children;
         Expr **new_args = new Expr *[old_n + 1];

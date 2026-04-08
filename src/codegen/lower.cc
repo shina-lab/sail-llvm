@@ -26,6 +26,7 @@
 #include <llvm/TargetParser/Triple.h>
 
 #include <cstdio>
+#include <format>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -49,9 +50,7 @@ std::string mangle_name(std::string_view name) {
         (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '.') {
       out += c;
     } else {
-      char buf[8];
-      std::snprintf(buf, sizeof(buf), "$%02X", (unsigned char)c);
-      out += buf;
+      out += std::format("${:02X}", (unsigned char)c);
     }
   }
   if (out.empty() || (out[0] >= '0' && out[0] <= '9'))
@@ -421,11 +420,10 @@ private:
       auto *init = llvm::ConstantDataArray::getString(
           *ctx_, llvm::StringRef(content.data(), content.size()),
           /*AddNull=*/false);
-      char buf[32];
-      std::snprintf(buf, sizeof(buf), ".str.%u", next_str_++);
+      std::string name = std::format(".str.{}", next_str_++);
       auto *gv = new llvm::GlobalVariable(*mod_, arr_ty, /*isConstant=*/true,
                                           llvm::GlobalValue::PrivateLinkage,
-                                          init, buf);
+                                          init, name);
       gv->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
       kv.second.gv = gv;
     }

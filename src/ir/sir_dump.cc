@@ -1,6 +1,6 @@
 #include "ir/sir_dump.h"
 
-#include <cstdio>
+#include <format>
 #include <string>
 
 namespace sail {
@@ -119,18 +119,12 @@ void format_ty(std::string &out, const SType &t) {
   case SKind::Bool:
     out += "i1";
     break;
-  case SKind::FInt: {
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), "i%u", t.width ? t.width : 64);
-    out += buf;
+  case SKind::FInt:
+    out += std::format("i{}", t.width ? t.width : 64);
     break;
-  }
-  case SKind::FBits: {
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), "b%u", t.width ? t.width : 64);
-    out += buf;
+  case SKind::FBits:
+    out += std::format("b{}", t.width ? t.width : 64);
     break;
-  }
   case SKind::Str:
     out += "str";
     break;
@@ -146,23 +140,17 @@ void format_ty(std::string &out, const SType &t) {
     }
     out += "}";
     break;
-  case SKind::Vector: {
-    char buf[16];
-    std::snprintf(buf, sizeof(buf), "vec[%u]", t.width);
-    out += buf;
+  case SKind::Vector:
+    out += std::format("vec[{}]", t.width);
     if (t.n_elems > 0 && t.elems) {
       out += "<";
       format_ty(out, t.elems[0]);
       out += ">";
     }
     break;
-  }
-  case SKind::Union: {
-    char buf[24];
-    std::snprintf(buf, sizeof(buf), "union#%u", t.struct_name_id);
-    out += buf;
+  case SKind::Union:
+    out += std::format("union#{}", t.struct_name_id);
     break;
-  }
   case SKind::List:
     out += "list";
     break;
@@ -186,9 +174,7 @@ void format_value(std::string &out, ValueId v) {
     out += "_";
     return;
   }
-  char buf[16];
-  std::snprintf(buf, sizeof(buf), "%%%u", v);
-  out += buf;
+  out += std::format("%{}", v);
 }
 
 void format_instr(std::string &out, const SInstr &i, const Interner &interner) {
@@ -204,12 +190,9 @@ void format_instr(std::string &out, const SInstr &i, const Interner &interner) {
   switch (i.k) {
   case IKind::ConstInt:
   case IKind::Label:
-  case IKind::Br: {
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), " %lld", (long long)i.int_val);
-    out += buf;
+  case IKind::Br:
+    out += std::format(" {}", i.int_val);
     break;
-  }
   case IKind::ConstBool:
     out += i.bool_val ? " true" : " false";
     break;
@@ -222,33 +205,18 @@ void format_instr(std::string &out, const SInstr &i, const Interner &interner) {
     out += " @";
     out += interner.str(i.callee);
     break;
-  case IKind::CondBr: {
-    char buf[40];
-    std::snprintf(buf, sizeof(buf), " then=%lld else=%lld",
-                  (long long)i.int_val, (long long)i.int_val2);
-    out += buf;
+  case IKind::CondBr:
+    out += std::format(" then={} else={}", i.int_val, i.int_val2);
     break;
-  }
   case IKind::TupleField:
-  case IKind::UnionGetField: {
-    char buf[40];
-    std::snprintf(buf, sizeof(buf), " #%lld", (long long)i.int_val);
-    if (i.k == IKind::UnionGetField) {
-      char buf2[16];
-      std::snprintf(buf2, sizeof(buf2), ".%lld", (long long)i.int_val2);
-      out += buf;
-      out += buf2;
-    } else {
-      out += buf;
-    }
+  case IKind::UnionGetField:
+    out += std::format(" #{}", i.int_val);
+    if (i.k == IKind::UnionGetField)
+      out += std::format(".{}", i.int_val2);
     break;
-  }
-  case IKind::UnionMake: {
-    char buf[24];
-    std::snprintf(buf, sizeof(buf), " tag=%lld", (long long)i.int_val);
-    out += buf;
+  case IKind::UnionMake:
+    out += std::format(" tag={}", i.int_val);
     break;
-  }
   case IKind::RegLoad:
   case IKind::RegStore:
     out += " @";

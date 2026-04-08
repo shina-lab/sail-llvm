@@ -1,6 +1,6 @@
 #include "ast/ast_dump.h"
 
-#include <cstdio>
+#include <format>
 #include <string>
 
 namespace sail {
@@ -207,9 +207,7 @@ struct Dumper {
       name(t->name);
       out += ")";
     } else if (t->kind == TypeNodeKind::Bits && t->bits_width > 0) {
-      char buf[32];
-      std::snprintf(buf, sizeof(buf), "(%lld)", (long long)t->bits_width);
-      out += buf;
+      out += std::format("({})", t->bits_width);
     }
     if (t->kind == TypeNodeKind::Fn || t->kind == TypeNodeKind::Tuple ||
         t->kind == TypeNodeKind::App) {
@@ -252,12 +250,9 @@ struct Dumper {
         name(p->name);
       }
       break;
-    case PatKind::IntLit: {
-      char buf[32];
-      std::snprintf(buf, sizeof(buf), " %lld", (long long)p->int_val);
-      out += buf;
+    case PatKind::IntLit:
+      out += std::format(" {}", p->int_val);
       break;
-    }
     case PatKind::BoolLit:
       out += p->bool_val ? " true" : " false";
       break;
@@ -298,12 +293,9 @@ struct Dumper {
     indent();
     out += expr_kind_str(e->kind);
     switch (e->kind) {
-    case ExprKind::IntLit: {
-      char buf[32];
-      std::snprintf(buf, sizeof(buf), " %lld", (long long)e->int_val);
-      out += buf;
+    case ExprKind::IntLit:
+      out += std::format(" {}", e->int_val);
       break;
-    }
     case ExprKind::BoolLit:
       out += e->bool_val ? " true" : " false";
       break;
@@ -496,9 +488,7 @@ struct Dumper {
 std::string ast_dump(const std::vector<File> &files, const Interner &interner) {
   Dumper d(interner);
   for (const File &f : files) {
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "; --- file %u ---\n", f.file_id);
-    d.out += buf;
+    d.out += std::format("; --- file {} ---\n", f.file_id);
     for (u32 i = 0; i < f.n_decls; i++)
       d.dump_decl(f.decls[i]);
     d.out += "\n";
