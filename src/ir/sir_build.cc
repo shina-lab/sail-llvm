@@ -4434,14 +4434,7 @@ private:
           SType vt = value_ty_for(v);
           if (vt.k == SKind::FBits) {
             auto [hi, lo, _] = bf_it->second;
-            u32 result_w = u32(hi - lo + 1);
-            ValueId shamt = emit_const_int(i64(lo), vt.width);
-            ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});
-            if (result_w < vt.width) {
-              return emit_op(IKind::Trunc, st(SKind::FBits, result_w),
-                             {shifted});
-            }
-            return shifted;
+            return emit_bits_slice(v, vt, u32(lo), u32(hi - lo + 1));
           }
         }
       }
@@ -4519,15 +4512,7 @@ private:
       }
       if (!ok || vt.k != SKind::FBits)
         return v;
-      u32 result_w = u32(hi - lo + 1);
-      // Shift right by lo
-      ValueId shamt = emit_const_int(lo, vt.width);
-      ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});
-      // Truncate to result width
-      if (result_w < vt.width) {
-        return emit_op(IKind::Trunc, st(SKind::FBits, result_w), {shifted});
-      }
-      return shifted;
+      return emit_bits_slice(v, vt, u32(lo), u32(hi - lo + 1));
     }
     case ExprKind::Match: {
       // Determine result_ty in stages, mirroring the If handler:
