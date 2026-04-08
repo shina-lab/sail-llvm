@@ -687,17 +687,30 @@ private:
     case ExprKind::Let:
       return infer_body_return_type(body->body, params, fd, depth + 1);
     case ExprKind::Match: {
-      // Walk the match arms and return the first non-Unit body type.
-      // Used by read_gpr / write_gpr / etc whose body is a single
-      // `match os { 8 => ..., 16 => ..., ... }` dispatch and whose
-      // declared return type is the polymorphic `bits('os)`.
+      // Walk every match arm and return the *widest* non-Unit body
+      // type. Used by read_gpr / write_gpr / etc whose body is a
+      // single `match os { 8 => bits(8), 16 => bits(16), 32 => ... }`
+      // dispatch with a polymorphic `bits('os)` return. Returning
+      // the first arm (i8) would force every dynamic-os caller's
+      // generic spec to truncate the result to 8 bits before
+      // re-zext'ing — that's exactly what made
+      // `inc ax` (40) operate as 8-bit and wrap AX from 0xff to 0x00
+      // instead of 0x100. Picking the widest gives the generic
+      // spec a return ABI big enough to carry every concrete arm's
+      // value losslessly.
+      SType widest = st(SKind::Unit);
       for (u32 i = 0; i < body->n_arms; i++) {
         SType t =
             infer_body_return_type(body->arms[i].body, params, fd, depth + 1);
-        if (t.k != SKind::Unit)
-          return t;
+        if (t.k == SKind::Unit)
+          continue;
+        if (widest.k == SKind::Unit) {
+          widest = t;
+        } else if (t.k == widest.k && t.width > widest.width) {
+          widest = t;
+        }
       }
-      return st(SKind::Unit);
+      return widest;
     }
     case ExprKind::Index: {
       // For `vec[i]` where vec is a vector parameter, return the
