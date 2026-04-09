@@ -1297,18 +1297,36 @@ private:
       //
       // Only flag the unambiguous mismatches; the rest hit the
       // catch-all bind path and stay permissive.
-      if (p->name.valid() && p->n_children > 0) {
+      if (p->name.valid()) {
         auto it = out_->union_variant_ref.find(p->name.id);
         if (it != out_->union_variant_ref.end()) {
-          u32 arity = it->second.arity;
-          bool wrapped_tuple_match =
-              p->n_children == 1 && p->children[0] &&
-              p->children[0]->kind == PatKind::Tuple &&
-              p->children[0]->n_children == arity;
-          if (!wrapped_tuple_match && p->n_children != arity) {
+          // Cross-union check: when the scrutinee's type is a known
+          // union, the pattern's constructor must belong to that
+          // union. Catches `match (x : Maybe) { Color => ... }` and
+          // similar typos. Skipped if the scrutinee type isn't known
+          // (Unknown, polymorphic, etc.) — sema is permissive there.
+          if (t && t->kind == TypeKind::Union && t->struct_name_id != 0 &&
+              it->second.union_id != t->struct_name_id) {
+            Symbol scrut_sym{t->struct_name_id};
             diag_.error(p->range.begin,
-                        "constructor '{}' expects {} argument(s), got {}",
-                        interner_.str(p->name), arity, p->n_children);
+                        "constructor '{}' does not belong to union '{}'",
+                        interner_.str(p->name), interner_.str(scrut_sym));
+          }
+          // Arity check, applied only when the pattern wrote at least
+          // one child (the nullary surface form is always permissive
+          // for unit-payload variants — `NoVal()` parses as 0 kids
+          // but the variant has arity 1).
+          if (p->n_children > 0) {
+            u32 arity = it->second.arity;
+            bool wrapped_tuple_match =
+                p->n_children == 1 && p->children[0] &&
+                p->children[0]->kind == PatKind::Tuple &&
+                p->children[0]->n_children == arity;
+            if (!wrapped_tuple_match && p->n_children != arity) {
+              diag_.error(p->range.begin,
+                          "constructor '{}' expects {} argument(s), got {}",
+                          interner_.str(p->name), arity, p->n_children);
+            }
           }
         }
       }
