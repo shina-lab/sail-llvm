@@ -1824,6 +1824,27 @@ private:
     }
     return ty;
   }
+
+  // Check whether `actual` (the type produced by a branch arm) has
+  // more concrete element kinds or widths than `expected` (the sema-
+  // inferred result tuple). Returns true when `expected` should be
+  // replaced by `actual` — i.e. any element's kind differs or any
+  // FBits/FInt element's width changed.
+  static bool tuple_needs_narrowing(const SType &expected,
+                                    const SType &actual) {
+    if (expected.k != SKind::Tuple || actual.k != SKind::Tuple ||
+        expected.n_elems != actual.n_elems)
+      return false;
+    for (u32 i = 0; i < expected.n_elems; i++) {
+      const SType &re = expected.elems[i];
+      const SType &te = actual.elems[i];
+      if (re.k != te.k)
+        return true;
+      if ((re.k == SKind::FBits || re.k == SKind::FInt) && re.width != te.width)
+        return true;
+    }
+    return false;
+  }
   // If the function currently being lowered is the body of one of
   // an operator overload's alternatives, this stores the overload
   // name id so the binop dispatch knows to keep the built-in
@@ -5520,26 +5541,10 @@ private:
       // tuple is `Tuple{?, ...}` and the body produced concrete
       // element types. Same shape as the If handler's tuple
       // narrowing.
-      if (bv != kInvalidValue && result_ty.k == SKind::Tuple) {
+      if (bv != kInvalidValue) {
         SType btv = value_ty_for(bv);
-        if (btv.k == SKind::Tuple && btv.n_elems == result_ty.n_elems) {
-          bool any_widen = false;
-          for (u32 i = 0; i < btv.n_elems; i++) {
-            const SType &re = result_ty.elems[i];
-            const SType &te = btv.elems[i];
-            if (re.k != te.k) {
-              any_widen = true;
-              break;
-            }
-            if ((re.k == SKind::FBits || re.k == SKind::FInt) &&
-                re.width != te.width) {
-              any_widen = true;
-              break;
-            }
-          }
-          if (any_widen)
-            result_ty = btv;
-        }
+        if (tuple_needs_narrowing(result_ty, btv))
+          result_ty = btv;
       }
       ValueId result_slot = kInvalidValue;
       if (result_ty.k != SKind::Unit)
@@ -5934,29 +5939,10 @@ private:
       // 0x00)` returned through a `{i64, b64}` slot — the b8
       // literal was zext'd to b64 on store, and the function's
       // declared `{i64, b8}` return type read back garbage.
-      if (tv != kInvalidValue && result_ty.k == SKind::Tuple) {
+      if (tv != kInvalidValue) {
         SType ttv = value_ty_for(tv);
-        if (ttv.k == SKind::Tuple && ttv.n_elems == result_ty.n_elems) {
-          bool any_widen = false;
-          for (u32 i = 0; i < ttv.n_elems; i++) {
-            const SType &re = result_ty.elems[i];
-            const SType &te = ttv.elems[i];
-            // Element-kind change (e.g. sema's `tuple{?, ?}` lowered
-            // to `Tuple{Unit, Unit}` but the then-arm produced
-            // `Tuple{Union, Union}`) — pick the actual lowered type.
-            if (re.k != te.k) {
-              any_widen = true;
-              break;
-            }
-            if ((re.k == SKind::FBits || re.k == SKind::FInt) &&
-                re.width != te.width) {
-              any_widen = true;
-              break;
-            }
-          }
-          if (any_widen)
-            result_ty = ttv;
-        }
+        if (tuple_needs_narrowing(result_ty, ttv))
+          result_ty = ttv;
       }
       // If the then-arm yielded a narrow concrete bitvector but the
       // else-arm's static-inferred type is wider — typically because
