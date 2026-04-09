@@ -917,7 +917,7 @@ private:
     case IKind::ICmpUGe: {
       u32 wa = type_width(sty_for(i.args[0]));
       u32 wb = type_width(sty_for(i.args[1]));
-      llvm::Type *ity = int_ty(wa > wb ? wa : wb);
+      llvm::Type *ity = int_ty(std::max(wa, wb));
       auto [a, c] = load_int_binop_args(b, i, ity);
       value_map_[i.result] = b.CreateICmp(predicate_for_kind(i.k), a, c);
       break;
