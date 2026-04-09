@@ -17,6 +17,7 @@ struct ColorScheme {
   const char *reset;
   const char *bold;
   const char *red;
+  const char *yellow;
   const char *cyan;
   const char *green;
 };
@@ -25,11 +26,12 @@ const ColorScheme &color_scheme() {
   static ColorScheme s = [] {
     bool on = ::isatty(fileno(stderr)) && std::getenv("NO_COLOR") == nullptr;
     if (!on)
-      return ColorScheme{"", "", "", "", ""};
+      return ColorScheme{"", "", "", "", "", ""};
     return ColorScheme{
         "\033[0m",  // reset
         "\033[1m",  // bold
         "\033[31m", // red
+        "\033[33m", // yellow
         "\033[36m", // cyan
         "\033[32m", // green
     };
@@ -189,7 +191,10 @@ void DiagEngine::print_all() const {
         print_source_snippet(*sm_, loc, col);
       }
     };
-    emit(d.loc, "error", c.red, d.message);
+    if (d.level == DiagLevel::Warning)
+      emit(d.loc, "warning", c.yellow, d.message);
+    else
+      emit(d.loc, "error", c.red, d.message);
     for (const auto &n : d.notes)
       emit(n.loc, "note", c.cyan, n.message);
   }

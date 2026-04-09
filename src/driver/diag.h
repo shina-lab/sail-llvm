@@ -10,6 +10,8 @@
 
 namespace sail {
 
+enum class DiagLevel : u8 { Error, Warning };
+
 // A secondary-span attached to a primary error. Used for "previously
 // defined here", "see also", and similar follow-up location pointers
 // that turn a one-liner into a real story the user can act on.
@@ -19,6 +21,7 @@ struct DiagNote {
 };
 
 struct Diagnostic {
+  DiagLevel level = DiagLevel::Error;
   SourceLoc loc;
   std::string message;
   std::vector<DiagNote> notes;
@@ -75,11 +78,24 @@ public:
   DiagBuilder error(SourceLoc loc, std::format_string<Args...> fmt,
                     Args &&...args) {
     return DiagBuilder(
-        this,
-        Diagnostic{loc, std::format(fmt, std::forward<Args>(args)...), {}});
+        this, Diagnostic{DiagLevel::Error, loc,
+                         std::format(fmt, std::forward<Args>(args)...), {}});
   }
 
-  bool has_errors() const { return !diags_.empty(); }
+  template <typename... Args>
+  DiagBuilder warning(SourceLoc loc, std::format_string<Args...> fmt,
+                      Args &&...args) {
+    return DiagBuilder(
+        this, Diagnostic{DiagLevel::Warning, loc,
+                         std::format(fmt, std::forward<Args>(args)...), {}});
+  }
+
+  bool has_errors() const {
+    for (const auto &d : diags_)
+      if (d.level == DiagLevel::Error)
+        return true;
+    return false;
+  }
 
   void print_all() const;
 

@@ -20,8 +20,9 @@ enum class TypeKind : u8 {
   Fn,
   Vector, // fixed-size array of T (length in `width`)
   Union,  // tagged union; struct_name_id identifies the UnionInfo
-  List,   // singly-linked list of T (children[0] = element type)
+  List,    // singly-linked list of T (children[0] = element type)
   Unknown,
+  Error, // diagnostic already emitted; suppresses cascading errors
 };
 
 struct Type {

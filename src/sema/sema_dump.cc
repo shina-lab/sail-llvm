@@ -32,6 +32,8 @@ const char *type_name(TypeKind k) {
     return "list";
   case TypeKind::Unknown:
     return "?";
+  case TypeKind::Error:
+    return "<error>";
   }
   return "?";
 }

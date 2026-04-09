@@ -32,6 +32,13 @@ namespace sail {
 
 namespace {
 
+// True when the type is a resolved, non-error type suitable for
+// diagnostics — i.e. neither Unknown (deferred resolution) nor Error
+// (diagnostic already emitted).
+static bool is_concrete(const Type *t) {
+  return t && t->kind != TypeKind::Unknown && t->kind != TypeKind::Error;
+}
+
 Type *make_simple(Arena &a, TypeKind k) {
   Type *t = a.make<Type>();
   t->kind = k;
@@ -724,6 +731,7 @@ private:
   }
 
   Type *unknown() { return make_simple(arena_, TypeKind::Unknown); }
+  Type *error_t() { return make_simple(arena_, TypeKind::Error); }
   Type *unit_t() { return make_simple(arena_, TypeKind::Unit); }
   Type *bool_t() { return make_simple(arena_, TypeKind::Bool); }
   Type *int_t() { return make_simple(arena_, TypeKind::Int); }
@@ -1311,8 +1319,8 @@ private:
     // body itself. Don't overwrite an existing concrete declared
     // return type — a real annotation always wins over body inference.
     if (fn && fn->kind == TypeKind::Fn && body_t &&
-        body_t->kind != TypeKind::Unknown &&
-        (!fn->result || fn->result->kind == TypeKind::Unknown) &&
+        is_concrete(body_t) &&
+        (!fn->result || !is_concrete(fn->result)) &&
         !fd->return_ty) {
       fn->result = body_t;
     }
@@ -1339,7 +1347,7 @@ private:
       // pattern whose width disagrees with the scrutinee's tuple
       // type. Skipped on Unknown scrutinees so the permissive
       // resolver still works in the corners it has to.
-      if (t && t->kind != TypeKind::Unknown && t->kind != TypeKind::Tuple) {
+      if (is_concrete(t) && t->kind != TypeKind::Tuple) {
         diag_.error(p->range.begin, "tuple pattern used on a non-tuple value");
       } else if (t && t->kind == TypeKind::Tuple && t->struct_name_id == 0 &&
                  t->n_children != p->n_children) {
@@ -1469,8 +1477,7 @@ private:
       // annotation stored on the Let expr node directly, not via a
       // Typed pattern, and is checked separately in ExprKind::Let.
       Type *ann = p->ty ? lower_type_node(p->ty, arena_, out_) : nullptr;
-      if (ann && ann->kind != TypeKind::Unknown && t &&
-          t->kind != TypeKind::Unknown && !types_compatible(ann, t)) {
+      if (is_concrete(ann) && is_concrete(t) && !types_compatible(ann, t)) {
         diag_.error(p->range.begin,
                     "type annotation says {} but value has type {}",
                     type_kind_name(ann), type_kind_name(t));
@@ -1487,7 +1494,7 @@ private:
         auto sit = out_->structs.find(t->struct_name_id);
         if (sit != out_->structs.end())
           si = &sit->second;
-      } else if (t && t->kind != TypeKind::Unknown) {
+      } else if (is_concrete(t)) {
         // The scrutinee resolved to a definite non-struct type, so a
         // `struct { ... }` pattern can never match. Skipped on Unknown
         // (the permissive resolver leaves unresolved scrutinees that
@@ -1540,7 +1547,7 @@ private:
       // both via Sail's literal coercion). The remaining mismatches
       // are unambiguous typos like a string literal matched against
       // an int.
-      if (t && t->kind != TypeKind::Unknown) {
+      if (is_concrete(t)) {
         TypeKind want = TypeKind::Unknown;
         const char *kind_name = "literal";
         switch (p->kind) {
@@ -1673,7 +1680,7 @@ private:
   // Unknown so the permissive resolver still works in the corners it
   // has to.
   void check_bool_context(Expr *e, Type *t, const char *what) {
-    if (e && t && t->kind != TypeKind::Unknown && t->kind != TypeKind::Bool)
+    if (e && is_concrete(t) && t->kind != TypeKind::Bool)
       diag_.error(e->range.begin, "{} must be boolean", what);
   }
 
@@ -1700,6 +1707,8 @@ private:
     if (!a || !b)
       return true;
     if (a->kind == TypeKind::Unknown || b->kind == TypeKind::Unknown)
+      return true;
+    if (a->kind == TypeKind::Error || b->kind == TypeKind::Error)
       return true;
     if (a->kind == b->kind) {
       switch (a->kind) {
@@ -1762,6 +1771,8 @@ private:
       return "vector";
     case TypeKind::List:
       return "list";
+    case TypeKind::Error:
+      return "<error>";
     }
     return "<?>";
   }
@@ -1966,7 +1977,7 @@ private:
       // it were a function. Skipped on Unknown (every builtin and
       // every union constructor lives there) and on Union types so
       // constructor calls like \`JustVal(x)\` aren't disturbed.
-      if (fnt && fnt->kind != TypeKind::Fn && fnt->kind != TypeKind::Unknown &&
+      if (is_concrete(fnt) && fnt->kind != TypeKind::Fn &&
           fnt->kind != TypeKind::Union) {
         diag_.error(e->range.begin,
                     "'{}' is not a function and cannot be called",
@@ -1996,8 +2007,7 @@ private:
       // permissive and rely on the call-arity / unknown-function
       // checks for the typo cases.
       Type *ann = e->ty ? lower_type_node(e->ty, arena_, out_) : nullptr;
-      if (ann && ann->kind != TypeKind::Unknown && vt &&
-          vt->kind != TypeKind::Unknown && e->value &&
+      if (is_concrete(ann) && is_concrete(vt) && e->value &&
           e->value->kind != ExprKind::Call && !types_compatible(ann, vt)) {
         // Point at the value (the rhs) so the user knows which
         // side to edit, not the `let` keyword.
@@ -2115,8 +2125,7 @@ private:
       }
       Type *body_t = check_expr(e->body);
       Type *widest = nullptr;
-      if (e->kind == ExprKind::Try && body_t &&
-          body_t->kind != TypeKind::Unknown)
+      if (e->kind == ExprKind::Try && is_concrete(body_t))
         widest = body_t;
       // Match patterns get the scrutinee type so destructuring binds
       // names to real element types. Try uses Unknown — its body is
@@ -2130,7 +2139,7 @@ private:
         if (a->guard)
           check_bool_context(a->guard, check_expr(a->guard), "match arm guard");
         Type *arm_t = a->body ? check_expr(a->body) : nullptr;
-        if (!arm_t || arm_t->kind == TypeKind::Unknown)
+        if (!arm_t || !is_concrete(arm_t))
           continue;
         if (!widest ||
             (arm_t->kind == widest->kind && arm_t->width > widest->width))
@@ -2149,7 +2158,7 @@ private:
         // diag; flag it earlier so the user gets it at sema time
         // alongside the other struct diagnostics, with the same
         // wording shape as the struct-pattern check.
-        if (base_t && base_t->kind != TypeKind::Unknown &&
+        if (is_concrete(base_t) &&
             (base_t->kind != TypeKind::Tuple || base_t->struct_name_id == 0)) {
           diag_.error(e->range.begin,
                       "struct update used on a non-struct value");
@@ -2223,8 +2232,7 @@ private:
                                  ? si.field_types[fi->second]
                                  : nullptr;
             Type *vt = field_value_types[i];
-            if (field_ty && field_ty->kind != TypeKind::Unknown && vt &&
-                vt->kind != TypeKind::Unknown && f.value &&
+            if (is_concrete(field_ty) && is_concrete(vt) && f.value &&
                 f.value->kind != ExprKind::Call &&
                 !types_compatible(field_ty, vt)) {
               Symbol struct_sym{st_t->struct_name_id};
@@ -2360,7 +2368,7 @@ private:
       Type *et = nullptr;
       for (u32 i = 0; i < e->n_children; i++) {
         Type *ct = check_expr(e->children[i]);
-        if (!et && ct && ct->kind != TypeKind::Unknown)
+        if (!et && is_concrete(ct))
           et = ct;
       }
       if (et) {
