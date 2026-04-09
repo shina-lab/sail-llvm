@@ -1701,6 +1701,173 @@ private:
     }
   }
 
+  // Returns true if the pattern `p` is a catch-all (wildcard, variable
+  // binding, or an `as` wrapping a catch-all). Guarded arms (with `if`)
+  // are NOT catch-alls since the guard can fail. A Var that names a
+  // known enum variant or union constructor is NOT a catch-all — it's
+  // a constructor match.
+  bool is_catchall(const Pattern *p) const {
+    if (!p)
+      return false;
+    switch (p->kind) {
+    case PatKind::Wildcard:
+      return true;
+    case PatKind::Var:
+      // If the Var name matches an enum variant or union constructor
+      // it's a constructor pattern, not a variable binding.
+      if (p->name.valid()) {
+        if (out_->enum_variant_value.contains(p->name.id))
+          return false;
+        if (out_->union_variant_ref.contains(p->name.id))
+          return false;
+      }
+      return true;
+    case PatKind::As:
+      return is_catchall(p->inner);
+    case PatKind::Typed:
+      return is_catchall(p->inner);
+    default:
+      return false;
+    }
+  }
+
+  // Collect constructor/variant names that appear at the top level of
+  // a pattern, descending through Or/As/Typed wrappers. Also collects
+  // Var names since the parser doesn't distinguish nullary constructors
+  // from variables (e.g. `Red` in a match arm is PatKind::Var).
+  static void collect_constructors(const Pattern *p,
+                                   std::unordered_set<u32> &out) {
+    if (!p)
+      return;
+    switch (p->kind) {
+    case PatKind::Constructor:
+    case PatKind::Var:
+      if (p->name.valid())
+        out.insert(p->name.id);
+      break;
+    case PatKind::Or:
+      for (u32 i = 0; i < p->n_children; i++)
+        collect_constructors(p->children[i], out);
+      break;
+    case PatKind::As:
+    case PatKind::Typed:
+      collect_constructors(p->inner, out);
+      break;
+    default:
+      break;
+    }
+  }
+
+  // Collect bool literals that appear at the top level of a pattern.
+  static void collect_bool_lits(const Pattern *p,
+                                bool &has_true, bool &has_false) {
+    if (!p)
+      return;
+    switch (p->kind) {
+    case PatKind::BoolLit:
+      if (p->bool_val)
+        has_true = true;
+      else
+        has_false = true;
+      break;
+    case PatKind::Or:
+      for (u32 i = 0; i < p->n_children; i++)
+        collect_bool_lits(p->children[i], has_true, has_false);
+      break;
+    case PatKind::As:
+    case PatKind::Typed:
+      collect_bool_lits(p->inner, has_true, has_false);
+      break;
+    default:
+      break;
+    }
+  }
+
+  // Check exhaustiveness of a match expression. Warns when the
+  // scrutinee type is a known enum, union, or bool and some
+  // variants/values are not covered by the arm patterns.
+  void check_match_exhaustiveness(Expr *e, Type *scrut_t) {
+    if (!scrut_t || !is_concrete(scrut_t))
+      return;
+    // Check for catch-all patterns (wildcard, variable) — if any
+    // unguarded arm has one, the match is trivially exhaustive.
+    for (u32 i = 0; i < e->n_arms; i++) {
+      if (!e->arms[i].guard && is_catchall(e->arms[i].pat))
+        return;
+    }
+    // Bool exhaustiveness.
+    if (scrut_t->kind == TypeKind::Bool) {
+      bool has_true = false, has_false = false;
+      for (u32 i = 0; i < e->n_arms; i++) {
+        if (e->arms[i].guard)
+          continue;
+        collect_bool_lits(e->arms[i].pat, has_true, has_false);
+      }
+      if (!has_true || !has_false) {
+        std::string missing;
+        if (!has_true && !has_false)
+          missing = "true, false";
+        else if (!has_true)
+          missing = "true";
+        else
+          missing = "false";
+        diag_.warning(e->range.begin,
+                      "non-exhaustive match; missing: {}", missing);
+      }
+      return;
+    }
+    // Enum exhaustiveness: the scrutinee is an Int with a struct_name_id
+    // pointing to a known enum.
+    if (scrut_t->kind == TypeKind::Int && scrut_t->struct_name_id != 0) {
+      auto eit = out_->enums.find(scrut_t->struct_name_id);
+      if (eit == out_->enums.end())
+        return;
+      const EnumInfo &ei = eit->second;
+      std::unordered_set<u32> covered;
+      for (u32 i = 0; i < e->n_arms; i++) {
+        if (e->arms[i].guard)
+          continue;
+        collect_constructors(e->arms[i].pat, covered);
+      }
+      std::string missing;
+      for (const Symbol &v : ei.variants) {
+        if (!covered.contains(v.id)) {
+          if (!missing.empty())
+            missing += ", ";
+          missing += interner_.str(v);
+        }
+      }
+      if (!missing.empty())
+        diag_.warning(e->range.begin,
+                      "non-exhaustive match; missing: {}", missing);
+      return;
+    }
+    // Union exhaustiveness.
+    if (scrut_t->kind == TypeKind::Union && scrut_t->struct_name_id != 0) {
+      auto uit = out_->unions.find(scrut_t->struct_name_id);
+      if (uit == out_->unions.end())
+        return;
+      const UnionInfo &ui = uit->second;
+      std::unordered_set<u32> covered;
+      for (u32 i = 0; i < e->n_arms; i++) {
+        if (e->arms[i].guard)
+          continue;
+        collect_constructors(e->arms[i].pat, covered);
+      }
+      std::string missing;
+      for (const UnionVariantInfo &v : ui.variants) {
+        if (!covered.contains(v.name.id)) {
+          if (!missing.empty())
+            missing += ", ";
+          missing += interner_.str(v.name);
+        }
+      }
+      if (!missing.empty())
+        diag_.warning(e->range.begin,
+                      "non-exhaustive match; missing: {}", missing);
+    }
+  }
+
   // Diagnose when `e` has a definite non-bool type. Shared by the if
   // condition, while/repeat condition, and match arm guard sites,
   // which all want the same "must be boolean" check shape. Skipped on
@@ -2185,6 +2352,11 @@ private:
           widest = arm_t;
       }
       t = widest ? widest : unknown();
+      // Exhaustiveness check for match expressions. Only runs when
+      // the scrutinee has a known enum, union, or bool type and at
+      // least one arm exists.
+      if (e->kind == ExprKind::Match && e->n_arms > 0)
+        check_match_exhaustiveness(e, scrut_t);
       break;
     }
     case ExprKind::StructLit:
