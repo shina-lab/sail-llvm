@@ -347,14 +347,9 @@ public:
       for (u32 i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
         if (d->kind == DeclKind::StructDef && d->name.valid()) {
-          auto [it, inserted] =
-              seen_struct_locs.try_emplace(d->name.id, d->loc);
-          if (!inserted) {
-            diag_.error(d->loc, "redefinition of struct '{}'",
-                        interner_.str(d->name))
-                .note(it->second, "previously defined here");
+          if (check_redef(seen_struct_locs, d->name.id, d->loc, "struct",
+                          interner_.str(d->name)))
             continue;
-          }
         }
         if (is_type_decl(d->kind))
           register_decl(d);
@@ -715,6 +710,21 @@ private:
     out_->globals[s.id] = ty;
   }
 
+  // Check for a duplicate definition in a per-decl-kind location map.
+  // Returns true if the name is a duplicate (diagnostic emitted), false
+  // if it's the first occurrence (entry inserted).
+  bool check_redef(std::unordered_map<u32, SourceLoc> &seen, u32 name_id,
+                   SourceLoc loc, std::string_view kind,
+                   std::string_view name) {
+    auto [it, inserted] = seen.try_emplace(name_id, loc);
+    if (!inserted) {
+      diag_.error(loc, "redefinition of {} '{}'", kind, name)
+          .note(it->second, "previously defined here");
+      return true;
+    }
+    return false;
+  }
+
   Type *unknown() { return make_simple(arena_, TypeKind::Unknown); }
   Type *unit_t() { return make_simple(arena_, TypeKind::Unit); }
   Type *bool_t() { return make_simple(arena_, TypeKind::Bool); }
@@ -972,14 +982,9 @@ private:
       // is the bug. Tracked here on a name set rather than reading
       // out_->functions because the latter mixes clauses and non-clauses.
       if (!fd->is_clause && fd->name.valid()) {
-        auto [it, inserted] =
-            nonclause_func_locs_.try_emplace(fd->name.id, d->loc);
-        if (!inserted) {
-          diag_.error(d->loc, "redefinition of function '{}'",
-                      interner_.str(fd->name))
-              .note(it->second, "previously defined here");
+        if (check_redef(nonclause_func_locs_, fd->name.id, d->loc, "function",
+                        interner_.str(fd->name)))
           break;
-        }
       }
       std::vector<Type *> params;
       for (u32 i = 0; i < fd->n_params; i++)
@@ -1008,14 +1013,9 @@ private:
       // entry in let_const_value / let_const_width and any inlined
       // reference downstream would resolve to the wrong value.
       if (d->name.valid()) {
-        auto [it, inserted] =
-            top_let_locs_.try_emplace(d->name.id, d->loc);
-        if (!inserted) {
-          diag_.error(d->loc, "redefinition of let '{}'",
-                      interner_.str(d->name))
-              .note(it->second, "previously defined here");
+        if (check_redef(top_let_locs_, d->name.id, d->loc, "let",
+                        interner_.str(d->name)))
           break;
-        }
       }
       Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
       out_->globals[d->name.id] = ty;
@@ -1039,14 +1039,9 @@ private:
       // alias body, and any later use of `X` would resolve to whichever
       // body the user didn't expect. Reject the duplicate.
       if (d->name.valid()) {
-        auto [it, inserted] =
-            type_alias_locs_.try_emplace(d->name.id, d->loc);
-        if (!inserted) {
-          diag_.error(d->loc, "redefinition of type '{}'",
-                      interner_.str(d->name))
-              .note(it->second, "previously defined here");
+        if (check_redef(type_alias_locs_, d->name.id, d->loc, "type",
+                        interner_.str(d->name)))
           break;
-        }
       }
       type_names_.insert(d->name.id);
       out_->globals[d->name.id] = unknown();
@@ -1149,14 +1144,9 @@ private:
       // entry in out_->registers and out_->globals, and append a stale
       // initializer to register_init. Reject the duplicate up front.
       if (d->name.valid()) {
-        auto [it, inserted] =
-            register_locs_.try_emplace(d->name.id, d->loc);
-        if (!inserted) {
-          diag_.error(d->loc, "redefinition of register '{}'",
-                      interner_.str(d->name))
-              .note(it->second, "previously defined here");
+        if (check_redef(register_locs_, d->name.id, d->loc, "register",
+                        interner_.str(d->name)))
           break;
-        }
       }
       Type *rt = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
       out_->globals[d->name.id] = rt;
@@ -1187,14 +1177,9 @@ private:
       // Also register Mk_<name> as a synthetic constructor and
       // remember the field bit ranges.
       if (d->name.valid()) {
-        auto [it, inserted] =
-            bitfield_locs_.try_emplace(d->name.id, d->loc);
-        if (!inserted) {
-          diag_.error(d->loc, "redefinition of bitfield '{}'",
-                      interner_.str(d->name))
-              .note(it->second, "previously defined here");
+        if (check_redef(bitfield_locs_, d->name.id, d->loc, "bitfield",
+                        interner_.str(d->name)))
           break;
-        }
       }
       type_names_.insert(d->name.id);
       ElaboratedProgram::BitfieldInfo bi;
@@ -1346,10 +1331,9 @@ private:
       // type. Skipped on Unknown scrutinees so the permissive
       // resolver still works in the corners it has to.
       if (t && t->kind != TypeKind::Unknown && t->kind != TypeKind::Tuple) {
-        diag_.error(p->range.begin,
-                    "tuple pattern used on a non-tuple value");
-      } else if (t && t->kind == TypeKind::Tuple &&
-                 t->struct_name_id == 0 && t->n_children != p->n_children) {
+        diag_.error(p->range.begin, "tuple pattern used on a non-tuple value");
+      } else if (t && t->kind == TypeKind::Tuple && t->struct_name_id == 0 &&
+                 t->n_children != p->n_children) {
         // struct_name_id == 0 ensures this is a real anonymous tuple,
         // not a struct that happens to lower to Tuple. Width mismatch
         // on a struct-shaped Tuple is a different bug (struct pattern
@@ -1391,8 +1375,7 @@ private:
         // simpler enum check.
         if (p->n_children > 0 &&
             out_->enum_variant_value.contains(p->name.id)) {
-          diag_.error(p->range.begin,
-                      "enum variant '{}' takes no arguments",
+          diag_.error(p->range.begin, "enum variant '{}' takes no arguments",
                       interner_.str(p->name));
         }
         auto it = out_->union_variant_ref.find(p->name.id);
@@ -1409,12 +1392,10 @@ private:
             !out_->enum_variant_value.contains(p->name.id) &&
             !out_->globals.contains(p->name.id)) {
           u32 hint = nearest_match(
-              interner_.str(p->name),
-              out_->union_variant_ref.begin(),
+              interner_.str(p->name), out_->union_variant_ref.begin(),
               out_->union_variant_ref.end(),
               [](const auto &kv) { return kv.first; }, interner_);
-          auto b = diag_.error(p->range.begin,
-                               "unknown constructor '{}'",
+          auto b = diag_.error(p->range.begin, "unknown constructor '{}'",
                                interner_.str(p->name));
           if (hint)
             b.note(p->range.begin, "did you mean '{}'?",
@@ -1433,9 +1414,10 @@ private:
               it->second.union_id != t->struct_name_id) {
             Symbol scrut_sym{t->struct_name_id};
             Symbol owner_sym{it->second.union_id};
-            diag_.error(p->range.begin,
-                        "constructor '{}' does not belong to union '{}'",
-                        interner_.str(p->name), interner_.str(scrut_sym))
+            diag_
+                .error(p->range.begin,
+                       "constructor '{}' does not belong to union '{}'",
+                       interner_.str(p->name), interner_.str(scrut_sym))
                 .note(p->range.begin, "'{}' is a variant of union '{}'",
                       interner_.str(p->name), interner_.str(owner_sym));
           }
@@ -1445,10 +1427,9 @@ private:
           // but the variant has arity 1).
           if (p->n_children > 0) {
             u32 arity = it->second.arity;
-            bool wrapped_tuple_match =
-                p->n_children == 1 && p->children[0] &&
-                p->children[0]->kind == PatKind::Tuple &&
-                p->children[0]->n_children == arity;
+            bool wrapped_tuple_match = p->n_children == 1 && p->children[0] &&
+                                       p->children[0]->kind == PatKind::Tuple &&
+                                       p->children[0]->n_children == arity;
             if (!wrapped_tuple_match && p->n_children != arity) {
               diag_.error(p->range.begin,
                           "constructor '{}' expects {} argument(s), got {}",
@@ -1522,12 +1503,10 @@ private:
         if (si && p->fields[i].name.valid() &&
             !si->field_index.contains(p->fields[i].name.id)) {
           Symbol struct_sym{t->struct_name_id};
-          u32 hint =
-              nearest_match(interner_.str(p->fields[i].name),
-                            si->field_names.begin(), si->field_names.end(),
-                            [](Symbol s) { return s.id; }, interner_);
-          auto b = diag_.error(p->range.begin,
-                               "no field '{}' on struct '{}'",
+          u32 hint = nearest_match(
+              interner_.str(p->fields[i].name), si->field_names.begin(),
+              si->field_names.end(), [](Symbol s) { return s.id; }, interner_);
+          auto b = diag_.error(p->range.begin, "no field '{}' on struct '{}'",
                                interner_.str(p->fields[i].name),
                                interner_.str(struct_sym));
           if (hint)
@@ -1682,9 +1661,8 @@ private:
     case DeclKind::FunDef:
       if (d->fun) {
         for (u32 i = 0; i < d->fun->n_params; i++)
-          validate_type_node(d->fun->params[i] ? d->fun->params[i]->ty
-                                               : nullptr,
-                             d->loc);
+          validate_type_node(
+              d->fun->params[i] ? d->fun->params[i]->ty : nullptr, d->loc);
         validate_type_node(d->fun->return_ty, d->loc);
       }
       break;
@@ -1904,16 +1882,16 @@ private:
         u32 hint_local = nearest_match(
             interner_.str(e->name), locals_.begin(), locals_.end(),
             [](const auto &kv) { return kv.first; }, interner_);
-        u32 hint = hint_local
-                       ? hint_local
-                       : nearest_match(
-                             interner_.str(e->name), out_->globals.begin(),
-                             out_->globals.end(),
-                             [](const auto &kv) { return kv.first; },
-                             interner_);
+        u32 hint = hint_local ? hint_local
+                              : nearest_match(
+                                    interner_.str(e->name),
+                                    out_->globals.begin(), out_->globals.end(),
+                                    [](const auto &kv) { return kv.first; },
+                                    interner_);
         if (hint) {
-          diag_.error(e->range.begin, "unknown name '{}'",
-                      interner_.str(e->name))
+          diag_
+              .error(e->range.begin, "unknown name '{}'",
+                     interner_.str(e->name))
               .note(e->range.begin, "did you mean '{}'?",
                     interner_.str(Symbol{hint}));
         }
@@ -1941,11 +1919,9 @@ private:
       // to a single name) — we already track in_assign_lhs_ for the
       // arity check, reuse it.
       if (e->name.valid() && in_assign_lhs_ == 0 &&
-          git == out_->globals.end() &&
-          !out_->overloads.contains(e->name.id)) {
+          git == out_->globals.end() && !out_->overloads.contains(e->name.id)) {
         u32 hint = nearest_match(
-            interner_.str(e->name), out_->globals.begin(),
-            out_->globals.end(),
+            interner_.str(e->name), out_->globals.begin(), out_->globals.end(),
             [](const auto &kv) { return kv.first; }, interner_);
         auto b = diag_.error(e->range.begin, "unknown function '{}'",
                              interner_.str(e->name));
@@ -2002,8 +1978,8 @@ private:
       // it were a function. Skipped on Unknown (every builtin and
       // every union constructor lives there) and on Union types so
       // constructor calls like \`JustVal(x)\` aren't disturbed.
-      if (fnt && fnt->kind != TypeKind::Fn &&
-          fnt->kind != TypeKind::Unknown && fnt->kind != TypeKind::Union) {
+      if (fnt && fnt->kind != TypeKind::Fn && fnt->kind != TypeKind::Unknown &&
+          fnt->kind != TypeKind::Union) {
         diag_.error(e->range.begin,
                     "'{}' is not a function and cannot be called",
                     interner_.str(e->name));
@@ -2034,8 +2010,7 @@ private:
       Type *ann = e->ty ? lower_type_node(e->ty, arena_, out_) : nullptr;
       if (ann && ann->kind != TypeKind::Unknown && vt &&
           vt->kind != TypeKind::Unknown && e->value &&
-          e->value->kind != ExprKind::Call &&
-          !types_compatible(ann, vt)) {
+          e->value->kind != ExprKind::Call && !types_compatible(ann, vt)) {
         // Point at the value (the rhs) so the user knows which
         // side to edit, not the `let` keyword.
         diag_.error(e->value->range.begin,
@@ -2165,8 +2140,7 @@ private:
         if (a->pat)
           bind_pattern(a->pat, scrut_t);
         if (a->guard)
-          check_bool_context(a->guard, check_expr(a->guard),
-                             "match arm guard");
+          check_bool_context(a->guard, check_expr(a->guard), "match arm guard");
         Type *arm_t = a->body ? check_expr(a->body) : nullptr;
         if (!arm_t || arm_t->kind == TypeKind::Unknown)
           continue;
@@ -2243,12 +2217,11 @@ private:
               Symbol struct_sym{st_t->struct_name_id};
               u32 hint = nearest_match(
                   interner_.str(f.name), si.field_names.begin(),
-                  si.field_names.end(),
-                  [](Symbol s) { return s.id; }, interner_);
-              auto b = diag_.error(e->range.begin,
-                                   "no field '{}' on struct '{}'",
-                                   interner_.str(f.name),
-                                   interner_.str(struct_sym));
+                  si.field_names.end(), [](Symbol s) { return s.id; },
+                  interner_);
+              auto b =
+                  diag_.error(e->range.begin, "no field '{}' on struct '{}'",
+                              interner_.str(f.name), interner_.str(struct_sym));
               if (hint)
                 b.note(e->range.begin, "did you mean '{}'?",
                        interner_.str(Symbol{hint}));
@@ -2314,16 +2287,15 @@ private:
       if (!ft && struct_known_but_missing) {
         Symbol struct_sym{recv->struct_name_id};
         auto sit = out_->structs.find(recv->struct_name_id);
-        u32 hint = sit != out_->structs.end()
-                       ? nearest_match(
-                             interner_.str(e->name),
-                             sit->second.field_names.begin(),
-                             sit->second.field_names.end(),
-                             [](Symbol s) { return s.id; }, interner_)
-                       : 0;
+        u32 hint =
+            sit != out_->structs.end()
+                ? nearest_match(
+                      interner_.str(e->name), sit->second.field_names.begin(),
+                      sit->second.field_names.end(),
+                      [](Symbol s) { return s.id; }, interner_)
+                : 0;
         auto b = diag_.error(e->range.begin, "no field '{}' on struct '{}'",
-                             interner_.str(e->name),
-                             interner_.str(struct_sym));
+                             interner_.str(e->name), interner_.str(struct_sym));
         if (hint)
           b.note(e->range.begin, "did you mean '{}'?",
                  interner_.str(Symbol{hint}));
