@@ -1992,8 +1992,8 @@ private:
       if (is_concrete(fnt) && fnt->kind != TypeKind::Fn &&
           fnt->kind != TypeKind::Union) {
         diag_.error(e->range.begin,
-                    "'{}' is not a function and cannot be called",
-                    interner_.str(e->name));
+                    "'{}' has type {} and cannot be called",
+                    interner_.str(e->name), type_name(fnt));
       }
       if (fnt && fnt->kind == TypeKind::Fn)
         t = fnt->result;

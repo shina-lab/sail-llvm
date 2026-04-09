@@ -11,4 +11,4 @@ function main() -> unit = {
 }
 
 // EXPECT-ERROR:
-// sema_call_non_function.sail:9:11: error: 'answer' is not a function and cannot be called
+// sema_call_non_function.sail:9:11: error: 'answer' has type int and cannot be called
