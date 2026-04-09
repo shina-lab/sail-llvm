@@ -521,7 +521,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     for (const auto &payload : variants) {
       for (const auto &pt : payload) {
         if (pt.k == SKind::Tuple && pt.struct_name_id != 0 &&
-            mod.struct_info.count(pt.struct_name_id))
+            mod.struct_info.contains(pt.struct_name_id))
           unions_needing_structs.insert(uid);
       }
     }
@@ -598,7 +598,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   if (!mod.union_info.empty()) {
     os << "// Sail tagged-union types (phase 1: no struct deps).\n";
     for (const auto &[uid, variants] : mod.union_info) {
-      if (unions_needing_structs.count(uid))
+      if (unions_needing_structs.contains(uid))
         continue;
       emit_union_def(uid, variants);
     }
@@ -617,7 +617,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
             while (cur->k == SKind::Vector && cur->n_elems && cur->elems)
               cur = &cur->elems[0];
             if (cur->k == SKind::Tuple && cur->struct_name_id != 0 &&
-                mod.struct_info.count(cur->struct_name_id))
+                mod.struct_info.contains(cur->struct_name_id))
               out_ids->push_back(cur->struct_name_id);
           }
         };
@@ -664,7 +664,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   if (!mod.union_info.empty()) {
     bool any = false;
     for (const auto &[uid, variants] : mod.union_info) {
-      if (!unions_needing_structs.count(uid))
+      if (!unions_needing_structs.contains(uid))
         continue;
       if (!any) {
         os << "// Sail tagged-union types (phase 2: struct deps).\n";
@@ -1019,7 +1019,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     }
   }
   for (const auto &[name_id, sig] : mod.val_cpp_sigs) {
-    if (already_declared.count(name_id))
+    if (already_declared.contains(name_id))
       continue;
     bool has_rop = ocaml_sail_needs_out_ptr(sig.ret);
     std::string ret_cpp;

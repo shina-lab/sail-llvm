@@ -233,7 +233,7 @@ public:
     for (const auto &kv : prog_.overloads) {
       bool any_user = false;
       for (u32 alt : kv.second) {
-        if (prog_.funcs_by_name.count(alt)) {
+        if (prog_.funcs_by_name.contains(alt)) {
           any_user = true;
           break;
         }
@@ -334,7 +334,7 @@ public:
         // Check if this Int actually originated from an enum.
         // sema resolves enum types to Int, so we cross-check
         // against the known enum name table.
-        if (t->struct_name_id && prog_.enums.count(t->struct_name_id))
+        if (t->struct_name_id && prog_.enums.contains(t->struct_name_id))
           return SModule::SailCppKind::Enum;
         return SModule::SailCppKind::SailInt;
       case TypeKind::Bool:
@@ -1587,8 +1587,8 @@ private:
           (sig && sig->kind == TypeNodeKind::Fn) ? sig->result : fd->return_ty;
       if (rt) {
         SType raw_ret = ret;
-        if (prog_.may_throw_funcs.count(fd->name.id) && ret.k == SKind::Tuple &&
-            ret.n_elems == 3) {
+        if (prog_.may_throw_funcs.contains(fd->name.id) &&
+            ret.k == SKind::Tuple && ret.n_elems == 3) {
           raw_ret = ret.elems[0];
         }
         bind_typevars(rt, raw_ret);
@@ -1708,7 +1708,7 @@ private:
     // If this function may throw, its return type was wrapped to
     // {T, payload, status} by enqueue_spec. Save the unwrapped (user)
     // T for body lowering and for the success-return tuple.
-    bool may_throw = prog_.may_throw_funcs.count(fd->name.id) != 0;
+    bool may_throw = prog_.may_throw_funcs.contains(fd->name.id);
     SType user_ret_ty = cur_->return_ty;
     exn_landing_stack_.clear();
     if (may_throw && cur_->return_ty.k == SKind::Tuple &&
@@ -3530,14 +3530,14 @@ private:
         u32 bb_join = cur_->fresh_block();
         ValueId result_slot = kInvalidValue;
         SType result_ty = st(SKind::Unit);
-        bool had_local = locals_.count(binding_name_id) != 0;
+        bool had_local = locals_.contains(binding_name_id);
         ValueId saved_local =
             had_local ? locals_[binding_name_id] : kInvalidValue;
-        bool had_set = int_var_set_.count(binding_name_id) != 0;
+        bool had_set = int_var_set_.contains(binding_name_id);
         std::vector<i64> saved_set =
             had_set ? int_var_set_[binding_name_id] : std::vector<i64>{};
         bool had_dispatch_set = dispatch_var_id != binding_name_id &&
-                                int_var_set_.count(dispatch_var_id) != 0;
+                                int_var_set_.contains(dispatch_var_id);
         std::vector<i64> saved_dispatch_set =
             had_dispatch_set ? int_var_set_[dispatch_var_id]
                              : std::vector<i64>{};
@@ -4733,7 +4733,7 @@ private:
         //     branching, OR
         //   - inline an error return from the current function with
         //     the same payload.
-        if (prog_.may_throw_funcs.count(callee_fd->name.id) &&
+        if (prog_.may_throw_funcs.contains(callee_fd->name.id) &&
             ret_ty.k == SKind::Tuple && ret_ty.n_elems == 3) {
           SType user_ty = ret_ty.elems[0];
           ValueId value = emit_tuple_field(call_result, 0, user_ty);

@@ -283,7 +283,7 @@ SType SpecializationCache::add(FunDef *fd, std::vector<SType> params, SType ret,
   // in pure SIR. status: 0=ok / 1=threw; payload: i64 carrying the value
   // passed to `throw` (i64 because the only payload type we currently
   // support in source is `int`).
-  if (prog_.may_throw_funcs.count(fd->name.id)) {
+  if (prog_.may_throw_funcs.contains(fd->name.id)) {
     SType value_ty = ret;
     if (value_ty.k == SKind::Unit)
       value_ty = st(SKind::FInt, 64);

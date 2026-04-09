@@ -982,7 +982,7 @@ private:
     // Pre-create LLVM blocks for every Label so forward branches resolve.
     std::unordered_map<i64, llvm::BasicBlock *> blocks;
     for (const auto &ins : fn.instrs) {
-      if (ins.k == IKind::Label && !blocks.count(ins.int_val)) {
+      if (ins.k == IKind::Label && !blocks.contains(ins.int_val)) {
         blocks[ins.int_val] = llvm::BasicBlock::Create(
             *ctx_, "bb" + std::to_string(ins.int_val), F);
       }
@@ -1118,7 +1118,7 @@ private:
       // Sail-to-Sail edges thread the current ModelState* through.
       // Stateless C externs (runtime helpers + user-provided extern
       // val implementations) get the SIR args verbatim.
-      bool prepend_state = takes_state_.count(callee) > 0;
+      bool prepend_state = takes_state_.contains(callee);
       unsigned param_offset = prepend_state ? 1 : 0;
 
       std::vector<llvm::Value *> args;
