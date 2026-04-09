@@ -535,7 +535,7 @@ private:
                                      const std::vector<ValueId> &args,
                                      unsigned field_count, FieldTyFn field_ty) {
     llvm::Value *agg = llvm::UndefValue::get(agg_ty);
-    for (u32 k = 0; k < args.size() && k < field_count; k++) {
+    for (u32 k = 0, n = std::min<u32>(args.size(), field_count); k < n; k++) {
       llvm::Type *ft = field_ty(k);
       llvm::Value *v = coerce_field(b, val_for(args[k], ft), ft);
       agg = b.CreateInsertValue(agg, v, k);

@@ -1620,18 +1620,14 @@ private:
       }
       // App's type-argument children — `option(Foo)` etc — also
       // need to be walked.
-      for (u32 i = 0; i < tn->n_children; i++)
-        validate_type_node(tn->children[i], fallback_loc);
-      break;
+      [[fallthrough]];
     }
     case TypeNodeKind::Tuple:
-      for (u32 i = 0; i < tn->n_children; i++)
-        validate_type_node(tn->children[i], fallback_loc);
-      break;
     case TypeNodeKind::Fn:
       for (u32 i = 0; i < tn->n_children; i++)
         validate_type_node(tn->children[i], fallback_loc);
-      validate_type_node(tn->result, fallback_loc);
+      if (tn->kind == TypeNodeKind::Fn)
+        validate_type_node(tn->result, fallback_loc);
       break;
     case TypeNodeKind::Vector:
     case TypeNodeKind::List:

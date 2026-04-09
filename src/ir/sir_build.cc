@@ -577,7 +577,8 @@ private:
       return;
     }
     if (pat->kind == PatKind::Tuple && scrut_ty.k == SKind::Tuple) {
-      for (u32 i = 0; i < pat->n_children && i < scrut_ty.n_elems; i++)
+      for (u32 i = 0, n = std::min(pat->n_children, scrut_ty.n_elems); i < n;
+           i++)
         bind_pattern_for_inference(pat->children[i], scrut_ty.elems[i]);
       return;
     }
@@ -589,7 +590,8 @@ private:
           union_variant_payload(uvr->union_id, uvr->tag);
       if (!payload)
         return;
-      for (u32 i = 0; i < pat->n_children && i < payload->size(); i++)
+      for (u32 i = 0, n = std::min<u32>(pat->n_children, payload->size());
+           i < n; i++)
         bind_pattern_for_inference(pat->children[i], (*payload)[i]);
       return;
     }
@@ -637,7 +639,8 @@ private:
           bit != infer_local_binds_.end())
         return bit->second;
       // Look up the parameter index by name.
-      for (u32 i = 0; i < fd->n_params && i < params.size(); i++) {
+      for (u32 i = 0, n = std::min<u32>(fd->n_params, params.size()); i < n;
+           i++) {
         if (fd->params[i]->name == body->name)
           return params[i];
       }
@@ -1964,7 +1967,7 @@ private:
       }
     }
     if (tn->kind == TypeNodeKind::Tuple && sty.k == SKind::Tuple) {
-      for (u32 i = 0; i < tn->n_children && i < sty.n_elems; i++) {
+      for (u32 i = 0, n = std::min(tn->n_children, sty.n_elems); i < n; i++) {
         bind_typevars(tn->children[i], sty.elems[i]);
       }
     }
@@ -3249,7 +3252,8 @@ private:
     }
     if (p->kind == PatKind::Tuple) {
       if (scrut_ty.k == SKind::Tuple) {
-        for (u32 i = 0; i < p->n_children && i < scrut_ty.n_elems; i++) {
+        for (u32 i = 0, n = std::min(p->n_children, scrut_ty.n_elems); i < n;
+             i++) {
           SType ety = scrut_ty.elems[i];
           ValueId child = emit_tuple_field(scrut, i, ety);
           bind_pattern_locals(p->children[i], child, ety);
@@ -3301,7 +3305,8 @@ private:
       // against the i64-tag payload.
       if (auto *uvr = union_variant_for(p->name.id);
           uvr && is_int_like(scrut_ty.k)) {
-        for (u32 i = 0; i < p->n_children && i < exn_arg_ids_.size(); i++) {
+        for (u32 i = 0, n = std::min<u32>(p->n_children, exn_arg_ids_.size());
+             i < n; i++) {
           ValueId v = emit_reg_load(exn_arg_ids_[i], st(SKind::FInt, 64));
           bind_pattern_locals(p->children[i], v, st(SKind::FInt, 64));
         }
@@ -4405,8 +4410,9 @@ private:
           // Second pass: any bits('n) source param whose typevar is in
           // tv gets its expected type patched to FBits(lit).
           if (!tv.empty()) {
-            for (u32 i = 0; i < e->n_children && i < expected_param_tys.size();
-                 i++) {
+            for (u32 i = 0, n = std::min<u32>(e->n_children,
+                                              expected_param_tys.size());
+                 i < n; i++) {
               const TypeNode *pt = sig_pi(i + implicit_off);
               if (!pt || pt->kind != TypeNodeKind::Bits || !pt->width_nexp)
                 continue;
@@ -5469,8 +5475,9 @@ private:
       ValueId payload;
       if (e->value && e->value->kind == ExprKind::Call) {
         if (auto *uvr = union_variant_for(e->value->name.id)) {
-          for (u32 i = 0; i < e->value->n_children && i < exn_arg_ids_.size();
-               i++) {
+          for (u32 i = 0,
+                   n = std::min<u32>(e->value->n_children, exn_arg_ids_.size());
+               i < n; i++) {
             ValueId av = lower_expr(e->value->children[i]);
             av = coerce(av, st(SKind::FInt, 64));
             emit_reg_store(exn_arg_ids_[i], st(SKind::FInt, 64), av);

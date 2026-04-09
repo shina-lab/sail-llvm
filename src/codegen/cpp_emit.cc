@@ -787,9 +787,9 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "// compile error here.\n";
     os << "static_assert(sizeof(ModelState) == " << mod.state_layout.size
        << ", \"ModelState size mismatch with .o\");\n";
-    for (size_t i = 0;
-         i < mod.registers.size() && i < mod.state_layout.field_offsets.size();
-         i++) {
+    for (size_t i = 0, n = std::min(mod.registers.size(),
+                                    mod.state_layout.field_offsets.size());
+         i < n; i++) {
       os << "static_assert(offsetof(ModelState, "
          << z_ident(interner.str(mod.registers[i].name))
          << ") == " << mod.state_layout.field_offsets[i] << ", \"offset of "
