@@ -28,6 +28,7 @@
 #include <llvm/TargetParser/Host.h>
 #include <llvm/TargetParser/Triple.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <format>
 #include <string>
@@ -394,8 +395,7 @@ private:
         if (!vt || vt->isOpaque())
           continue;
         u64 sz = dl.getTypeAllocSize(vt).getFixedValue();
-        if (sz > max_bytes)
-          max_bytes = sz;
+        max_bytes = std::max(max_bytes, sz);
       }
     }
     if (max_bytes == 0)
