@@ -858,8 +858,7 @@ private:
       advance();
     // Skip until next decl
     skip_to_next_decl();
-    Decl *d = make_decl(DeclKind::Scattered);
-    return d;
+    return make_decl(DeclKind::Scattered);
   }
 
   Decl *parse_clause() {
@@ -870,8 +869,7 @@ private:
     // Skip the body — parse until a top-level keyword starts.
     skip_balanced_until([&] { return at_top_level_decl_start(); },
                         /*stop_on_unbalanced_close=*/false);
-    Decl *d = make_decl(DeclKind::Clause);
-    return d;
+    return make_decl(DeclKind::Clause);
   }
 
   // Convert a literal pattern into the equivalent literal expression.
@@ -967,8 +965,7 @@ private:
     if (!consume(TokKind::Equal)) {
       // Couldn't find `=`. Bail out as a no-op decl.
       skip_to_next_decl();
-      Decl *d = make_decl(DeclKind::Mapping);
-      return d;
+      return make_decl(DeclKind::Mapping);
     }
     expect(TokKind::LBrace);
     std::vector<MatchArm> arms;
@@ -1131,16 +1128,14 @@ private:
     // single non-decl-keyword token.
     if (!at(TokKind::Eof) && !at_top_level_decl_start())
       advance();
-    Decl *d = make_decl(DeclKind::Fixity);
-    return d;
+    return make_decl(DeclKind::Fixity);
   }
 
   Decl *parse_constraint_decl() {
     expect(TokKind::Kw_constraint);
     // constraint <constraint> ;  — skip until next top-level
     skip_to_next_decl();
-    Decl *d = make_decl(DeclKind::Constraint);
-    return d;
+    return make_decl(DeclKind::Constraint);
   }
 
   Decl *parse_include() {
@@ -1158,8 +1153,7 @@ private:
           advance();
       }
     }
-    Decl *d = make_decl(DeclKind::Include);
-    return d;
+    return make_decl(DeclKind::Include);
   }
 
   Decl *parse_option() {
