@@ -312,7 +312,6 @@ private:
     }
   };
 
-
   // The original (user-declared) return type of the function being
   // lowered. While inside a may-throw function this is the unwrapped
   // T, not the wrapped {T, payload, status} tuple — used by `throw`
@@ -1047,21 +1046,15 @@ private:
               std::vector<i64>(pt->set_vals, pt->set_vals + pt->n_set);
           continue;
         }
-        if (pt->kind == TypeNodeKind::Implicit && pt->width_nexp &&
-            pt->width_nexp->kind == NExpKind::Var &&
-            pt->width_nexp->name.valid()) {
-          auto bit = typevar_bindings_.find(pt->width_nexp->name.id);
-          if (bit != typevar_bindings_.end())
-            int_var_set_[nm] = {bit->second};
-        }
-        // Same single-element-set treatment for explicit numeric
-        // typevar params (`int('n)`, `atom('n)`, `range('n)`) when
-        // the typevar was bound from a literal-int call-site arg.
-        // Required for sail-x86's `read_far_pointer(os, m)` whose
-        // body slices `d['os - 1 .. 0]` and `d['os + 15 .. 'os]` —
-        // without the binding `os` reads through a runtime ValueId
-        // and eval_const_idx can't fold the slice.
-        if ((pt->kind == TypeNodeKind::IntLit ||
+        // Single-element-set treatment for both `implicit('n)` and
+        // explicit numeric typevar params (`int('n)`, `atom('n)`,
+        // `range('n)`) when the typevar was bound from a literal-int
+        // call-site arg. Required for sail-x86's `read_far_pointer(os,
+        // m)` whose body slices `d['os - 1 .. 0]` and `d['os + 15 ..
+        // 'os]` — without the binding `os` reads through a runtime
+        // ValueId and eval_const_idx can't fold the slice.
+        if ((pt->kind == TypeNodeKind::Implicit ||
+             pt->kind == TypeNodeKind::IntLit ||
              pt->kind == TypeNodeKind::Atom ||
              pt->kind == TypeNodeKind::Range) &&
             pt->width_nexp && pt->width_nexp->kind == NExpKind::Var &&
@@ -2540,8 +2533,7 @@ private:
         // Match the spec cache's mangled name. The seed pass enqueues
         // the backwards companion as `<name>$<param-mangle>`, so emitting
         // the bare `back` symbol here would call an undefined function.
-        std::string mangled =
-            cache_->mangle(interner_.str(back), {scrut_ty});
+        std::string mangled = cache_->mangle(interner_.str(back), {scrut_ty});
         ValueId v = emit_call(mangled, lhs_ty, {scrut});
         bind_pattern_locals(p->children[0], v, lhs_ty);
         return;
@@ -2998,7 +2990,8 @@ private:
       bool dispatch_via_overload = false;
       if (e->n_children == 2 && cur_in_overload_id_ != e->name.id) {
         auto it = overload_has_user_alt_.find(e->name.id);
-        dispatch_via_overload = it != overload_has_user_alt_.end() && it->second;
+        dispatch_via_overload =
+            it != overload_has_user_alt_.end() && it->second;
       }
       // Logical and / or (Sail's &&, ||): lower as bool binops.
       // We don't yet implement true short-circuit evaluation, but
