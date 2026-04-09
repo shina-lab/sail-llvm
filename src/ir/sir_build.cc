@@ -324,6 +324,12 @@ private:
   // the match expression.
   FunDef *cur_fd_ = nullptr;
   std::vector<SType> cur_params_;
+  // Optional pattern-binding map consulted by infer_body_return_type's
+  // Var case. Populated by the Match-handler fallback so a clause-merged
+  // arm body like `Leaf(n) => n` (where `n` is a constructor-pattern
+  // binding, not a function param) can resolve `n` to the union
+  // variant's payload type instead of falling through to Unit.
+  std::unordered_map<u32, SType> infer_local_binds_;
   // Stack of pending exception landings. Each entry is a (handler
   // basic block, payload alloca) pair. Pushed on entry to a `try`
   // body, popped on exit. When non-empty, an in-flight exception
@@ -337,6 +343,44 @@ private:
     ValueId payload_slot; // alloca pointer
   };
   std::vector<ExnLanding> exn_landing_stack_;
+
+  // Walk a Pattern and stash any var bindings into infer_local_binds_
+  // using the supplied scrutinee type. Lightweight pattern-binding
+  // helper used only by the Match-handler return-type fallback —
+  // doesn't emit any SIR. Recurses into Constructor children using
+  // the matched variant's payload types and into Tuple children using
+  // the scrutinee's element types.
+  void bind_pattern_for_inference(Pattern *pat, SType scrut_ty) {
+    if (!pat)
+      return;
+    if (pat->kind == PatKind::Var && pat->name.valid()) {
+      infer_local_binds_[pat->name.id] = scrut_ty;
+      return;
+    }
+    if (pat->kind == PatKind::Tuple && scrut_ty.k == SKind::Tuple) {
+      for (u32 i = 0; i < pat->n_children && i < scrut_ty.n_elems; i++)
+        bind_pattern_for_inference(pat->children[i], scrut_ty.elems[i]);
+      return;
+    }
+    if (pat->kind == PatKind::Constructor) {
+      auto *uvr = union_variant_for(pat->name.id);
+      if (!uvr)
+        return;
+      const std::vector<SType> *payload =
+          union_variant_payload(uvr->union_id, uvr->tag);
+      if (!payload)
+        return;
+      for (u32 i = 0; i < pat->n_children && i < payload->size(); i++)
+        bind_pattern_for_inference(pat->children[i], (*payload)[i]);
+      return;
+    }
+    if (pat->kind == PatKind::As) {
+      if (pat->name.valid())
+        infer_local_binds_[pat->name.id] = scrut_ty;
+      bind_pattern_for_inference(pat->inner, scrut_ty);
+      return;
+    }
+  }
 
   // Walk a function body and try to determine its result type without
   // actually lowering anything. Used so the Call instruction at the
@@ -358,6 +402,11 @@ private:
     case ExprKind::BitsLit:
       return st(SKind::FBits, 0);
     case ExprKind::Var: {
+      // Pattern-binding from a surrounding Match arm (populated by the
+      // Match-handler fallback in lower_expr).
+      if (auto bit = infer_local_binds_.find(body->name.id);
+          bit != infer_local_binds_.end())
+        return bit->second;
       // Look up the parameter index by name.
       for (u32 i = 0; i < fd->n_params && i < params.size(); i++) {
         if (fd->params[i]->name == body->name)
@@ -4781,9 +4830,19 @@ private:
       // Unit, no result slot is allocated, and each arm's value is
       // dropped on the join.
       if (result_ty.k == SKind::Unit && cur_fd_) {
+        // Infer the scrutinee type from the body without lowering, then
+        // walk each arm's pattern to populate `infer_local_binds_` with
+        // the pattern var → payload-type bindings. This lets a clause
+        // body like `Leaf(n) => n` resolve `n` to the Leaf payload type
+        // instead of bottoming out at Unit.
+        SType scrut_guess =
+            infer_body_return_type(e->body, cur_params_, cur_fd_);
         for (u32 i = 0; i < e->n_arms; i++) {
+          auto saved = infer_local_binds_;
+          bind_pattern_for_inference(e->arms[i].pat, scrut_guess);
           SType t =
               infer_body_return_type(e->arms[i].body, cur_params_, cur_fd_);
+          infer_local_binds_ = std::move(saved);
           if (t.k != SKind::Unit) {
             result_ty = t;
             break;
