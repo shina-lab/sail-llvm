@@ -718,19 +718,15 @@ private:
       // Try to walk the receiver type and look up the field.
       SType rt = infer_expr_type(e->value);
       if (rt.k == SKind::Tuple && rt.struct_name_id != 0) {
-        auto sit = prog_.structs.find(rt.struct_name_id);
-        if (sit != prog_.structs.end()) {
-          auto fi = sit->second.field_index.find(e->name.id);
-          if (fi != sit->second.field_index.end() && fi->second < rt.n_elems) {
+        if (const StructInfo *si = struct_info(rt.struct_name_id)) {
+          auto fi = si->field_index.find(e->name.id);
+          if (fi != si->field_index.end() && fi->second < rt.n_elems)
             return rt.elems[fi->second];
-          }
         }
       }
       // Bitfield field: produce a slice-width FBits.
-      auto bf = prog_.bitfield_field.find(e->name.id);
-      if (bf != prog_.bitfield_field.end()) {
-        return st(SKind::FBits, u32(bf->second.hi - bf->second.lo + 1));
-      }
+      if (auto *bf = bitfield_field(e->name.id))
+        return st(SKind::FBits, u32(bf->hi - bf->lo + 1));
       return st(SKind::Unit);
     }
     case ExprKind::Tuple: {
@@ -1246,6 +1242,24 @@ private:
     return &it->second;
   }
 
+  // Look up a struct by id; nullptr if it isn't registered.
+  const StructInfo *struct_info(u32 struct_id) const {
+    auto it = prog_.structs.find(struct_id);
+    if (it == prog_.structs.end())
+      return nullptr;
+    return &it->second;
+  }
+
+  // Look up a bitfield field accessor by name; nullptr if the name
+  // isn't a bitfield field.
+  const ElaboratedProgram::BitfieldFieldRange *
+  bitfield_field(u32 name_id) const {
+    auto it = prog_.bitfield_field.find(name_id);
+    if (it == prog_.bitfield_field.end())
+      return nullptr;
+    return &it->second;
+  }
+
   SType value_ty_for(ValueId v) {
     if (v == kInvalidValue)
       return st(SKind::Unit);
@@ -1662,10 +1676,10 @@ private:
       if (parent_ty.k != SKind::Tuple || parent_ty.struct_name_id == 0) {
         return kInvalidValue;
       }
-      auto si_it = prog_.structs.find(parent_ty.struct_name_id);
-      if (si_it == prog_.structs.end())
+      const StructInfo *si_p = struct_info(parent_ty.struct_name_id);
+      if (!si_p)
         return kInvalidValue;
-      const StructInfo &si = si_it->second;
+      const StructInfo &si = *si_p;
       auto fi = si.field_index.find(lhs->name.id);
       if (fi == si.field_index.end())
         return kInvalidValue;
@@ -2199,13 +2213,12 @@ private:
       // AND together the per-named-field matches. Look up each
       // pattern field's index in the struct registry and emit a
       // TupleField extract for it.
-      if (scrut_ty.k != SKind::Tuple || scrut_ty.struct_name_id == 0) {
+      if (scrut_ty.k != SKind::Tuple || scrut_ty.struct_name_id == 0)
         return emit_const_int(1, 1);
-      }
-      auto sit = prog_.structs.find(scrut_ty.struct_name_id);
-      if (sit == prog_.structs.end())
+      const StructInfo *si_p = struct_info(scrut_ty.struct_name_id);
+      if (!si_p)
         return emit_const_int(1, 1);
-      const StructInfo &si = sit->second;
+      const StructInfo &si = *si_p;
       ValueId acc = emit_const_int(1, 1);
       for (u32 i = 0; i < p->n_fields; i++) {
         auto fi = si.field_index.find(p->fields[i].name.id);
@@ -2336,12 +2349,10 @@ private:
     }
     if (p->kind == PatKind::Struct) {
       if (scrut_ty.k == SKind::Tuple && scrut_ty.struct_name_id != 0) {
-        auto sit = prog_.structs.find(scrut_ty.struct_name_id);
-        if (sit != prog_.structs.end()) {
-          const StructInfo &si = sit->second;
+        if (const StructInfo *si = struct_info(scrut_ty.struct_name_id)) {
           for (u32 i = 0; i < p->n_fields; i++) {
-            auto fi = si.field_index.find(p->fields[i].name.id);
-            if (fi == si.field_index.end())
+            auto fi = si->field_index.find(p->fields[i].name.id);
+            if (fi == si->field_index.end())
               continue;
             u32 idx = fi->second;
             SType ety = (idx < scrut_ty.n_elems) ? scrut_ty.elems[idx]
@@ -3887,10 +3898,9 @@ private:
           // because the only forms we care about here are direct
           // struct/union name references.
           if (let_ty->name.valid()) {
-            auto sit = prog_.structs.find(let_ty->name.id);
-            if (sit != prog_.structs.end()) {
+            if (const StructInfo *si = struct_info(let_ty->name.id)) {
               std::vector<SType> elems;
-              for (Type *ft : sit->second.field_types)
+              for (Type *ft : si->field_types)
                 elems.push_back(lower_type_into(out_, ft));
               SType st_t = out_->make_tuple_ty(std::move(elems));
               st_t.struct_name_id = let_ty->name.id;
@@ -4090,8 +4100,7 @@ private:
       // underlying bits(N) value (the bitfield IS its bits).
       if (lhs && lhs->kind == ExprKind::Field && lhs->value &&
           lhs->value->kind == ExprKind::Var) {
-        auto bf_it = prog_.bitfield_field.find(lhs->name.id);
-        if (bf_it != prog_.bitfield_field.end()) {
+        if (auto *bf = bitfield_field(lhs->name.id)) {
           VarSink sink = load_var_sink(lhs->value->name.id);
           if (!sink.ok)
             return kInvalidValue;
@@ -4099,8 +4108,7 @@ private:
           SType base_ty = sink.ty;
           if (base_ty.k != SKind::FBits)
             return kInvalidValue;
-          auto [hi, lo, _] = bf_it->second;
-          ValueId merged = splice_bits(base_val, base_ty, rhs, lo, hi);
+          ValueId merged = splice_bits(base_val, base_ty, rhs, bf->lo, bf->hi);
           store_var_sink(sink, merged, base_ty);
           return kInvalidValue;
         }
@@ -4378,12 +4386,7 @@ private:
           expected_ty_stack_.back().k == SKind::Tuple) {
         struct_id = expected_ty_stack_.back().struct_name_id;
       }
-      const StructInfo *si = nullptr;
-      if (struct_id != 0) {
-        auto it = prog_.structs.find(struct_id);
-        if (it != prog_.structs.end())
-          si = &it->second;
-      }
+      const StructInfo *si = struct_id ? struct_info(struct_id) : nullptr;
       // Fallback: identify the struct by its field set. Sema usually
       // already did this, but top-level register inits and similar
       // contexts where sema doesn't walk the expression body still
@@ -4546,10 +4549,10 @@ private:
         diag_.error(e->range.begin, "struct update on non-struct value");
         return base;
       }
-      auto it = prog_.structs.find(bt.struct_name_id);
-      if (it == prog_.structs.end())
+      const StructInfo *si_p = struct_info(bt.struct_name_id);
+      if (!si_p)
         return base;
-      const StructInfo &si = it->second;
+      const StructInfo &si = *si_p;
       // Extract every field, override the named ones.
       std::vector<ValueId> vals(si.field_names.size(), kInvalidValue);
       std::vector<SType> elem_tys;
@@ -4571,16 +4574,11 @@ private:
     case ExprKind::Field: {
       // Bitfield field access: if the field name is registered as
       // a bitfield field, lower as a slice of the receiver value.
-      {
-        auto bf_it = prog_.bitfield_field.find(e->name.id);
-        if (bf_it != prog_.bitfield_field.end()) {
-          ValueId v = lower_expr(e->value);
-          SType vt = value_ty_for(v);
-          if (vt.k == SKind::FBits) {
-            auto [hi, lo, _] = bf_it->second;
-            return emit_bits_slice(v, vt, u32(lo), u32(hi - lo + 1));
-          }
-        }
+      if (auto *bf = bitfield_field(e->name.id)) {
+        ValueId v = lower_expr(e->value);
+        SType vt = value_ty_for(v);
+        if (vt.k == SKind::FBits)
+          return emit_bits_slice(v, vt, u32(bf->lo), u32(bf->hi - bf->lo + 1));
       }
       // e.f — look up f in the struct registry by the value's struct id.
       ValueId v = lower_expr(e->value);
@@ -4591,10 +4589,10 @@ private:
         // when sema couldn't infer the receiver type.
         return emit_const_int(0);
       }
-      auto it = prog_.structs.find(vt.struct_name_id);
-      if (it == prog_.structs.end())
+      const StructInfo *si_p = struct_info(vt.struct_name_id);
+      if (!si_p)
         return emit_const_int(0);
-      const StructInfo &si = it->second;
+      const StructInfo &si = *si_p;
       auto fit = si.field_index.find(e->name.id);
       if (fit == si.field_index.end()) {
         // Field not registered for this struct (could be a union or
@@ -4613,14 +4611,12 @@ private:
       //   (Sail's `c[fname]` accessor; the alternative `c.fname`
       //   shape is handled by the ExprKind::Field path above.)
       if (e->idx_lo && !e->idx_hi && e->idx_lo->kind == ExprKind::Var) {
-        auto bf_it = prog_.bitfield_field.find(e->idx_lo->name.id);
-        if (bf_it != prog_.bitfield_field.end()) {
+        if (auto *bf = bitfield_field(e->idx_lo->name.id)) {
           ValueId v = lower_expr(e->value);
           SType vt = value_ty_for(v);
-          if (vt.k == SKind::FBits) {
-            auto [hi, lo, _] = bf_it->second;
-            return emit_bits_slice(v, vt, u32(lo), u32(hi - lo + 1));
-          }
+          if (vt.k == SKind::FBits)
+            return emit_bits_slice(v, vt, u32(bf->lo),
+                                   u32(bf->hi - bf->lo + 1));
         }
       }
       ValueId v = lower_expr(e->value);
