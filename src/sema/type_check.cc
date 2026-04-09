@@ -1485,7 +1485,7 @@ private:
       if (is_concrete(ann) && is_concrete(t) && !types_compatible(ann, t)) {
         diag_.error(p->range.begin,
                     "type annotation says {} but value has type {}",
-                    type_kind_name(ann), type_kind_name(t));
+                    type_name(ann), type_name(t));
       }
       if (p->inner)
         bind_pattern(p->inner, ann ? ann : t);
@@ -1745,12 +1745,10 @@ private:
     return false;
   }
 
-  // Human-readable label for a Type kind, used by diagnostics that
-  // print "expected X, got Y". Loses width info for Bits and
-  // identity for Tuple/Union, which is fine — the labels are
-  // surface-level enough that the user can match them against
-  // the type annotations they actually wrote.
-  static const char *type_kind_name(const Type *t) {
+  // Human-readable label for a Type, used by diagnostics that print
+  // "expected X, got Y". Includes the struct/union/enum name when
+  // available so the user sees "struct Point" instead of just "struct".
+  std::string type_name(const Type *t) {
     if (!t)
       return "<null>";
     switch (t->kind) {
@@ -1761,16 +1759,26 @@ private:
     case TypeKind::Bool:
       return "bool";
     case TypeKind::Int:
+      if (t->struct_name_id)
+        return std::format("enum '{}'", interner_.str(Symbol{t->struct_name_id}));
       return "int";
     case TypeKind::Bits:
+      if (t->width > 0)
+        return std::format("bits({})", t->width);
       return "bits";
     case TypeKind::String:
       return "string";
     case TypeKind::Tuple:
-      return t->struct_name_id != 0 ? "struct" : "tuple";
+      if (t->struct_name_id)
+        return std::format("struct '{}'",
+                           interner_.str(Symbol{t->struct_name_id}));
+      return "tuple";
     case TypeKind::Fn:
       return "function";
     case TypeKind::Union:
+      if (t->struct_name_id)
+        return std::format("union '{}'",
+                           interner_.str(Symbol{t->struct_name_id}));
       return "union";
     case TypeKind::Vector:
       return "vector";
@@ -2015,7 +2023,7 @@ private:
         // side to edit, not the `let` keyword.
         diag_.error(e->value->range.begin,
                     "let annotation says {} but value has type {}",
-                    type_kind_name(ann), type_kind_name(vt));
+                    type_name(ann), type_name(vt));
       }
       // A let pattern that's a bare literal (`let 5 = ...`) binds
       // nothing and only succeeds when the value happens to equal
@@ -2244,7 +2252,7 @@ private:
               diag_.error(f.value->range.begin,
                           "field '{}' on struct '{}' expects {}, got {}",
                           interner_.str(f.name), interner_.str(struct_sym),
-                          type_kind_name(field_ty), type_kind_name(vt));
+                          type_name(field_ty), type_name(vt));
             }
           }
         }
