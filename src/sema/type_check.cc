@@ -350,6 +350,91 @@ public:
         }
       }
     }
+    // Pass 3: effect inference. Decide which functions can let an
+    // exception escape upward to their caller, and stash the result
+    // on `out_->may_throw_funcs` for the SIR builder.
+    compute_may_throw();
+  }
+
+  // Walk an expression and collect (1) whether it has a directly visible
+  // `throw` and (2) the set of user-function names called from positions
+  // where their throws would still escape. A `try` whose first catch arm
+  // is a wildcard fully consumes any throw escaping its body, so we
+  // skip the body in that case (catch arms themselves still walk).
+  void walk_throws_collect(Expr *e, bool &direct,
+                           std::unordered_set<u32> &calls) {
+    if (!e)
+      return;
+    switch (e->kind) {
+    case ExprKind::Throw:
+      direct = true;
+      walk_throws_collect(e->value, direct, calls);
+      return;
+    case ExprKind::Try: {
+      bool consumes = (e->n_arms > 0 && e->arms[0].pat &&
+                       e->arms[0].pat->kind == PatKind::Wildcard);
+      if (!consumes)
+        walk_throws_collect(e->body, direct, calls);
+      for (u32 i = 0; i < e->n_arms; i++) {
+        walk_throws_collect(e->arms[i].guard, direct, calls);
+        walk_throws_collect(e->arms[i].body, direct, calls);
+      }
+      return;
+    }
+    case ExprKind::Call:
+      if (e->name.valid())
+        calls.insert(e->name.id);
+      break;
+    default:
+      break;
+    }
+    for (u32 i = 0; i < e->n_children; i++)
+      walk_throws_collect(e->children[i], direct, calls);
+    walk_throws_collect(e->cond, direct, calls);
+    walk_throws_collect(e->then_e, direct, calls);
+    walk_throws_collect(e->else_e, direct, calls);
+    walk_throws_collect(e->value, direct, calls);
+    walk_throws_collect(e->body, direct, calls);
+    for (u32 i = 0; i < e->n_arms; i++) {
+      walk_throws_collect(e->arms[i].guard, direct, calls);
+      walk_throws_collect(e->arms[i].body, direct, calls);
+    }
+    for (u32 i = 0; i < e->n_fields; i++)
+      walk_throws_collect(e->fields[i].value, direct, calls);
+    walk_throws_collect(e->idx_lo, direct, calls);
+    walk_throws_collect(e->idx_hi, direct, calls);
+    walk_throws_collect(e->iter_lo, direct, calls);
+    walk_throws_collect(e->iter_hi, direct, calls);
+    walk_throws_collect(e->iter_step, direct, calls);
+  }
+
+  void compute_may_throw() {
+    struct Info {
+      bool direct = false;
+      std::unordered_set<u32> calls;
+    };
+    std::unordered_map<u32, Info> info;
+    info.reserve(out_->functions.size());
+    auto &may_throw = out_->may_throw_funcs;
+    for (FunDef *fd : out_->functions) {
+      Info &i = info[fd->name.id];
+      walk_throws_collect(fd->body, i.direct, i.calls);
+      if (i.direct)
+        may_throw.insert(fd->name.id);
+    }
+    bool changed = true;
+    while (changed) {
+      changed = false;
+      for (const auto &kv : info) {
+        if (may_throw.contains(kv.first))
+          continue;
+        if (std::any_of(kv.second.calls.begin(), kv.second.calls.end(),
+                        [&](u32 callee) { return may_throw.contains(callee); })) {
+          may_throw.insert(kv.first);
+          changed = true;
+        }
+      }
+    }
   }
 
   // Group consecutive FunDefs by name when any of them originated

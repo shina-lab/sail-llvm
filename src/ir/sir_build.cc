@@ -13,7 +13,6 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 
 #include "ir/sir_specialize.h"
 #include "support/bits_lit.h"
@@ -74,8 +73,8 @@ public:
   Builder(const ElaboratedProgram &prog, Interner &interner, DiagEngine &diag,
           SModule *out)
       : prog_(prog), interner_(interner), diag_(diag), out_(out),
-        cache_(std::make_unique<SpecializationCache>(prog, interner, out,
-                                                     may_throw_funcs_)) {}
+        cache_(std::make_unique<SpecializationCache>(
+            prog, interner, out, prog.may_throw_funcs)) {}
 
   void build() {
     // Externs the runtime always provides.
@@ -149,11 +148,6 @@ public:
     for (FunDef *fd : prog_.functions)
       funcs_by_name_[fd->name.id] = fd;
 
-    // Determine which user functions may let an exception escape.
-    // Done before any specialization is queued so that enqueue_spec()
-    // can wrap each may-throw function's return type in {T, i64}.
-    compute_may_throw();
-
     // Emit a global per register.
     for (const auto &kv : prog_.registers) {
       SModule::Register r;
@@ -220,18 +214,11 @@ private:
   DiagEngine &diag_;
   SModule *out_;
 
-  // Set of FunDef name ids whose body can let an exception escape.
-  // Computed by `compute_may_throw()` before any specialization is queued.
-  // Declared early so the SpecializationCache (below) can hold a const
-  // reference to it — C++ initialises members in declaration order, and
-  // the cache needs `may_throw_funcs_` to exist when its constructor runs.
-  std::unordered_set<u32> may_throw_funcs_;
-
   // Monomorphisation engine. Owns the spec cache, the worklist, the
   // mangling helpers, and `signature_is_concrete`. Held by unique_ptr
-  // so the constructor body can pass `may_throw_funcs_` by reference
-  // without forward-declaring the class in this file. Constructed in
-  // the Builder constructor (initialiser list).
+  // so the constructor body can pass `prog_.may_throw_funcs` by
+  // reference without forward-declaring the class in this file.
+  // Constructed in the Builder constructor (initialiser list).
   std::unique_ptr<SpecializationCache> cache_;
 
   SFunction *cur_ = nullptr;
@@ -289,101 +276,6 @@ private:
     ValueId payload_slot; // alloca pointer
   };
   std::vector<ExnLanding> exn_landing_stack_;
-
-  // ---------- may-throw inference (AST level) ----------
-  //
-  // Walk every FunDef body and decide whether the function can let an
-  // exception escape upward to its caller. A function may throw if its
-  // body contains a `throw` expression OR a call to a may-throw user
-  // function, EXCLUDING any sub-expression enclosed by a `try` whose
-  // first catch arm is a wildcard pattern (a wildcard fully consumes
-  // the throw effect). Selective catches are conservatively treated
-  // as not consuming.
-  //
-  // We collect, for each function, (1) whether the body has a direct
-  // visible throw and (2) the set of user-function names called from
-  // visible positions, then propagate may-throw to fixpoint over the
-  // call graph.
-  void walk_throws_collect(Expr *e, bool &direct,
-                           std::unordered_set<u32> &calls) {
-    if (!e)
-      return;
-    switch (e->kind) {
-    case ExprKind::Throw:
-      direct = true;
-      walk_throws_collect(e->value, direct, calls);
-      return;
-    case ExprKind::Try: {
-      // A wildcard first arm consumes any throw escaping the body.
-      bool consumes = (e->n_arms > 0 && e->arms[0].pat &&
-                       e->arms[0].pat->kind == PatKind::Wildcard);
-      if (!consumes)
-        walk_throws_collect(e->body, direct, calls);
-      // Catch arms themselves can re-throw or call may-throw fns;
-      // those escapes do leave the surrounding Try.
-      for (u32 i = 0; i < e->n_arms; i++) {
-        walk_throws_collect(e->arms[i].guard, direct, calls);
-        walk_throws_collect(e->arms[i].body, direct, calls);
-      }
-      return;
-    }
-    case ExprKind::Call:
-      if (e->name.valid())
-        calls.insert(e->name.id);
-      // Fall through to walk arguments below.
-      break;
-    default:
-      break;
-    }
-    for (u32 i = 0; i < e->n_children; i++)
-      walk_throws_collect(e->children[i], direct, calls);
-    walk_throws_collect(e->cond, direct, calls);
-    walk_throws_collect(e->then_e, direct, calls);
-    walk_throws_collect(e->else_e, direct, calls);
-    walk_throws_collect(e->value, direct, calls);
-    walk_throws_collect(e->body, direct, calls);
-    for (u32 i = 0; i < e->n_arms; i++) {
-      walk_throws_collect(e->arms[i].guard, direct, calls);
-      walk_throws_collect(e->arms[i].body, direct, calls);
-    }
-    for (u32 i = 0; i < e->n_fields; i++)
-      walk_throws_collect(e->fields[i].value, direct, calls);
-    walk_throws_collect(e->idx_lo, direct, calls);
-    walk_throws_collect(e->idx_hi, direct, calls);
-    walk_throws_collect(e->iter_lo, direct, calls);
-    walk_throws_collect(e->iter_hi, direct, calls);
-    walk_throws_collect(e->iter_step, direct, calls);
-  }
-
-  void compute_may_throw() {
-    struct Info {
-      bool direct = false;
-      std::unordered_set<u32> calls;
-    };
-    std::unordered_map<u32, Info> info;
-    info.reserve(prog_.functions.size());
-    for (FunDef *fd : prog_.functions) {
-      Info &i = info[fd->name.id];
-      walk_throws_collect(fd->body, i.direct, i.calls);
-      if (i.direct)
-        may_throw_funcs_.insert(fd->name.id);
-    }
-    bool changed = true;
-    while (changed) {
-      changed = false;
-      for (const auto &kv : info) {
-        if (may_throw_funcs_.contains(kv.first))
-          continue;
-        if (std::any_of(kv.second.calls.begin(), kv.second.calls.end(),
-                        [&](u32 callee) {
-                          return may_throw_funcs_.contains(callee);
-                        })) {
-          may_throw_funcs_.insert(kv.first);
-          changed = true;
-        }
-      }
-    }
-  }
 
   // Walk a function body and try to determine its result type without
   // actually lowering anything. Used so the Call instruction at the
@@ -747,7 +639,7 @@ private:
           (sig && sig->kind == TypeNodeKind::Fn) ? sig->result : fd->return_ty;
       if (rt) {
         SType raw_ret = ret;
-        if (may_throw_funcs_.count(fd->name.id) && ret.k == SKind::Tuple &&
+        if (prog_.may_throw_funcs.count(fd->name.id) && ret.k == SKind::Tuple &&
             ret.n_elems == 3) {
           raw_ret = ret.elems[0];
         }
@@ -854,7 +746,7 @@ private:
     // If this function may throw, its return type was wrapped to
     // {T, payload, status} by enqueue_spec. Save the unwrapped (user)
     // T for body lowering and for the success-return tuple.
-    bool may_throw = may_throw_funcs_.count(fd->name.id) != 0;
+    bool may_throw = prog_.may_throw_funcs.count(fd->name.id) != 0;
     SType user_ret_ty = cur_->return_ty;
     exn_landing_stack_.clear();
     if (may_throw && cur_->return_ty.k == SKind::Tuple &&
@@ -3678,7 +3570,7 @@ private:
         //     branching, OR
         //   - inline an error return from the current function with
         //     the same payload.
-        if (may_throw_funcs_.count(callee_fd->name.id) &&
+        if (prog_.may_throw_funcs.count(callee_fd->name.id) &&
             ret_ty.k == SKind::Tuple && ret_ty.n_elems == 3) {
           SType user_ty = ret_ty.elems[0];
           ValueId value = emit_tuple_field(call_result, 0, user_ty);

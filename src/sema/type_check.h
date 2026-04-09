@@ -2,6 +2,7 @@
 #define SAIL_SEMA_TYPE_CHECK_H
 
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "ast/ast.h"
@@ -115,6 +116,14 @@ struct ElaboratedProgram {
   // Width annotation for the same constants when they were declared
   // with a `bits(N)` type. 0 means int (no specific width).
   std::unordered_map<u32, u32> let_const_width;
+  // Set of FunDef name ids whose body can let an exception escape to
+  // the caller. Computed by sema after function bodies are checked.
+  // A function may throw if its body contains a `throw` OR a call to
+  // a may-throw user function, EXCLUDING any sub-expression enclosed
+  // by a `try` whose first catch arm is a wildcard pattern (a wildcard
+  // fully consumes the throw effect). Selective catches are
+  // conservatively treated as not consuming.
+  std::unordered_set<u32> may_throw_funcs;
 };
 
 void type_check(const std::vector<File> &files, Arena &type_arena,
