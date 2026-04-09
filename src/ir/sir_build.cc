@@ -1613,6 +1613,28 @@ private:
     return &it->second;
   }
 
+  // Lower N expression children and emit a MakeTuple whose element
+  // types come from each lowered child's value type. `get_child(i)`
+  // is a callable that returns the i-th source Expr — used so the
+  // ExprKind::Tuple case (which has e->children) and the StructLit
+  // anonymous-tuple fallback (which has e->fields[i].value) can
+  // share a single emitter without forcing them through a common
+  // intermediate Expr-array shape.
+  template <typename GetChild>
+  ValueId build_anonymous_tuple(u32 n, GetChild get_child) {
+    std::vector<ValueId> vals;
+    std::vector<SType> elem_tys;
+    vals.reserve(n);
+    elem_tys.reserve(n);
+    for (u32 i = 0; i < n; i++) {
+      ValueId v = lower_expr(get_child(i));
+      vals.push_back(v);
+      elem_tys.push_back(value_ty_for(v));
+    }
+    SType tt = out_->make_tuple_ty(std::move(elem_tys));
+    return emit_op(IKind::MakeTuple, tt, std::move(vals));
+  }
+
   // Build a struct'd Tuple SType from a StructInfo + its name id.
   // Lowers each field type via lower_type_into and stamps the result
   // with the originating struct name so call sites can recognise it
@@ -4756,17 +4778,9 @@ private:
       }
       return kInvalidValue;
     }
-    case ExprKind::Tuple: {
-      std::vector<ValueId> vals;
-      std::vector<SType> elem_tys;
-      for (u32 i = 0; i < e->n_children; i++) {
-        ValueId v = lower_expr(e->children[i]);
-        vals.push_back(v);
-        elem_tys.push_back(value_ty_for(v));
-      }
-      SType tt = out_->make_tuple_ty(elem_tys);
-      return emit_op(IKind::MakeTuple, tt, vals);
-    }
+    case ExprKind::Tuple:
+      return build_anonymous_tuple(e->n_children,
+                                   [&](u32 i) { return e->children[i]; });
     case ExprKind::Vector: {
       // [e1, e2, ...] vector literal — produces a fixed-size vector.
       std::vector<ValueId> vals;
@@ -4819,15 +4833,8 @@ private:
       }
       if (!si) {
         // Fall back: build an anonymous tuple in source order.
-        std::vector<ValueId> vals;
-        std::vector<SType> elem_tys;
-        for (u32 i = 0; i < e->n_fields; i++) {
-          ValueId v = lower_expr(e->fields[i].value);
-          vals.push_back(v);
-          elem_tys.push_back(value_ty_for(v));
-        }
-        SType tt = out_->make_tuple_ty(elem_tys);
-        return emit_op(IKind::MakeTuple, tt, vals);
+        return build_anonymous_tuple(e->n_fields,
+                                     [&](u32 i) { return e->fields[i].value; });
       }
       // Reorder source fields by struct declaration index. For
       // each field, push the declared field type as the expected
