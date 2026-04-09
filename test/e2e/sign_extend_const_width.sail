@@ -8,7 +8,7 @@ default Order dec
 
 register R : int = 0
 
-val widen : (int, int) -> int
+val widen : (int, int) -> unit
 function widen(width, x) = {
   // sign_extend behavior depends on width
   if width == 8 then R = x + 1
