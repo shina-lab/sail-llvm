@@ -3713,25 +3713,47 @@ private:
               Expr **mut_children = const_cast<Expr **>(e->children);
               Expr *saved = mut_children[i];
 
-              emit_label(bb_then);
-              mut_children[i] = arg->then_e;
-              ValueId v_then = lower_expr(e);
-              SType result_ty = value_ty_for(v_then);
+              // Different literal arms can produce different result
+              // widths — e.g. `fetch(if os == 16 then 2 else 4)` gives
+              // a bits(16) then-arm and a bits(32) else-arm. The join
+              // slot has to be the wider type so neither side gets
+              // truncated. We don't know the types up front (each arm
+              // recursively lowers e with the literal substituted),
+              // so we lower the *bigger literal* first to get the
+              // wider type, then use it as the slot type for both
+              // branches. If the else arm's literal is larger, swap
+              // the conditional polarity so the wider side stays in
+              // the "then-block" position.
+              Expr *first_arm = arg->then_e;
+              Expr *second_arm = arg->else_e;
+              u32 bb_first = bb_then;
+              u32 bb_second = bb_else;
+              if (arg->else_e->int_val > arg->then_e->int_val) {
+                first_arm = arg->else_e;
+                second_arm = arg->then_e;
+                bb_first = bb_else;
+                bb_second = bb_then;
+              }
+
+              emit_label(bb_first);
+              mut_children[i] = first_arm;
+              ValueId v_first = lower_expr(e);
+              SType result_ty = value_ty_for(v_first);
               ValueId slot = (result_ty.k != SKind::Unit)
                                  ? emit_alloca(result_ty)
                                  : kInvalidValue;
               if (slot != kInvalidValue) {
-                v_then = coerce(v_then, result_ty);
-                emit_store(slot, v_then, result_ty);
+                v_first = coerce(v_first, result_ty);
+                emit_store(slot, v_first, result_ty);
               }
               emit_br(bb_join);
 
-              emit_label(bb_else);
-              mut_children[i] = arg->else_e;
-              ValueId v_else = lower_expr(e);
+              emit_label(bb_second);
+              mut_children[i] = second_arm;
+              ValueId v_second = lower_expr(e);
               if (slot != kInvalidValue) {
-                v_else = coerce(v_else, result_ty);
-                emit_store(slot, v_else, result_ty);
+                v_second = coerce(v_second, result_ty);
+                emit_store(slot, v_second, result_ty);
               }
               emit_br(bb_join);
 
