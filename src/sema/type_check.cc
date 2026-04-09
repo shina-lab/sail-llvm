@@ -2031,7 +2031,9 @@ private:
           vt->kind != TypeKind::Unknown && e->value &&
           e->value->kind != ExprKind::Call &&
           !types_compatible(ann, vt)) {
-        diag_.error(e->range.begin,
+        // Point at the value (the rhs) so the user knows which
+        // side to edit, not the `let` keyword.
+        diag_.error(e->value->range.begin,
                     "let annotation says {} but value has type {}",
                     type_kind_name(ann), type_kind_name(vt));
       }
@@ -2260,7 +2262,10 @@ private:
                 f.value->kind != ExprKind::Call &&
                 !types_compatible(field_ty, vt)) {
               Symbol struct_sym{st_t->struct_name_id};
-              diag_.error(e->range.begin,
+              // Point at the bad value rather than the surrounding
+              // `{ ... }` so the caret lands where the user has to
+              // edit.
+              diag_.error(f.value->range.begin,
                           "field '{}' on struct '{}' expects {}, got {}",
                           interner_.str(f.name), interner_.str(struct_sym),
                           type_kind_name(field_ty), type_kind_name(vt));

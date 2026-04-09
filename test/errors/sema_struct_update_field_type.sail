@@ -13,4 +13,4 @@ function main() -> unit = {
 }
 
 // EXPECT-ERROR:
-// sema_struct_update_field_type.sail:11:9: error: field 'balance' on struct 'Account' expects int, got string
+// sema_struct_update_field_type.sail:11:30: error: field 'balance' on struct 'Account' expects int, got string

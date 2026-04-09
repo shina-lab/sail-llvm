@@ -9,4 +9,4 @@ function main() -> unit = {
 }
 
 // EXPECT-ERROR:
-// sema_typed_pattern_mismatch.sail:7:3: error: let annotation says int but value has type string
+// sema_typed_pattern_mismatch.sail:7:17: error: let annotation says int but value has type string
