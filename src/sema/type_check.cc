@@ -1142,8 +1142,20 @@ private:
     }
     for (u32 i = 0; i < fd->n_params; i++) {
       Type *pt = (i < n_pt && pt_list) ? pt_list[i] : unknown();
-      if (fd->params[i]->name.valid())
-        locals_[fd->params[i]->name.id] = pt;
+      Symbol pn = fd->params[i]->name;
+      if (pn.valid()) {
+        // Reject a duplicate parameter name within the same signature.
+        // The second binding would silently shadow the first in
+        // locals_, so a typo'd `function f(x : int, x : int)` was
+        // previously equivalent to `function f(_ : int, x : int)` and
+        // half the body would resolve to the wrong parameter.
+        if (locals_.contains(pn.id)) {
+          diag_.error(fd->body ? fd->body->range.begin : SourceLoc{},
+                      "duplicate parameter '{}' in function '{}'",
+                      interner_.str(pn), interner_.str(fd->name));
+        }
+        locals_[pn.id] = pt;
+      }
     }
     Type *body_t = check_expr(fd->body);
     // If the function's declared return is Unknown but the body
