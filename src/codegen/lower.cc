@@ -270,6 +270,13 @@ private:
   // stateless C runtime helpers and are NOT in this set, so the call
   // lowering knows whether to prepend the current state pointer.
   std::unordered_set<std::string> takes_state_;
+  // Functions whose return type is a struct with >2 elements. These
+  // use an explicit output-pointer parameter (sret) instead of
+  // returning the struct by value, because LLVM's first-class
+  // aggregate return convention disagrees with the C ABI for >2-
+  // element structs. Using sret is target-independent and avoids
+  // platform-specific ABI packing.
+  std::unordered_set<std::string> sret_fns_;
 
   // The %ModelState LLVM struct type, built once at the top of run()
   // from module_.registers. Sail registers are lowered to fields of
@@ -284,6 +291,9 @@ private:
   // a `ptr` to the caller's ModelState. RegLoad/RegStore and Call (for
   // sail-to-sail edges) read it. Reset on every emit_function entry.
   llvm::Value *cur_state_arg_ = nullptr;
+  // For sret functions: pointer to the output struct. Set by
+  // emit_function from the first LLVM argument.
+  llvm::Value *cur_sret_ptr_ = nullptr;
 
   // Per-function value table. ValueIds are dense (0..n) within a
   // function, so use parallel vectors instead of unordered_maps.
@@ -799,26 +809,49 @@ private:
   // pow2, ...) are not. Lazy callees default to state-taking — they
   // are by definition Sail callees that just weren't pre-declared,
   // since every C extern goes through declare_externs.
+  // A struct return needs sret when it has more than 2 elements,
+  // because LLVM's first-class aggregate return convention disagrees
+  // with the C calling convention for >2-element structs on most
+  // targets.
+  bool needs_sret(SType ret_ty) {
+    return ret_ty.k == SKind::Tuple && ret_ty.n_elems > 2;
+  }
+
   llvm::Function *declare_fn(const std::string &name,
                              const std::vector<SType> &param_tys, SType ret_ty,
                              bool with_state) {
     auto it = fn_table_.find(name);
     if (it != fn_table_.end())
       return it->second;
+
+    bool use_sret = needs_sret(ret_ty);
+
     std::vector<llvm::Type *> params;
-    params.reserve(param_tys.size() + (with_state ? 1 : 0));
+    params.reserve(param_tys.size() + (with_state ? 1 : 0) +
+                   (use_sret ? 1 : 0));
+    // sret pointer comes first (before state)
+    if (use_sret)
+      params.push_back(llvm::PointerType::getUnqual(*ctx_));
     if (with_state)
       params.push_back(llvm::PointerType::getUnqual(*ctx_));
     for (const SType &p : param_tys)
       params.push_back(value_llvm_type(p));
-    auto *fty = llvm::FunctionType::get(llvm_type(ret_ty), params,
-                                        /*isVarArg=*/false);
+
+    llvm::Type *ll_ret =
+        use_sret ? llvm::Type::getVoidTy(*ctx_) : llvm_type(ret_ty);
+    auto *fty = llvm::FunctionType::get(ll_ret, params, /*isVarArg=*/false);
     auto *fn = llvm::Function::Create(fty, llvm::GlobalValue::ExternalLinkage,
                                       name, mod_.get());
+    if (use_sret)
+      fn->addParamAttr(0, llvm::Attribute::get(
+                              *ctx_, llvm::Attribute::StructRet,
+                              llvm_type(ret_ty)));
     fn_table_[name] = fn;
     func_return_ty_[name] = ret_ty;
     if (with_state)
       takes_state_.insert(name);
+    if (use_sret)
+      sret_fns_.insert(name);
     return fn;
   }
 
@@ -933,15 +966,20 @@ private:
     auto *entry = llvm::BasicBlock::Create(*ctx_, "entry", F);
     llvm::IRBuilder<> b(entry);
 
-    // Bind parameters: every Sail function takes a ModelState* as its
-    // first LLVM argument (added by declare_fn with with_state=true).
-    // The remaining LLVM args correspond to SIR ValueIds 0..N-1, in
-    // order. Stash the state pointer on cur_state_arg_ so RegLoad/
-    // RegStore lowering can issue GEPs through it.
+    // Bind parameters. The argument order is:
+    //   [sret_ptr], state_ptr, sir_param_0, sir_param_1, ...
+    // sret_ptr is present only for functions in sret_fns_.
+    bool fn_is_sret = sret_fns_.contains(name);
+    cur_sret_ptr_ = nullptr;
     cur_state_arg_ = nullptr;
     {
       auto arg_it = F->args().begin();
       auto arg_end = F->args().end();
+      if (fn_is_sret && arg_it != arg_end) {
+        cur_sret_ptr_ = &*arg_it;
+        cur_sret_ptr_->setName("sret");
+        ++arg_it;
+      }
       if (arg_it != arg_end) {
         cur_state_arg_ = &*arg_it;
         cur_state_arg_->setName("state");
@@ -1149,10 +1187,25 @@ private:
       // Stateless C externs (runtime helpers + user-provided extern
       // val implementations) get the SIR args verbatim.
       bool prepend_state = takes_state_.contains(callee);
-      unsigned param_offset = prepend_state ? 1 : 0;
+      bool callee_sret = sret_fns_.contains(callee);
+      unsigned param_offset =
+          (callee_sret ? 1 : 0) + (prepend_state ? 1 : 0);
+
+      // For sret callees, allocate a local buffer for the return struct.
+      llvm::AllocaInst *sret_alloca = nullptr;
+      if (callee_sret) {
+        auto frt = func_return_ty_.find(callee);
+        llvm::Type *sret_ty =
+            frt != func_return_ty_.end()
+                ? llvm_type(frt->second)
+                : llvm::StructType::get(*ctx_); // fallback
+        sret_alloca = b.CreateAlloca(sret_ty);
+      }
 
       std::vector<llvm::Value *> args;
       args.reserve(i.args.size() + param_offset);
+      if (callee_sret)
+        args.push_back(sret_alloca);
       if (prepend_state)
         args.push_back(cur_state_arg_);
       for (size_t k = 0; k < i.args.size(); k++) {
@@ -1161,8 +1214,6 @@ private:
         if (!fty->isVarArg() && fty_idx < fty->getNumParams()) {
           want = fty->getParamType(fty_idx);
         } else {
-          // Varargs slot or unknown — pick the value's apparent type
-          // from sty_, then promote i1→i32 to mimic C calling.
           want = value_llvm_type(sty_for(i.args[k]));
           if (want->isIntegerTy(1)) {
             want = int_ty(32);
@@ -1171,9 +1222,18 @@ private:
         args.push_back(val_at(b, i.args[k], want));
       }
       llvm::Value *r = b.CreateCall(callee_fn, args);
-      if (!fty->getReturnType()->isVoidTy()) {
+      if (callee_sret) {
+        // Load the result from the sret buffer.
+        auto frt = func_return_ty_.find(callee);
+        llvm::Type *sret_ty =
+            frt != func_return_ty_.end()
+                ? llvm_type(frt->second)
+                : llvm::StructType::get(*ctx_);
+        value_map_[i.result] = b.CreateLoad(sret_ty, sret_alloca);
+        if (frt != func_return_ty_.end())
+          sty_[i.result] = frt->second;
+      } else if (!fty->getReturnType()->isVoidTy()) {
         value_map_[i.result] = r;
-        // Update sty_ to whatever we know the function actually returns.
         auto frt = func_return_ty_.find(callee);
         if (frt != func_return_ty_.end())
           sty_[i.result] = frt->second;
@@ -1181,6 +1241,17 @@ private:
       break;
     }
     case IKind::Ret: {
+      // sret: store through the output pointer and return void.
+      if (cur_sret_ptr_) {
+        llvm::Type *sret_ty = llvm_type(fn.return_ty);
+        if (!i.args.empty()) {
+          llvm::Value *v = val_for(i.args[0], sret_ty);
+          v = coerce_aggregate(b, v, sret_ty);
+          b.CreateStore(v, cur_sret_ptr_);
+        }
+        b.CreateRetVoid();
+        break;
+      }
       if (fn.return_ty.k == SKind::Unit) {
         b.CreateRetVoid();
         break;
@@ -1191,9 +1262,6 @@ private:
         break;
       }
       llvm::Value *v = val_for(i.args[0], rt);
-      // Aggregate returns require an exact type match — otherwise the
-      // text emitter would produce ill-typed IR — so substitute an
-      // undef of the declared return type when the SSA value drifted.
       if (rt->isStructTy() || rt->isArrayTy()) {
         b.CreateRet(coerce_aggregate(b, v, rt));
       } else if (rt->isPointerTy()) {

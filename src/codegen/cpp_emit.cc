@@ -1105,6 +1105,7 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
     std::string ret_cpp;    // C++ return type text
     size_t arity = 0;
     bool is_extern = false;
+    bool sret = false;      // uses output pointer for struct return
   };
   std::vector<WrapEntry> functions;
   std::vector<WrapEntry> externs;
@@ -1133,22 +1134,26 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
     out_entry->ret_cpp = std::move(ret_cpp);
     out_entry->arity = params.size();
     out_entry->is_extern = is_extern;
+    out_entry->sret = ret.k == SKind::Tuple && ret.n_elems > 2;
     return true;
   };
 
   auto emit_extern_forward = [&](const WrapEntry &e,
                                  const std::vector<SType> &params) {
     std::string param_list;
-    // For Sail functions: forward declares the .o callee. The
-    // wrapper passes `state` to it, so the signature includes the
-    // state pointer. For Sail externs: this same forward declaration
-    // is also the symbol the .o calls back into — so we still want
-    // the state pointer first. (See the reverse-trampoline body
-    // below for the per-extern definition.)
     render_param_list(params, state_qual, &param_list, &mod, &interner,
                       &anon_tuples_w);
-    os << "  " << e.ret_cpp << " " << e.forward_id << "(" << param_list
-       << ") asm(\"" << e.symbol << "\");\n";
+    if (e.sret) {
+      // sret: void fn(ret_type *out, state, params...) asm("symbol");
+      std::string sret_param = e.ret_cpp + " *__sret";
+      if (!param_list.empty())
+        sret_param += ", ";
+      os << "  void " << e.forward_id << "(" << sret_param << param_list
+         << ") asm(\"" << e.symbol << "\");\n";
+    } else {
+      os << "  " << e.ret_cpp << " " << e.forward_id << "(" << param_list
+         << ") asm(\"" << e.symbol << "\");\n";
+    }
   };
 
   for (const auto &fn : mod.functions) {
@@ -1231,12 +1236,21 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
     // OCaml Sail's `unit` is a typedef for int with value 0, so we
     // always `return` from the forward — the void case doesn't
     // arise (Sail unit returns flow through the typedef).
-    std::string call_args = "static_cast<" + state_ptr + ">(this)";
+    std::string call_args;
+    if (e.sret)
+      call_args = "&__result, ";
+    call_args += "static_cast<" + state_ptr + ">(this)";
     for (size_t i = 0; i < e.arity; i++) {
       call_args += ", arg";
       call_args += std::to_string(i);
     }
-    os << "  return " << e.forward_id << "(" << call_args << ");\n";
+    if (e.sret) {
+      os << "  " << e.ret_cpp << " __result = {};\n";
+      os << "  " << e.forward_id << "(" << call_args << ");\n";
+      os << "  return __result;\n";
+    } else {
+      os << "  return " << e.forward_id << "(" << call_args << ");\n";
+    }
     os << "}\n";
     os << "\n";
   }
