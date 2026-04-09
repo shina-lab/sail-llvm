@@ -9,6 +9,7 @@
 # test is built through the extern runner that links the C harness in.
 
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/e2e)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/errors)
 
 # add_e2e_test(<name> [EXTRA_C <c-file>] [RUNNER <cmake-script>])
 #
@@ -54,6 +55,31 @@ foreach(_src IN LISTS _e2e_sail)
   else()
     add_e2e_test(${_name})
   endif()
+endforeach()
+
+# Expected-error tests. Each .sail file in errors/ is compiled with
+# sailc and required to fail; its `// EXPECT-ERROR:` block lists stderr
+# substrings that must appear in order. See run_error.cmake for the
+# matching rules. Add a new diagnostic test by dropping a file into
+# errors/ — the glob below picks it up automatically.
+function(add_error_test name)
+  add_test(NAME error_${name}
+    COMMAND ${CMAKE_COMMAND}
+      -DSAILC=$<TARGET_FILE:sailc>
+      -DRT=$<TARGET_FILE:sail_llvm_rt>
+      -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/errors/${name}.sail
+      -DOUT=${CMAKE_CURRENT_BINARY_DIR}/errors/${name}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_error.cmake)
+endfunction()
+
+file(GLOB _error_sail
+     CONFIGURE_DEPENDS
+     RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/errors
+     ${CMAKE_CURRENT_SOURCE_DIR}/errors/*.sail)
+list(SORT _error_sail)
+foreach(_src IN LISTS _error_sail)
+  get_filename_component(_name ${_src} NAME_WE)
+  add_error_test(${_name})
 endforeach()
 
 # Self-contained C-harness test: a Sail function constructs a struct and
