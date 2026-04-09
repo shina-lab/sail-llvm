@@ -3631,12 +3631,14 @@ private:
             // constant for this branch.
             locals_[binding_name_id] = const_v;
             int_var_set_[binding_name_id] = {vals[k]};
+            local_const_int_[binding_name_id] = vals[k];
             // Also bind the bare-name alias for an apostrophe-spelled
             // pattern (`let 'os = ...` is referenced as both `os` and
             // `'os`).
             if (alias_name_id != binding_name_id && alias_name_id != 0) {
               locals_[alias_name_id] = const_v;
               int_var_set_[alias_name_id] = {vals[k]};
+              local_const_int_[alias_name_id] = vals[k];
             }
           } else {
             // Replica is keyed on an existing in-set var: narrow
@@ -4109,6 +4111,17 @@ private:
         u32 target_w = 0;
         if (width_child && width_child->kind == ExprKind::IntLit) {
           target_w = u32(width_child->int_val);
+        } else if (width_child && width_child->kind == ExprKind::Var &&
+                   width_child->name.valid()) {
+          auto ci = local_const_int_.find(width_child->name.id);
+          if (ci != local_const_int_.end() && ci->second > 0)
+            target_w = u32(ci->second);
+          else {
+            auto si = int_var_set_.find(width_child->name.id);
+            if (si != int_var_set_.end() && si->second.size() == 1 &&
+                si->second[0] > 0)
+              target_w = u32(si->second[0]);
+          }
         }
         if (target_w == 0) {
           SType tt = sema_ty(e);
