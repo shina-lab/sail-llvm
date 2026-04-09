@@ -3444,12 +3444,28 @@ private:
         b = coerce(b, common);
         return emit_op(*cmp_k, st(SKind::Bool), {a, b});
       }
-      // Unary built-ins
-      if (name == "neg" && e->n_children == 1) {
+      // Unary built-ins. When the program declares a user function
+      // with the same name AND the call arg's sema type isn't an
+      // int / bits, fall through to the user-call path so a Sail
+      // program that defines `function neg(true) = false; function
+      // neg(false) = true` calls the user version instead of being
+      // silently rewritten to integer negation. Inside helpers like
+      // `function int_neg(n : int) = -n` the parser desugars the
+      // unary minus into `neg(n)` and the builtin still wins because
+      // the arg's sema type IS int.
+      auto sema_arg_is_numeric = [&](Expr *arg) {
+        if (!arg || !arg->type)
+          return true; // unknown -> assume numeric, keep builtin
+        const Type *t = static_cast<const Type *>(arg->type);
+        return t->kind == TypeKind::Int || t->kind == TypeKind::Bits;
+      };
+      if (name == "neg" && e->n_children == 1 &&
+          (!user_function(e->name.id) || sema_arg_is_numeric(e->children[0]))) {
         ValueId x = lower_expr(e->children[0]);
         return emit_op(IKind::Neg, st(SKind::FInt, 64), {x});
       }
-      if ((name == "not" || name == "not_bool") && e->n_children == 1) {
+      if ((name == "not" || name == "not_bool") && e->n_children == 1 &&
+          (!user_function(e->name.id) || sema_arg_is_numeric(e->children[0]))) {
         ValueId x = lower_expr(e->children[0]);
         x = coerce(x, st(SKind::Bool));
         return emit_op(IKind::Not, st(SKind::Bool), {x});
