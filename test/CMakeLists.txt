@@ -220,6 +220,7 @@ add_class_api_test(bits)
 add_class_api_test(string_concat)
 add_class_api_test(ackermann)
 add_class_api_test(checksum)
+add_class_api_test(register_array_init)
 
 # Sail-x86 smoke tests. After Phase 1's state-pointer refactor the
 # harnesses (test/sail_x86/main*.c) reach into the per-instance

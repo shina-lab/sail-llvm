@@ -71,13 +71,48 @@ bool cpp_type_for(const SType &t, std::string *out) {
 // type. For shapes the simple mapper can't handle yet we fall back
 // to int64_t so the field is at least size-correct for the common
 // case; the LLVM struct that sailc emits is the source of truth for
-// layout, and Phase 4/5 will replace this with explicit C++ struct
-// definitions for tuples/unions/etc.
+// layout, and follow-up iterations replace this with explicit C++
+// struct definitions for tuples/unions/etc.
 std::string cpp_field_type_for(const SType &t) {
   std::string s;
   if (cpp_type_for(t, &s))
     return s;
   return "int64_t";
+}
+
+// Render a single ModelState field declaration as
+// `<type_prefix> <name><array_suffix>`. Walks any number of
+// nested SKind::Vector wrappers off the type, accumulating
+// `[N]` suffixes — `vector(16, bits(64))` becomes
+// `uint64_t name[16]`, `vector(6, vector(4, bits(8)))` becomes
+// `uint8_t name[6][4]`. The innermost element type is mapped
+// through cpp_field_type_for so scalar fallbacks still apply.
+//
+// LLVM lowers `vector(N, T)` as `[N x <T>]`, which on x86-64 has
+// the same size and alignment as the corresponding C++ array.
+// The Iter 1 layout asserts catch any drift if that ever stops
+// being true (e.g. if a future LLVM picks a different vector ABI).
+std::string render_field_decl(const SType &t, std::string_view name) {
+  std::string suffix;
+  const SType *cur = &t;
+  while (cur->k == SKind::Vector) {
+    suffix += "[";
+    suffix += std::to_string(cur->width);
+    suffix += "]";
+    if (cur->n_elems == 0 || !cur->elems)
+      break;
+    cur = &cur->elems[0];
+  }
+  std::string type_prefix = cpp_field_type_for(*cur);
+  std::string out = type_prefix;
+  out += ' ';
+  out += std::string(name);
+  out += suffix;
+  // Arrays can't be `= {}` zero-initialised at the field
+  // declaration level in pre-C++20 syntax, but they can in C++20+
+  // via `= {}`. Both produce a value-initialized aggregate.
+  out += " = {}";
+  return out;
 }
 
 // Render a Sail name through OCaml-Sail zencode for use as the
@@ -170,8 +205,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "// `ModelState *` passed as every Sail function's first arg.\n";
   os << "struct ModelState {\n";
   for (const auto &r : mod.registers) {
-    os << "  " << cpp_field_type_for(r.ty) << " "
-       << z_ident(interner.str(r.name)) << " = {};\n";
+    os << "  " << render_field_decl(r.ty, z_ident(interner.str(r.name)))
+       << ";\n";
   }
   if (mod.registers.empty()) {
     // Keep the struct non-empty so its size matches LLVM's 1-byte

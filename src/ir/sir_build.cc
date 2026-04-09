@@ -250,13 +250,15 @@ public:
                          SType ret, const std::string &mangled) {
       build_specialization(fd, params, ret, mangled);
     });
-    // If any register declared an initializer, emit a
-    // `sail_register_init` function that performs the stores. The
-    // C runtime calls this before sail_main(), and a weak no-op
-    // definition exists in rt_main.c so it links even if the SIR
-    // builder doesn't emit one.
-    if (!prog_.register_init.empty())
-      emit_register_init();
+    // Always emit `sail_register_init`. When no registers declared
+    // an initializer the function is an empty unit-returning stub,
+    // but the wrapper-emit pass downstream still wants the symbol
+    // on the SModule's function list so the generated C++ class
+    // gets a `zsail_register_init()` method users can call before
+    // `zmain()`. Without that the C++ class API would have to
+    // distinguish "this Sail program has init" from "this one
+    // doesn't" — leakier than just emitting an unconditional stub.
+    emit_register_init();
   }
 
   void emit_register_init() {

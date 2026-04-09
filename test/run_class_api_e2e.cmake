@@ -38,6 +38,11 @@ file(WRITE ${OUTDIR}/test_main.cpp "
 #include \"${CLASS_NAME}.h\"
 int main() {
   ${NAMESPACE}::${CLASS_NAME} m;
+  // Sail's `register R = E` initializers compile into a generated
+  // sail_register_init function. The standalone runtime calls it
+  // through rt_main; the class API has to do the same explicitly
+  // so registers come up holding their declared initial values.
+  m.zsail_register_init();
   m.zmain();
   return 0;
 }
