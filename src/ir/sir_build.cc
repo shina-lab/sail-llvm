@@ -4078,6 +4078,21 @@ private:
               vt.k != SKind::Tuple) {
             vt = expected_param_tys[i];
           }
+          // If the callee declares a narrower bits param than the
+          // lowered arg (e.g. `function f(b : bits(5))` called with
+          // `f(0x02)` where the literal lowered to bits(8)), coerce
+          // the arg to the declared width and update the spec key
+          // type. Without this the spec gets specialised on the
+          // wider arg type, the body's `a @ b` produces a wider
+          // intermediate, and the declared narrower return type
+          // gets a wrong-width truncation at the SIR level.
+          if (i < expected_param_tys.size() &&
+              expected_param_tys[i].k == SKind::FBits &&
+              expected_param_tys[i].width > 0 && vt.k == SKind::FBits &&
+              vt.width > expected_param_tys[i].width) {
+            v = coerce(v, expected_param_tys[i]);
+            vt = expected_param_tys[i];
+          }
           args.push_back(v);
           arg_tys.push_back(vt);
         }
