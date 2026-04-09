@@ -2,29 +2,53 @@
 
 #include "codegen/mangle.h"
 
+#include <functional>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace sail {
 
 namespace {
 
+// Render a Sail struct name through the OCaml-Sail z-encoding.
+// Used both when declaring the struct and when referring to it
+// from a field type. Wraps zencode() so callers stay concise.
+std::string struct_cpp_name(std::string_view raw) { return zencode(raw); }
+
 // Map a SIR type to the C++ type used in the generated header.
 //
-// Phase 3 supports the scalar shapes that the test corpus needs:
-// Unit, Bool, Str, FInt, and FBits up to 64 bits. Wider FBits and
-// the aggregate kinds (Tuple/Vector/Union/List) lower to a sentinel
-// "void *" — functions that touch them get skipped at the
-// declaration site so the header stays well-formed. Phase 4 / 5
-// will expand this to the full type surface as the sail-x86 corpus
-// demands.
+// Supports the scalar shapes (Unit, Bool, Str, FInt, FBits ≤ 64,
+// FBits > 64 via _BitInt) plus named Sail record types (struct
+// definitions registered in `mod.struct_info`). The aggregate
+// kinds Vector / Tuple-anon / Union / List that the wrapper
+// pass doesn't yet declare lower to a sentinel "void *" — the
+// caller skips the declaration with a TODO marker. Iters 5-7
+// fill the remaining shapes in.
 //
-// Returns true if the type is fully supported (callers should keep
-// the surrounding declaration); false otherwise (callers should
-// skip the declaration with a // TODO comment).
-bool cpp_type_for(const SType &t, std::string *out) {
+// Returns true if the type is fully supported (caller keeps the
+// surrounding declaration); false otherwise.
+//
+// Takes the SModule by const-pointer so the named-struct lookup
+// can resolve `SType::struct_name_id` against `mod.struct_info`.
+// Pass nullptr for contexts that don't have a module handy
+// (e.g. unit tests).
+bool cpp_type_for(const SType &t, const SModule *mod, const Interner *interner,
+                  std::string *out);
+
+// Backwards-compatible single-arg overload that doesn't try to
+// resolve struct types. Kept so the existing callers below don't
+// all need updating in one go; they upgrade to the SModule-aware
+// path lazily.
+inline bool cpp_type_for(const SType &t, std::string *out) {
+  return cpp_type_for(t, nullptr, nullptr, out);
+}
+
+bool cpp_type_for(const SType &t, const SModule *mod, const Interner *interner,
+                  std::string *out) {
   switch (t.k) {
   case SKind::Unit:
     *out = "unit";
@@ -67,6 +91,21 @@ bool cpp_type_for(const SType &t, std::string *out) {
       *out = std::string("unsigned _BitInt(") + std::to_string(t.width) + ")";
     return true;
   case SKind::Tuple:
+    // Named Sail record types carry their source name id on
+    // SType::struct_name_id. When that's set and we have access
+    // to the SModule's struct_info table, render the field's
+    // type as the matching C++ struct name (z-encoded). Anonymous
+    // tuples (struct_name_id == 0) and named tuples that aren't
+    // in struct_info fall through to the unsupported sentinel.
+    if (t.struct_name_id != 0 && mod && interner) {
+      auto it = mod->struct_info.find(t.struct_name_id);
+      if (it != mod->struct_info.end()) {
+        *out = struct_cpp_name(interner->str(Symbol{t.struct_name_id}));
+        return true;
+      }
+    }
+    *out = "void *";
+    return false;
   case SKind::Vector:
   case SKind::Union:
   case SKind::List:
@@ -84,9 +123,10 @@ bool cpp_type_for(const SType &t, std::string *out) {
 // case; the LLVM struct that sailc emits is the source of truth for
 // layout, and follow-up iterations replace this with explicit C++
 // struct definitions for tuples/unions/etc.
-std::string cpp_field_type_for(const SType &t) {
+std::string cpp_field_type_for(const SType &t, const SModule *mod,
+                               const Interner *interner) {
   std::string s;
-  if (cpp_type_for(t, &s))
+  if (cpp_type_for(t, mod, interner, &s))
     return s;
   return "int64_t";
 }
@@ -103,7 +143,8 @@ std::string cpp_field_type_for(const SType &t) {
 // the same size and alignment as the corresponding C++ array.
 // The Iter 1 layout asserts catch any drift if that ever stops
 // being true (e.g. if a future LLVM picks a different vector ABI).
-std::string render_field_decl(const SType &t, std::string_view name) {
+std::string render_field_decl(const SType &t, std::string_view name,
+                              const SModule *mod, const Interner *interner) {
   std::string suffix;
   const SType *cur = &t;
   while (cur->k == SKind::Vector) {
@@ -114,7 +155,7 @@ std::string render_field_decl(const SType &t, std::string_view name) {
       break;
     cur = &cur->elems[0];
   }
-  std::string type_prefix = cpp_field_type_for(*cur);
+  std::string type_prefix = cpp_field_type_for(*cur, mod, interner);
   std::string out = type_prefix;
   out += ' ';
   out += std::string(name);
@@ -206,6 +247,80 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "namespace " << opts.ns << " {\n";
   os << "\n";
 
+  // Sail record types — one C++ struct per entry in
+  // mod.struct_info. Field types are rendered through the same
+  // cpp_type_for path the ModelState fields use, so a record
+  // referenced from a register slot lines up with the LLVM struct
+  // layout sailc baked into the .o. Emission order is topological
+  // (each struct's field-type dependencies come first) so a
+  // record `B { a : A }` lands after `A`.
+  if (!mod.struct_info.empty()) {
+    os << "// Sail record types referenced from this model.\n";
+
+    // For each struct, walk its field types and collect any other
+    // struct names referenced. Used as the dependency graph for
+    // the topological emission below.
+    auto referenced_struct_ids = [&](const std::vector<SModule::StructFieldInfo>
+                                         &fields,
+                                     std::vector<u32> *out_ids) {
+      for (const auto &f : fields) {
+        const SType *cur = &f.type;
+        while (cur->k == SKind::Vector && cur->n_elems && cur->elems)
+          cur = &cur->elems[0];
+        if (cur->k == SKind::Tuple && cur->struct_name_id != 0 &&
+            mod.struct_info.count(cur->struct_name_id))
+          out_ids->push_back(cur->struct_name_id);
+      }
+    };
+
+    // Topological sort via DFS over `referenced_struct_ids`.
+    // `state[id] == 0` unvisited, 1 in-progress (cycle detect),
+    // 2 done. Cycles in Sail records are unusual but possible
+    // through indirection — fall back to the original map order
+    // for any cyclic component, since C++ forward declarations
+    // would let us emit them anyway as long as the field types
+    // aren't by-value.
+    std::unordered_map<u32, int> state;
+    std::vector<u32> emit_order;
+    std::function<void(u32)> visit = [&](u32 id) {
+      auto it = state.find(id);
+      if (it != state.end() && it->second == 2)
+        return;
+      if (it != state.end() && it->second == 1)
+        return; // cycle — caller emits whatever order
+      state[id] = 1;
+      auto fit = mod.struct_info.find(id);
+      if (fit != mod.struct_info.end()) {
+        std::vector<u32> deps;
+        referenced_struct_ids(fit->second, &deps);
+        for (u32 d : deps)
+          visit(d);
+      }
+      state[id] = 2;
+      emit_order.push_back(id);
+    };
+    for (const auto &kv : mod.struct_info)
+      visit(kv.first);
+
+    for (u32 id : emit_order) {
+      auto it = mod.struct_info.find(id);
+      if (it == mod.struct_info.end())
+        continue;
+      os << "struct " << struct_cpp_name(interner.str(Symbol{id})) << " {\n";
+      for (const auto &f : it->second) {
+        os << "  "
+           << render_field_decl(f.type, z_ident(interner.str(f.name)), &mod,
+                                &interner)
+           << ";\n";
+      }
+      if (it->second.empty()) {
+        os << "  char __sail_struct_padding = 0;\n";
+      }
+      os << "};\n";
+    }
+    os << "\n";
+  }
+
   // ModelState — one field per Sail register, in the same order
   // sailc lays out the LLVM struct, so the C++ type's field offsets
   // and sizes match the .o's getelementptr indices byte-for-byte.
@@ -216,7 +331,9 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "// `ModelState *` passed as every Sail function's first arg.\n";
   os << "struct ModelState {\n";
   for (const auto &r : mod.registers) {
-    os << "  " << render_field_decl(r.ty, z_ident(interner.str(r.name)))
+    os << "  "
+       << render_field_decl(r.ty, z_ident(interner.str(r.name)), &mod,
+                            &interner)
        << ";\n";
   }
   if (mod.registers.empty()) {

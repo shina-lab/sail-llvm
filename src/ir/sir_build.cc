@@ -154,6 +154,26 @@ public:
       }
     }
 
+    // Mirror the same eager pull for Sail record types. Each
+    // entry in `prog_.structs` becomes a `struct_info` slot keyed
+    // by the same struct name id, with field names and lowered
+    // SIR types in declaration order. Downstream consumers
+    // (notably the wrapper-emit pass that declares matching C++
+    // structs in the generated header) read this without having
+    // to re-walk sema's Type tree.
+    for (const auto &kv : prog_.structs) {
+      const StructInfo &si = kv.second;
+      auto &slot = out_->struct_info[kv.first];
+      slot.clear();
+      slot.reserve(si.field_names.size());
+      for (size_t i = 0; i < si.field_names.size(); i++) {
+        SModule::StructFieldInfo f;
+        f.name = si.field_names[i];
+        f.type = lower_type_into(out_, si.field_types[i]);
+        slot.push_back(std::move(f));
+      }
+    }
+
     // Flag overload sets that have at least one user-defined
     // alternative — operator-name dispatch only routes through the
     // overload set when there's a real user function to call,

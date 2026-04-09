@@ -236,6 +236,20 @@ struct SModule {
   // bitcast targets for UnionMake / UnionGetField.
   std::unordered_map<u32, std::vector<std::vector<SType>>> union_info;
 
+  // Per-struct field info for Sail record types. Keyed by struct
+  // name id (matches SType::struct_name_id when k == Tuple and the
+  // tuple originated from a named Sail `struct X = { ... }`). Each
+  // entry lists the struct's fields in declaration order — name
+  // and SIR type. Populated by the SIR builder when lowering a
+  // type that references the struct, consumed by the wrapper-emit
+  // pass (codegen/cpp_emit.cc) to declare matching C++ structs in
+  // the generated header.
+  struct StructFieldInfo {
+    Symbol name;
+    SType type;
+  };
+  std::unordered_map<u32, std::vector<StructFieldInfo>> struct_info;
+
   SType make_union_ty(u32 union_name_id) {
     SType t;
     t.k = SKind::Union;
