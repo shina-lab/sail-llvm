@@ -23,6 +23,8 @@
 #include <string>
 #include <vector>
 
+#include "support/edit_distance.h"
+
 namespace sail {
 
 namespace {
@@ -513,8 +515,37 @@ private:
     default:
       break;
     }
-    diag_.error(peek().loc, "expected top-level declaration, got {}",
-                tok_kind_str(peek().kind));
+    auto b = diag_.error(peek().loc,
+                         "expected top-level declaration, got {}",
+                         tok_kind_str(peek().kind));
+    // When the rejecting token is an Ident, the user might have
+    // typo'd a top-level keyword (`funtion` for `function`,
+    // `structc` for `struct`, etc.). Run a Levenshtein search
+    // against the keyword list and chain a "did you mean?" note
+    // when there's a unique close match.
+    if (at(TokKind::Ident)) {
+      static const char *const kKeywords[] = {
+          "default",  "function", "val",     "let",        "type",
+          "enum",     "struct",   "union",   "register",   "overload",
+          "scattered","clause",   "mapping", "bitfield",   "infix",
+          "infixl",   "infixr",   "constraint",
+      };
+      std::string_view name = interner_.str(peek().value);
+      // Synthesize Symbol-id-like ints by interning each keyword and
+      // letting nearest_match scan an array of (keyword, id) pairs.
+      // The interner is thread-safe and idempotent — re-interning
+      // an existing string is cheap and returns the same id.
+      std::vector<u32> kw_ids;
+      kw_ids.reserve(std::size(kKeywords));
+      for (const char *kw : kKeywords)
+        kw_ids.push_back(interner_.intern(kw).id);
+      u32 hint = nearest_match(
+          name, kw_ids.begin(), kw_ids.end(),
+          [](u32 id) { return id; }, interner_);
+      if (hint)
+        b.note(peek().loc, "did you mean '{}'?",
+               interner_.str(Symbol{hint}));
+    }
     advance();
     return nullptr;
   }
