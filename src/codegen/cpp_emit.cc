@@ -42,9 +42,12 @@ bool cpp_type_for(const SType &t, std::string *out) {
     *out = "int64_t";
     return true;
   case SKind::FBits:
-    if (t.width == 0 || t.width > 64) {
-      *out = "lbits";
-      return false; // Phase 4: full lbits handling.
+    if (t.width == 0) {
+      // Width-zero bits is a degenerate (Sail allows it for empty
+      // bitvectors). Pick a 1-byte placeholder so the field still
+      // has a type and the layout asserts confirm it.
+      *out = "uint8_t";
+      return true;
     }
     if (t.width <= 8)
       *out = "uint8_t";
@@ -52,8 +55,16 @@ bool cpp_type_for(const SType &t, std::string *out) {
       *out = "uint16_t";
     else if (t.width <= 32)
       *out = "uint32_t";
-    else
+    else if (t.width <= 64)
       *out = "uint64_t";
+    else
+      // Wider than a machine word. clang's `unsigned _BitInt(N)`
+      // lowers to LLVM `iN` directly, with the same size and
+      // alignment LLVM uses for the underlying iN type — so the
+      // C++ field's offset / size matches the .o's getelementptr
+      // layout byte-for-byte. The Iter 1 layout asserts catch
+      // any mismatch at compile time.
+      *out = std::string("unsigned _BitInt(") + std::to_string(t.width) + ")";
     return true;
   case SKind::Tuple:
   case SKind::Vector:
