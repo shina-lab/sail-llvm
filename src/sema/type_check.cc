@@ -1617,6 +1617,17 @@ private:
           }
         }
       }
+      // The callee resolved to a concrete non-callable type — calling
+      // a register, top-level let constant, enum variant, etc., as if
+      // it were a function. Skipped on Unknown (every builtin and
+      // every union constructor lives there) and on Union types so
+      // constructor calls like \`JustVal(x)\` aren't disturbed.
+      if (fnt && fnt->kind != TypeKind::Fn &&
+          fnt->kind != TypeKind::Unknown && fnt->kind != TypeKind::Union) {
+        diag_.error(e->range.begin,
+                    "'{}' is not a function and cannot be called",
+                    interner_.str(e->name));
+      }
       if (fnt && fnt->kind == TypeKind::Fn)
         t = fnt->result;
       else
