@@ -3011,11 +3011,9 @@ private:
       // Mk_<bitfield>: synthetic constructor that just wraps a bits
       // value. Identity at SIR level — the bitfield IS its underlying
       // bits(N) representation.
-      {
-        auto mit = prog_.bitfield_mk.find(e->name.id);
-        if (mit != prog_.bitfield_mk.end() && e->n_children == 1) {
-          return lower_expr(e->children[0]);
-        }
+      if (prog_.bitfield_mk.find(e->name.id) != prog_.bitfield_mk.end() &&
+          e->n_children == 1) {
+        return lower_expr(e->children[0]);
       }
       // to_bits(N, v) — convert an int to a fixed-width bitvector.
       // The first arg is the width (must be a compile-time literal),
