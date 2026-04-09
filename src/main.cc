@@ -53,6 +53,8 @@ int main(int argc, char **argv) {
       opts.cpp_namespace = argv[++i];
     } else if (a == "--cpp-derive-from" && i + 1 < argc) {
       opts.cpp_derive_from = argv[++i];
+    } else if (a == "--cpp-header-include" && i + 1 < argc) {
+      opts.cpp_header_includes.push_back(argv[++i]);
     } else if (a == "--check") {
       opts.check_only = true;
     } else if (a == "--parse-only") {

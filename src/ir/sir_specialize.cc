@@ -279,16 +279,17 @@ bool SpecializationCache::find(const std::string &key, std::string *out_mangled,
 SType SpecializationCache::add(FunDef *fd, std::vector<SType> params, SType ret,
                                std::string mangled, const std::string &key) {
   // For may-throw functions the declared return type T is wrapped to
-  // {T, payload, status} so the optimizer sees the entire exception path
-  // in pure SIR. status: 0=ok / 1=threw; payload: i64 carrying the value
-  // passed to `throw` (i64 because the only payload type we currently
-  // support in source is `int`).
+  // {T, exn_tag} so the optimizer sees the entire exception path in
+  // pure SIR.  exn_tag: 0 = ok, >0 = threw (value is the variant tag
+  // + 1 so that tag 0 is distinguishable from success).  The two-
+  // element tuple fits in two registers on x86-64, avoiding a struct-
+  // return ABI mismatch between LLVM first-class aggregates (returned
+  // in RAX+RDX) and C structs > 16 bytes (returned via sret).
   if (prog_.may_throw_funcs.contains(fd->name.id)) {
     SType value_ty = ret;
     if (value_ty.k == SKind::Unit)
       value_ty = st(SKind::FInt, 64);
-    ret = out_module_->make_tuple_ty({value_ty, st(SKind::FInt, 64), // payload
-                                      st(SKind::FInt, 64)});         // status
+    ret = out_module_->make_tuple_ty({value_ty, st(SKind::FInt, 64)}); // exn_tag
   }
   // The cache key has to include the mangled name when callers
   // pre-suffix it (e.g. with `$RN` for literal-arg-derived return widths)

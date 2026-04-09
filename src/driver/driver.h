@@ -28,6 +28,7 @@ struct DriverOptions {
   std::string cpp_class_name = "Model";
   std::string cpp_namespace = "model";
   std::string cpp_derive_from; // raw, e.g. "public Foo, private Bar"
+  std::vector<std::string> cpp_header_includes; // extra #includes for the header
   bool link = true;        // run clang to link a final binary
   bool check_only = false; // parse + typecheck only, no codegen
   bool parse_only = false; // parse only, skip sema and codegen

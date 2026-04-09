@@ -476,6 +476,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "#include <cstddef>\n";
   os << "#include <cstdint>\n";
   os << "#include \"sail.h\"\n";
+  for (const auto &inc : opts.header_includes)
+    os << "#include \"" << inc << "\"\n";
   os << "\n";
   os << "namespace " << opts.ns << " {\n";
   os << "\n";

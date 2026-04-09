@@ -44,6 +44,10 @@ struct CppEmitOptions {
   // access is layout-compatible with the .o, and appends this list
   // afterwards.
   std::string derive_from;
+  // Extra #include directives to emit before the namespace block,
+  // e.g. "x86-platform-base.h". Each entry is emitted as
+  // #include "entry".
+  std::vector<std::string> header_includes;
 };
 
 // Render the C++ header text. The result is a self-contained

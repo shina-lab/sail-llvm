@@ -254,7 +254,7 @@ public:
 
     // Side-band globals carrying the per-throw constructor arguments.
     // The exception payload itself remains a single i64 holding the
-    // constructor's tag (so the may-throw 3-tuple stays {T, i64, i64}
+    // constructor's tag (so the may-throw 2-tuple stays {T, i64}
     // and nothing else has to know about exceptions). When `throw
     // Foo(a, b)` runs, the SIR builder stores `a`/`b` to these
     // globals and then propagates the tag through the existing path;
@@ -509,7 +509,7 @@ private:
 
   // The original (user-declared) return type of the function being
   // lowered. While inside a may-throw function this is the unwrapped
-  // T, not the wrapped {T, payload, status} tuple — used by `throw`
+  // T, not the wrapped {T, exn_tag} tuple — used by `throw`
   // and call-site error checks to build the error-return tuple.
   SType cur_user_ret_ty_{};
   // The FunDef and SIR-level param types of the function currently
@@ -1591,7 +1591,7 @@ private:
       if (rt) {
         SType raw_ret = ret;
         if (prog_.may_throw_funcs.contains(fd->name.id) &&
-            ret.k == SKind::Tuple && ret.n_elems == 3) {
+            ret.k == SKind::Tuple && ret.n_elems == 2) {
           raw_ret = ret.elems[0];
         }
         bind_typevars(rt, raw_ret);
@@ -1709,13 +1709,13 @@ private:
       }
     }
     // If this function may throw, its return type was wrapped to
-    // {T, payload, status} by enqueue_spec. Save the unwrapped (user)
-    // T for body lowering and for the success-return tuple.
+    // {T, exn_tag} by enqueue_spec. Save the unwrapped (user) T for
+    // body lowering and for the success-return tuple.
     bool may_throw = prog_.may_throw_funcs.contains(fd->name.id);
     SType user_ret_ty = cur_->return_ty;
     exn_landing_stack_.clear();
     if (may_throw && cur_->return_ty.k == SKind::Tuple &&
-        cur_->return_ty.n_elems == 3) {
+        cur_->return_ty.n_elems == 2) {
       user_ret_ty = cur_->return_ty.elems[0];
     }
     cur_user_ret_ty_ = user_ret_ty;
@@ -1776,9 +1776,9 @@ private:
       }
       emit_void(IKind::Ret, cur_->return_ty, std::move(ret_args));
     } else {
-      // Success return: wrap the body's result in {value, 0, 0}.
+      // Success return: wrap the body's result in {value, 0}.
       // Each `throw` and call-site error propagation inlines its
-      // own {zero, payload, 1} return at the throw/check site, so
+      // own {zero, tag+1} return at the throw/check site, so
       // there's no shared exit-error block here.
       ValueId v;
       if (result == kInvalidValue || user_ret_ty.k == SKind::Unit) {
@@ -2410,17 +2410,12 @@ private:
   }
 
   // Emit a successful may-throw return: wraps `value` in the
-  // {value, 0, 0} tuple expected by the wrapped {T, payload, status}
-  // ABI, then Rets it. Used by build_specialization's body-fall-through
-  // path and by `return X` inside a may-throw function. Precondition:
-  // cur_->return_ty is the wrapped tuple and `value` already has the
-  // user's return type (the caller is responsible for any coerce or
-  // tuple-element extract).
+  // {value, 0} tuple expected by the wrapped {T, exn_tag} ABI, then
+  // Rets it. exn_tag=0 means success.
   void emit_throw_ok_return(ValueId value) {
-    ValueId zero_payload = emit_const_int(0, 64);
-    ValueId ok_status = emit_const_int(0, 64);
+    ValueId zero_tag = emit_const_int(0, 64);
     ValueId ok = emit_op(IKind::MakeTuple, cur_->return_ty,
-                         {value, zero_payload, ok_status});
+                         {value, zero_tag});
     emit_void(IKind::Ret, cur_->return_ty, {ok});
   }
 
@@ -2442,16 +2437,19 @@ private:
   }
 
   // Emit an inline error return from the current may-throw function:
-  // builds the {zero, payload, 1} tuple and Rets it. The current
-  // basic block is left terminated; the caller should open a fresh
-  // dead block before continuing to lower successor statements.
-  // Precondition: cur_->return_ty is the wrapped {T, i64, i64} tuple
-  // and cur_user_ret_ty_ is T.
+  // builds the {zero, exn_tag} tuple and Rets it, where exn_tag is
+  // the variant tag + 1 (so 0 = success, >0 = exception). The
+  // current basic block is left terminated; the caller should open a
+  // fresh dead block before continuing to lower successor statements.
   void emit_error_return_inline(ValueId payload) {
     ValueId zero_v = emit_zero_of(cur_user_ret_ty_);
+    // payload is already the raw tag; add 1 so that tag 0 is
+    // distinguishable from the success sentinel (0).
     ValueId one = emit_const_int(1, 64);
+    ValueId exn_tag =
+        emit_op(IKind::Add, st(SKind::FInt, 64), {payload, one});
     ValueId err =
-        emit_op(IKind::MakeTuple, cur_->return_ty, {zero_v, payload, one});
+        emit_op(IKind::MakeTuple, cur_->return_ty, {zero_v, exn_tag});
     emit_void(IKind::Ret, cur_->return_ty, {err});
   }
 
@@ -4720,34 +4718,33 @@ private:
           // identical.
           mangled += ret_suffix;
           // `cache_->add` wraps may-throw return types to
-          // {T, payload, status}. Use its returned value so the local
+          // {T, exn_tag}. Use its returned value so the local
           // matches what the eventual specialization actually returns.
           ret_ty = cache_->add(callee_fd, arg_tys, ret_ty, mangled, key);
         }
         ValueId call_result = emit_call(mangled, ret_ty, std::move(args));
         // If the callee may throw, ret_ty is the wrapped
-        // {T, payload, status} tuple. Extract the user value, test
-        // the status field, and on a non-zero status either:
-        //   - propagate to the nearest enclosing `try` handler by
-        //     storing the callee's payload into its alloca and
-        //     branching, OR
-        //   - inline an error return from the current function with
-        //     the same payload.
+        // {T, exn_tag} tuple. Extract the user value, test
+        // the exn_tag field: 0 = success, >0 = exception (tag+1).
+        // On exception, subtract 1 to recover the raw tag and
+        // propagate it.
         if (prog_.may_throw_funcs.contains(callee_fd->name.id) &&
-            ret_ty.k == SKind::Tuple && ret_ty.n_elems == 3) {
+            ret_ty.k == SKind::Tuple && ret_ty.n_elems == 2) {
           SType user_ty = ret_ty.elems[0];
           ValueId value = emit_tuple_field(call_result, 0, user_ty);
-          ValueId callee_payload =
+          ValueId exn_tag =
               emit_tuple_field(call_result, 1, st(SKind::FInt, 64));
-          ValueId status =
-              emit_tuple_field(call_result, 2, st(SKind::FInt, 64));
           ValueId zero = emit_const_int(0, 64);
-          ValueId cond = emit_bool_op(IKind::ICmpNe, status, zero);
+          ValueId cond = emit_bool_op(IKind::ICmpNe, exn_tag, zero);
           u32 bb_err = cur_->fresh_block();
           u32 bb_cont = cur_->fresh_block();
           emit_cond_br(cond, bb_err, bb_cont);
           emit_label(bb_err);
-          emit_exception_propagation(callee_payload);
+          // Recover the raw tag by subtracting 1.
+          ValueId one = emit_const_int(1, 64);
+          ValueId raw_tag =
+              emit_op(IKind::Sub, st(SKind::FInt, 64), {exn_tag, one});
+          emit_exception_propagation(raw_tag);
           emit_label(bb_cont);
           return value;
         }
@@ -5081,22 +5078,13 @@ private:
     case ExprKind::Return: {
       ValueId v = e->value ? lower_expr(e->value) : kInvalidValue;
       // If the current function may throw, its return type was
-      // wrapped to {T, payload, status} by enqueue_spec. A bare
-      // `return X` means a *successful* return, so wrap X in
-      // {X, 0, 0} the same way build_specialization's success
-      // path does for the body's tail expression. Without this
-      // wrap, the early return inside an if-then arm of a
-      // may_throw function (e.g. sail-x86's modrm_rm:
-      //   if asize == 16 then { return modrm_rm_16(...) };
-      // ) emitted `ret <user_ty>` into a function whose LLVM
-      // signature is `{user_ty, i64, i64}` — the type mismatch
-      // collapsed to `ret undef` and every modrm decode came back
-      // as a zero union.
-      bool may_throw =
-          cur_user_ret_ty_.k != SKind::Unit ||
-          (cur_->return_ty.k == SKind::Tuple && cur_->return_ty.n_elems == 3);
+      // wrapped to {T, exn_tag} by enqueue_spec. A bare `return X`
+      // means a *successful* return, so wrap X in {X, 0} the same
+      // way build_specialization's success path does.
+      bool may_throw = cur_fd_ &&
+          prog_.may_throw_funcs.count(cur_fd_->name.id) != 0;
       if (may_throw && cur_->return_ty.k == SKind::Tuple &&
-          cur_->return_ty.n_elems == 3) {
+          cur_->return_ty.n_elems == 2) {
         ValueId vv;
         if (v == kInvalidValue || cur_user_ret_ty_.k == SKind::Unit) {
           vv = (cur_user_ret_ty_.k == SKind::Unit)
@@ -5457,11 +5445,11 @@ private:
       //   - Inside a `try`: store it into the handler's payload
       //     alloca and branch to the handler block. The handler
       //     loads it back and binds the catch pattern.
-      //   - At function level: build {zero, payload, 1} and Ret.
+      //   - At function level: build {zero, tag+1} and Ret.
       // Inference guarantees one of the two cases applies.
       //
       // Constructor payloads (`throw Foo(a, b)`): the payload field
-      // of the may-throw 3-tuple is just an i64 holding the variant
+      // of the may-throw 2-tuple is just an i64 holding the variant
       // tag, and the per-argument values are stashed in the
       // __exn_arg<i> side-band globals so the catch arm can recover
       // them when binding the constructor's children. This avoids

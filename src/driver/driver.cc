@@ -494,6 +494,7 @@ int run_driver(const DriverOptions &opts) {
     cpp_opts.class_name = opts.cpp_class_name;
     cpp_opts.ns = opts.cpp_namespace;
     cpp_opts.derive_from = opts.cpp_derive_from;
+    cpp_opts.header_includes = opts.cpp_header_includes;
     // Extract the basename from hdr_dest for the wrappers' #include.
     {
       auto pos = hdr_dest.rfind('/');
