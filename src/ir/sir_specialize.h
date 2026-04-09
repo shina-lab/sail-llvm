@@ -44,8 +44,12 @@ public:
   // function (one for which `signature_is_concrete` returned true). The
   // params come from the declared signature, lowered through
   // `lower_type_into`; Unit params are skipped to keep the LLVM ABI free
-  // of `void` parameters.
-  void enqueue_from_signature(FunDef *fd);
+  // of `void` parameters. When the declared return type is Unknown the
+  // signature lowers it to Unit by default — callers that have already
+  // inferred a real return type from the function body can pass it via
+  // `ret_override` to overwrite the default. Pass Unit (the kind) to
+  // mean "no override".
+  void enqueue_from_signature(FunDef *fd, SType ret_override = {});
 
   // Compute the structural key used for deduplication. Same key => same
   // specialisation. The optional `suffix` is appended verbatim, used by

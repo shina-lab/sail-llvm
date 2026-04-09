@@ -164,8 +164,27 @@ public:
     // entry points; everything else is reached on-demand from their
     // bodies via Call lowering's specialization cache.
     for (FunDef *fd : prog_.functions) {
-      if (cache_->signature_is_concrete(fd))
-        cache_->enqueue_from_signature(fd);
+      if (!cache_->signature_is_concrete(fd))
+        continue;
+      // When the global return type is Unknown (e.g. an implicit-clause
+      // function with no return annotation and no val spec), the cache
+      // would otherwise default the spec's ret to Unit. Pre-infer the
+      // return type from the body so the spec is cached with the right
+      // type before any call site looks it up.
+      SType ret_override = st(SKind::Unit);
+      auto git = prog_.globals.find(fd->name.id);
+      const Type *fnt = (git != prog_.globals.end()) ? git->second : nullptr;
+      if (fnt && fnt->kind == TypeKind::Fn &&
+          (!fnt->result || fnt->result->kind == TypeKind::Unknown) &&
+          !fd->return_ty && fd->body) {
+        std::vector<SType> param_tys;
+        if (fnt->n_children) {
+          for (u32 i = 0; i < fnt->n_children; i++)
+            param_tys.push_back(lower_type_into(out_, fnt->children[i]));
+        }
+        ret_override = infer_body_return_type(fd->body, param_tys, fd);
+      }
+      cache_->enqueue_from_signature(fd, ret_override);
     }
     cache_->drain([this](FunDef *fd, const std::vector<SType> &params,
                          SType ret, const std::string &mangled) {
@@ -373,6 +392,13 @@ private:
             infer_body_return_type(body->children[0], params, fd, depth + 1);
         if (ta.k != SKind::Unit)
           return ta;
+        // LHS yielded Unit (e.g. a Var bound by a match-arm pattern,
+        // not by a function param). Try the RHS so a literal operand
+        // still tells us the result kind.
+        SType tb =
+            infer_body_return_type(body->children[1], params, fd, depth + 1);
+        if (tb.k != SKind::Unit)
+          return tb;
       }
       if (lookup_cmp_op(n))
         return st(SKind::Bool);

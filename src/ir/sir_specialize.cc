@@ -95,7 +95,8 @@ bool SpecializationCache::signature_is_concrete(FunDef *fd) const {
   return true;
 }
 
-void SpecializationCache::enqueue_from_signature(FunDef *fd) {
+void SpecializationCache::enqueue_from_signature(FunDef *fd,
+                                                 SType ret_override) {
   std::vector<SType> params;
   SType ret = st(SKind::Unit);
   auto it = prog_.globals.find(fd->name.id);
@@ -110,6 +111,13 @@ void SpecializationCache::enqueue_from_signature(FunDef *fd) {
     }
     ret = lower_type_into(out_module_, fnt->result);
   }
+  // Caller-supplied return type wins when the signature's declared
+  // return collapsed to Unit (because the global Type was Unknown,
+  // typically a clause-merged function that inherited no annotation).
+  // Without this the spec would be cached at ret=Unit and every call
+  // site that hits the cache would discard the body's value.
+  if (ret.k == SKind::Unit && ret_override.k != SKind::Unit)
+    ret = ret_override;
   // Sail represents `(A, B) -> C` as `Fn{Tuple{A,B}}` — i.e. one tuple
   // parameter — but the function definition has two source params. Unwrap
   // the tuple to match the call-site shape so the generated default spec
