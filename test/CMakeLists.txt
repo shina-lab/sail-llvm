@@ -223,6 +223,8 @@ add_class_api_test(checksum)
 add_class_api_test(register_array_init)
 add_class_api_test(wide_bits_register)
 add_class_api_test(bank)
+add_class_api_test(register_option)
+add_class_api_test(multi_arity_union)
 
 # Sail-x86 smoke tests. After Phase 1's state-pointer refactor the
 # harnesses (test/sail_x86/main*.c) reach into the per-instance

@@ -411,6 +411,12 @@ private:
         llvm::ArrayType::get(int_ty(8), max_bytes),
     };
     st_ty->setBody(fields);
+    // Stash the payload byte size on the SModule so the wrapper-
+    // emit pass can size the C++ tagged-union storage byte-for-
+    // byte the same way. The two surfaces have to agree on the
+    // payload buffer width or the .o would scribble past the
+    // end when storing a wide variant.
+    module_.union_payload_size[union_name_id] = max_bytes;
     return st_ty;
   }
 

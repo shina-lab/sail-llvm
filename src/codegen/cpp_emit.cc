@@ -106,8 +106,21 @@ bool cpp_type_for(const SType &t, const SModule *mod, const Interner *interner,
     }
     *out = "void *";
     return false;
-  case SKind::Vector:
   case SKind::Union:
+    // Named tagged union resolves to the C++ struct emitted from
+    // mod.union_info — the storage shape mirrors LLVM's
+    // `{ i64 tag, [N x i8] payload }` byte-for-byte. Anonymous /
+    // unregistered unions fall through to the sentinel.
+    if (t.struct_name_id != 0 && mod && interner) {
+      auto it = mod->union_info.find(t.struct_name_id);
+      if (it != mod->union_info.end()) {
+        *out = struct_cpp_name(interner->str(Symbol{t.struct_name_id}));
+        return true;
+      }
+    }
+    *out = "void *";
+    return false;
+  case SKind::Vector:
   case SKind::List:
     *out = "void *";
     return false;
@@ -246,6 +259,63 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "\n";
   os << "namespace " << opts.ns << " {\n";
   os << "\n";
+
+  // Sail enum types — one C++ `enum` per entry in mod.enum_info.
+  // Emitted with explicit tag values so the constants match what
+  // sailc bakes into the .o's ConstInt instructions. OCaml Sail
+  // emits the same names, so hand-written extern code that writes
+  // `case Kind_zSomezIbzK:` keeps compiling.
+  if (!mod.enum_info.empty()) {
+    os << "// Sail enum types.\n";
+    for (const auto &kv : mod.enum_info) {
+      std::string enum_name = z_ident(interner.str(Symbol{kv.first}));
+      os << "enum " << enum_name << " {\n";
+      for (const auto &v : kv.second) {
+        os << "  " << z_ident(interner.str(v.name)) << " = " << v.tag
+           << ",\n";
+      }
+      os << "};\n";
+    }
+    os << "\n";
+  }
+
+  // Sail tagged unions — one C++ struct per entry in
+  // mod.union_info, with the same `{ int64_t kind; uint8_t
+  // payload[N]; }` layout LLVM uses for the .o's
+  // `%sail.union.<id> = type { i64, [N x i8] }`. The payload
+  // byte size comes from mod.union_payload_size (stamped by
+  // lower.cc at codegen time). Per-variant `Kind_z<name>`
+  // constants are emitted as plain enums preceding the struct
+  // so hand-written extern code can switch on `rop->kind`.
+  if (!mod.union_info.empty()) {
+    os << "// Sail tagged-union types.\n";
+    for (const auto &kv : mod.union_info) {
+      std::string union_name =
+          struct_cpp_name(interner.str(Symbol{kv.first}));
+      // Kind enum
+      auto nit = mod.union_variant_names.find(kv.first);
+      if (nit != mod.union_variant_names.end()) {
+        os << "enum Kind_" << union_name << " {\n";
+        for (size_t i = 0; i < nit->second.size(); i++) {
+          os << "  Kind_" << z_ident(interner.str(nit->second[i])) << " = "
+             << i << ",\n";
+        }
+        os << "};\n";
+      }
+      // Struct
+      u64 payload_sz = 8; // sensible fallback
+      auto pit = mod.union_payload_size.find(kv.first);
+      if (pit != mod.union_payload_size.end())
+        payload_sz = pit->second;
+      if (payload_sz == 0)
+        payload_sz = 1;
+      os << "struct " << union_name << " {\n";
+      os << "  int64_t kind;\n";
+      os << "  uint8_t __payload[" << payload_sz << "];\n";
+      os << "};\n";
+    }
+    os << "\n";
+  }
 
   // Sail record types — one C++ struct per entry in
   // mod.struct_info. Field types are rendered through the same

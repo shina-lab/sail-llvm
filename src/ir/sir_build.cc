@@ -154,6 +154,41 @@ public:
       }
     }
 
+    // Mirror the same eager pull for Sail enum types. Each entry
+    // in `prog_.enums` becomes an `enum_info` slot keyed by the
+    // enum name id; the values come from `enum_variant_value`
+    // (the integer tag substituted for each variant in expression
+    // position). The wrapper-emit pass uses this to declare a
+    // matching C++ enum so hand-written code can name variants
+    // (`zSome`, `zNone`, ...) instead of literal tag integers.
+    for (const auto &kv : prog_.enums) {
+      const EnumInfo &ei = kv.second;
+      auto &slot = out_->enum_info[kv.first];
+      slot.clear();
+      slot.reserve(ei.variants.size());
+      for (Symbol vname : ei.variants) {
+        SModule::EnumVariantInfo v;
+        v.name = vname;
+        auto vit = prog_.enum_variant_value.find(vname.id);
+        v.tag = (vit != prog_.enum_variant_value.end()) ? vit->second : 0;
+        slot.push_back(v);
+      }
+    }
+
+    // Per-union variant name table. The existing `union_info`
+    // pull above carries payload SIR types but drops names —
+    // wrap the same loop to also fill `union_variant_names`
+    // parallel to it, so the wrapper pass can declare a named
+    // C++ variant field per tag.
+    for (const auto &kv : prog_.unions) {
+      const UnionInfo &ui = kv.second;
+      auto &name_slot = out_->union_variant_names[kv.first];
+      name_slot.clear();
+      name_slot.reserve(ui.variants.size());
+      for (const UnionVariantInfo &v : ui.variants)
+        name_slot.push_back(v.name);
+    }
+
     // Mirror the same eager pull for Sail record types. Each
     // entry in `prog_.structs` becomes a `struct_info` slot keyed
     // by the same struct name id, with field names and lowered
