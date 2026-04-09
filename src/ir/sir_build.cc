@@ -2007,6 +2007,34 @@ private:
     }
   }
 
+  // Walk a struct pattern's named field sub-patterns against a
+  // struct scrutinee, calling `visit(child_pat, field_value, field_ty)`
+  // for each field whose name resolves to a declared slot in the
+  // struct. Pattern fields whose name doesn't appear in the struct
+  // declaration are silently skipped, matching the surrounding
+  // permissive behaviour; no-op when `scrut` isn't a tuple-struct
+  // value. Used by test_pattern (which ANDs the per-field tests) and
+  // bind_pattern_locals (which only needs the recursive bind).
+  template <typename Visit>
+  void walk_struct_field_pats(Pattern *p, ValueId scrut, SType scrut_ty,
+                              Visit visit) {
+    if (scrut_ty.k != SKind::Tuple || scrut_ty.struct_name_id == 0)
+      return;
+    const StructInfo *si = struct_info(scrut_ty.struct_name_id);
+    if (!si)
+      return;
+    for (u32 i = 0; i < p->n_fields; i++) {
+      auto fi = si->field_index.find(p->fields[i].name.id);
+      if (fi == si->field_index.end())
+        continue;
+      u32 idx = fi->second;
+      SType ety =
+          (idx < scrut_ty.n_elems) ? scrut_ty.elems[idx] : st(SKind::FInt, 64);
+      ValueId child = emit_tuple_field(scrut, idx, ety);
+      visit(p->fields[i].pat, child, ety);
+    }
+  }
+
   // Walk a BitsConcat pattern's children, calling `visit(child, slice,
   // width)` once per sub-pattern with the corresponding bit slice from
   // `scrut`. Returns false (without calling `visit`) if the scrutinee
@@ -2219,27 +2247,16 @@ private:
       return acc;
     }
     case PatKind::Struct: {
-      // AND together the per-named-field matches. Look up each
-      // pattern field's index in the struct registry and emit a
-      // TupleField extract for it.
-      if (scrut_ty.k != SKind::Tuple || scrut_ty.struct_name_id == 0)
-        return emit_const_int(1, 1);
-      const StructInfo *si_p = struct_info(scrut_ty.struct_name_id);
-      if (!si_p)
-        return emit_const_int(1, 1);
-      const StructInfo &si = *si_p;
+      // AND together the per-named-field matches. The walk helper
+      // resolves each pattern field's index in the struct registry
+      // and hands us the corresponding TupleField extract.
       ValueId acc = emit_const_int(1, 1);
-      for (u32 i = 0; i < p->n_fields; i++) {
-        auto fi = si.field_index.find(p->fields[i].name.id);
-        if (fi == si.field_index.end())
-          continue;
-        u32 idx = fi->second;
-        SType ety = (idx < scrut_ty.n_elems) ? scrut_ty.elems[idx]
-                                             : st(SKind::FInt, 64);
-        ValueId child = emit_tuple_field(scrut, idx, ety);
-        ValueId child_cond = test_pattern(p->fields[i].pat, child, ety);
-        acc = emit_bool_op(IKind::And, acc, child_cond);
-      }
+      walk_struct_field_pats(
+          p, scrut, scrut_ty,
+          [&](Pattern *child, ValueId field_v, SType field_ty) {
+            ValueId sub = test_pattern(child, field_v, field_ty);
+            acc = emit_bool_op(IKind::And, acc, sub);
+          });
       return acc;
     }
     case PatKind::Typed:
@@ -2355,20 +2372,11 @@ private:
       }
     }
     if (p->kind == PatKind::Struct) {
-      if (scrut_ty.k == SKind::Tuple && scrut_ty.struct_name_id != 0) {
-        if (const StructInfo *si = struct_info(scrut_ty.struct_name_id)) {
-          for (u32 i = 0; i < p->n_fields; i++) {
-            auto fi = si->field_index.find(p->fields[i].name.id);
-            if (fi == si->field_index.end())
-              continue;
-            u32 idx = fi->second;
-            SType ety = (idx < scrut_ty.n_elems) ? scrut_ty.elems[idx]
-                                                 : st(SKind::FInt, 64);
-            ValueId child = emit_tuple_field(scrut, idx, ety);
-            bind_pattern_locals(p->fields[i].pat, child, ety);
-          }
-        }
-      }
+      walk_struct_field_pats(
+          p, scrut, scrut_ty,
+          [&](Pattern *child, ValueId field_v, SType field_ty) {
+            bind_pattern_locals(child, field_v, field_ty);
+          });
     }
     if (p->kind == PatKind::Typed && p->inner) {
       bind_pattern_locals(p->inner, scrut, scrut_ty);
