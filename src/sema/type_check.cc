@@ -2406,6 +2406,10 @@ private:
         Type *ct = check_expr(e->children[i]);
         if (!et && is_concrete(ct))
           et = ct;
+        else if (et && is_concrete(ct) && !types_compatible(et, ct))
+          diag_.error(e->children[i]->range.begin,
+                      "vector element has type {}, expected {}",
+                      type_name(ct), type_name(et));
       }
       if (et) {
         Type *vt = make_simple(arena_, TypeKind::Vector);
