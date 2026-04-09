@@ -203,6 +203,21 @@ public:
   Sema(Arena &a, Interner &i, DiagEngine &d, ElaboratedProgram *out)
       : arena_(a), interner_(i), diag_(d), out_(out) {}
 
+  // Allocate a fresh AST node with its `kind` field set. Mirrors the
+  // parser's matching helpers — every AST-synthesis site in this file
+  // (clause merging, fallback nodes, etc.) wants the make + kind set
+  // pair, so wrapping it removes a line at every site.
+  Expr *make_expr(ExprKind k) {
+    Expr *e = arena_.make<Expr>();
+    e->kind = k;
+    return e;
+  }
+  Pattern *make_pattern(PatKind k) {
+    Pattern *p = arena_.make<Pattern>();
+    p->kind = k;
+    return p;
+  }
+
   // Try to evaluate `e` as a compile-time integer constant. Handles
   // int / bits literals, references to other already-evaluated let
   // constants, and Call nodes for the standard arith / bitwise / shift
@@ -521,8 +536,7 @@ public:
       }
       // Scrutinee: single Var when arity == 1, else a tuple of Vars.
       auto make_var = [&](Symbol name) {
-        Expr *v = arena_.make<Expr>();
-        v->kind = ExprKind::Var;
+        Expr *v = make_expr(ExprKind::Var);
         v->name = name;
         return v;
       };
@@ -530,8 +544,7 @@ public:
       if (arity == 1) {
         scrut = make_var(ps[0]->name);
       } else {
-        Expr *tup = arena_.make<Expr>();
-        tup->kind = ExprKind::Tuple;
+        Expr *tup = make_expr(ExprKind::Tuple);
         Expr **kids = arena_.make_array<Expr *>(arity);
         for (u32 k = 0; k < arity; k++)
           kids[k] = make_var(ps[k]->name);
@@ -548,14 +561,9 @@ public:
       // becomes a Var arm; a multi-parameter one becomes a Tuple of
       // Vars. If the param has no name (anonymous), fall back to a
       // Wildcard.
-      auto wildcard = [&] {
-        Pattern *wc = arena_.make<Pattern>();
-        wc->kind = PatKind::Wildcard;
-        return wc;
-      };
+      auto wildcard = [&] { return make_pattern(PatKind::Wildcard); };
       auto var_pat = [&](Symbol name) {
-        Pattern *p = arena_.make<Pattern>();
-        p->kind = PatKind::Var;
+        Pattern *p = make_pattern(PatKind::Var);
         p->name = name;
         return p;
       };
@@ -569,8 +577,7 @@ public:
                    c->params[0]->name.valid()) {
           a.pat = var_pat(c->params[0]->name);
         } else if (c->n_params > 1) {
-          Pattern *tp = arena_.make<Pattern>();
-          tp->kind = PatKind::Tuple;
+          Pattern *tp = make_pattern(PatKind::Tuple);
           tp->n_children = c->n_params;
           Pattern **kids = arena_.make_array<Pattern *>(c->n_params);
           for (u32 k = 0; k < c->n_params; k++) {
@@ -591,8 +598,7 @@ public:
       }
       MatchArm *arms = arena_.copy_vec(arm_vec);
 
-      Expr *m = arena_.make<Expr>();
-      m->kind = ExprKind::Match;
+      Expr *m = make_expr(ExprKind::Match);
       m->body = scrut;
       m->arms = arms;
       m->n_arms = u32(arm_vec.size());
