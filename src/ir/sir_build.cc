@@ -745,30 +745,36 @@ private:
     return false;
   }
 
-  // The i-th source-level parameter type from a function-signature
-  // TypeNode, accounting for the parser's `(A, B) -> C` representation
-  // (`Fn{children=[Tuple{A,B}], result=C}` — exactly one Fn child that
-  // is itself a Tuple). Returns nullptr if `fn_tn` is null, isn't a
-  // Fn, or `i` is out of range.
-  static const TypeNode *sig_param_node(const TypeNode *fn_tn, u32 i) {
+  // Source-level parameter span of a function-typed TypeNode,
+  // accounting for the parser's `(A, B) -> C` representation
+  // (`Fn{children=[Tuple{A,B}], result=C}` — exactly one Fn child
+  // that is itself a Tuple unwraps to that tuple's children).
+  // Returns {nullptr, 0} for null / non-Fn inputs.
+  struct SigParamSpan {
+    TypeNode *const *items;
+    u32 n;
+  };
+  static SigParamSpan sig_param_span(const TypeNode *fn_tn) {
     if (!fn_tn || fn_tn->kind != TypeNodeKind::Fn)
-      return nullptr;
+      return {nullptr, 0};
     if (fn_tn->n_children == 1 && fn_tn->children[0] &&
         fn_tn->children[0]->kind == TypeNodeKind::Tuple) {
       const TypeNode *t = fn_tn->children[0];
-      return i < t->n_children ? t->children[i] : nullptr;
+      return {t->children, t->n_children};
     }
-    return i < fn_tn->n_children ? fn_tn->children[i] : nullptr;
+    return {fn_tn->children, fn_tn->n_children};
+  }
+
+  // The i-th source-level parameter type from a function-signature
+  // TypeNode, or nullptr when `i` is out of range.
+  static const TypeNode *sig_param_node(const TypeNode *fn_tn, u32 i) {
+    SigParamSpan p = sig_param_span(fn_tn);
+    return i < p.n ? p.items[i] : nullptr;
   }
 
   // Number of source-level parameters of a function-typed TypeNode.
-  // Walks the same shape sig_param_node accepts (with the
-  // tuple-wrapped variant unfolded) and returns the count.
   static u32 sig_param_count(const TypeNode *fn_tn) {
-    u32 n = 0;
-    while (sig_param_node(fn_tn, n))
-      n++;
-    return n;
+    return sig_param_span(fn_tn).n;
   }
 
   // Number of leading `implicit('n)` parameters in a function-typed
