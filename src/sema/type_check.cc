@@ -958,6 +958,14 @@ private:
       break;
     }
     case DeclKind::TypeAlias:
+      // A second `type X = ...` would silently overwrite the first
+      // alias body, and any later use of `X` would resolve to whichever
+      // body the user didn't expect. Reject the duplicate.
+      if (d->name.valid() && out_->type_aliases.contains(d->name.id)) {
+        diag_.error(d->loc, "redefinition of type '{}'",
+                    interner_.str(d->name));
+        break;
+      }
       type_names_.insert(d->name.id);
       out_->globals[d->name.id] = unknown();
       // Register the alias so lower_type_node can expand it.
