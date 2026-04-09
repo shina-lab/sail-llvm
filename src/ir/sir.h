@@ -27,6 +27,11 @@ enum class SKind : u8 {
   List,
 };
 
+// True for the numeric SKind values that lower to LLVM integer types.
+inline bool is_int_like(SKind k) {
+  return k == SKind::FInt || k == SKind::FBits || k == SKind::Bool;
+}
+
 struct SType {
   SKind k = SKind::Unit;
   u32 width = 0; // FBits/FInt width in bits, Vector length
@@ -199,16 +204,16 @@ struct SModule {
   // return). Used by the wrapper emitter to generate method
   // declarations that match the OCaml Sail C++ convention.
   enum class SailCppKind : u8 {
-    SailInt,  // Sail `int` → C++ `sail_int` (pointer-passing)
-    Lbits,    // Sail `bits('n)` (polymorphic) or bits(>64) → `lbits`
-    Fbits,    // Sail `bits(N≤64)` → `uint64_t`
-    Bool,     // → `bool`
-    Unit,     // → `unit`
-    Str,      // → `sail_string`
-    Struct,   // named struct
-    Enum,     // named enum
-    Union,    // tagged union
-    Other,    // everything else
+    SailInt, // Sail `int` → C++ `sail_int` (pointer-passing)
+    Lbits,   // Sail `bits('n)` (polymorphic) or bits(>64) → `lbits`
+    Fbits,   // Sail `bits(N≤64)` → `uint64_t`
+    Bool,    // → `bool`
+    Unit,    // → `unit`
+    Str,     // → `sail_string`
+    Struct,  // named struct
+    Enum,    // named enum
+    Union,   // tagged union
+    Other,   // everything else
   };
 
   // Per-val-declaration OCaml Sail C++ type signature for functions
@@ -221,7 +226,7 @@ struct SModule {
   struct SailCppSig {
     SailCppKind ret = SailCppKind::Other;
     u32 ret_name_id = 0; // For Union/Struct/Enum returns: the type name id
-    SType ret_sir_type; // SIR-lowered return type (for tuple name computation)
+    SType ret_sir_type;  // SIR-lowered return type (for tuple name computation)
     std::vector<SailCppKind> params;
     std::vector<u32> param_name_ids; // parallel; 0 for non-named types
     // SIR-lowered parameter types from the val declaration. Used by
@@ -252,9 +257,9 @@ struct SModule {
   // wrapper-emit pass reads this to emit class method
   // declarations and reverse trampolines.
   struct UserExtern {
-    std::string symbol;       // sailc_mangle(name)
-    std::string raw_name;     // interned Sail source name
-    u32 name_id = 0;          // Symbol id for val_cpp_sigs lookup
+    std::string symbol;   // sailc_mangle(name)
+    std::string raw_name; // interned Sail source name
+    u32 name_id = 0;      // Symbol id for val_cpp_sigs lookup
     std::vector<SType> params;
     SType ret;
   };

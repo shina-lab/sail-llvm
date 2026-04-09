@@ -452,10 +452,6 @@ private:
     }
   }
 
-  static bool is_int_kind(SKind k) {
-    return k == SKind::FInt || k == SKind::FBits || k == SKind::Bool;
-  }
-
   // Build a constant-zero/undef placeholder of the given LLVM type.
   llvm::Value *zero_or_undef(llvm::Type *t) {
     return llvm::Constant::getNullValue(t);
@@ -1211,7 +1207,7 @@ private:
       vty = value_sty(vty);
       llvm::Type *vt = value_llvm_type(vty);
       llvm::Value *val = val_for(i.args[1], vt);
-      if (is_int_kind(vty.k))
+      if (is_int_like(vty.k))
         val = coerce_to(b, val, vt);
       llvm::Value *ptr = val_for(i.args[0], ptr_ty());
       b.CreateStore(val, ptr);

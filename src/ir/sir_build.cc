@@ -2240,10 +2240,6 @@ private:
   // an icmp or literal-pattern test can compare against an integer
   // constant. Pulled out so the three literal-pattern guards in
   // test_pattern aren't each spelling the same three-way SKind check.
-  static bool is_int_like(SKind k) {
-    return k == SKind::FInt || k == SKind::FBits || k == SKind::Bool;
-  }
-
   // Lower a bits-typed argument and return the (i64-extended value,
   // i32 width-constant) pair that the runtime helpers
   // sail_print_bits / sail_string_of_bits expect. The width comes from
@@ -2414,8 +2410,7 @@ private:
   // Rets it. exn_tag=0 means success.
   void emit_throw_ok_return(ValueId value) {
     ValueId zero_tag = emit_const_int(0, 64);
-    ValueId ok = emit_op(IKind::MakeTuple, cur_->return_ty,
-                         {value, zero_tag});
+    ValueId ok = emit_op(IKind::MakeTuple, cur_->return_ty, {value, zero_tag});
     emit_void(IKind::Ret, cur_->return_ty, {ok});
   }
 
@@ -2446,10 +2441,8 @@ private:
     // payload is already the raw tag; add 1 so that tag 0 is
     // distinguishable from the success sentinel (0).
     ValueId one = emit_const_int(1, 64);
-    ValueId exn_tag =
-        emit_op(IKind::Add, st(SKind::FInt, 64), {payload, one});
-    ValueId err =
-        emit_op(IKind::MakeTuple, cur_->return_ty, {zero_v, exn_tag});
+    ValueId exn_tag = emit_op(IKind::Add, st(SKind::FInt, 64), {payload, one});
+    ValueId err = emit_op(IKind::MakeTuple, cur_->return_ty, {zero_v, exn_tag});
     emit_void(IKind::Ret, cur_->return_ty, {err});
   }
 
@@ -5081,8 +5074,8 @@ private:
       // wrapped to {T, exn_tag} by enqueue_spec. A bare `return X`
       // means a *successful* return, so wrap X in {X, 0} the same
       // way build_specialization's success path does.
-      bool may_throw = cur_fd_ &&
-          prog_.may_throw_funcs.count(cur_fd_->name.id) != 0;
+      bool may_throw =
+          cur_fd_ && prog_.may_throw_funcs.count(cur_fd_->name.id) != 0;
       if (may_throw && cur_->return_ty.k == SKind::Tuple &&
           cur_->return_ty.n_elems == 2) {
         ValueId vv;
