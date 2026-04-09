@@ -69,6 +69,17 @@ std::optional<IKind> lookup_cmp_op(std::string_view name) {
   return lookup_op(name, kCmpOps);
 }
 
+// Prelude builtins that take a `bits('n)` and return an `int`. Both
+// the elaborate / sail_-prefixed runtime spelling and the bare prelude
+// spelling resolve to the same lowering (a sext/zext to i64), so a
+// single predicate spans the four names. Used by the body-inference
+// walker (which falls through to Unit without it) and by the Call
+// case in lower_expr (which dispatches to the cast emit).
+bool is_bits_to_int_cast(std::string_view n) {
+  return n == "unsigned" || n == "signed" || n == "sail_unsigned" ||
+         n == "sail_signed";
+}
+
 class Builder {
 public:
   Builder(const ElaboratedProgram &prog, Interner &interner, DiagEngine &diag,
@@ -584,8 +595,7 @@ private:
       // Bitvector→int casts always return i64. Without this a clause
       // body shaped `unsigned(b)` (where b is a constructor-pattern
       // binding rather than a function param) infers to Unit.
-      if (n == "unsigned" || n == "signed" || n == "sail_unsigned" ||
-          n == "sail_signed")
+      if (is_bits_to_int_cast(n))
         return st(SKind::FInt, 64);
       // Builtins that return a string. Same shape — they're prelude
       // overloads or runtime extern wrappers, so fn_global() comes
@@ -3349,9 +3359,7 @@ private:
           len = i64(vt.width);
         return emit_const_int(len, 64);
       }
-      if ((name == "unsigned" || name == "sail_unsigned" || name == "signed" ||
-           name == "sail_signed") &&
-          e->n_children == 1) {
+      if (is_bits_to_int_cast(name) && e->n_children == 1) {
         bool is_sign = (name == "signed" || name == "sail_signed");
         ValueId v = lower_expr(e->children[0]);
         SType vt = value_ty_for(v);
