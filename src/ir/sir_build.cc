@@ -1515,25 +1515,15 @@ private:
       *out = it->second;
       return true;
     }
-    case NExpKind::Add: {
-      i64 a, b;
-      if (!eval_nexp(n->l, &a) || !eval_nexp(n->r, &b))
-        return false;
-      *out = a + b;
-      return true;
-    }
-    case NExpKind::Sub: {
-      i64 a, b;
-      if (!eval_nexp(n->l, &a) || !eval_nexp(n->r, &b))
-        return false;
-      *out = a - b;
-      return true;
-    }
+    case NExpKind::Add:
+    case NExpKind::Sub:
     case NExpKind::Mul: {
       i64 a, b;
       if (!eval_nexp(n->l, &a) || !eval_nexp(n->r, &b))
         return false;
-      *out = a * b;
+      *out = (n->kind == NExpKind::Add)   ? a + b
+             : (n->kind == NExpKind::Sub) ? a - b
+                                          : a * b;
       return true;
     }
     case NExpKind::Neg: {
