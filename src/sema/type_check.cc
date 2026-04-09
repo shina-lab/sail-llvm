@@ -857,9 +857,15 @@ private:
         "lteq_bits",
         "gteq_bits",
         "neg",
+        // Bit / bool conversions (sail prelude)
+        "bit_bool",
+        "bool_bit",
+        // Bit width conversions (sail prelude)
+        "to_bits",
         // Vectors / lists
         "head",
         "tail",
+        "is_empty",
         "vector_init",
         "list_length",
         // Memory / platform stubs
@@ -1644,6 +1650,27 @@ private:
       auto git = out_->globals.find(e->name.id);
       if (git != out_->globals.end())
         fnt = git->second;
+      // Unknown callee: name doesn't resolve to anything sema knows
+      // about. By pass 2 every declared function, val spec, builtin,
+      // overload alt, union/enum constructor, and mapping is in
+      // either globals or overloads. Setter shorthand `f(args) = v`
+      // bypasses this check (the LHS resolves to a getter that has
+      // a corresponding write_X via overload, not always traceable
+      // to a single name) — we already track in_assign_lhs_ for the
+      // arity check, reuse it.
+      if (e->name.valid() && in_assign_lhs_ == 0 &&
+          git == out_->globals.end() &&
+          !out_->overloads.contains(e->name.id)) {
+        u32 hint = nearest_match(
+            interner_.str(e->name), out_->globals.begin(),
+            out_->globals.end(),
+            [](const auto &kv) { return kv.first; }, interner_);
+        auto b = diag_.error(e->range.begin, "unknown function '{}'",
+                             interner_.str(e->name));
+        if (hint)
+          b.note(e->range.begin, "did you mean '{}'?",
+                 interner_.str(Symbol{hint}));
+      }
       for (u32 i = 0; i < e->n_children; i++)
         check_expr(e->children[i]);
       // Arity check against the source-level FunDef. Avoids the
