@@ -1372,6 +1372,15 @@ private:
         auto sit = out_->structs.find(t->struct_name_id);
         if (sit != out_->structs.end())
           si = &sit->second;
+      } else if (t && t->kind != TypeKind::Unknown) {
+        // The scrutinee resolved to a definite non-struct type, so a
+        // `struct { ... }` pattern can never match. Skipped on Unknown
+        // (the permissive resolver leaves unresolved scrutinees that
+        // way), and on tuples without a struct identity (anonymous
+        // tuple destructuring uses PatKind::Tuple, not Struct, so
+        // hitting this branch with a bare Tuple is also a typo).
+        diag_.error(p->range.begin,
+                    "struct pattern used on a non-struct value");
       }
       auto field_ty = [&](u32 fname_id) -> Type * {
         if (!si)
