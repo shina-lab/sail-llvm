@@ -282,10 +282,36 @@ private:
   // (matches the original code's func_return_ty_).
   std::unordered_map<std::string, SType> func_return_ty_;
 
-  // Per-function value map and type map. Cleared at the start of each
-  // emit_function() call.
-  std::unordered_map<ValueId, llvm::Value *> value_map_;
-  std::unordered_map<ValueId, SType> sty_;
+  // Per-function value table. ValueIds are dense (0..n) within a
+  // function, so use parallel vectors instead of unordered_maps.
+  // value_map_[v] is the LLVM SSA value bound to id v (nullptr if
+  // unbound, e.g. dead-code skipped); sty_[v] is the SIR-level type.
+  // Both are cleared and resized at the start of each emit_function.
+  std::vector<llvm::Value *> value_map_;
+  std::vector<SType> sty_;
+
+  // Resize both side tables to fit `v` and stash the (value, ty) pair.
+  void bind_value(ValueId v, llvm::Value *val, SType ty) {
+    if (v == kInvalidValue)
+      return;
+    if (v >= value_map_.size()) {
+      value_map_.resize(v + 1, nullptr);
+      sty_.resize(v + 1);
+    }
+    value_map_[v] = val;
+    sty_[v] = ty;
+  }
+  // Same, but only updates the type slot — used by the few sites that
+  // refine the type later (e.g. Call return type recovery).
+  void record_sty(ValueId v, SType ty) {
+    if (v == kInvalidValue)
+      return;
+    if (v >= sty_.size()) {
+      sty_.resize(v + 1);
+      value_map_.resize(v + 1, nullptr);
+    }
+    sty_[v] = ty;
+  }
 
   // Helpers ----------------------------------------------------------------
 
@@ -435,11 +461,9 @@ private:
   // because of dead code), return a zero of `expected` so the caller can
   // still produce well-formed IR.
   llvm::Value *val_for(ValueId v, llvm::Type *expected) {
-    auto it = value_map_.find(v);
-    if (it == value_map_.end() || it->second == nullptr) {
+    if (v == kInvalidValue || v >= value_map_.size() || !value_map_[v])
       return zero_or_undef(expected);
-    }
-    return it->second;
+    return value_map_[v];
   }
 
   // Convenience: val_for + coerce_to. Used by every operand site that
@@ -761,6 +785,10 @@ private:
 
     value_map_.clear();
     sty_.clear();
+    // Reserve roughly the function's value-id range so the per-instr
+    // bind_value calls amortise to O(1).
+    value_map_.reserve(fn.next_value);
+    sty_.reserve(fn.next_value);
 
     // Attach a DISubprogram so per-instruction DILocation nodes (Step 4)
     // have a scope to point at, and so that addr2line / gdb / ASan
@@ -779,8 +807,7 @@ private:
         // Coerce to the SIR-declared type if it differs (Unit→i64).
         SType pty = value_sty((i < fn.param_tys.size()) ? fn.param_tys[i]
                                                         : st(SKind::FInt, 64));
-        value_map_[vid] = &arg;
-        sty_[vid] = pty;
+        bind_value(vid, &arg, pty);
         i++;
       }
     }
@@ -795,8 +822,7 @@ private:
       set_builder_loc(b, a.loc);
       SType aty = value_sty(a.ty);
       llvm::Value *v = b.CreateAlloca(value_llvm_type(aty));
-      value_map_[a.result] = v;
-      sty_[a.result] = aty;
+      bind_value(a.result, v, aty);
     }
     // Reset between the alloca pass and the body so the first body
     // instruction doesn't accidentally inherit the last alloca's loc.
@@ -824,12 +850,10 @@ private:
         continue;
       }
       if (block_terminated) {
-        if (ins.result != kInvalidValue)
-          sty_[ins.result] = ins.ty;
+        record_sty(ins.result, ins.ty);
         continue;
       }
-      if (ins.result != kInvalidValue)
-        sty_[ins.result] = ins.ty;
+      record_sty(ins.result, ins.ty);
       // Anchor the IRBuilder's debug location to this SInstr's loc so
       // every llvm::Instruction created during emit_instr — including
       // helper-emitted casts / coerces — inherits the right !dbg.
@@ -853,10 +877,9 @@ private:
 
   // Lookup an SType for a ValueId, falling back to FInt(64).
   SType sty_for(ValueId v) {
-    auto it = sty_.find(v);
-    if (it != sty_.end())
-      return it->second;
-    return st(SKind::FInt, 64);
+    if (v == kInvalidValue || v >= sty_.size() || sty_[v].k == SKind::Unit)
+      return st(SKind::FInt, 64);
+    return sty_[v];
   }
 
   void emit_instr(llvm::IRBuilder<> &b, const SFunction &fn, const SInstr &i,
