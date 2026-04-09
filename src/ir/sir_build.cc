@@ -565,6 +565,12 @@ private:
       // can't pick the int return type.
       if (n == "neg" && body->n_children == 1)
         return infer_body_return_type(body->children[0], params, fd, depth + 1);
+      // Bitvector→int casts always return i64. Without this a clause
+      // body shaped `unsigned(b)` (where b is a constructor-pattern
+      // binding rather than a function param) infers to Unit.
+      if (n == "unsigned" || n == "signed" || n == "sail_unsigned" ||
+          n == "sail_signed")
+        return st(SKind::FInt, 64);
       // Bitvector concat `@`: result is FBits whose width is the sum
       // of the operand widths. Lets a clause body shaped `hi @ lo`
       // (where hi and lo are constructor-pattern bindings) report a
