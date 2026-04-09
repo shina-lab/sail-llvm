@@ -2488,7 +2488,12 @@ private:
       if (p->n_children == 1 && is_mapping_pattern(p->name)) {
         SType lhs_ty = mapping_backwards_return_ty(p->name);
         Symbol back = mapping_backwards_name(p->name);
-        ValueId v = emit_call(back, lhs_ty, {scrut});
+        // Match the spec cache's mangled name. The seed pass enqueues
+        // the backwards companion as `<name>$<param-mangle>`, so emitting
+        // the bare `back` symbol here would call an undefined function.
+        std::string mangled =
+            cache_->mangle(interner_.str(back), {scrut_ty});
+        ValueId v = emit_call(mangled, lhs_ty, {scrut});
         bind_pattern_locals(p->children[0], v, lhs_ty);
         return;
       }

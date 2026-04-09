@@ -137,7 +137,11 @@ void SpecializationCache::enqueue_from_signature(FunDef *fd,
       params.push_back(e);
     }
   }
-  std::string mangled(interner_.str(fd->name));
+  // Mangle the seed spec the same way call sites do, so the seed and
+  // any later call-site lookup converge to a single full_key in `add`
+  // and we don't end up emitting two definitions (a bare `foo` from the
+  // seed plus a `foo$i64_...` from the call site) of the same function.
+  std::string mangled = mangle(interner_.str(fd->name), params);
   std::string key = spec_key(fd->name.id, params);
   add(fd, std::move(params), ret, mangled, key);
 }

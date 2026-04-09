@@ -105,6 +105,19 @@ add_test(NAME di_scaffold
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/di_scaffold.ll
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_di_scaffold.cmake)
 
+# Regression test for the SpecializationCache seed-vs-call-site
+# mangling mismatch. See run_no_dup_specs.cmake for the full backstory;
+# the short version is that crc.sail used to lower into both `@crc32`
+# and `@"crc32$i64_i64_i64_i64"` (two definitions of the same function)
+# because the seed pass and call sites disagreed on the mangled name.
+add_test(NAME no_dup_specs
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/crc.sail
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/no_dup_specs.ll
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_no_dup_specs.cmake)
+
 # End-to-end debug-info test: compiles a sail file with --emit-obj,
 # runs llvm-dwarfdump --verify (catches malformed metadata), greps the
 # debug-line table for the input source name + multiple distinct lines,
