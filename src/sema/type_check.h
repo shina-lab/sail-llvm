@@ -22,14 +22,16 @@ struct StructInfo {
   std::unordered_map<u32, u32> field_index;
 };
 
-// Enum information: variant name -> integer tag value.
+// Enum information: ordered list of variant names. Per-variant tag
+// values are looked up through the top-level `enum_variant_value` map
+// on ElaboratedProgram, not here.
 struct EnumInfo {
   std::vector<Symbol> variants;
-  // variant name id -> tag value (0..N-1)
-  std::unordered_map<u32, i64> variant_tag;
 };
 
-// Union information: variants and their payload types.
+// Union information: variants and their payload types. Per-variant
+// tag values are looked up through `union_variant_ref` on
+// ElaboratedProgram, which carries (union_id, tag, arity) per variant.
 struct UnionVariantInfo {
   Symbol name;
   // Payload element types (empty for nullary variants). Tuples are
@@ -39,7 +41,6 @@ struct UnionVariantInfo {
 
 struct UnionInfo {
   std::vector<UnionVariantInfo> variants;
-  std::unordered_map<u32, i64> variant_tag; // variant id -> tag
 };
 
 struct ElaboratedProgram {

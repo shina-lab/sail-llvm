@@ -877,11 +877,9 @@ private:
       some_v.name = some_n;
       some_v.payload_types.push_back(make_simple(arena_, TypeKind::Int));
       info.variants.push_back(some_v);
-      info.variant_tag[some_n.id] = 0;
       UnionVariantInfo none_v;
       none_v.name = none_n;
       info.variants.push_back(none_v);
-      info.variant_tag[none_n.id] = 1;
       out_->unions[opt_name.id] = std::move(info);
       out_->union_variant_ref[some_n.id] = {opt_name.id, 0, 1};
       out_->union_variant_ref[none_n.id] = {opt_name.id, 1, 0};
@@ -981,7 +979,6 @@ private:
         }
         u32 tag = base + i;
         info.variants.push_back(vi);
-        info.variant_tag[vi.name.id] = i64(tag);
         out_->globals[vi.name.id] = unknown();
         out_->union_variant_ref[vi.name.id] = {d->name.id, i64(tag),
                                                u32(vi.payload_types.size())};
@@ -1000,7 +997,6 @@ private:
         Symbol vn = d->enum_vars[i];
         i64 tag = i64(base + i);
         info.variants.push_back(vn);
-        info.variant_tag[vn.id] = tag;
         out_->globals[vn.id] = make_simple(arena_, TypeKind::Int);
         out_->enum_variant_value[vn.id] = tag;
       }
