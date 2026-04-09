@@ -73,33 +73,31 @@ if(EXISTS ${_sail_llvm_cmake_dir}/LLVMConfig.cmake)
 endif()
 
 # 2. System / user-pointed install ------------------------------------
-# LLVM ships an LLVMConfigVersion.cmake that only marks itself compatible
-# when the *minor* version matches exactly, so passing "22" via
-# find_package(... 22 CONFIG) would reject 22.1.x. Drop the constraint
-# and validate the major version ourselves below.
-find_package(LLVM CONFIG QUIET)
-
-if(LLVM_FOUND AND NOT LLVM_PACKAGE_VERSION VERSION_LESS "22")
+# Look for the versioned llvm-config-22 binary rather than calling
+# find_package: a find_package call against an incompatible install
+# would create global imported targets (LLVMCore etc.) baked to the
+# wrong paths, and a later find_package against our local source build
+# cannot replace them — LLVMConfig.cmake guards target creation with
+# `if(NOT TARGET ...)`, so only the plain variables get updated and the
+# link line ends up pointing at the wrong libs (see the long comment on
+# step 1). The versioned llvm-config-22 only exists when LLVM 22 is
+# installed, so its presence alone tells us the install is compatible
+# without any side effects on our scope.
+find_program(_sail_llvm_config NAMES llvm-config-22)
+if(_sail_llvm_config)
+  execute_process(COMMAND ${_sail_llvm_config} --cmakedir
+    OUTPUT_VARIABLE _sail_sys_cmakedir OUTPUT_STRIP_TRAILING_WHITESPACE)
+  find_package(LLVM CONFIG REQUIRED PATHS ${_sail_sys_cmakedir} NO_DEFAULT_PATH)
   message(STATUS "found LLVM ${LLVM_PACKAGE_VERSION} at ${LLVM_DIR}")
   _sail_define_llvm_target()
   return()
 endif()
 
 # 3. Source-build fallback (configure-time) ---------------------------
-if(LLVM_FOUND)
-  message(STATUS
-    "found LLVM ${LLVM_PACKAGE_VERSION} but it is older than 22; "
-    "falling back to source build of llvmorg-${SAIL_LLVM_FALLBACK_VERSION}.")
-else()
-  message(STATUS
-    "LLVM 22 not found via find_package; falling back to building "
-    "llvmorg-${SAIL_LLVM_FALLBACK_VERSION} from source. This is a one-time "
-    "cost and gets cached under ${CMAKE_BINARY_DIR}/_deps/llvm.")
-endif()
-
-# Forget any previous (incompatible) find_package result before retrying.
-unset(LLVM_FOUND)
-unset(LLVM_DIR CACHE)
+message(STATUS
+  "llvm-config-22 not found on PATH; falling back to building "
+  "llvmorg-${SAIL_LLVM_FALLBACK_VERSION} from source. This is a one-time "
+  "cost and gets cached under ${CMAKE_BINARY_DIR}/_deps/llvm.")
 
 file(MAKE_DIRECTORY ${_sail_llvm_prefix})
 
