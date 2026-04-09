@@ -497,6 +497,14 @@ private:
         *out = vit->second[0];
         return true;
       }
+      // Typevar appearing in expression position (e.g. `'os` inside
+      // `d['os + 15 .. 'os]`) — look up the per-spec binding seeded by
+      // build_specialization from the mangled name's $T suffix.
+      auto tv_it = typevar_bindings_.find(e->name.id);
+      if (tv_it != typevar_bindings_.end()) {
+        *out = tv_it->second;
+        return true;
+      }
       return false;
     }
     if (e->kind == ExprKind::Call && e->n_children == 2) {
@@ -740,6 +748,46 @@ private:
     typevar_bindings_.clear();
     int_var_set_.clear();
     value_ty_.clear();
+    // Parse `$T<id>_<value>` suffixes from the mangled name and seed
+    // typevar_bindings_ from them. The call site appends these for
+    // calls whose body depends on a typevar via let annotations like
+    // `bits('os + 16)` (sail-x86 read_far_pointer) — without the
+    // pre-seed the body's eval_nexp can't fold those expressions.
+    {
+      size_t pos = 0;
+      while ((pos = mangled.find("$T", pos)) != std::string::npos) {
+        size_t id_start = pos + 2;
+        size_t under = mangled.find('_', id_start);
+        if (under == std::string::npos)
+          break;
+        // The id portion must be all digits to count as a `$T<id>_<val>`
+        // marker. Otherwise this is a struct/tuple mangle like
+        // `$Tn1312` and we should keep scanning.
+        bool digits = under > id_start;
+        for (size_t k = id_start; k < under && digits; k++)
+          if (mangled[k] < '0' || mangled[k] > '9')
+            digits = false;
+        if (!digits) {
+          pos = under + 1;
+          continue;
+        }
+        size_t val_start = under + 1;
+        size_t val_end = val_start;
+        if (val_end < mangled.size() && mangled[val_end] == '-')
+          val_end++;
+        while (val_end < mangled.size() && mangled[val_end] >= '0' &&
+               mangled[val_end] <= '9')
+          val_end++;
+        if (val_end == val_start) {
+          pos = val_start;
+          continue;
+        }
+        u32 id = (u32)std::stoul(mangled.substr(id_start, under - id_start));
+        i64 val = std::stoll(mangled.substr(val_start, val_end - val_start));
+        typevar_bindings_[id] = val;
+        pos = val_end;
+      }
+    }
     // Function-scope source location: use the FunDef's body range if
     // we have one. Falls back to invalid (no debug info attached) for
     // synthetic functions or specialisations of external decls.
@@ -909,6 +957,22 @@ private:
         }
         if (pt->kind == TypeNodeKind::Implicit && pt->width_nexp &&
             pt->width_nexp->kind == NExpKind::Var &&
+            pt->width_nexp->name.valid()) {
+          auto bit = typevar_bindings_.find(pt->width_nexp->name.id);
+          if (bit != typevar_bindings_.end())
+            int_var_set_[nm] = {bit->second};
+        }
+        // Same single-element-set treatment for explicit numeric
+        // typevar params (`int('n)`, `atom('n)`, `range('n)`) when
+        // the typevar was bound from a literal-int call-site arg.
+        // Required for sail-x86's `read_far_pointer(os, m)` whose
+        // body slices `d['os - 1 .. 0]` and `d['os + 15 .. 'os]` —
+        // without the binding `os` reads through a runtime ValueId
+        // and eval_const_idx can't fold the slice.
+        if ((pt->kind == TypeNodeKind::IntLit ||
+             pt->kind == TypeNodeKind::Atom ||
+             pt->kind == TypeNodeKind::Range) &&
+            pt->width_nexp && pt->width_nexp->kind == NExpKind::Var &&
             pt->width_nexp->name.valid()) {
           auto bit = typevar_bindings_.find(pt->width_nexp->name.id);
           if (bit != typevar_bindings_.end())
@@ -1104,8 +1168,14 @@ private:
     if (tn->kind == TypeNodeKind::Bits || tn->kind == TypeNodeKind::IntLit) {
       if (tn->width_nexp && (sty.k == SKind::FBits || sty.k == SKind::FInt)) {
         const NExp *we = tn->width_nexp;
-        // bits('n) -> 'n = sty.width
-        if (we->kind == NExpKind::Var && we->name.valid()) {
+        // bits('n) -> 'n = sty.width. Don't clobber any existing
+        // binding — the call-site mangle-parse may already have
+        // seeded the right value (e.g. read_far_pointer's `'os = 16`
+        // from the bind suffix), and bind_typevars's view of an
+        // `int('os)` param is just `i64.width = 64` which is
+        // wrong for that pattern.
+        if (we->kind == NExpKind::Var && we->name.valid() &&
+            typevar_bindings_.find(we->name.id) == typevar_bindings_.end()) {
           typevar_bindings_[we->name.id] = i64(sty.width);
         }
         // bits(k * 'n) -> 'n = sty.width / k. Used by sail-x86's
@@ -2687,14 +2757,17 @@ private:
           return false;
         if (let_e->body)
           return false; // expression-form let-in handles itself
-        if (!let_e->pat || let_e->pat->kind != PatKind::Var ||
-            !let_e->pat->name.valid())
+        if (!let_e->pat || (let_e->pat->kind != PatKind::Var &&
+                            let_e->pat->kind != PatKind::Tuple))
+          return false;
+        if (let_e->pat->kind == PatKind::Var && !let_e->pat->name.valid())
           return false;
         if (!let_e->value || let_e->value->kind != ExprKind::Call)
           return false;
-        // Form 1: let x = setty_call
+        // Form 1: let x = setty_call (only for Var patterns)
         const TypeNode *sig_tn = fn_sig_node(let_e->value->name.id);
-        if (sig_tn && sig_tn->kind == TypeNodeKind::Fn && sig_tn->result) {
+        if (let_e->pat->kind == PatKind::Var && sig_tn &&
+            sig_tn->kind == TypeNodeKind::Fn && sig_tn->result) {
           const TypeNode *rt = sig_tn->result;
           if (rt->kind == TypeNodeKind::Set && rt->set_vals && rt->n_set > 0) {
             ValueId xv = lower_expr(let_e->value);
@@ -3620,14 +3693,33 @@ private:
                     ret_suffix.pop_back();
                 }
               }
+              // The body may depend on the typevar via let-annotations
+              // like `bits('os + 16)` and slice indices like
+              // `d['os + 15 .. 'os]` (sail-x86 read_far_pointer)
+              // even when the declared return type is concrete and
+              // doesn't mention the typevar. Always append the
+              // bindings to the spec key as a bind suffix so each
+              // literal call site gets its own spec — without this
+              // all calls share one spec and the spec body folds
+              // slice indices against the wrong width.
+              if (!typevar_bindings_.empty()) {
+                std::vector<std::pair<u32, i64>> sorted(
+                    typevar_bindings_.begin(), typevar_bindings_.end());
+                std::sort(sorted.begin(), sorted.end());
+                for (auto &kv : sorted) {
+                  ret_suffix += "$T";
+                  ret_suffix += std::to_string(kv.first);
+                  ret_suffix += "_";
+                  ret_suffix += std::to_string(kv.second);
+                }
+              }
             }
             typevar_bindings_ = std::move(saved);
           }
         }
         // Compute the spec key, look up or queue the spec.
-        std::string key = cache_->spec_key(
-            callee_fd->name.id, arg_tys,
-            has_lit_ret ? std::string_view(ret_suffix) : std::string_view{});
+        std::string key = cache_->spec_key(callee_fd->name.id, arg_tys,
+                                           std::string_view(ret_suffix));
         std::string mangled;
         SType ret_ty = st(SKind::Unit);
         if (!cache_->find(key, &mangled, &ret_ty)) {
@@ -3677,10 +3769,12 @@ private:
           // call-site return shapes get distinct mangled names.
           // Without this, fetch(1)'s spec (return bits(8)) and
           // fetch(2)'s spec (return bits(16)) would both be
-          // `@fetch$i64` and collide at link time.
-          if (has_lit_ret) {
-            mangled += ret_suffix;
-          }
+          // `@fetch$i64` and collide at link time. Also fold in
+          // the bind suffix from typevar bindings so e.g.
+          // read_far_pointer(16) and read_far_pointer(32) get
+          // distinct specs even though their return shape is
+          // identical.
+          mangled += ret_suffix;
           // `cache_->add` wraps may-throw return types to
           // {T, payload, status}. Use its returned value so the local
           // matches what the eventual specialization actually returns.
