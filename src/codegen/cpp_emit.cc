@@ -769,23 +769,27 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "  " << opts.class_name << " &operator=(const " << opts.class_name
      << " &) = delete;\n";
   os << "\n";
-  // OCaml Sail compatibility: exception-handling fields that the
-  // OCaml Sail backend emits on every Model class. sailc uses a
-  // different exception mechanism (return tuples + __exn_arg
-  // registers), but hand-written extern code that calls
-  // `current_exception->kind = ...` or `have_exception = true`
-  // needs these fields to exist. They're not wired to sailc's
-  // internal exception path — they're purely for source compat.
+  // OCaml Sail compatibility fields and lifecycle methods.
   os << "  struct zexception *current_exception = nullptr;\n";
   os << "  bool have_exception = false;\n";
   os << "  sail_string *throw_location = nullptr;\n";
+  os << "\n";
+  // OCaml Sail lifecycle stubs + register init alias.
+  os << "  void model_init() { zsail_register_init(); }\n";
+  os << "  void model_fini() {}\n";
+  // OCaml Sail names the register-init function
+  // `initialize_registers` which zencode-s to
+  // `zinitializze_registers` (z→zz). sailc calls it
+  // `sail_register_init` → `zsail_register_init`. Alias so
+  // existing system simulator code compiles.
+  os << "  void zinitializze_registers(unit = UNIT) { zsail_register_init(); }\n";
   os << "\n";
 
   // One method declaration per Sail function and per Sail extern.
   // Functions whose param/return types include shapes the Phase 3
   // type mapper can't render yet are skipped with a TODO marker so
   // the header still compiles end-to-end on the test corpus.
-  auto emit_method_decl = [&](std::string_view name,
+  auto emit_method_decl = [&](std::string_view name, u32 name_id,
                               const std::vector<SType> &params,
                               const SType &ret) {
     std::string ret_cpp;
@@ -809,13 +813,36 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     std::string param_list;
     render_param_list(params, /*state_qual=*/"", &param_list, &mod,
                       &interner, &anon_tuples);
+    // Check if the val declaration has unit params that sailc
+    // elided from the SIR. If so, append them as defaults so
+    // both `m.zstep()` and `m.zstep(UNIT)` compile.
+    auto vit = mod.val_cpp_sigs.find(name_id);
+    if (vit != mod.val_cpp_sigs.end()) {
+      size_t sir_params = params.size();
+      const auto &val_kinds = vit->second.params;
+      // Count unit params in the val that aren't in the SIR.
+      size_t val_non_unit = 0;
+      for (auto k : val_kinds)
+        if (k != SModule::SailCppKind::Unit) val_non_unit++;
+      if (val_non_unit == sir_params) {
+        // The SIR has exactly the non-unit params. Append the
+        // elided unit params as defaults.
+        for (auto k : val_kinds) {
+          if (k == SModule::SailCppKind::Unit) {
+            if (!param_list.empty()) param_list += ", ";
+            param_list += "unit = UNIT";
+          }
+        }
+      }
+    }
     os << "  " << ret_cpp << " " << z_ident(name) << "(" << param_list
        << ");\n";
   };
 
   // Sailc-implemented Sail functions become class methods.
   for (const auto &fn : mod.functions)
-    emit_method_decl(interner.str(fn.name), fn.param_tys, fn.return_ty);
+    emit_method_decl(interner.str(fn.name), fn.name.id, fn.param_tys,
+                     fn.return_ty);
 
   // Base-name overloads for specialized methods. When sailc
   // monomorphizes a polymorphic function it emits a unique mangled
@@ -916,10 +943,28 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   std::unordered_set<u32> already_declared;
   for (const auto &fn : mod.functions)
     already_declared.insert(fn.name.id);
-  // Don't add user_externs to already_declared — let them be
-  // declared by the val_cpp_sigs loop (which uses Sail-level
-  // types, including enum returns) rather than the user_externs
-  // loop (which uses SIR types and loses enum identity).
+  // Also mark user_externs (declared from val_cpp_sigs) and
+  // val declarations whose BASE name matches a Sail-defined
+  // function (to prevent duplicates: the module_.functions loop
+  // declares via the specialized name but val_cpp_sigs uses
+  // the base name).
+  for (const auto &[vid, sig] : mod.val_cpp_sigs) {
+    // If any module_.function's unspecialized name matches this
+    // val id, the function was already declared above.
+    for (const auto &fn : mod.functions) {
+      // Strip spec suffix (everything after '$') from the
+      // interned name and check if it matches the val id.
+      std::string_view fn_name = interner.str(fn.name);
+      auto dollar = fn_name.find('$');
+      std::string_view base = (dollar != std::string_view::npos)
+                                  ? fn_name.substr(0, dollar)
+                                  : fn_name;
+      if (interner.str(Symbol{vid}) == base) {
+        already_declared.insert(vid);
+        break;
+      }
+    }
+  }
   for (const auto &[name_id, sig] : mod.val_cpp_sigs) {
     if (already_declared.count(name_id))
       continue;

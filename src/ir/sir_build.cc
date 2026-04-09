@@ -89,10 +89,29 @@ public:
 
   void build() {
     // Externs the runtime always provides.
-    // sail_exit takes no args: Sail's `exit()` takes `unit` which
-    // sailc elides. The runtime's sail_exit(int) takes an exit code,
-    // but the SIR call emits 0 args. Declare with 0 params to match.
+    // Runtime builtins. Every name here goes into fn_table_ via
+    // declare_externs, preventing lazy_declare_callee from treating
+    // it as a user extern. Sail-source aliases (exit, assert, etc.)
+    // are mapped via the dispatch at ExprKind::Call below — we only
+    // need the runtime symbol names here.
     add_extern("sail_exit", st(SKind::Unit), {});
+    add_extern("sail_assert", st(SKind::Unit),
+               {st(SKind::FInt, 32), st(SKind::Str)});
+    add_extern("internal_error", st(SKind::FInt, 64), {st(SKind::Str)});
+    add_extern("abs_int", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
+    add_extern("min", st(SKind::FInt, 64),
+               {st(SKind::FInt, 64), st(SKind::FInt, 64)});
+    add_extern("max", st(SKind::FInt, 64),
+               {st(SKind::FInt, 64), st(SKind::FInt, 64)});
+    add_extern("string_length", st(SKind::FInt, 64), {st(SKind::Str)});
+    add_extern("string_startswith", st(SKind::FInt, 32),
+               {st(SKind::Str), st(SKind::Str)});
+    add_extern("string_drop", st(SKind::Str),
+               {st(SKind::Str), st(SKind::FInt, 64)});
+    add_extern("string_take", st(SKind::Str),
+               {st(SKind::Str), st(SKind::FInt, 64)});
+    add_extern("string_of_bool", st(SKind::Str), {st(SKind::FInt, 32)});
+    add_extern("string_of_int", st(SKind::Str), {st(SKind::FInt, 64)});
     add_extern("sail_print_endline", st(SKind::Unit), {st(SKind::Str)});
     add_extern("sail_prerr_endline", st(SKind::Unit), {st(SKind::Str)});
     add_extern("sail_print", st(SKind::Unit), {st(SKind::Str)});
@@ -340,15 +359,14 @@ public:
       }
     };
 
-    // Collect a set of known Sail-defined function names so we can
-    // filter them out (they have bodies, they're not user externs).
-    std::unordered_set<u32> sail_fn_names;
-    for (FunDef *fd : prog_.functions)
-      sail_fn_names.insert(fd->name.id);
-
+    // Populate val_cpp_sigs for ALL val declarations — both user
+    // externs AND Sail-defined functions. The wrapper emitter needs
+    // the Sail-level type info for all methods: user externs use it
+    // for the method signature, and Sail-defined functions use it
+    // to restore elided unit params (sailc drops unit params from
+    // SIR but OCaml Sail keeps them, so hand-written code that
+    // calls `model.zstep(UNIT)` needs the param to exist).
     for (const auto &[name_id, fnt] : prog_.globals) {
-      if (sail_fn_names.count(name_id))
-        continue; // Sail-defined, not a user extern
       if (!fnt || fnt->kind != TypeKind::Fn)
         continue;
       SModule::SailCppSig sig;
