@@ -2173,8 +2173,19 @@ private:
     case ExprKind::StructLit:
     case ExprKind::StructUpdate: {
       Type *base_t = nullptr;
-      if (e->kind == ExprKind::StructUpdate)
+      if (e->kind == ExprKind::StructUpdate) {
         base_t = check_expr(e->value); // base
+        // `{ x with f = v }` where x is a definite non-struct.
+        // The IR builder used to catch this late with a sir_build
+        // diag; flag it earlier so the user gets it at sema time
+        // alongside the other struct diagnostics, with the same
+        // wording shape as the struct-pattern check.
+        if (base_t && base_t->kind != TypeKind::Unknown &&
+            (base_t->kind != TypeKind::Tuple || base_t->struct_name_id == 0)) {
+          diag_.error(e->range.begin,
+                      "struct update used on a non-struct value");
+        }
+      }
       // Walk every field value and remember its inferred type so the
       // post-resolution loop below can compare it to the struct's
       // declared field type.
