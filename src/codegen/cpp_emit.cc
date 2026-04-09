@@ -544,6 +544,41 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "\n";
   }
 
+  // OCaml Sail parameterized type name aliases. OCaml Sail mangles
+  // `option<b>` as `zoptionzIbzK` (where zI = `<`, zK = `>`, and
+  // `b` is the Sail type abbreviation for bitvector). Sailc only
+  // emits the base union name (`zoption`). Hand-written extern code
+  // that spells `struct zoptionzIbzK *rop` needs these aliases to
+  // compile. We emit one per union × common type-parameter
+  // abbreviation (b=bitvector, i=int) — enough for the sail-x86
+  // corpus. A proper solution would replicate OCaml Sail's full
+  // `string_of_ctyp` type encoding; that can come later as the
+  // test corpus demands it.
+  if (!mod.union_info.empty()) {
+    os << "// OCaml Sail parameterized type name compatibility.\n";
+    os << "// OCaml Sail mangles `option<b>` as `zoptionzIbzK`.\n";
+    os << "// We emit empty derived structs so `struct zoptionzIbzK`\n";
+    os << "// is a valid type with the same layout as our `zoption`.\n";
+    for (const auto &[uid, _variants] : mod.union_info) {
+      std::string base = struct_cpp_name(interner.str(Symbol{uid}));
+      for (const char *abbrev : {"b", "i"}) {
+        os << "struct " << base << "zI" << abbrev << "zK : " << base
+           << " {};\n";
+      }
+      auto nit = mod.union_variant_names.find(uid);
+      if (nit != mod.union_variant_names.end()) {
+        for (const char *abbrev : {"b", "i"}) {
+          for (const auto &vname : nit->second) {
+            std::string venc = z_ident(interner.str(vname));
+            os << "constexpr auto Kind_" << venc << "zI" << abbrev
+               << "zK = Kind_" << venc << ";\n";
+          }
+        }
+      }
+    }
+    os << "\n";
+  }
+
   // Emit anonymous tuple struct definitions now that all named
   // struct / enum / union types they may reference are in scope.
   if (!anon_tuples.ordered.empty()) {
