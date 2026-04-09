@@ -89,6 +89,10 @@ public:
 
   void build() {
     // Externs the runtime always provides.
+    // sail_exit takes no args: Sail's `exit()` takes `unit` which
+    // sailc elides. The runtime's sail_exit(int) takes an exit code,
+    // but the SIR call emits 0 args. Declare with 0 params to match.
+    add_extern("sail_exit", st(SKind::Unit), {});
     add_extern("sail_print_endline", st(SKind::Unit), {st(SKind::Str)});
     add_extern("sail_prerr_endline", st(SKind::Unit), {st(SKind::Str)});
     add_extern("sail_print", st(SKind::Unit), {st(SKind::Str)});
