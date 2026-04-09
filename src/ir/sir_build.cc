@@ -1508,15 +1508,12 @@ private:
     // downstream load reads garbage.
     if (src.k == SKind::Tuple && target.k == SKind::Tuple &&
         src.n_elems == target.n_elems && src.n_elems > 0) {
-      bool any_diff = false;
-      for (u32 i = 0; i < src.n_elems; i++) {
-        if (src.elems[i].k != target.elems[i].k ||
-            src.elems[i].width != target.elems[i].width) {
-          any_diff = true;
-          break;
-        }
-      }
-      if (!any_diff)
+      bool all_same =
+          std::equal(src.elems, src.elems + src.n_elems, target.elems,
+                     [](const SType &a, const SType &b) {
+                       return a.k == b.k && a.width == b.width;
+                     });
+      if (all_same)
         return v;
       std::vector<ValueId> coerced_elems;
       coerced_elems.reserve(src.n_elems);
