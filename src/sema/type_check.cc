@@ -1286,6 +1286,15 @@ private:
         locals_[pn.id] = pt;
       }
     }
+    // Clause functions stash their argument pattern in param_pat
+    // (the n_params header is empty or synthetic). The merge_clauses
+    // pass will eventually fold every clause into a single match,
+    // but pass 2 walks the original AST clauses one at a time so
+    // their bodies need their pattern bindings here too — otherwise
+    // the body's references to pattern-bound names resolve to
+    // nothing and the unknown-name check fires falsely.
+    if (fd->is_clause && fd->param_pat)
+      bind_pattern(fd->param_pat, unknown());
     Type *body_t = check_expr(fd->body);
     // If the function's declared return is Unknown but the body
     // inferred something concrete, propagate the body type back into
@@ -1629,13 +1638,62 @@ private:
       t = bits_t(0);
       break;
     case ExprKind::Var: {
-      // Permissive: an unresolved name stays Unknown — real resolution
-      // comes in Phase 3.
-      if (auto it = locals_.find(e->name.id); it != locals_.end())
+      bool resolved = false;
+      if (auto it = locals_.find(e->name.id); it != locals_.end()) {
         t = it->second;
-      else if (auto git = out_->globals.find(e->name.id);
-               git != out_->globals.end())
+        resolved = true;
+      } else if (auto git = out_->globals.find(e->name.id);
+                 git != out_->globals.end()) {
         t = git->second;
+        resolved = true;
+      } else if (out_->overloads.contains(e->name.id)) {
+        // Overload set referenced as a value — used by sail-x86's
+        // dispatch tables. Treat as resolved-but-typeless.
+        resolved = true;
+      } else if (out_->bitfield_field.contains(e->name.id)) {
+        // Bitfield field name used as a Var, which happens inside
+        // the `c[mode]` index syntax: the parser produces an Index
+        // expression whose idx_lo is a Var(`mode`). Treat the
+        // bitfield field name as resolved here so the unknown-name
+        // check stays quiet.
+        resolved = true;
+      } else if (e->name.valid()) {
+        std::string_view sv = interner_.str(e->name);
+        if (!sv.empty() && sv[0] == '\'') {
+          // Type-level variable (`'n`, `'os`, etc.) used as an int
+          // value at runtime. Bound at the type level, not the
+          // value level — sema doesn't track them, but the IR
+          // builder resolves them at specialization time. Treat as
+          // resolved.
+          resolved = true;
+        }
+      }
+      // Conservative typo detection: only flag the unresolved Var
+      // when there's a *close* match in locals or globals. The
+      // permissive resolver still has a long tail of legitimately
+      // unrecognized names — typevars like `'n`, bitfield field
+      // names used in `c[mode]` index syntax, etc. — and we'd
+      // rather stay silent on those than false-positive. But when
+      // a typo'd name is one or two edits away from a real local
+      // or global, the hint is the diagnostic worth printing.
+      if (!resolved && e->name.valid()) {
+        u32 hint_local = nearest_match(
+            interner_.str(e->name), locals_.begin(), locals_.end(),
+            [](const auto &kv) { return kv.first; }, interner_);
+        u32 hint = hint_local
+                       ? hint_local
+                       : nearest_match(
+                             interner_.str(e->name), out_->globals.begin(),
+                             out_->globals.end(),
+                             [](const auto &kv) { return kv.first; },
+                             interner_);
+        if (hint) {
+          diag_.error(e->range.begin, "unknown name '{}'",
+                      interner_.str(e->name))
+              .note(e->range.begin, "did you mean '{}'?",
+                    interner_.str(Symbol{hint}));
+        }
+      }
       break;
     }
     case ExprKind::Block: {
@@ -2009,6 +2067,20 @@ private:
         // and only the predicate-cond loops get the bool check.
         if (e->kind == ExprKind::While || e->kind == ExprKind::Repeat)
           check_bool_context(e->cond, ct, "loop condition");
+      }
+      // Foreach binds an induction variable visible in the body.
+      // Without this binding the body's reference to the loop var
+      // resolves to nothing and the new unknown-name check fires.
+      // Also walk the bounds expressions so they get type-checked.
+      if (e->kind == ExprKind::Foreach) {
+        if (e->iter_lo)
+          check_expr(e->iter_lo);
+        if (e->iter_hi)
+          check_expr(e->iter_hi);
+        if (e->iter_step)
+          check_expr(e->iter_step);
+        if (e->iter_name.valid())
+          locals_[e->iter_name.id] = int_t();
       }
       if (e->body)
         check_expr(e->body);

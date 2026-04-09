@@ -46,16 +46,27 @@ inline u32 edit_distance(std::string_view a, std::string_view b, u32 cap) {
   return prev[lb];
 }
 
+// Default edit-distance cap for "did you mean" lookups: scales with
+// name length so a 2-char name like `'n` doesn't get matched to `x`
+// at distance 2 (which would be a useless suggestion). Mirrors
+// clang's heuristic: max(1, min(len/3, 2)).
+inline u32 default_typo_cap(std::string_view name) {
+  u32 third = u32(name.size() / 3);
+  u32 capped = third < 2 ? third : 2;
+  return capped < 1 ? 1 : capped;
+}
+
 // Find the closest entry in [begin, end) to `name` by Levenshtein
 // distance, returning the candidate id when it's within `cap` and
 // strictly closer than every other; returns 0 (invalid Symbol id)
 // when nothing's close enough or there's a tie at the best
 // distance. Generic over the iterator and a `get` callable that
 // extracts a Symbol id from each element so the same helper can
-// scan a name vector, an unordered_map keyed by id, etc.
+// scan a name vector, an unordered_map keyed by id, etc. The cap
+// defaults to default_typo_cap(name) when omitted.
 template <typename It, typename Get>
 u32 nearest_match(std::string_view name, It begin, It end, Get get,
-                  Interner &interner, u32 cap = 2) {
+                  Interner &interner, u32 cap) {
   u32 best_id = 0;
   u32 best_dist = cap + 1;
   bool tie = false;
@@ -75,6 +86,14 @@ u32 nearest_match(std::string_view name, It begin, It end, Get get,
   if (tie)
     return 0;
   return best_dist <= cap ? best_id : 0;
+}
+
+// Length-aware overload — uses default_typo_cap.
+template <typename It, typename Get>
+u32 nearest_match(std::string_view name, It begin, It end, Get get,
+                  Interner &interner) {
+  return nearest_match(name, begin, end, get, interner,
+                       default_typo_cap(name));
 }
 
 } // namespace sail
