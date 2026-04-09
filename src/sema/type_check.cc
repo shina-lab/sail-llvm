@@ -428,8 +428,9 @@ public:
       for (const auto &kv : info) {
         if (may_throw.contains(kv.first))
           continue;
-        if (std::any_of(kv.second.calls.begin(), kv.second.calls.end(),
-                        [&](u32 callee) { return may_throw.contains(callee); })) {
+        if (std::any_of(
+                kv.second.calls.begin(), kv.second.calls.end(),
+                [&](u32 callee) { return may_throw.contains(callee); })) {
           may_throw.insert(kv.first);
           changed = true;
         }
@@ -473,17 +474,14 @@ public:
       // happen in well-formed Sail, but if it does we merge anyway —
       // all clause bodies become match arms and any non-clause body
       // is kept as the fallback (last arm).
-      FunDef *first = nullptr;
-      for (size_t i : idxs) {
-        if (out_->functions[i]->is_clause) {
-          first = out_->functions[i];
-          break;
-        }
-      }
-      if (!first) {
+      auto fit = std::find_if(idxs.begin(), idxs.end(), [&](size_t i) {
+        return out_->functions[i]->is_clause;
+      });
+      if (fit == idxs.end()) {
         merged.push_back(out_->functions[idxs[0]]);
         continue;
       }
+      FunDef *first = out_->functions[*fit];
       u32 arity = first->n_params;
       // Build synthetic params. Pull types from the first clause that
       // has any, and the return type likewise.
