@@ -1194,6 +1194,11 @@ private:
       return true;
     }
     if (e->kind == ExprKind::Var) {
+      auto ci = local_const_int_.find(e->name.id);
+      if (ci != local_const_int_.end()) {
+        *out = ci->second;
+        return true;
+      }
       auto vit = int_var_set_.find(e->name.id);
       if (vit != int_var_set_.end() && vit->second.size() == 1) {
         *out = vit->second[0];
@@ -4140,8 +4145,21 @@ private:
           e->n_children >= 1) {
         ValueId v = lower_expr(e->children[0]);
         u32 target_w = 0;
-        if (e->n_children >= 2 && e->children[1]->kind == ExprKind::IntLit) {
-          target_w = u32(e->children[1]->int_val);
+        if (e->n_children >= 2) {
+          Expr *wc = e->children[1];
+          if (wc->kind == ExprKind::IntLit) {
+            target_w = u32(wc->int_val);
+          } else if (wc->kind == ExprKind::Var && wc->name.valid()) {
+            auto ci = local_const_int_.find(wc->name.id);
+            if (ci != local_const_int_.end() && ci->second > 0)
+              target_w = u32(ci->second);
+            else {
+              auto si = int_var_set_.find(wc->name.id);
+              if (si != int_var_set_.end() && si->second.size() == 1 &&
+                  si->second[0] > 0)
+                target_w = u32(si->second[0]);
+            }
+          }
         }
         if (target_w > 0) {
           return emit_op(IKind::Trunc, st(SKind::FBits, target_w), {v});
