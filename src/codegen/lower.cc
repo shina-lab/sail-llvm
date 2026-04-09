@@ -861,7 +861,6 @@ private:
 
   void emit_instr(llvm::IRBuilder<> &b, const SFunction &fn, const SInstr &i,
                   std::unordered_map<i64, llvm::BasicBlock *> &blocks) {
-    (void)fn;
     switch (i.k) {
     case IKind::ConstInt: {
       llvm::Type *ty = value_llvm_type(i.ty);
