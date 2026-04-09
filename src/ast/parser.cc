@@ -116,6 +116,16 @@ private:
     return false;
   }
 
+  // Like expect() but includes context about where the token was
+  // expected, e.g. "expected ';' after statement".
+  bool expect_ctx(TokKind k, const char *ctx) {
+    if (consume(k))
+      return true;
+    diag_.error(peek().loc, "expected '{}' {}, got '{}'", tok_kind_str(k),
+                ctx, tok_kind_str(peek().kind));
+    return false;
+  }
+
   SourceRange range_from(SourceLoc start) {
     return SourceRange{start, peek().loc};
   }
@@ -285,13 +295,13 @@ private:
       }
       if (consume(TokKind::Kw_if))
         a.guard = parse_expr();
-      expect(TokKind::FatArrow);
+      expect_ctx(TokKind::FatArrow, "in match arm");
       a.body = parse_expr();
       arms.push_back(a);
       if (!consume(TokKind::Comma))
         break;
     }
-    expect(TokKind::RBrace);
+    expect_ctx(TokKind::RBrace, "to close match");
     return arms;
   }
 
@@ -658,13 +668,13 @@ private:
       StructField f;
       f.name = peek().value;
       advance();
-      expect(TokKind::Colon);
+      expect_ctx(TokKind::Colon, "after struct field name");
       f.ty = parse_type();
       fields.push_back(f);
       if (!consume(TokKind::Comma))
         break;
     }
-    expect(TokKind::RBrace);
+    expect_ctx(TokKind::RBrace, "to close struct definition");
     Decl *d = make_decl(DeclKind::StructDef);
     d->name = name;
     d->n_fields = u32(fields.size());
@@ -1352,7 +1362,7 @@ private:
       }
     }
 
-    expect(TokKind::Equal);
+    expect_ctx(TokKind::Equal, "in function definition");
     Expr *body = parse_expr();
 
     // For clauses, assemble the per-argument patterns into a single
@@ -1497,7 +1507,7 @@ private:
       }
     }
 
-    expect(TokKind::Colon);
+    expect_ctx(TokKind::Colon, "in val declaration");
     if (at(TokKind::Kw_forall))
       parse_type_scheme();
     TypeNode *ty = parse_type();
@@ -1587,7 +1597,7 @@ private:
       if (consume(TokKind::Colon))
         ty = parse_type();
     }
-    expect(TokKind::Equal);
+    expect_ctx(TokKind::Equal, "in let binding");
     Expr *e = parse_expr();
     Decl *d = make_decl(DeclKind::Let);
     d->name = name;
@@ -2436,7 +2446,7 @@ private:
       if (!consume(TokKind::Semicolon))
         break;
     }
-    expect(TokKind::RBrace);
+    expect_ctx(TokKind::RBrace, "to close block");
     Expr *block = make_expr(ExprKind::Block);
     block->n_children = u32(stmts.size());
     block->children = arena_.copy_vec(stmts);
