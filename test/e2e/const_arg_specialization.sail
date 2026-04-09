@@ -9,11 +9,11 @@ default Order dec
 register R : int = 0
 
 val inner : (int, int) -> unit
-function inner(width, val) = {
+function inner(width, x) = {
   // Use width to control behavior
-  if width == 8 then R = val + 100
-  else if width == 16 then R = val + 200
-  else R = val + 999
+  if width == 8 then R = x + 100
+  else if width == 16 then R = x + 200
+  else R = x + 999
 }
 
 function main() = {
