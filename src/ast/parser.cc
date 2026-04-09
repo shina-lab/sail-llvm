@@ -1282,6 +1282,7 @@ private:
       // unnecessary match-arm wrap.
       while (!at(TokKind::RParen) && !at(TokKind::Eof)) {
         Param *p = arena_.make<Param>();
+        p->loc = peek().loc;
         Pattern *pat = nullptr;
         if (at(TokKind::Underscore)) {
           pat = make_pattern(PatKind::Wildcard);
@@ -1317,6 +1318,7 @@ private:
     } else if (at(TokKind::Ident) || at(TokKind::Underscore)) {
       // function f x = ...
       Param *p = arena_.make<Param>();
+      p->loc = peek().loc;
       if (at(TokKind::Ident))
         p->name = peek().value;
       advance();
@@ -1423,6 +1425,7 @@ private:
     if (consume(TokKind::LParen)) {
       while (!at(TokKind::RParen) && !at(TokKind::Eof)) {
         Param *p = arena_.make<Param>();
+        p->loc = peek().loc;
         if (at(TokKind::Ident)) {
           p->name = peek().value;
           advance();

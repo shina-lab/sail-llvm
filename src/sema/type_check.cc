@@ -1300,7 +1300,9 @@ private:
         // previously equivalent to `function f(_ : int, x : int)` and
         // half the body would resolve to the wrong parameter.
         if (locals_.contains(pn.id)) {
-          diag_.error(fd->body ? fd->body->range.begin : SourceLoc{},
+          diag_.error(fd->params[i]->loc.valid() ? fd->params[i]->loc
+                                                  : fd->body ? fd->body->range.begin
+                                                             : SourceLoc{},
                       "duplicate parameter '{}' in function '{}'",
                       interner_.str(pn), interner_.str(fd->name));
         }

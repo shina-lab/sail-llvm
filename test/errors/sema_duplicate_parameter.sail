@@ -7,4 +7,4 @@ function f(x : int, x : int) -> int = x
 function main() -> unit = print_int(f(1, 2))
 
 // EXPECT-ERROR:
-// sema_duplicate_parameter.sail:5:39: error: duplicate parameter 'x' in function 'f'
+// sema_duplicate_parameter.sail:5:21: error: duplicate parameter 'x' in function 'f'
