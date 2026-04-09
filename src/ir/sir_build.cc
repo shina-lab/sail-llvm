@@ -1938,7 +1938,7 @@ private:
         // `int('os)` param is just `i64.width = 64` which is
         // wrong for that pattern.
         if (we->kind == NExpKind::Var && we->name.valid() &&
-            typevar_bindings_.find(we->name.id) == typevar_bindings_.end()) {
+            !typevar_bindings_.contains(we->name.id)) {
           typevar_bindings_[we->name.id] = i64(sty.width);
         }
         // bits(k * 'n) -> 'n = sty.width / k. Used by sail-x86's
@@ -2851,10 +2851,10 @@ private:
   bool is_mapping_pattern(Symbol name) {
     if (!name.valid())
       return false;
-    if (prog_.globals.find(name.id) == prog_.globals.end())
+    if (!prog_.globals.contains(name.id))
       return false;
     Symbol bs = mapping_backwards_name(name);
-    return prog_.globals.find(bs.id) != prog_.globals.end();
+    return prog_.globals.contains(bs.id);
   }
 
   // SIR type of the lhs (forward result type) of a mapping. Used to
@@ -3452,7 +3452,7 @@ private:
       if (it != locals_.end())
         return it->second;
       // Register read: load from the global @<reg>.
-      if (prog_.registers.find(e->name.id) != prog_.registers.end()) {
+      if (prog_.registers.contains(e->name.id)) {
         // Registers whose declared type is Unit (unknown / vector /
         // unsupported) get a placeholder i64 layout — see the
         // emitter's matching fallback for global declarations.
@@ -3937,8 +3937,7 @@ private:
       // Mk_<bitfield>: synthetic constructor that just wraps a bits
       // value. Identity at SIR level — the bitfield IS its underlying
       // bits(N) representation.
-      if (prog_.bitfield_mk.find(e->name.id) != prog_.bitfield_mk.end() &&
-          e->n_children == 1) {
+      if (prog_.bitfield_mk.contains(e->name.id) && e->n_children == 1) {
         return lower_expr(e->children[0]);
       }
       // to_bits(N, v) — convert an int to a fixed-width bitvector.
@@ -4558,7 +4557,7 @@ private:
                   rt0->width_nexp->kind == NExpKind::Var &&
                   rt0->width_nexp->name.valid()) {
                 u32 tv = rt0->width_nexp->name.id;
-                if (typevar_bindings_.find(tv) == typevar_bindings_.end()) {
+                if (!typevar_bindings_.contains(tv)) {
                   typevar_bindings_[tv] = i64(ext.width);
                   any_bound = true;
                 }
