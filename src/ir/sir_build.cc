@@ -482,22 +482,29 @@ private:
       // so a clause body shaped `(0b0001 : bits(4)) @ rd @ imm` can
       // carry an FBits 4 type for the literal even when sema didn't
       // annotate the inner expression.
-      if (body->ty && body->ty->kind == TypeNodeKind::Bits) {
-        i64 w = 0;
-        if (body->ty->bits_width > 0)
-          w = body->ty->bits_width;
-        else if (body->ty->width_nexp)
-          (void)eval_nexp(body->ty->width_nexp, &w);
-        if (w > 0 && w <= 4096)
-          return st(SKind::FBits, u32(w));
+      if (body->ty) {
+        switch (body->ty->kind) {
+        case TypeNodeKind::Bits: {
+          i64 w = 0;
+          if (body->ty->bits_width > 0)
+            w = body->ty->bits_width;
+          else if (body->ty->width_nexp)
+            (void)eval_nexp(body->ty->width_nexp, &w);
+          if (w > 0 && w <= 4096)
+            return st(SKind::FBits, u32(w));
+          break;
+        }
+        case TypeNodeKind::Bool:
+          return st(SKind::Bool);
+        case TypeNodeKind::Int:
+        case TypeNodeKind::Atom:
+        case TypeNodeKind::Range:
+        case TypeNodeKind::IntLit:
+          return st(SKind::FInt, 64);
+        default:
+          break;
+        }
       }
-      if (body->ty && body->ty->kind == TypeNodeKind::Bool)
-        return st(SKind::Bool);
-      if (body->ty && (body->ty->kind == TypeNodeKind::Int ||
-                       body->ty->kind == TypeNodeKind::Atom ||
-                       body->ty->kind == TypeNodeKind::Range ||
-                       body->ty->kind == TypeNodeKind::IntLit))
-        return st(SKind::FInt, 64);
       // Fall back to inferring the inner expression's type.
       return infer_body_return_type(body->value, params, fd, depth + 1);
     }
