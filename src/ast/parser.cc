@@ -2446,8 +2446,19 @@ private:
       Expr *e = parse_stmt();
       if (e)
         stmts.push_back(e);
-      if (!consume(TokKind::Semicolon))
-        break;
+      if (consume(TokKind::Semicolon))
+        continue;
+      // No semicolon — either the last statement in the block, or a
+      // parse error. In the error case, skip tokens to the next
+      // statement boundary so we can report multiple block-level errors.
+      if (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+        while (!at(TokKind::Semicolon) && !at(TokKind::RBrace) &&
+               !at(TokKind::Eof))
+          advance();
+        if (consume(TokKind::Semicolon))
+          continue;
+      }
+      break;
     }
     expect_ctx(TokKind::RBrace, "to close block");
     Expr *block = make_expr(ExprKind::Block);
