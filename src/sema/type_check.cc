@@ -494,15 +494,30 @@ public:
       if (i.direct)
         may_throw.insert(fd->name.id);
     }
+    // Check if a name (or any alternative of its overload set) is
+    // may-throw. Call sites use the overload name (e.g. `read_mem`)
+    // but may_throw contains the alternative names (e.g.
+    // `read_mem_data`, `read_mem_ref`). Without this expansion,
+    // transitive may-throw through overloaded calls is missed.
+    auto callee_may_throw = [&](u32 callee) -> bool {
+      if (may_throw.contains(callee))
+        return true;
+      auto oit = out_->overloads.find(callee);
+      if (oit != out_->overloads.end()) {
+        for (u32 alt : oit->second)
+          if (may_throw.contains(alt))
+            return true;
+      }
+      return false;
+    };
     bool changed = true;
     while (changed) {
       changed = false;
       for (const auto &kv : info) {
         if (may_throw.contains(kv.first))
           continue;
-        if (std::any_of(
-                kv.second.calls.begin(), kv.second.calls.end(),
-                [&](u32 callee) { return may_throw.contains(callee); })) {
+        if (std::any_of(kv.second.calls.begin(), kv.second.calls.end(),
+                        callee_may_throw)) {
           may_throw.insert(kv.first);
           changed = true;
         }
