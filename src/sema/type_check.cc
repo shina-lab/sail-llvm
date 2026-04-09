@@ -370,13 +370,10 @@ public:
       FunDef *fd = out_->functions[i];
       if (fd->is_clause)
         any_clauses = true;
-      auto it = groups.find(fd->name.id);
-      if (it == groups.end()) {
-        groups[fd->name.id] = {i};
+      auto &idxs = groups[fd->name.id];
+      if (idxs.empty())
         order.push_back(fd->name.id);
-      } else {
-        it->second.push_back(i);
-      }
+      idxs.push_back(i);
     }
     if (!any_clauses)
       return;
