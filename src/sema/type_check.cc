@@ -1276,7 +1276,26 @@ private:
     case PatKind::Tuple:
       // For a real Tuple scrutinee type, bind each child to the
       // corresponding element type instead of Unknown so subsequent
-      // reads of the bound names see real types.
+      // reads of the bound names see real types. Also flag two
+      // unambiguous shape mismatches: a tuple pattern on a definite
+      // non-tuple value (caught here so the user gets a clear
+      // diagnostic instead of all-Unknown bindings), and a tuple
+      // pattern whose width disagrees with the scrutinee's tuple
+      // type. Skipped on Unknown scrutinees so the permissive
+      // resolver still works in the corners it has to.
+      if (t && t->kind != TypeKind::Unknown && t->kind != TypeKind::Tuple) {
+        diag_.error(p->range.begin,
+                    "tuple pattern used on a non-tuple value");
+      } else if (t && t->kind == TypeKind::Tuple &&
+                 t->struct_name_id == 0 && t->n_children != p->n_children) {
+        // struct_name_id == 0 ensures this is a real anonymous tuple,
+        // not a struct that happens to lower to Tuple. Width mismatch
+        // on a struct-shaped Tuple is a different bug (struct pattern
+        // shape) and not this check's job.
+        diag_.error(p->range.begin,
+                    "tuple pattern has {} elements, scrutinee has {}",
+                    p->n_children, t->n_children);
+      }
       for (u32 i = 0; i < p->n_children; i++) {
         Type *ct = (t && t->kind == TypeKind::Tuple && i < t->n_children)
                        ? t->children[i]
