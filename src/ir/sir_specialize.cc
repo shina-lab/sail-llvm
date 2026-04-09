@@ -72,11 +72,10 @@ SType lower_type_into(SModule *out, const Type *t) {
 // SpecializationCache
 // ---------------------------------------------------------------------------
 
-SpecializationCache::SpecializationCache(
-    const ElaboratedProgram &prog, Interner &interner, SModule *out_module,
-    const std::unordered_set<u32> &may_throw_funcs)
-    : prog_(prog), interner_(interner), out_module_(out_module),
-      may_throw_funcs_(may_throw_funcs) {}
+SpecializationCache::SpecializationCache(const ElaboratedProgram &prog,
+                                         Interner &interner,
+                                         SModule *out_module)
+    : prog_(prog), interner_(interner), out_module_(out_module) {}
 
 bool SpecializationCache::signature_is_concrete(FunDef *fd) const {
   auto it = prog_.globals.find(fd->name.id);
@@ -270,7 +269,7 @@ SType SpecializationCache::add(FunDef *fd, std::vector<SType> params, SType ret,
   // in pure SIR. status: 0=ok / 1=threw; payload: i64 carrying the value
   // passed to `throw` (i64 because the only payload type we currently
   // support in source is `int`).
-  if (may_throw_funcs_.count(fd->name.id)) {
+  if (prog_.may_throw_funcs.count(fd->name.id)) {
     SType value_ty = ret;
     if (value_ty.k == SKind::Unit)
       value_ty = st(SKind::FInt, 64);

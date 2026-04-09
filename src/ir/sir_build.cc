@@ -73,8 +73,7 @@ public:
   Builder(const ElaboratedProgram &prog, Interner &interner, DiagEngine &diag,
           SModule *out)
       : prog_(prog), interner_(interner), diag_(diag), out_(out),
-        cache_(std::make_unique<SpecializationCache>(prog, interner, out,
-                                                     prog.may_throw_funcs)) {}
+        cache_(std::make_unique<SpecializationCache>(prog, interner, out)) {}
 
   void build() {
     // Externs the runtime always provides.
@@ -252,9 +251,8 @@ private:
 
   // Monomorphisation engine. Owns the spec cache, the worklist, the
   // mangling helpers, and `signature_is_concrete`. Held by unique_ptr
-  // so the constructor body can pass `prog_.may_throw_funcs` by
-  // reference without forward-declaring the class in this file.
-  // Constructed in the Builder constructor (initialiser list).
+  // mostly so the SIR builder doesn't have to know SpecializationCache
+  // is non-default-constructible at member-init time.
   std::unique_ptr<SpecializationCache> cache_;
 
   SFunction *cur_ = nullptr;

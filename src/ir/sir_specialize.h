@@ -5,7 +5,6 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "ir/sir.h"
@@ -32,8 +31,7 @@ struct FunDef;
 class SpecializationCache {
 public:
   SpecializationCache(const ElaboratedProgram &prog, Interner &interner,
-                      SModule *out_module,
-                      const std::unordered_set<u32> &may_throw_funcs);
+                      SModule *out_module);
 
   // True iff `fd`'s declared signature has no typevars or unresolved bits
   // widths. Used by the SIR builder's initial pass to seed monomorphic
@@ -95,7 +93,6 @@ private:
   const ElaboratedProgram &prog_;
   Interner &interner_;
   SModule *out_module_;
-  const std::unordered_set<u32> &may_throw_funcs_;
 
   // Spec key (`spec_key()` output) -> mangled callee name.
   std::unordered_map<std::string, std::string> spec_cache_;
