@@ -140,8 +140,7 @@ private:
     TypeNode *fn = arena_.make<TypeNode>();
     fn->kind = TypeNodeKind::Fn;
     fn->n_children = 1;
-    TypeNode *params[1] = {arg};
-    fn->children = arena_.copy_array<TypeNode *>(params, 1);
+    fn->children = arena_.make<TypeNode *>(arg);
     fn->result = result;
     fn->range = arg->range;
     return fn;
@@ -549,9 +548,7 @@ private:
       Decl *d = make_decl(DeclKind::EnumDef);
       d->name = name;
       d->n_enum_vars = 1;
-      Symbol *vs = arena_.make_array<Symbol>(1);
-      vs[0] = var_name;
-      d->enum_vars = vs;
+      d->enum_vars = arena_.make<Symbol>(var_name);
       d->is_clause = true;
       return d;
     }
@@ -661,9 +658,7 @@ private:
       Decl *d = make_decl(DeclKind::UnionDef);
       d->name = name;
       d->n_union_vars = 1;
-      UnionVariant *arr = arena_.make_array<UnionVariant>(1);
-      arr[0] = v;
-      d->union_vars = arr;
+      d->union_vars = arena_.make<UnionVariant>(v);
       d->is_clause = true;
       return d;
     }
@@ -1011,8 +1006,7 @@ private:
       Param *p = arena_.make<Param>();
       p->name = arg_name;
       p->ty = arg_ty;
-      Param **ps = arena_.make_array<Param *>(1);
-      ps[0] = p;
+      Param **ps = arena_.make<Param *>(p);
       Expr *scrut = make_expr(ExprKind::Var);
       scrut->name = arg_name;
       Expr *m = make_expr(ExprKind::Match);
