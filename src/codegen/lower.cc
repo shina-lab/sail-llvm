@@ -53,7 +53,7 @@ inline std::string mangle_name(std::string_view name) {
 
 class Lowerer {
 public:
-  Lowerer(const SModule &m, Interner &i, const SourceManager &sm)
+  Lowerer(SModule &m, Interner &i, const SourceManager &sm)
       : module_(m), interner_(i), sm_(sm),
         ctx_(std::make_unique<llvm::LLVMContext>()),
         mod_(std::make_unique<llvm::Module>("sail", *ctx_)) {}
@@ -134,7 +134,7 @@ public:
   }
 
 private:
-  const SModule &module_;
+  SModule &module_;
   Interner &interner_;
   const SourceManager &sm_;
   std::unique_ptr<llvm::LLVMContext> ctx_;
@@ -773,6 +773,16 @@ private:
           std::string("__sail_off_") + sailc_mangle(interner_.str(Symbol{reg_id}));
       emit_const_fn(accessor, off);
     }
+
+    // Stash the layout back on the SModule so the wrapper-emit
+    // pass can stamp matching `static_assert(offsetof / sizeof)`
+    // lines into the generated header. The offsets vector runs
+    // parallel to module_.registers (same index order); the size
+    // mirrors what __sail_state_size() returns at runtime.
+    module_.state_layout.size = size;
+    module_.state_layout.field_offsets.assign(module_.registers.size(), 0);
+    for (size_t i = 0; i < module_.registers.size(); i++)
+      module_.state_layout.field_offsets[i] = sl->getElementOffset(unsigned(i));
   }
 
   // Create (or look up) an LLVM Function with the given mangled name
@@ -1347,7 +1357,7 @@ private:
 
 } // namespace
 
-EmittedModule emit_llvm(const SModule &module, Interner &interner,
+EmittedModule emit_llvm(SModule &module, Interner &interner,
                         const SourceManager &sm) {
   Lowerer l(module, interner, sm);
   return l.run();

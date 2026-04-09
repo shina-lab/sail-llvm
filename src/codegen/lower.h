@@ -25,7 +25,13 @@ struct EmittedModule {
 // used to attach DWARF debug-info metadata (DICompileUnit / DIFile /
 // DISubprogram / DILocation) so generated objects can be inspected with
 // addr2line, gdb, ASan, etc.
-EmittedModule emit_llvm(const SModule &module, Interner &interner,
+//
+// `module` is taken by mutable reference because the lowering pass
+// records the LLVM-computed byte layout of %ModelState back onto
+// `module.state_layout`, which the wrapper-emit pass downstream
+// uses to stamp matching `static_assert(offsetof / sizeof)` lines
+// into the generated C++ header.
+EmittedModule emit_llvm(SModule &module, Interner &interner,
                         const SourceManager &sm);
 
 } // namespace sail

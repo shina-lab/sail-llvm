@@ -162,8 +162,30 @@ struct SFunction {
   u32 fresh_block() { return next_block++; }
 };
 
+// LLVM-computed byte layout of the per-instance %ModelState struct.
+// Populated by codegen/lower.cc::build_state_type immediately after
+// it constructs the LLVM struct type, so the wrapper-emit pass
+// downstream (codegen/cpp_emit.cc) can stamp matching
+// `static_assert(offsetof(...) == N)` and
+// `static_assert(sizeof(...) == M)` lines into the generated header.
+// Catches any drift between sailc's internal layout and the C++
+// side's reconstruction at C++ compile time, before runtime memory
+// corruption can take hold.
+struct StateLayout {
+  // One byte offset per entry in `SModule::registers`, in the same
+  // index order. Empty when build_state_type hasn't run yet (e.g.
+  // when the driver short-circuits before codegen).
+  std::vector<u64> field_offsets;
+  // Total alloc size of the LLVM struct (matches the value
+  // __sail_state_size() returns at runtime).
+  u64 size = 0;
+};
+
 struct SModule {
   std::vector<SFunction> functions;
+  // Filled in by codegen/lower.cc; consumed by codegen/cpp_emit.cc.
+  // See StateLayout's docstring for the contract.
+  StateLayout state_layout;
   // External callee declarations the runtime provides.
   // (callee_name, return_ty, param_tys)
   struct Extern {

@@ -153,6 +153,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "#ifndef SAIL_GENERATED_" << opts.class_name << "_H\n";
   os << "#define SAIL_GENERATED_" << opts.class_name << "_H\n";
   os << "\n";
+  os << "#include <cstddef>\n";
   os << "#include <cstdint>\n";
   os << "#include \"sail.h\"\n";
   os << "\n";
@@ -180,6 +181,35 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   }
   os << "};\n";
   os << "\n";
+
+  // Layout safety net. Sailc owns ModelState's layout end-to-end:
+  // it picks the field types in this header and bakes the matching
+  // offsets into the LLVM IR getelementptr indices over in
+  // codegen/lower.cc::build_state_type. The two surfaces have to
+  // agree byte-for-byte or the .o will read/write off-field. We
+  // stamp `static_assert(offsetof + sizeof)` lines below using the
+  // LLVM-computed layout the lowering pass left on
+  // module_.state_layout, so any drift between the two surfaces
+  // surfaces a hard C++ compile error rather than silent runtime
+  // memory corruption. Skipped only when state_layout is empty
+  // (e.g. dump-only paths that don't run codegen).
+  if (!mod.state_layout.field_offsets.empty() ||
+      mod.state_layout.size > 0) {
+    os << "// Layout assertions vs. the .o's %ModelState. Drift\n";
+    os << "// between this header and the codegen layer is a hard\n";
+    os << "// compile error here.\n";
+    os << "static_assert(sizeof(ModelState) == " << mod.state_layout.size
+       << ", \"ModelState size mismatch with .o\");\n";
+    for (size_t i = 0; i < mod.registers.size() &&
+                       i < mod.state_layout.field_offsets.size();
+         i++) {
+      os << "static_assert(offsetof(ModelState, "
+         << z_ident(interner.str(mod.registers[i].name))
+         << ") == " << mod.state_layout.field_offsets[i] << ", \"offset of "
+         << z_ident(interner.str(mod.registers[i].name)) << "\");\n";
+    }
+    os << "\n";
+  }
 
   // Class declaration. ModelState is the FIRST base unconditionally
   // so its fields land at offset 0 of the class — that's what makes
