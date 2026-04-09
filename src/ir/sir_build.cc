@@ -652,104 +652,6 @@ private:
     return true;
   }
 
-  // Lightweight type inference for an expression, used by Match
-  // result-type determination so we can pre-allocate the merge slot
-  // without committing to a specific arm body. Doesn't emit IR.
-  SType infer_expr_type(Expr *e) {
-    if (!e)
-      return st(SKind::Unit);
-    if (SType s = sema_ty(e); s.k != SKind::Unit)
-      return s;
-    switch (e->kind) {
-    case ExprKind::IntLit:
-      return st(SKind::FInt, 64);
-    case ExprKind::BoolLit:
-      return st(SKind::Bool);
-    case ExprKind::StringLit:
-      return st(SKind::Str);
-    case ExprKind::UnitLit:
-      return st(SKind::Unit);
-    case ExprKind::BitsLit:
-      return st(SKind::FBits, 0);
-    case ExprKind::Var: {
-      // Could be a local, register, or global. Best-effort lookup.
-      auto lit = locals_.find(e->name.id);
-      if (lit != locals_.end())
-        return value_ty_for(lit->second);
-      return register_ty(e->name.id);
-    }
-    case ExprKind::Block:
-      if (e->n_children > 0)
-        return infer_expr_type(e->children[e->n_children - 1]);
-      return st(SKind::Unit);
-    case ExprKind::Let:
-      return infer_expr_type(e->body);
-    case ExprKind::If: {
-      SType t = infer_expr_type(e->then_e);
-      if (t.k != SKind::Unit)
-        return t;
-      return infer_expr_type(e->else_e);
-    }
-    case ExprKind::Match: {
-      for (u32 i = 0; i < e->n_arms; i++) {
-        SType t = infer_expr_type(e->arms[i].body);
-        if (t.k != SKind::Unit)
-          return t;
-      }
-      return st(SKind::Unit);
-    }
-    case ExprKind::Try:
-      // Sema's Try annotation already covers the widest-of-arms
-      // case via the e->type early-return; the structural fallback
-      // here just walks the success-path body.
-      return infer_expr_type(e->body);
-    case ExprKind::Call: {
-      std::string_view n = interner_.str(e->name);
-      if (lookup_arith_op(n) && e->n_children >= 1) {
-        return infer_expr_type(e->children[0]);
-      }
-      if (lookup_cmp_op(n))
-        return st(SKind::Bool);
-      // User function: peek at the declared return type if it's
-      // concrete.
-      if (const Type *fnt = fn_global(e->name.id))
-        return lower_type_into(out_, fnt->result);
-      return st(SKind::Unit);
-    }
-    case ExprKind::Field: {
-      // Try to walk the receiver type and look up the field.
-      SType rt = infer_expr_type(e->value);
-      if (rt.k == SKind::Tuple && rt.struct_name_id != 0) {
-        if (const StructInfo *si = struct_info(rt.struct_name_id)) {
-          auto fi = si->field_index.find(e->name.id);
-          if (fi != si->field_index.end() && fi->second < rt.n_elems)
-            return rt.elems[fi->second];
-        }
-      }
-      // Bitfield field: produce a slice-width FBits.
-      if (auto *bf = bitfield_field(e->name.id))
-        return st(SKind::FBits, u32(bf->hi - bf->lo + 1));
-      return st(SKind::Unit);
-    }
-    case ExprKind::Tuple: {
-      // Infer the tuple's element types from the children. Used by
-      // Match result-type determination so a match arm body that
-      // returns a tuple expression `(x, y)` produces the right
-      // SIR Tuple shape instead of falling through to the
-      // declared (possibly polymorphic-default) type.
-      std::vector<SType> elems;
-      for (u32 i = 0; i < e->n_children; i++) {
-        elems.push_back(infer_expr_type(e->children[i]));
-      }
-      if (elems.empty())
-        return st(SKind::Unit);
-      return out_->make_tuple_ty(std::move(elems));
-    }
-    default:
-      return st(SKind::Unit);
-    }
-  }
-
   void build_specialization(FunDef *fd, const std::vector<SType> &params,
                             SType ret, const std::string &mangled) {
     SFunction f;
@@ -4591,10 +4493,10 @@ private:
       // Try-as-expression result slot: the body's value on the
       // success path, the catch arm body's value on the catch path.
       // Pre-allocated so both paths converge through memory and
-      // mem2reg phis it later. infer_expr_type's early-return uses
-      // sema's e->type when present and falls back to walking the
-      // success-path body otherwise.
-      SType result_ty = infer_expr_type(e);
+      // mem2reg phis it later. The result type comes from sema's
+      // widest-of-arms annotation; falls back to expected_ty_stack_
+      // below when sema couldn't compute it.
+      SType result_ty = sema_ty(e);
       if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
           expected_ty_stack_.back().k != SKind::Unit) {
         result_ty = expected_ty_stack_.back();
@@ -4774,15 +4676,9 @@ private:
       return emit_bits_slice(v, vt, u32(lo), u32(hi - lo + 1));
     }
     case ExprKind::Match: {
-      // Determine result_ty in stages, mirroring the If handler:
-      // 1) sema's elaborated e->type (best when present),
-      // 2) walk arm bodies via body inference for a better guess,
-      // 3) surrounding expected type only as a last resort.
-      // `infer_expr_type` does both (1) and (2) in one call —
-      // its early-return uses sema's e->type when present, and the
-      // Match case in its switch walks arm bodies until one yields
-      // a non-Unit type.
-      SType result_ty = infer_expr_type(e);
+      // Determine result_ty from sema's widest-of-arms annotation,
+      // falling back to the surrounding expected type below.
+      SType result_ty = sema_ty(e);
       // If sema gave us a Tuple result with default-width elements
       // (Bits with width=0 widened to i64) and the surrounding
       // expected type is a more specific Tuple, prefer expected.
@@ -4941,7 +4837,7 @@ private:
       // forced every 16/32/64-bit register read down to 8 bits via
       // an i8 slot, and the high bytes were lost.
       if (result_ty.k == SKind::FBits && e->else_e) {
-        SType est = infer_expr_type(e->else_e);
+        SType est = sema_ty(e->else_e);
         if (est.k == SKind::FBits && est.width > result_ty.width)
           result_ty = est;
       }
