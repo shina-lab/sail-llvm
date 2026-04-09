@@ -10,6 +10,8 @@
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/MC/TargetRegistry.h>
+#include <llvm/Passes/OptimizationLevel.h>
+#include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/CodeGen.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/MemoryBuffer.h>
@@ -106,6 +108,58 @@ bool report_if_errors(DiagEngine &diag) {
     return false;
   diag.print_all();
   return true;
+}
+
+llvm::CodeGenOptLevel codegen_opt_level(int o) {
+  switch (o) {
+  case 0:
+    return llvm::CodeGenOptLevel::None;
+  case 1:
+    return llvm::CodeGenOptLevel::Less;
+  case 2:
+    return llvm::CodeGenOptLevel::Default;
+  default:
+    return llvm::CodeGenOptLevel::Aggressive;
+  }
+}
+
+llvm::OptimizationLevel ir_opt_level(int o) {
+  switch (o) {
+  case 0:
+    return llvm::OptimizationLevel::O0;
+  case 1:
+    return llvm::OptimizationLevel::O1;
+  case 2:
+    return llvm::OptimizationLevel::O2;
+  default:
+    return llvm::OptimizationLevel::O3;
+  }
+}
+
+// Run LLVM's standard per-module IR optimization pipeline at the given
+// level on `mod`. We do this once on the whole module before SplitModule
+// so inlining and other interprocedural opts see everything; codegen
+// then runs in parallel on the post-opt partitions.
+void run_ir_opts(llvm::Module &mod, llvm::TargetMachine *tm,
+                 llvm::OptimizationLevel level) {
+  llvm::LoopAnalysisManager lam;
+  llvm::FunctionAnalysisManager fam;
+  llvm::CGSCCAnalysisManager cgam;
+  llvm::ModuleAnalysisManager mam;
+
+  llvm::PassBuilder pb(tm);
+  pb.registerModuleAnalyses(mam);
+  pb.registerCGSCCAnalyses(cgam);
+  pb.registerFunctionAnalyses(fam);
+  pb.registerLoopAnalyses(lam);
+  pb.crossRegisterProxies(lam, fam, cgam, mam);
+
+  llvm::ModulePassManager mpm;
+  if (level == llvm::OptimizationLevel::O0)
+    mpm = pb.buildO0DefaultPipeline(level);
+  else
+    mpm = pb.buildPerModuleDefaultPipeline(level);
+  mpm.run(mod, mam);
 }
 
 } // namespace
@@ -228,18 +282,6 @@ int run_driver(const DriverOptions &opts) {
   if (out.empty())
     out = "a.out";
 
-  if (opts.emit_ll) {
-    std::string s;
-    llvm::raw_string_ostream os(s);
-    mod->print(os, /*AAW=*/nullptr);
-    os.flush();
-    if (!write_file(out, s)) {
-      std::fprintf(stderr, "sailc: cannot write '%s'\n", out.c_str());
-      return 1;
-    }
-    return 0;
-  }
-
   // ---- Initialize native target machinery (idempotent across calls) ----
   llvm::InitializeNativeTarget();
   llvm::InitializeNativeTargetAsmPrinter();
@@ -257,6 +299,31 @@ int run_driver(const DriverOptions &opts) {
   if (!target) {
     std::fprintf(stderr, "sailc: %s\n", lookup_err.c_str());
     return 1;
+  }
+
+  // ---- Run LLVM IR optimization pipeline (-O0/1/2/3) on the whole
+  // module before splitting, so inlining and other interprocedural opts
+  // see everything. The per-partition codegen below picks up the
+  // already-optimized IR. We run this before --emit-ll so that
+  // `sailc -O2 --emit-ll` shows the optimized IR.
+  {
+    llvm::TargetOptions topts;
+    std::unique_ptr<llvm::TargetMachine> opt_tm(target->createTargetMachine(
+        triple, /*CPU=*/"generic", /*Features=*/"", topts, llvm::Reloc::PIC_,
+        std::nullopt, codegen_opt_level(opts.opt_level)));
+    run_ir_opts(*mod, opt_tm.get(), ir_opt_level(opts.opt_level));
+  }
+
+  if (opts.emit_ll) {
+    std::string s;
+    llvm::raw_string_ostream os(s);
+    mod->print(os, /*AAW=*/nullptr);
+    os.flush();
+    if (!write_file(out, s)) {
+      std::fprintf(stderr, "sailc: cannot write '%s'\n", out.c_str());
+      return 1;
+    }
+    return 0;
   }
 
   // Decide partition count. Both --emit-obj and the link path use the
@@ -330,7 +397,7 @@ int run_driver(const DriverOptions &opts) {
     llvm::TargetOptions topts;
     std::unique_ptr<llvm::TargetMachine> tm(target->createTargetMachine(
         triple, /*CPU=*/"generic", /*Features=*/"", topts, llvm::Reloc::PIC_,
-        std::nullopt, llvm::CodeGenOptLevel::Aggressive));
+        std::nullopt, codegen_opt_level(opts.opt_level)));
     if (!tm) {
       record_failure("createTargetMachine failed");
       return;
@@ -398,7 +465,8 @@ int run_driver(const DriverOptions &opts) {
   }
 
   // ---- Link all partition object files together ----
-  std::vector<std::string> link_cmd{"clang", "-O3", "-o", out};
+  std::string opt_flag = "-O" + std::to_string(opts.opt_level);
+  std::vector<std::string> link_cmd{"clang", opt_flag, "-o", out};
   for (const auto &p : obj_paths)
     link_cmd.push_back(p);
   link_cmd.push_back(opts.runtime_lib);

@@ -14,6 +14,7 @@ void print_usage() {
       "usage: sailc [options] <input.sail>...\n"
       "options:\n"
       "  -o <path>       output path\n"
+      "  -O0/-O1/-O2/-O3 optimization level (default -O0)\n"
       "  --emit-ll       emit LLVM IR text and stop\n"
       "  --emit-obj      emit object file and stop\n"
       "  --dump-sir      print SIR text after build and stop\n"
@@ -47,6 +48,14 @@ int main(int argc, char **argv) {
       opts.dump_sema = true;
     } else if (a == "--rt" && i + 1 < argc) {
       opts.runtime_lib = argv[++i];
+    } else if (a == "-O0") {
+      opts.opt_level = 0;
+    } else if (a == "-O1") {
+      opts.opt_level = 1;
+    } else if (a == "-O2") {
+      opts.opt_level = 2;
+    } else if (a == "-O3") {
+      opts.opt_level = 3;
     } else if (a == "-v" || a == "--verbose") {
       opts.verbose = true;
     } else if (a == "-h" || a == "--help") {
