@@ -595,6 +595,25 @@ private:
           n == "string_of_bits" || n == "string_of_bool" || n == "BitStr" ||
           n == "bits_str")
         return st(SKind::Str);
+      // List builtins. Cons and Nil are list constructors; the SIR
+      // tracks every list as an opaque pointer regardless of its
+      // element type.
+      if (n == "Cons" || n == "Nil" || n == "nil") {
+        SType s;
+        s.k = SKind::List;
+        return s;
+      }
+      if (n == "head" || n == "list_head")
+        return st(SKind::FInt, 64);
+      if (n == "tail" || n == "list_tail") {
+        SType s;
+        s.k = SKind::List;
+        return s;
+      }
+      if (n == "is_empty" || n == "list_is_empty")
+        return st(SKind::Bool);
+      if (n == "list_length" || n == "length_list")
+        return st(SKind::FInt, 64);
       // Builtin string predicates / lengths.
       if (n == "string_length")
         return st(SKind::FInt, 64);
