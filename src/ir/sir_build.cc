@@ -421,6 +421,21 @@ private:
       return infer_body_return_type(body->children[body->n_children - 1],
                                     params, fd, depth + 1);
     }
+    case ExprKind::Tuple: {
+      // Recurse into each element so a synthesised match scrutinee
+      // shaped `(arg0, arg1)` (built by merge_clauses for multi-arg
+      // clause functions) infers to a real Tuple SType instead of
+      // falling through to Unit. The latter shape is what makes
+      // bind_pattern_for_inference able to map each tuple-pattern
+      // child to its corresponding scrutinee element.
+      std::vector<SType> elems;
+      for (u32 i = 0; i < body->n_children; i++)
+        elems.push_back(
+            infer_body_return_type(body->children[i], params, fd, depth + 1));
+      if (elems.empty())
+        return st(SKind::Unit);
+      return out_->make_tuple_ty(std::move(elems));
+    }
     case ExprKind::If: {
       SType t = infer_body_return_type(body->then_e, params, fd, depth + 1);
       if (t.k != SKind::Unit)
