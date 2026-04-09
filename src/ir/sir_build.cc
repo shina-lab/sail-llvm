@@ -520,6 +520,30 @@ private:
     return i < fn_tn->n_children ? fn_tn->children[i] : nullptr;
   }
 
+  // Number of source-level parameters of a function-typed TypeNode.
+  // Walks the same shape sig_param_node accepts (with the
+  // tuple-wrapped variant unfolded) and returns the count.
+  static u32 sig_param_count(const TypeNode *fn_tn) {
+    u32 n = 0;
+    while (sig_param_node(fn_tn, n))
+      n++;
+    return n;
+  }
+
+  // Number of leading `implicit('n)` parameters in a function-typed
+  // TypeNode. Used by call lowering to skip implicit-elide source
+  // params when matching call args to declared param positions.
+  static u32 sig_leading_implicit_count(const TypeNode *fn_tn) {
+    u32 n = 0;
+    while (true) {
+      const TypeNode *pk = sig_param_node(fn_tn, n);
+      if (!pk || pk->kind != TypeNodeKind::Implicit)
+        break;
+      n++;
+    }
+    return n;
+  }
+
   // True iff the callee identified by `name_id` has at least one
   // parameter that depends on a polymorphic numeric type variable —
   // either a sema `Bits('n)` (with width = 0) or any TypeNode form
@@ -3344,18 +3368,9 @@ private:
           auto sig_pi = [&](u32 i) { return sig_param_node(fn_tn, i); };
           // Count source params and figure out the implicit-elide
           // offset (mirrors the enqueue/Source 1 logic).
-          u32 source_n = 0;
-          for (u32 k = 0; sig_pi(k); k++)
-            source_n++;
-          u32 implicit_off = 0;
-          if (e->n_children < source_n) {
-            while (implicit_off < source_n) {
-              const TypeNode *pk = sig_pi(implicit_off);
-              if (!pk || pk->kind != TypeNodeKind::Implicit)
-                break;
-              implicit_off++;
-            }
-          }
+          u32 source_n = sig_param_count(fn_tn);
+          u32 implicit_off =
+              e->n_children < source_n ? sig_leading_implicit_count(fn_tn) : 0;
           // First pass: collect typevar bindings from literal-int
           // args matched against IntLit/Atom/Range/Implicit source
           // params.
@@ -3467,21 +3482,12 @@ private:
             // tell whether the call site is passing the implicits
             // explicitly (`to_bits_truncate(3, x)`) or letting
             // them be derived from a typed arg (`to_bits_truncate(x)`
-            // where x : bits(3)).
-            u32 source_n = 0;
-            for (u32 k = 0; sig_pi(k); k++)
-              source_n++;
-            u32 implicit_off = 0;
-            if (e->n_children < source_n) {
-              // Implicits are stripped from the call args; skip
-              // them when matching args to source params.
-              while (implicit_off < source_n) {
-                const TypeNode *pk = sig_pi(implicit_off);
-                if (!pk || pk->kind != TypeNodeKind::Implicit)
-                  break;
-                implicit_off++;
-              }
-            }
+            // where x : bits(3)). When the call elides them, skip the
+            // leading implicits to match args to declared positions.
+            u32 source_n = sig_param_count(fn_tn);
+            u32 implicit_off = e->n_children < source_n
+                                   ? sig_leading_implicit_count(fn_tn)
+                                   : 0;
             for (u32 i = 0; i < e->n_children; i++) {
               const TypeNode *pt = sig_pi(i + implicit_off);
               Expr *arg_e = e->children[i];
