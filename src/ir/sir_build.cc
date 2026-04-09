@@ -5155,15 +5155,46 @@ private:
         if (t.k != SKind::Unit)
           result_ty = t;
       }
-      ValueId result_slot = kInvalidValue;
-      if (result_ty.k != SKind::Unit)
-        result_slot = emit_alloca(result_ty);
-
+      // Lower the body BEFORE allocating the result slot so we can
+      // refine result_ty from the body's actual lowered type when
+      // sema's elaborated type was wrong (e.g. `Tuple{?, Bool}`
+      // lowered to `Tuple{Unit, Bool}` even though the body produces
+      // `Tuple{B8, Bool}`). The throw landing pad still routes
+      // payloads via payload_slot — only the result slot allocation
+      // is delayed.
       u32 bb_handler = cur_->fresh_block();
       u32 bb_join = cur_->fresh_block();
       exn_landing_stack_.push_back({bb_handler, payload_slot});
       ValueId bv = lower_expr(e->body);
       exn_landing_stack_.pop_back();
+      // Narrow result_ty from the actual body type when sema's
+      // tuple is `Tuple{?, ...}` and the body produced concrete
+      // element types. Same shape as the If handler's tuple
+      // narrowing.
+      if (bv != kInvalidValue && result_ty.k == SKind::Tuple) {
+        SType btv = value_ty_for(bv);
+        if (btv.k == SKind::Tuple && btv.n_elems == result_ty.n_elems) {
+          bool any_widen = false;
+          for (u32 i = 0; i < btv.n_elems; i++) {
+            const SType &re = result_ty.elems[i];
+            const SType &te = btv.elems[i];
+            if (re.k != te.k) {
+              any_widen = true;
+              break;
+            }
+            if ((re.k == SKind::FBits || re.k == SKind::FInt) &&
+                re.width != te.width) {
+              any_widen = true;
+              break;
+            }
+          }
+          if (any_widen)
+            result_ty = btv;
+        }
+      }
+      ValueId result_slot = kInvalidValue;
+      if (result_ty.k != SKind::Unit)
+        result_slot = emit_alloca(result_ty);
       if (result_slot != kInvalidValue && bv != kInvalidValue) {
         bv = coerce(bv, result_ty);
         emit_store(result_slot, bv, result_ty);
