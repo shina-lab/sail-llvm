@@ -53,17 +53,20 @@ constexpr OpEntry kCmpOps[] = {
     {">_u", IKind::ICmpUGt}, {">=_u", IKind::ICmpUGe},
 };
 
-std::optional<IKind> lookup_arith_op(std::string_view name) {
-  for (const auto &e : kArithOps)
+template <size_t N>
+std::optional<IKind> lookup_op(std::string_view name,
+                               const OpEntry (&table)[N]) {
+  for (const auto &e : table)
     if (e.name == name)
       return e.k;
   return std::nullopt;
 }
+
+std::optional<IKind> lookup_arith_op(std::string_view name) {
+  return lookup_op(name, kArithOps);
+}
 std::optional<IKind> lookup_cmp_op(std::string_view name) {
-  for (const auto &e : kCmpOps)
-    if (e.name == name)
-      return e.k;
-  return std::nullopt;
+  return lookup_op(name, kCmpOps);
 }
 
 class Builder {
