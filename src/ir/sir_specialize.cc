@@ -237,8 +237,9 @@ SpecializationCache::mangle(std::string_view base,
     append_mangle(s, p);
     s += "_";
   }
-  if (!s.empty() && s.back() == '_')
-    s.pop_back();
+  // Loop ran at least once (params is non-empty), so the trailing
+  // separator is always present.
+  s.pop_back();
   return s;
 }
 
