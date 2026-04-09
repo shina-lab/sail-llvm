@@ -26,11 +26,16 @@ std::string ocaml_ctyp_abbrev(const SType &t) {
   switch (t.k) {
   case SKind::FBits:
     return "%bv" + std::to_string(t.width == 0 ? 64 : t.width);
-  case SKind::FInt: return "%i";
-  case SKind::Bool: return "%bool";
-  case SKind::Unit: return "%unit";
-  case SKind::Str: return "%string";
-  default: return "%unknown";
+  case SKind::FInt:
+    return "%i";
+  case SKind::Bool:
+    return "%bool";
+  case SKind::Unit:
+    return "%unit";
+  case SKind::Str:
+    return "%string";
+  default:
+    return "%unknown";
   }
 }
 
@@ -42,7 +47,8 @@ std::string ocaml_ctyp_abbrev(const SType &t) {
 std::string ocaml_tuple_name(const SType &t) {
   std::string raw = "tuple_(";
   for (u32 i = 0; i < t.n_elems; i++) {
-    if (i) raw += ", ";
+    if (i)
+      raw += ", ";
     raw += ocaml_ctyp_abbrev(t.elems[i]);
   }
   raw += ")";
@@ -214,6 +220,40 @@ std::string cpp_field_type_for(const SType &t, const SModule *mod,
   return "int64_t";
 }
 
+// Register any anonymous tuple types reachable from `t` into the
+// registry. A tuple is registerable when all its element types are
+// renderable by cpp_type_for.
+void register_anon_tuples(const SType &t, const SModule &mod,
+                          const Interner &interner,
+                          AnonTupleRegistry &registry) {
+  if (t.k == SKind::Tuple && t.struct_name_id == 0 && t.n_elems > 0) {
+    bool all_ok = true;
+    for (u32 i = 0; i < t.n_elems; i++) {
+      std::string tmp;
+      if (!cpp_type_for(t.elems[i], &mod, &interner, &tmp, &registry))
+        all_ok = false;
+    }
+    if (all_ok)
+      registry.ensure(t);
+  }
+}
+
+// Scan all function signatures in a module and register their
+// anonymous tuple types.
+void scan_anon_tuples(const SModule &mod, const Interner &interner,
+                      AnonTupleRegistry &registry) {
+  for (const auto &fn : mod.functions) {
+    register_anon_tuples(fn.return_ty, mod, interner, registry);
+    for (const auto &p : fn.param_tys)
+      register_anon_tuples(p, mod, interner, registry);
+  }
+  for (const auto &ue : mod.user_externs) {
+    register_anon_tuples(ue.ret, mod, interner, registry);
+    for (const auto &p : ue.params)
+      register_anon_tuples(p, mod, interner, registry);
+  }
+}
+
 // Render a single ModelState field declaration as
 // `<type_prefix> <name><array_suffix>`. Walks any number of
 // nested SKind::Vector wrappers off the type, accumulating
@@ -266,8 +306,8 @@ std::string render_field_decl(const SType &t, std::string_view name,
     // ModelState field takes exactly the same storage the .o
     // expects. The layout asserts below catch any residual drift.
     if (llvm_align > 1)
-      type_prefix = std::string("alignas(") +
-                    std::to_string(llvm_align) + ") uint8_t";
+      type_prefix =
+          std::string("alignas(") + std::to_string(llvm_align) + ") uint8_t";
     else
       type_prefix = "uint8_t";
     suffix = "[" + std::to_string(llvm_size) + "]";
@@ -283,16 +323,15 @@ std::string render_field_decl(const SType &t, std::string_view name,
   // type inherits the wider LLVM alignment.
   std::string align_prefix;
   if (llvm_align > 1) {
-    align_prefix =
-        std::string("alignas(") + std::to_string(llvm_align) + ") ";
+    align_prefix = std::string("alignas(") + std::to_string(llvm_align) + ") ";
   }
   std::string out;
   if (wrap_in_data_struct) {
     // Emit `struct { T data[N]; } name = {};` so hand-written
     // code that does `m.zx87_ST.data[i]` compiles. The struct
     // wrapper has the same size as the plain array.
-    out = align_prefix + "struct { " + type_prefix + " data" + suffix
-        + "; } " + std::string(name) + " = {}";
+    out = align_prefix + "struct { " + type_prefix + " data" + suffix + "; } " +
+          std::string(name) + " = {}";
   } else {
     out = align_prefix + type_prefix;
     out += ' ';
@@ -318,39 +357,47 @@ std::string z_ident(std::string_view raw) { return zencode(raw); }
 bool ocaml_sail_needs_out_ptr(SModule::SailCppKind k) {
   return k == SModule::SailCppKind::SailInt ||
          k == SModule::SailCppKind::Lbits ||
-         k == SModule::SailCppKind::Struct ||
-         k == SModule::SailCppKind::Union;
+         k == SModule::SailCppKind::Struct || k == SModule::SailCppKind::Union;
 }
 
 std::string ocaml_sail_cpp_type(SModule::SailCppKind k, u32 name_id = 0,
                                 const Interner *interner = nullptr) {
   switch (k) {
-  case SModule::SailCppKind::SailInt: return "sail_int";
-  case SModule::SailCppKind::Lbits:   return "lbits";
-  case SModule::SailCppKind::Fbits:   return "uint64_t";
-  case SModule::SailCppKind::Bool:    return "bool";
-  case SModule::SailCppKind::Unit:    return "unit";
-  case SModule::SailCppKind::Str:     return "sail_string";
+  case SModule::SailCppKind::SailInt:
+    return "sail_int";
+  case SModule::SailCppKind::Lbits:
+    return "lbits";
+  case SModule::SailCppKind::Fbits:
+    return "uint64_t";
+  case SModule::SailCppKind::Bool:
+    return "bool";
+  case SModule::SailCppKind::Unit:
+    return "unit";
+  case SModule::SailCppKind::Str:
+    return "sail_string";
   case SModule::SailCppKind::Enum:
     if (name_id && interner)
       return "enum " + z_ident(interner->str(Symbol{name_id}));
     return "int64_t";
-  default: return "int64_t";
+  default:
+    return "int64_t";
   }
 }
 
-std::string ocaml_sail_out_ptr_type(SModule::SailCppKind k,
-                                    u32 name_id = 0,
+std::string ocaml_sail_out_ptr_type(SModule::SailCppKind k, u32 name_id = 0,
                                     const Interner *interner = nullptr) {
-  if (k == SModule::SailCppKind::SailInt) return "sail_int";
-  if (k == SModule::SailCppKind::Lbits) return "lbits";
-  if ((k == SModule::SailCppKind::Union || k == SModule::SailCppKind::Struct)
-      && name_id && interner) {
+  if (k == SModule::SailCppKind::SailInt)
+    return "sail_int";
+  if (k == SModule::SailCppKind::Lbits)
+    return "lbits";
+  if ((k == SModule::SailCppKind::Union || k == SModule::SailCppKind::Struct) &&
+      name_id && interner) {
     // Use the parameterized alias name (e.g. zoptionzIbzK) since
     // that's what hand-written extern code spells in method sigs.
     // Default to the "b" (bitvector) suffix — the most common
     // union parameterization in the Sail model corpus.
-    return "struct " + struct_cpp_name(interner->str(Symbol{name_id})) + "zIbzK";
+    return "struct " + struct_cpp_name(interner->str(Symbol{name_id})) +
+           "zIbzK";
   }
   return "int64_t";
 }
@@ -441,29 +488,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   // definitions are emitted ahead of the class so method
   // signatures can reference them by name.
   AnonTupleRegistry anon_tuples;
-  auto scan_type = [&](const SType &t) {
-    if (t.k == SKind::Tuple && t.struct_name_id == 0 && t.n_elems > 0) {
-      // Only register if all element types are renderable.
-      bool all_ok = true;
-      for (u32 i = 0; i < t.n_elems; i++) {
-        std::string tmp;
-        if (!cpp_type_for(t.elems[i], &mod, &interner, &tmp, &anon_tuples))
-          all_ok = false;
-      }
-      if (all_ok)
-        anon_tuples.ensure(t);
-    }
-  };
-  for (const auto &fn : mod.functions) {
-    scan_type(fn.return_ty);
-    for (const auto &p : fn.param_tys)
-      scan_type(p);
-  }
-  for (const auto &ue : mod.user_externs) {
-    scan_type(ue.ret);
-    for (const auto &p : ue.params)
-      scan_type(p);
-  }
+  scan_anon_tuples(mod, interner, anon_tuples);
 
   // (Anonymous tuple struct definitions are emitted after structs/
   // enums/unions below, because some tuples reference named struct
@@ -480,8 +505,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       std::string enum_name = z_ident(interner.str(Symbol{kv.first}));
       os << "enum " << enum_name << " {\n";
       for (const auto &v : kv.second) {
-        os << "  " << z_ident(interner.str(v.name)) << " = " << v.tag
-           << ",\n";
+        os << "  " << z_ident(interner.str(v.name)) << " = " << v.tag << ",\n";
       }
       os << "};\n";
     }
@@ -504,7 +528,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   }
 
   // Lambda to emit a single union definition (shared by both passes).
-  auto emit_union_def = [&](u32 uid, const std::vector<std::vector<SType>> &variants) {
+  auto emit_union_def = [&](u32 uid,
+                            const std::vector<std::vector<SType>> &variants) {
     std::string union_name = struct_cpp_name(interner.str(Symbol{uid}));
     auto nit = mod.union_variant_names.find(uid);
     bool has_variants = nit != mod.union_variant_names.end();
@@ -512,13 +537,16 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     if (has_variants) {
       os << "enum Kind_" << union_name << " {\n";
       for (size_t i = 0; i < nit->second.size(); i++)
-        os << "  Kind_" << z_ident(interner.str(nit->second[i])) << " = " << i << ",\n";
+        os << "  Kind_" << z_ident(interner.str(nit->second[i])) << " = " << i
+           << ",\n";
       os << "};\n";
     }
     u64 payload_sz = 8;
     auto pit = mod.union_payload_size.find(uid);
-    if (pit != mod.union_payload_size.end()) payload_sz = pit->second;
-    if (payload_sz == 0) payload_sz = 1;
+    if (pit != mod.union_payload_size.end())
+      payload_sz = pit->second;
+    if (payload_sz == 0)
+      payload_sz = 1;
     os << "struct " << union_name << " {\n";
     os << "  int64_t kind;\n";
     os << "  union {\n";
@@ -527,20 +555,25 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       const auto &vnames = nit->second;
       for (size_t vi = 0; vi < vnames.size() && vi < variants.size(); vi++) {
         const auto &ptys = variants[vi];
-        if (ptys.empty()) continue;
+        if (ptys.empty())
+          continue;
         std::string vn = z_ident(interner.str(vnames[vi]));
         if (ptys.size() == 1) {
           const SType &pt = ptys[0];
           std::string pty;
           u32 w = 64;
-          if (pt.k == SKind::FBits && pt.width > 0) w = pt.width;
+          if (pt.k == SKind::FBits && pt.width > 0)
+            w = pt.width;
           if (pt.k == SKind::FBits || pt.k == SKind::FInt ||
               pt.k == SKind::Bool || pt.k == SKind::Unit)
             pty = "sail_bits_field<" + std::to_string(w) + ">";
           else {
             std::string tmp;
-            if (cpp_type_for(pt, &mod, &interner, &tmp, nullptr)) pty = tmp;
-            else pty = "uint8_t __v" + std::to_string(vi) + "[" + std::to_string(payload_sz) + "]";
+            if (cpp_type_for(pt, &mod, &interner, &tmp, nullptr))
+              pty = tmp;
+            else
+              pty = "uint8_t __v" + std::to_string(vi) + "[" +
+                    std::to_string(payload_sz) + "]";
           }
           os << "    " << pty << " " << vn << ";\n";
           for (const char *a : {"b", "i"})
@@ -549,7 +582,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
           os << "    struct {\n";
           for (size_t ei = 0; ei < ptys.size(); ei++) {
             std::string ety;
-            if (!cpp_type_for(ptys[ei], &mod, &interner, &ety, nullptr)) ety = "int64_t";
+            if (!cpp_type_for(ptys[ei], &mod, &interner, &ety, nullptr))
+              ety = "int64_t";
             os << "      " << ety << " ztup" << ei << ";\n";
           }
           os << "    } " << vn << ";\n";
@@ -564,7 +598,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   if (!mod.union_info.empty()) {
     os << "// Sail tagged-union types (phase 1: no struct deps).\n";
     for (const auto &[uid, variants] : mod.union_info) {
-      if (unions_needing_structs.count(uid)) continue;
+      if (unions_needing_structs.count(uid))
+        continue;
       emit_union_def(uid, variants);
     }
     os << "\n";
@@ -574,43 +609,49 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   // union variant payloads reference struct types by value.
   if (!mod.struct_info.empty()) {
     os << "// Sail record types referenced from this model.\n";
-    auto referenced_struct_ids = [&](const std::vector<SModule::StructFieldInfo>
-                                         &fields,
-                                     std::vector<u32> *out_ids) {
-      for (const auto &f : fields) {
-        const SType *cur = &f.type;
-        while (cur->k == SKind::Vector && cur->n_elems && cur->elems)
-          cur = &cur->elems[0];
-        if (cur->k == SKind::Tuple && cur->struct_name_id != 0 &&
-            mod.struct_info.count(cur->struct_name_id))
-          out_ids->push_back(cur->struct_name_id);
-      }
-    };
+    auto referenced_struct_ids =
+        [&](const std::vector<SModule::StructFieldInfo> &fields,
+            std::vector<u32> *out_ids) {
+          for (const auto &f : fields) {
+            const SType *cur = &f.type;
+            while (cur->k == SKind::Vector && cur->n_elems && cur->elems)
+              cur = &cur->elems[0];
+            if (cur->k == SKind::Tuple && cur->struct_name_id != 0 &&
+                mod.struct_info.count(cur->struct_name_id))
+              out_ids->push_back(cur->struct_name_id);
+          }
+        };
     std::unordered_map<u32, int> state;
     std::vector<u32> emit_order;
     std::function<void(u32)> visit = [&](u32 id) {
       auto it = state.find(id);
-      if (it != state.end() && it->second == 2) return;
-      if (it != state.end() && it->second == 1) return;
+      if (it != state.end() && it->second == 2)
+        return;
+      if (it != state.end() && it->second == 1)
+        return;
       state[id] = 1;
       auto fit = mod.struct_info.find(id);
       if (fit != mod.struct_info.end()) {
         std::vector<u32> deps;
         referenced_struct_ids(fit->second, &deps);
-        for (u32 d : deps) visit(d);
+        for (u32 d : deps)
+          visit(d);
       }
       state[id] = 2;
       emit_order.push_back(id);
     };
-    for (const auto &kv : mod.struct_info) visit(kv.first);
+    for (const auto &kv : mod.struct_info)
+      visit(kv.first);
     for (u32 id : emit_order) {
       auto it = mod.struct_info.find(id);
-      if (it == mod.struct_info.end()) continue;
+      if (it == mod.struct_info.end())
+        continue;
       os << "struct " << struct_cpp_name(interner.str(Symbol{id})) << " {\n";
       for (const auto &f : it->second)
         os << "  "
            << render_field_decl(f.type, z_ident(interner.str(f.name)), &mod,
-                                &interner) << ";\n";
+                                &interner)
+           << ";\n";
       if (it->second.empty())
         os << "  char __sail_struct_padding = 0;\n";
       os << "};\n";
@@ -623,11 +664,16 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   if (!mod.union_info.empty()) {
     bool any = false;
     for (const auto &[uid, variants] : mod.union_info) {
-      if (!unions_needing_structs.count(uid)) continue;
-      if (!any) { os << "// Sail tagged-union types (phase 2: struct deps).\n"; any = true; }
+      if (!unions_needing_structs.count(uid))
+        continue;
+      if (!any) {
+        os << "// Sail tagged-union types (phase 2: struct deps).\n";
+        any = true;
+      }
       emit_union_def(uid, variants);
     }
-    if (any) os << "\n";
+    if (any)
+      os << "\n";
   }
 
   // OCaml Sail parameterized type name aliases. OCaml Sail mangles
@@ -735,15 +781,14 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   // surfaces a hard C++ compile error rather than silent runtime
   // memory corruption. Skipped only when state_layout is empty
   // (e.g. dump-only paths that don't run codegen).
-  if (!mod.state_layout.field_offsets.empty() ||
-      mod.state_layout.size > 0) {
+  if (!mod.state_layout.field_offsets.empty() || mod.state_layout.size > 0) {
     os << "// Layout assertions vs. the .o's %ModelState. Drift\n";
     os << "// between this header and the codegen layer is a hard\n";
     os << "// compile error here.\n";
     os << "static_assert(sizeof(ModelState) == " << mod.state_layout.size
        << ", \"ModelState size mismatch with .o\");\n";
-    for (size_t i = 0; i < mod.registers.size() &&
-                       i < mod.state_layout.field_offsets.size();
+    for (size_t i = 0;
+         i < mod.registers.size() && i < mod.state_layout.field_offsets.size();
          i++) {
       os << "static_assert(offsetof(ModelState, "
          << z_ident(interner.str(mod.registers[i].name))
@@ -782,7 +827,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   // `zinitializze_registers` (z→zz). sailc calls it
   // `sail_register_init` → `zsail_register_init`. Alias so
   // existing system simulator code compiles.
-  os << "  void zinitializze_registers(unit = UNIT) { zsail_register_init(); }\n";
+  os << "  void zinitializze_registers(unit = UNIT) { zsail_register_init(); "
+        "}\n";
   os << "\n";
 
   // One method declaration per Sail function and per Sail extern.
@@ -811,8 +857,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       return;
     }
     std::string param_list;
-    render_param_list(params, /*state_qual=*/"", &param_list, &mod,
-                      &interner, &anon_tuples);
+    render_param_list(params, /*state_qual=*/"", &param_list, &mod, &interner,
+                      &anon_tuples);
     // Check if the val declaration has unit params that sailc
     // elided from the SIR. If so, append them as defaults so
     // both `m.zstep()` and `m.zstep(UNIT)` compile.
@@ -823,13 +869,15 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       // Count unit params in the val that aren't in the SIR.
       size_t val_non_unit = 0;
       for (auto k : val_kinds)
-        if (k != SModule::SailCppKind::Unit) val_non_unit++;
+        if (k != SModule::SailCppKind::Unit)
+          val_non_unit++;
       if (val_non_unit == sir_params) {
         // The SIR has exactly the non-unit params. Append the
         // elided unit params as defaults.
         for (auto k : val_kinds) {
           if (k == SModule::SailCppKind::Unit) {
-            if (!param_list.empty()) param_list += ", ";
+            if (!param_list.empty())
+              param_list += ", ";
             param_list += "unit = UNIT";
           }
         }
@@ -876,21 +924,28 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         continue;
       std::string base = full_name.substr(0, pos);
       std::string ret_cpp;
-      if (!cpp_type_for(fn.return_ty, &mod, &interner, &ret_cpp,
-                        &anon_tuples))
+      if (!cpp_type_for(fn.return_ty, &mod, &interner, &ret_cpp, &anon_tuples))
         continue;
       bool ok = true;
       std::string param_decl, arg_pass, param_key;
       for (size_t i = 0; i < fn.param_tys.size(); i++) {
         std::string pty;
         if (!cpp_type_for(fn.param_tys[i], &mod, &interner, &pty,
-                          &anon_tuples)) { ok = false; break; }
-        if (i) { param_decl += ", "; arg_pass += ", "; param_key += ","; }
+                          &anon_tuples)) {
+          ok = false;
+          break;
+        }
+        if (i) {
+          param_decl += ", ";
+          arg_pass += ", ";
+          param_key += ",";
+        }
         param_decl += pty + " a" + std::to_string(i);
         arg_pass += "a" + std::to_string(i);
         param_key += pty;
       }
-      if (!ok) continue;
+      if (!ok)
+        continue;
       std::string group_key = base + ":" + param_key;
       alias_groups[group_key].push_back(
           {full_name, ret_cpp, param_decl, arg_pass});
@@ -914,13 +969,11 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       // matches OCaml Sail's convention where exception handling
       // is internal.
       if (e.ret_cpp.starts_with("ztuple_")) {
-        os << "  auto " << base << "(" << e.param_decl
-           << ") { return " << e.full_name << "(" << e.arg_pass
-           << ").ztup0; }\n";
+        os << "  auto " << base << "(" << e.param_decl << ") { return "
+           << e.full_name << "(" << e.arg_pass << ").ztup0; }\n";
       } else {
         os << "  " << e.ret_cpp << " " << base << "(" << e.param_decl
-           << ") { return " << e.full_name << "(" << e.arg_pass
-           << "); }\n";
+           << ") { return " << e.full_name << "(" << e.arg_pass << "); }\n";
       }
     }
     os << "\n";
@@ -985,11 +1038,13 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
        << "(";
     bool first = true;
     if (has_rop) {
-      os << ocaml_sail_out_ptr_type(sig.ret, sig.ret_name_id, &interner) << " *rop";
+      os << ocaml_sail_out_ptr_type(sig.ret, sig.ret_name_id, &interner)
+         << " *rop";
       first = false;
     }
     for (size_t i = 0; i < sig.params.size(); i++) {
-      if (!first) os << ", ";
+      if (!first)
+        os << ", ";
       u32 pid = i < sig.param_name_ids.size() ? sig.param_name_ids[i] : 0;
       os << ocaml_sail_cpp_type(sig.params[i], pid, &interner) << " arg" << i;
       first = false;
@@ -1023,9 +1078,8 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
   os << "// user-visible names. We bind the two via asm() labels on\n";
   os << "// the extern \"C\" forward declarations.\n";
   os << "\n";
-  std::string hdr = opts.header_filename.empty()
-                        ? opts.class_name + ".h"
-                        : opts.header_filename;
+  std::string hdr = opts.header_filename.empty() ? opts.class_name + ".h"
+                                                 : opts.header_filename;
   os << "#include \"" << hdr << "\"\n";
   os << "\n";
   // Pull the wrapper namespace's types into scope so the extern "C"
@@ -1060,11 +1114,11 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
   // can emit matching method bodies in the next pass without
   // re-checking type support.
   struct WrapEntry {
-    std::string raw_name;       // Sail-source name (interned)
-    std::string symbol;         // sailc_mangle(raw_name)
-    std::string forward_id;     // __sail_<zencoded>
-    std::string method_id;      // <zencoded>
-    std::string ret_cpp;        // C++ return type text
+    std::string raw_name;   // Sail-source name (interned)
+    std::string symbol;     // sailc_mangle(raw_name)
+    std::string forward_id; // __sail_<zencoded>
+    std::string method_id;  // <zencoded>
+    std::string ret_cpp;    // C++ return type text
     size_t arity = 0;
     bool is_extern = false;
   };
@@ -1075,47 +1129,11 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
   // files see the same SModule functions, the deterministic
   // sequential numbering will produce the same struct names.
   AnonTupleRegistry anon_tuples_w;
-  for (const auto &fn : mod.functions) {
-    auto scan = [&](const SType &t) {
-      if (t.k == SKind::Tuple && t.struct_name_id == 0 && t.n_elems > 0) {
-        bool ok = true;
-        for (u32 i = 0; i < t.n_elems; i++) {
-          std::string tmp;
-          if (!cpp_type_for(t.elems[i], &mod, &interner, &tmp,
-                            &anon_tuples_w))
-            ok = false;
-        }
-        if (ok)
-          anon_tuples_w.ensure(t);
-      }
-    };
-    scan(fn.return_ty);
-    for (const auto &p : fn.param_tys)
-      scan(p);
-  }
-  for (const auto &ue : mod.user_externs) {
-    auto scan = [&](const SType &t) {
-      if (t.k == SKind::Tuple && t.struct_name_id == 0 && t.n_elems > 0) {
-        bool ok = true;
-        for (u32 i = 0; i < t.n_elems; i++) {
-          std::string tmp;
-          if (!cpp_type_for(t.elems[i], &mod, &interner, &tmp,
-                            &anon_tuples_w))
-            ok = false;
-        }
-        if (ok)
-          anon_tuples_w.ensure(t);
-      }
-    };
-    scan(ue.ret);
-    for (const auto &p : ue.params)
-      scan(p);
-  }
+  scan_anon_tuples(mod, interner, anon_tuples_w);
 
   auto try_make_entry = [&](std::string_view name,
-                            const std::vector<SType> &params,
-                            const SType &ret, bool is_extern,
-                            WrapEntry *out_entry) -> bool {
+                            const std::vector<SType> &params, const SType &ret,
+                            bool is_extern, WrapEntry *out_entry) -> bool {
     std::string ret_cpp;
     if (!cpp_type_for(ret, &mod, &interner, &ret_cpp, &anon_tuples_w))
       return false;
@@ -1144,7 +1162,7 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
     // the state pointer first. (See the reverse-trampoline body
     // below for the per-extern definition.)
     render_param_list(params, state_qual, &param_list, &mod, &interner,
-                       &anon_tuples_w);
+                      &anon_tuples_w);
     os << "  " << e.ret_cpp << " " << e.forward_id << "(" << param_list
        << ") asm(\"" << e.symbol << "\");\n";
   };
@@ -1191,7 +1209,7 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
       continue;
     std::string param_list;
     render_param_list(fn->param_tys, /*state_qual=*/"", &param_list, &mod,
-                       &interner, &anon_tuples_w);
+                      &interner, &anon_tuples_w);
     // Match the header's unit default param: if val_cpp_sigs says
     // the function has unit params that the SIR elided, add them
     // to the definition too (without defaults — definitions can't
@@ -1214,7 +1232,8 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
     if (vit != mod.val_cpp_sigs.end()) {
       for (auto k : vit->second.params) {
         if (k == SModule::SailCppKind::Unit) {
-          if (!param_list.empty()) param_list += ", ";
+          if (!param_list.empty())
+            param_list += ", ";
           param_list += "unit";
         }
       }
@@ -1287,23 +1306,23 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
         param_kinds = sig_it->second.params;
       } else {
         ret_kind = (ue.ret.k == SKind::FInt) ? SModule::SailCppKind::SailInt
-                 : (ue.ret.k == SKind::FBits && ue.ret.width > 64)
+                   : (ue.ret.k == SKind::FBits && ue.ret.width > 64)
                        ? SModule::SailCppKind::Lbits
                        : SModule::SailCppKind::Fbits;
         for (const auto &p : ue.params)
-          param_kinds.push_back(
-              (p.k == SKind::FInt) ? SModule::SailCppKind::SailInt
-            : (p.k == SKind::FBits && p.width > 64)
-                  ? SModule::SailCppKind::Lbits
-                  : SModule::SailCppKind::Fbits);
+          param_kinds.push_back((p.k == SKind::FInt)
+                                    ? SModule::SailCppKind::SailInt
+                                : (p.k == SKind::FBits && p.width > 64)
+                                    ? SModule::SailCppKind::Lbits
+                                    : SModule::SailCppKind::Fbits);
       }
 
       std::string fwd = std::string("__sail_ue_") + zencode(ue.raw_name);
       std::string method = zencode(ue.raw_name);
       bool has_rop = ocaml_sail_needs_out_ptr(ret_kind);
 
-      os << native_ret << " " << fwd << "(" << native_params
-         << ") asm(\"" << ue.symbol << "\");\n";
+      os << native_ret << " " << fwd << "(" << native_params << ") asm(\""
+         << ue.symbol << "\");\n";
       os << native_ret << " " << fwd << "(" << native_params << ") {\n";
       os << "  auto *self = reinterpret_cast<" << class_ptr << ">(state);\n";
 
@@ -1314,7 +1333,8 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
       // a cast from int64_t.
       std::string method_args;
       if (has_rop) {
-        os << "  " << ocaml_sail_out_ptr_type(ret_kind, ret_name_id2, &interner) << " __rop = {};\n";
+        os << "  " << ocaml_sail_out_ptr_type(ret_kind, ret_name_id2, &interner)
+           << " __rop = {};\n";
         method_args = "&__rop";
       }
       std::vector<u32> sail_param_name_ids;
@@ -1325,8 +1345,8 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
         if (!method_args.empty())
           method_args += ", ";
         auto pk = param_kinds[si];
-        u32 pk_name = si < sail_param_name_ids.size()
-                          ? sail_param_name_ids[si] : 0;
+        u32 pk_name =
+            si < sail_param_name_ids.size() ? sail_param_name_ids[si] : 0;
         if (pk == SModule::SailCppKind::Unit) {
           // Unit params are elided from the .o's signature —
           // synthesize UNIT.
@@ -1338,10 +1358,11 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
                    sir_idx < ue.params.size()) {
           std::string tmp = "__lb" + std::to_string(sir_idx);
           u32 w = ue.params[sir_idx].width;
-          if (w == 0) w = 64;
-          os << "  lbits " << tmp << " = {}; " << tmp << ".len = "
-             << w << "; memcpy(" << tmp << ".bits, &arg"
-             << sir_idx << ", sizeof(arg" << sir_idx << "));\n";
+          if (w == 0)
+            w = 64;
+          os << "  lbits " << tmp << " = {}; " << tmp << ".len = " << w
+             << "; memcpy(" << tmp << ".bits, &arg" << sir_idx << ", sizeof(arg"
+             << sir_idx << "));\n";
           method_args += tmp;
           sir_idx++;
         } else if (pk == SModule::SailCppKind::Enum &&
@@ -1359,7 +1380,8 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
       }
       // Pass any remaining SIR args not covered by val_cpp_sigs.
       for (; sir_idx < ue.params.size(); sir_idx++) {
-        if (!method_args.empty()) method_args += ", ";
+        if (!method_args.empty())
+          method_args += ", ";
         method_args += "arg" + std::to_string(sir_idx);
       }
 

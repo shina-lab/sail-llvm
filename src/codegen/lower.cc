@@ -42,14 +42,7 @@ namespace sail {
 
 namespace {
 
-// The internal symbol mangler — `sailc_mangle` from
-// codegen/mangle.h. Re-exported under the local name the rest of
-// this file uses (and which existing comments still reference) to
-// keep the diff small.
 using sail::sailc_mangle;
-inline std::string mangle_name(std::string_view name) {
-  return sailc_mangle(name);
-}
 
 class Lowerer {
 public:
@@ -739,7 +732,8 @@ private:
     uint64_t size = dl.getTypeAllocSize(state_struct_ty_);
     // Empty ModelState (test programs with no registers) lowers to a
     // 1-byte struct in LLVM; emit at least 1 so calloc(1, size) works.
-    if (size == 0) size = 1;
+    if (size == 0)
+      size = 1;
 
     // Helper: emit `i64 <name>(void) { return <constant>; }`. We use
     // functions rather than global constants for two reasons:
@@ -775,8 +769,8 @@ private:
       u32 reg_id = kv.first;
       unsigned idx = kv.second;
       uint64_t off = sl->getElementOffset(idx);
-      std::string accessor =
-          std::string("__sail_off_") + sailc_mangle(interner_.str(Symbol{reg_id}));
+      std::string accessor = std::string("__sail_off_") +
+                             sailc_mangle(interner_.str(Symbol{reg_id}));
       emit_const_fn(accessor, off);
     }
 
@@ -791,13 +785,11 @@ private:
     module_.state_layout.field_sizes.assign(n, 0);
     module_.state_layout.field_aligns.assign(n, 0);
     for (size_t i = 0; i < n; i++) {
-      module_.state_layout.field_offsets[i] =
-          sl->getElementOffset(unsigned(i));
+      module_.state_layout.field_offsets[i] = sl->getElementOffset(unsigned(i));
       llvm::Type *ft = state_struct_ty_->getElementType(unsigned(i));
       module_.state_layout.field_sizes[i] =
           dl.getTypeAllocSize(ft).getFixedValue();
-      module_.state_layout.field_aligns[i] =
-          dl.getABITypeAlign(ft).value();
+      module_.state_layout.field_aligns[i] = dl.getABITypeAlign(ft).value();
     }
   }
 
@@ -813,8 +805,8 @@ private:
   // are by definition Sail callees that just weren't pre-declared,
   // since every C extern goes through declare_externs.
   llvm::Function *declare_fn(const std::string &name,
-                             const std::vector<SType> &param_tys,
-                             SType ret_ty, bool with_state) {
+                             const std::vector<SType> &param_tys, SType ret_ty,
+                             bool with_state) {
     auto it = fn_table_.find(name);
     if (it != fn_table_.end())
       return it->second;
@@ -846,7 +838,7 @@ private:
 
   void declare_functions() {
     for (const auto &fn : module_.functions) {
-      declare_fn(mangle_name(interner_.str(fn.name)), fn.param_tys,
+      declare_fn(sailc_mangle(interner_.str(fn.name)), fn.param_tys,
                  fn.return_ty, /*with_state=*/true);
     }
   }
@@ -889,7 +881,7 @@ private:
     // break monomorphized call sites.
     bool is_sail_defined = false;
     for (const auto &fn : module_.functions) {
-      if (mangle_name(interner_.str(fn.name)) == callee) {
+      if (sailc_mangle(interner_.str(fn.name)) == callee) {
         is_sail_defined = true;
         break;
       }
@@ -931,7 +923,7 @@ private:
   // Function emission ------------------------------------------------------
 
   void emit_function(const SFunction &fn) {
-    std::string name = mangle_name(interner_.str(fn.name));
+    std::string name = sailc_mangle(interner_.str(fn.name));
     llvm::Function *F = fn_table_[name];
     if (!F)
       return;
@@ -1127,7 +1119,7 @@ private:
       break;
     }
     case IKind::Call: {
-      std::string callee = mangle_name(interner_.str(i.callee));
+      std::string callee = sailc_mangle(interner_.str(i.callee));
       llvm::Function *callee_fn = lazy_declare_callee(callee, i);
       llvm::FunctionType *fty = callee_fn->getFunctionType();
 
