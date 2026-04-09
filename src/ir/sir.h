@@ -176,6 +176,14 @@ struct StateLayout {
   // index order. Empty when build_state_type hasn't run yet (e.g.
   // when the driver short-circuits before codegen).
   std::vector<u64> field_offsets;
+  // Per-field alloc sizes (in bytes) parallel to `field_offsets`.
+  // Used by the wrapper-emit pass as a byte-array fallback for any
+  // register type the simple C++ type mapper can't render: instead
+  // of guessing `int64_t` (which drifts), emit
+  // `alignas(N) uint8_t name[sz]` where sz is the LLVM value.
+  std::vector<u64> field_sizes;
+  // Per-field alignment (in bytes), parallel to the others.
+  std::vector<u64> field_aligns;
   // Total alloc size of the LLVM struct (matches the value
   // __sail_state_size() returns at runtime).
   u64 size = 0;

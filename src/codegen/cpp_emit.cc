@@ -156,8 +156,13 @@ std::string cpp_field_type_for(const SType &t, const SModule *mod,
 // the same size and alignment as the corresponding C++ array.
 // The Iter 1 layout asserts catch any drift if that ever stops
 // being true (e.g. if a future LLVM picks a different vector ABI).
+// Overload: when an LLVM-computed field size is known, use it as
+// a byte-array fallback when the type mapper can't handle the
+// innermost type. This prevents layout drift for anonymous tuples,
+// unsupported union shapes, etc.
 std::string render_field_decl(const SType &t, std::string_view name,
-                              const SModule *mod, const Interner *interner) {
+                              const SModule *mod, const Interner *interner,
+                              u64 llvm_size = 0, u64 llvm_align = 0) {
   std::string suffix;
   const SType *cur = &t;
   while (cur->k == SKind::Vector) {
@@ -168,8 +173,38 @@ std::string render_field_decl(const SType &t, std::string_view name,
       break;
     cur = &cur->elems[0];
   }
-  std::string type_prefix = cpp_field_type_for(*cur, mod, interner);
-  std::string out = type_prefix;
+  std::string type_prefix;
+  std::string s;
+  if (cpp_type_for(*cur, mod, interner, &s)) {
+    type_prefix = s;
+  } else if (llvm_size > 0 && suffix.empty()) {
+    // The type mapper can't render this type (anonymous tuple,
+    // unsupported union shape, etc.), but we know the LLVM alloc
+    // size. Emit a raw byte array with matching alignment so the
+    // ModelState field takes exactly the same storage the .o
+    // expects. The layout asserts below catch any residual drift.
+    if (llvm_align > 1)
+      type_prefix = std::string("alignas(") +
+                    std::to_string(llvm_align) + ") uint8_t";
+    else
+      type_prefix = "uint8_t";
+    suffix = "[" + std::to_string(llvm_size) + "]";
+  } else {
+    type_prefix = cpp_field_type_for(*cur, mod, interner);
+  }
+  // If the LLVM alignment exceeds C++'s natural alignment for this
+  // type, prefix the field with `alignas(N)` so the C++ struct's
+  // internal padding matches LLVM's byte-for-byte. This covers the
+  // clang-vs-LLVM divergence for wide _BitInt types (clang gives
+  // _BitInt(N>64) alignment 8, while LLVM gives iN alignment
+  // next-power-of-2-bytes or similar) and for arrays whose element
+  // type inherits the wider LLVM alignment.
+  std::string align_prefix;
+  if (llvm_align > 1) {
+    align_prefix =
+        std::string("alignas(") + std::to_string(llvm_align) + ") ";
+  }
+  std::string out = align_prefix + type_prefix;
   out += ' ';
   out += std::string(name);
   out += suffix;
@@ -399,11 +434,30 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "// offsets into the LLVM IR — the .o reads/writes registers\n";
   os << "// through constant getelementptr indices that point into a\n";
   os << "// `ModelState *` passed as every Sail function's first arg.\n";
-  os << "struct ModelState {\n";
-  for (const auto &r : mod.registers) {
+  // LLVM's struct alignment may be higher than C++'s natural
+  // alignment when wide _BitInt types are involved (clang gives
+  // _BitInt(512) align 8 while LLVM gives i512 align 64). Stamp
+  // an explicit alignas() from the LLVM-computed max field
+  // alignment so the trailing padding (and therefore sizeof)
+  // matches the .o's %ModelState byte-for-byte.
+  u64 max_align = 0;
+  for (u64 a : mod.state_layout.field_aligns)
+    max_align = std::max(max_align, a);
+  if (max_align > 8)
+    os << "struct alignas(" << max_align << ") ModelState {\n";
+  else
+    os << "struct ModelState {\n";
+  for (size_t ri = 0; ri < mod.registers.size(); ri++) {
+    const auto &r = mod.registers[ri];
+    u64 sz = (ri < mod.state_layout.field_sizes.size())
+                 ? mod.state_layout.field_sizes[ri]
+                 : 0;
+    u64 al = (ri < mod.state_layout.field_aligns.size())
+                 ? mod.state_layout.field_aligns[ri]
+                 : 0;
     os << "  "
        << render_field_decl(r.ty, z_ident(interner.str(r.name)), &mod,
-                            &interner)
+                            &interner, sz, al)
        << ";\n";
   }
   if (mod.registers.empty()) {

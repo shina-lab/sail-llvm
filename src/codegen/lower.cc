@@ -786,9 +786,19 @@ private:
     // parallel to module_.registers (same index order); the size
     // mirrors what __sail_state_size() returns at runtime.
     module_.state_layout.size = size;
-    module_.state_layout.field_offsets.assign(module_.registers.size(), 0);
-    for (size_t i = 0; i < module_.registers.size(); i++)
-      module_.state_layout.field_offsets[i] = sl->getElementOffset(unsigned(i));
+    size_t n = module_.registers.size();
+    module_.state_layout.field_offsets.assign(n, 0);
+    module_.state_layout.field_sizes.assign(n, 0);
+    module_.state_layout.field_aligns.assign(n, 0);
+    for (size_t i = 0; i < n; i++) {
+      module_.state_layout.field_offsets[i] =
+          sl->getElementOffset(unsigned(i));
+      llvm::Type *ft = state_struct_ty_->getElementType(unsigned(i));
+      module_.state_layout.field_sizes[i] =
+          dl.getTypeAllocSize(ft).getFixedValue();
+      module_.state_layout.field_aligns[i] =
+          dl.getABITypeAlign(ft).value();
+    }
   }
 
   // Create (or look up) an LLVM Function with the given mangled name
