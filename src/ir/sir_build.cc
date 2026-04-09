@@ -571,6 +571,19 @@ private:
       if (n == "unsigned" || n == "signed" || n == "sail_unsigned" ||
           n == "sail_signed")
         return st(SKind::FInt, 64);
+      // Builtins that return a string. Same shape — they're prelude
+      // overloads or runtime extern wrappers, so fn_global() comes
+      // back nullptr and the walker can't recover the type from
+      // anywhere else.
+      if (n == "dec_str" || n == "hex_str" || n == "string_of_int" ||
+          n == "string_of_bits" || n == "string_of_bool" || n == "BitStr" ||
+          n == "bits_str")
+        return st(SKind::Str);
+      // Builtin string predicates / lengths.
+      if (n == "string_length")
+        return st(SKind::FInt, 64);
+      if (n == "string_startswith")
+        return st(SKind::Bool);
       // Bitvector concat `@`: result is FBits whose width is the sum
       // of the operand widths. Lets a clause body shaped `hi @ lo`
       // (where hi and lo are constructor-pattern bindings) report a
