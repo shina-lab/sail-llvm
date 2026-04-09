@@ -1875,8 +1875,19 @@ private:
     case ExprKind::Foreach:
     case ExprKind::While:
     case ExprKind::Repeat:
-      if (e->cond)
-        check_expr(e->cond);
+      if (e->cond) {
+        Type *ct = check_expr(e->cond);
+        // While / Repeat conditions are booleans like an `if`. Foreach
+        // doesn't store its iteration bounds in `cond` (it uses
+        // iter_lo/iter_hi), so the same field carries different
+        // semantics; only flag the loop forms whose cond is actually
+        // a predicate.
+        if ((e->kind == ExprKind::While || e->kind == ExprKind::Repeat) &&
+            ct && ct->kind != TypeKind::Unknown && ct->kind != TypeKind::Bool) {
+          diag_.error(e->cond->range.begin,
+                      "loop condition must be boolean");
+        }
+      }
       if (e->body)
         check_expr(e->body);
       t = unit_t();
