@@ -1416,7 +1416,7 @@ private:
   // (Ret / Store / terminators). emit() already skips fresh() for those
   // kinds, so the only difference here is the discarded return.
   void emit_void(IKind k, SType ty, std::vector<ValueId> args) {
-    (void)emit_op(k, ty, std::move(args));
+    emit_op(k, ty, std::move(args));
   }
 
   ValueId emit_const_int(i64 v, u32 width = 64) {
@@ -4307,7 +4307,7 @@ private:
         call->n_children = old_n + 1;
         call->children = new_args;
         call->range = e->range;
-        (void)lower_expr(call);
+        lower_expr(call);
         return kInvalidValue;
       }
       return kInvalidValue;
