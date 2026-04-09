@@ -426,7 +426,19 @@ private:
     return nullptr;
   }
 
+  // Capture the loc of the introducing token once and stamp it onto the
+  // returned Decl. parse_decl_impl is the original dispatcher; this
+  // wrapper exists so every code path through it picks up a loc without
+  // having to thread `start` through dozens of parse_* helpers.
   Decl *parse_decl() {
+    SourceLoc start = peek().loc;
+    Decl *d = parse_decl_impl();
+    if (d && !d->loc.valid())
+      d->loc = start;
+    return d;
+  }
+
+  Decl *parse_decl_impl() {
     switch (peek().kind) {
     case TokKind::Kw_default:
       return parse_default();
@@ -928,6 +940,7 @@ private:
   }
 
   Decl *parse_mapping() {
+    SourceLoc start = peek().loc;
     expect(TokKind::Kw_mapping);
     Symbol name;
     if (at(TokKind::Ident)) {
@@ -1032,8 +1045,9 @@ private:
     if (back_ok && !back_arms.empty() && lhs_ty && rhs_ty) {
       Symbol bname =
           interner_.intern(std::string(interner_.str(name)) + "_backwards");
-      pending_decls_.push_back(
-          build_match_fn(bname, rhs_ty, lhs_ty, back_arms));
+      Decl *bd = build_match_fn(bname, rhs_ty, lhs_ty, back_arms);
+      bd->loc = start;
+      pending_decls_.push_back(bd);
     }
     return d;
   }
@@ -1361,6 +1375,7 @@ private:
   // doesn't recurse into another `and` chain itself (the outer loop
   // in parse_function handles that).
   Decl *parse_function_continuation() {
+    SourceLoc start = peek().loc;
     Symbol name;
     if (at(TokKind::Ident)) {
       name = peek().value;
@@ -1401,6 +1416,7 @@ private:
     Decl *d = make_decl(DeclKind::FunDef);
     d->name = name;
     d->fun = fd;
+    d->loc = start;
     return d;
   }
 

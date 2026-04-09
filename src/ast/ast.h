@@ -256,6 +256,11 @@ struct FunDef {
 
 struct Decl {
   DeclKind kind;
+  // Source location of the keyword that introduced the decl (e.g. the
+  // `function`, `val`, `struct`, ... token). Used by sema to attach
+  // diagnostics to top-level definitions. Stamped by the parser at the
+  // start of each parse_* entry; default-zero for synthetic decls.
+  SourceLoc loc;
   Symbol name;
   TypeNode *type = nullptr; // ValSpec, Let with type, TypeAlias body
   Expr *expr = nullptr;     // Let
