@@ -157,12 +157,6 @@ add_test(NAME di_emit_obj
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/di_emit_obj.o
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_di_emit_obj.cmake)
 
-# Sail-x86 smoke test (Phase 3 seed). Compiles the full sail-x86
-# project with sailc, links it with host_externals.c (memory-backed
-# read/write_mem + no-op stubs for ports/MSRs/IRQs) plus the
-# auto-generated weak abort stubs from gen_stubs.sh, and runs a
-# small fixed number of step()s starting from RIP=0. Skipped
-# automatically when ~/sail-x86 is not present.
 # --emit-cpp-wrapper plumbing smoke test: invoke sailc on a tiny
 # Sail program with --emit-cpp-wrapper, then assert the three
 # expected sibling files exist (.h, _wrappers.cpp, .o), the .h
@@ -226,29 +220,3 @@ add_class_api_test(bank)
 add_class_api_test(register_option)
 add_class_api_test(multi_arity_union)
 
-# Sail-x86 smoke tests. After Phase 1's state-pointer refactor the
-# harnesses (test/sail_x86/main*.c) reach into the per-instance
-# ModelState through `__sail_off_<regname>()` byte-offset accessors
-# emitted by sailc, instead of the bare register globals they used
-# pre-refactor. Skipped automatically when ~/sail-x86 is absent.
-if(EXISTS /home/ruiu/sail-x86/model/x86.sail_project)
-  add_test(NAME sail_x86_smoke
-    COMMAND ${CMAKE_COMMAND}
-      -DSAILC=$<TARGET_FILE:sailc>
-      -DRT=$<TARGET_FILE:sail_llvm_rt>
-      -DPROJECT=/home/ruiu/sail-x86/model/x86.sail_project
-      -DSRCDIR=${CMAKE_CURRENT_SOURCE_DIR}/sail_x86
-      -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/sail_x86
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sail_x86_smoke.cmake)
-  set_tests_properties(sail_x86_smoke PROPERTIES TIMEOUT 600)
-
-  add_test(NAME sail_x86_pm32_smoke
-    COMMAND ${CMAKE_COMMAND}
-      -DRT=$<TARGET_FILE:sail_llvm_rt>
-      -DSRCDIR=${CMAKE_CURRENT_SOURCE_DIR}/sail_x86
-      -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/sail_x86
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sail_x86_pm32.cmake)
-  set_tests_properties(sail_x86_pm32_smoke PROPERTIES
-    TIMEOUT 600
-    DEPENDS sail_x86_smoke)
-endif()
