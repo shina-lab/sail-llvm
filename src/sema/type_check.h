@@ -125,6 +125,12 @@ struct ElaboratedProgram {
   // fully consumes the throw effect). Selective catches are
   // conservatively treated as not consuming.
   std::unordered_set<u32> may_throw_funcs;
+  // Typevar Set constraints from `forall 'n, 'n in {16, 32, 64}` clauses.
+  // Maps function name id -> (typevar name id -> set of allowed values).
+  // Used by the SIR builder to populate int_var_set_ for parameters whose
+  // typevar has a known set constraint, enabling per-value specialization.
+  std::unordered_map<u32, std::unordered_map<u32, std::vector<i64>>>
+      fn_typevar_sets;
   // Function name id -> FunDef *. Built by sema as a flat lookup so
   // downstream consumers (the SIR builder) don't have to re-iterate
   // `functions` linearly. Same FunDef* lifetime as `functions`.

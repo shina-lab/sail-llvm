@@ -968,6 +968,17 @@ private:
       out_->globals[d->name.id] = ty;
       if (d->type)
         out_->fn_signature_node[d->name.id] = d->type;
+      // Record typevar Set constraints from the forall clause.
+      if (d->n_tv_sets > 0) {
+        auto &sets = out_->fn_typevar_sets[d->name.id];
+        for (u32 i = 0; i < d->n_tv_sets; i++) {
+          u32 tv_id = d->tv_set_names[i].id;
+          u32 off = d->tv_set_offsets[i];
+          u32 cnt = d->tv_set_counts[i];
+          sets[tv_id] = std::vector<i64>(d->tv_set_vals + off,
+                                         d->tv_set_vals + off + cnt);
+        }
+      }
       break;
     }
     case DeclKind::FunDef: {

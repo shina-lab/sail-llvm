@@ -283,6 +283,15 @@ struct Decl {
   // single-variant UnionDef, but sema appends the variant to an
   // existing UnionInfo rather than creating a fresh one.
   bool is_clause = false;
+  // Typevar Set constraints from `forall 'tv, 'tv in {v1, v2, ...}`.
+  // Parallel arrays: tv_set_names[i] / tv_set_vals starting at
+  // tv_set_offsets[i] with tv_set_counts[i] elements.
+  // Only populated for ValSpec decls.
+  Symbol *tv_set_names = nullptr;
+  u32 *tv_set_offsets = nullptr;
+  u32 *tv_set_counts = nullptr;
+  i64 *tv_set_vals = nullptr;
+  u32 n_tv_sets = 0;
 };
 
 // ----------------------------------------------------------------------

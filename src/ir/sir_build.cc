@@ -1695,15 +1695,37 @@ private:
         // m)` whose body slices `d['os - 1 .. 0]` and `d['os + 15 ..
         // 'os]` — without the binding `os` reads through a runtime
         // ValueId and eval_const_idx can't fold the slice.
-        if ((pt->kind == TypeNodeKind::Implicit ||
-             pt->kind == TypeNodeKind::IntLit ||
-             pt->kind == TypeNodeKind::Atom ||
-             pt->kind == TypeNodeKind::Range) &&
-            pt->width_nexp && pt->width_nexp->kind == NExpKind::Var &&
-            pt->width_nexp->name.valid()) {
-          auto bit = typevar_bindings_.find(pt->width_nexp->name.id);
-          if (bit != typevar_bindings_.end())
+        // Extract the typevar nexp from the parameter TypeNode.
+        // Shapes handled:
+        //   implicit('n)      → kind=Implicit, width_nexp='n
+        //   int('n)           → kind=App("int"), child=IntLit('n)
+        //   atom('n)          → kind=Atom, width_nexp='n
+        //   range('n)         → kind=Range, width_nexp='n
+        const NExp *param_nexp = pt->width_nexp;
+        if (!param_nexp && pt->kind == TypeNodeKind::App &&
+            pt->n_children > 0 && pt->children[0]) {
+          param_nexp = pt->children[0]->width_nexp;
+        }
+        if (param_nexp && param_nexp->kind == NExpKind::Var &&
+            param_nexp->name.valid()) {
+          u32 tv_id = param_nexp->name.id;
+          auto bit = typevar_bindings_.find(tv_id);
+          if (bit != typevar_bindings_.end()) {
             int_var_set_[nm] = {bit->second};
+          } else {
+            // Typevar has no binding in this spec — it's a runtime
+            // value. Check if the forall clause constrains it to a
+            // Set (`forall 'os, 'os in {16, 32, 64}`). If so, use
+            // that set so the case-split rewrite fires on uses of
+            // this parameter.
+            auto fi = prog_.fn_typevar_sets.find(fd->name.id);
+            if (fi != prog_.fn_typevar_sets.end()) {
+              auto si = fi->second.find(tv_id);
+              if (si != fi->second.end() && si->second.size() > 1) {
+                int_var_set_[nm] = si->second;
+              }
+            }
+          }
         }
       }
     }
@@ -1936,10 +1958,16 @@ private:
         // bits('n) -> 'n = sty.width. Don't clobber any existing
         // binding — the call-site mangle-parse may already have
         // seeded the right value (e.g. read_far_pointer's `'os = 16`
-        // from the bind suffix), and bind_typevars's view of an
-        // `int('os)` param is just `i64.width = 64` which is
-        // wrong for that pattern.
-        if (we->kind == NExpKind::Var && we->name.valid() &&
+        // from the bind suffix).
+        //
+        // Skip IntLit+FInt: `int('os)` lowered to FInt(64) would bind
+        // 'os=64, but the FInt width (64) is just the storage type, not
+        // the runtime value. The forall Set constraint path below
+        // handles the correct set of possible values.
+        bool skip_int_param =
+            tn->kind == TypeNodeKind::IntLit && sty.k == SKind::FInt;
+        if (!skip_int_param && we->kind == NExpKind::Var &&
+            we->name.valid() &&
             !typevar_bindings_.contains(we->name.id)) {
           typevar_bindings_[we->name.id] = i64(sty.width);
         }
@@ -4538,6 +4566,7 @@ private:
             // return is `bits(width_nexp)` whose nexp is just a
             // single Var (the simplest, safest shape) so we don't
             // re-introduce the `zeros$R120` spec-body mismatch.
+            //
             if (!expected_ty_stack_.empty()) {
               const SType &ext = expected_ty_stack_.back();
               const TypeNode *rt0 = fn_tn->result;

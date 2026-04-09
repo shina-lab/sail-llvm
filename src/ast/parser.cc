@@ -67,6 +67,9 @@ private:
   // Side channel for parsers that produce more than one Decl per call
   // (parse_mapping synthesises both a forward and a backwards FunDef).
   std::vector<Decl *> pending_decls_;
+  // Temporary: forall Set constraints parsed by parse_type_scheme,
+  // consumed by parse_val_spec to stamp on the Decl.
+  std::unordered_map<u32, std::vector<i64>> forall_sets_;
 
   // ---- Token helpers ----
   const Token &peek(size_t n = 0) const { return toks_[pos_ + n]; }
@@ -1507,18 +1510,57 @@ private:
     Decl *d = make_decl(DeclKind::ValSpec);
     d->name = name;
     d->type = ty;
+    // Stamp forall Set constraints onto the Decl.
+    if (!forall_sets_.empty()) {
+      u32 n = u32(forall_sets_.size());
+      d->n_tv_sets = n;
+      std::vector<Symbol> names;
+      std::vector<u32> offsets;
+      std::vector<u32> counts;
+      std::vector<i64> all_vals;
+      for (auto &[tv_id, vals] : forall_sets_) {
+        names.push_back(Symbol{tv_id});
+        offsets.push_back(u32(all_vals.size()));
+        counts.push_back(u32(vals.size()));
+        all_vals.insert(all_vals.end(), vals.begin(), vals.end());
+      }
+      d->tv_set_names = arena_.copy_vec(names);
+      d->tv_set_offsets = arena_.copy_vec(offsets);
+      d->tv_set_counts = arena_.copy_vec(counts);
+      d->tv_set_vals = arena_.copy_vec(all_vals);
+      forall_sets_.clear();
+    }
     return d;
   }
 
-  // Phase 2 minimal: drain the tokens of a `forall ... .` type-scheme
-  // header. We don't model the quantifier list or constraints — sema
-  // hasn't grown a polymorphic-type pass yet — so the parsed nodes
-  // would just be discarded. The trailing '.' separator is consumed
-  // by this helper so the caller can continue with the body type.
+  // Parse a `forall ... .` type-scheme header. Extracts `'tv in {v, ...}`
+  // Set constraints and stores them in forall_sets_ so sema can pass them
+  // to the SIR builder for per-value specialization. Everything else in
+  // the forall clause is drained.
   void parse_type_scheme() {
     expect(TokKind::Kw_forall);
-    skip_balanced_until([&] { return at(TokKind::Dot); },
-                        /*stop_on_unbalanced_close=*/true);
+    forall_sets_.clear();
+    // Scan tokens between `forall` and `.`, looking for `'name in {vals}`.
+    while (!at(TokKind::Dot) && !at(TokKind::Eof)) {
+      if (at(TokKind::TypeVar)) {
+        Symbol tv = peek().value;
+        advance();
+        if (consume(TokKind::Kw_in) && at(TokKind::LBrace)) {
+          advance(); // consume '{'
+          std::vector<i64> vals;
+          while (at(TokKind::IntLit)) {
+            vals.push_back(consume_int_lit_value());
+            if (!consume(TokKind::Comma))
+              break;
+          }
+          if (consume(TokKind::RBrace) && !vals.empty()) {
+            forall_sets_[tv.id] = std::move(vals);
+          }
+        }
+      } else {
+        advance(); // skip other tokens (commas, constraints, etc.)
+      }
+    }
     expect(TokKind::Dot);
   }
 
