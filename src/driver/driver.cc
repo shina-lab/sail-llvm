@@ -194,6 +194,8 @@ int run_driver(const DriverOptions &opts) {
   Interner interner;
   Arena type_arena;
   DiagEngine diag(&sm);
+  if (opts.werror)
+    diag.set_warnings_as_errors();
 
   // Resolve input files: expand .sail_project files into their member list.
   std::vector<std::string> resolved_inputs;
@@ -530,6 +532,8 @@ int run_driver(const DriverOptions &opts) {
   }
 
   cleanup_partition_objs(obj_paths, opts.verbose);
+  // Print any accumulated warnings even on successful compilation.
+  diag.print_all();
   return 0;
 }
 

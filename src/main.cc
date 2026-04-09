@@ -30,6 +30,7 @@ void print_usage() {
       "  --dump-ast      print parsed AST and stop\n"
       "  --dump-sema     print elaborated sema program and stop\n"
       "  --rt <lib>      path to libsail_llvm_rt.a (required for linking)\n"
+      "  -Werror         treat warnings as errors\n"
       "  -v              verbose\n");
 }
 
@@ -77,6 +78,8 @@ int main(int argc, char **argv) {
       opts.opt_level = 3;
     } else if (a == "-v" || a == "--verbose") {
       opts.verbose = true;
+    } else if (a == "-Werror") {
+      opts.werror = true;
     } else if (a == "-h" || a == "--help") {
       print_usage();
       return 0;

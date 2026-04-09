@@ -38,6 +38,7 @@ struct DriverOptions {
   std::string runtime_lib; // path to libsail_llvm_rt.a
   int opt_level = 0;       // -O0/-O1/-O2/-O3
   bool verbose = false;
+  bool werror = false; // -Werror: treat warnings as errors
 };
 
 // Returns process exit code (0 on success).

@@ -90,9 +90,19 @@ public:
                          std::format(fmt, std::forward<Args>(args)...), {}});
   }
 
+  // Promote all warnings to errors. Called when --Werror is set.
+  void set_warnings_as_errors() { werror_ = true; }
+
   bool has_errors() const {
     for (const auto &d : diags_)
       if (d.level == DiagLevel::Error)
+        return true;
+    return false;
+  }
+
+  bool has_warnings() const {
+    for (const auto &d : diags_)
+      if (d.level == DiagLevel::Warning)
         return true;
     return false;
   }
@@ -108,11 +118,16 @@ public:
   }
 
   // Internal entry point used by DiagBuilder's destructor.
-  void commit_(Diagnostic d) { diags_.push_back(std::move(d)); }
+  void commit_(Diagnostic d) {
+    if (werror_ && d.level == DiagLevel::Warning)
+      d.level = DiagLevel::Error;
+    diags_.push_back(std::move(d));
+  }
 
 private:
   SourceManager *sm_;
   std::vector<Diagnostic> diags_;
+  bool werror_ = false;
 };
 
 inline DiagBuilder::~DiagBuilder() {
