@@ -4263,6 +4263,8 @@ private:
             std::string_view opn;
             i64 op_rhs = 0;
             bool has_op = false;
+            std::vector<i64> call_set_vals;
+            Expr *call_set_expr = nullptr;
             if (arg->kind == ExprKind::Var) {
               var_e = arg;
             } else if (arg->kind == ExprKind::Call && arg->n_children == 2 &&
@@ -4277,12 +4279,31 @@ private:
                 op_rhs = arg->children[1]->int_val;
               }
             }
-            // Third sub-form: Op(Call(set_fn, ...), IntLit(k)) where
+            // Third sub-form: direct Call(set_fn, ...) where set_fn
+            // returns a Set type. E.g. `pop(opsize_forced64(pfx))`.
+            if (!var_e && arg->kind == ExprKind::Call &&
+                call_set_vals.empty()) {
+              const TypeNode *arg_sig = fn_sig_node(arg->name.id);
+              const TypeNode *arg_rt =
+                  arg_sig && arg_sig->kind == TypeNodeKind::Fn
+                      ? arg_sig->result
+                      : nullptr;
+              if (arg_rt && arg_rt->kind == TypeNodeKind::Named) {
+                auto ait = prog_.type_aliases.find(arg_rt->name.id);
+                if (ait != prog_.type_aliases.end())
+                  arg_rt = ait->second;
+              }
+              if (arg_rt && arg_rt->kind == TypeNodeKind::Set &&
+                  arg_rt->set_vals && arg_rt->n_set > 0) {
+                call_set_expr = arg;
+                call_set_vals.assign(arg_rt->set_vals,
+                                     arg_rt->set_vals + arg_rt->n_set);
+              }
+            }
+            // Fourth sub-form: Op(Call(set_fn, ...), IntLit(k)) where
             // set_fn returns a Set type. The call result has a known
             // finite set of values; applying the op to each gives the
             // arg's possible values.
-            std::vector<i64> call_set_vals;
-            Expr *call_set_expr = nullptr;
             if (!var_e && arg->kind == ExprKind::Call &&
                 arg->n_children == 2 && arg->children[0] &&
                 arg->children[0]->kind == ExprKind::Call &&
