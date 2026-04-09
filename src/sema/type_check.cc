@@ -1307,9 +1307,8 @@ private:
         Type *arm_t = a->body ? check_expr(a->body) : nullptr;
         if (!arm_t || arm_t->kind == TypeKind::Unknown)
           continue;
-        if (!widest)
-          widest = arm_t;
-        else if (arm_t->kind == widest->kind && arm_t->width > widest->width)
+        if (!widest ||
+            (arm_t->kind == widest->kind && arm_t->width > widest->width))
           widest = arm_t;
       }
       t = widest ? widest : unknown();

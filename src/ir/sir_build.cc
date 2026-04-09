@@ -355,11 +355,9 @@ private:
             infer_body_return_type(body->arms[i].body, params, fd, depth + 1);
         if (t.k == SKind::Unit)
           continue;
-        if (widest.k == SKind::Unit) {
+        if (widest.k == SKind::Unit ||
+            (t.k == widest.k && t.width > widest.width))
           widest = t;
-        } else if (t.k == widest.k && t.width > widest.width) {
-          widest = t;
-        }
       }
       return widest;
     }
