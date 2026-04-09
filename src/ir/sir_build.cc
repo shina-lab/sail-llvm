@@ -789,18 +789,12 @@ private:
       // List builtins. Cons and Nil are list constructors; the SIR
       // tracks every list as an opaque pointer regardless of its
       // element type.
-      if (n == "Cons" || n == "Nil" || n == "nil") {
-        SType s;
-        s.k = SKind::List;
-        return s;
-      }
+      if (n == "Cons" || n == "Nil" || n == "nil")
+        return st(SKind::List);
       if (n == "head" || n == "list_head")
         return st(SKind::FInt, 64);
-      if (n == "tail" || n == "list_tail") {
-        SType s;
-        s.k = SKind::List;
-        return s;
-      }
+      if (n == "tail" || n == "list_tail")
+        return st(SKind::List);
       if (n == "is_empty" || n == "list_is_empty")
         return st(SKind::Bool);
       if (n == "list_length" || n == "length_list")
