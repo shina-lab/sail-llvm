@@ -24,7 +24,9 @@
 #include <cstdarg>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <unordered_set>
+#include <vector>
 
 #include "support/bits_lit.h"
 #include "support/const_binop.h"
@@ -32,6 +34,70 @@
 namespace sail {
 
 namespace {
+
+// Levenshtein edit distance with an early-out at `cap`. Returns
+// `cap + 1` once any row's minimum exceeds the threshold so the
+// "did you mean?" search can skip distant candidates without
+// computing the full matrix. Capped at u32 because we only ever
+// suggest names within a small distance (<= 2).
+u32 edit_distance(std::string_view a, std::string_view b, u32 cap) {
+  if (a == b)
+    return 0;
+  // Difference in length is a lower bound on the distance — bail
+  // immediately when even that exceeds the cap.
+  size_t la = a.size(), lb = b.size();
+  size_t diff = la > lb ? la - lb : lb - la;
+  if (diff > cap)
+    return cap + 1;
+  // Two-row DP. Standard algorithm; nothing fancy.
+  std::vector<u32> prev(lb + 1), cur(lb + 1);
+  for (size_t j = 0; j <= lb; j++)
+    prev[j] = u32(j);
+  for (size_t i = 1; i <= la; i++) {
+    cur[0] = u32(i);
+    u32 row_min = cur[0];
+    for (size_t j = 1; j <= lb; j++) {
+      u32 ins = cur[j - 1] + 1;
+      u32 del = prev[j] + 1;
+      u32 sub = prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1);
+      cur[j] = std::min({ins, del, sub});
+      if (cur[j] < row_min)
+        row_min = cur[j];
+    }
+    if (row_min > cap)
+      return cap + 1;
+    prev.swap(cur);
+  }
+  return prev[lb];
+}
+
+// Find the closest entry in `candidates` to `name` by Levenshtein
+// distance, returning the candidate id when it's within `cap` and
+// strictly closer than every other; returns 0 (invalid Symbol id)
+// when nothing's close enough or there's a tie within the cap.
+template <typename It, typename Get>
+u32 nearest_match(std::string_view name, It begin, It end, Get get,
+                  Interner &interner, u32 cap = 2) {
+  u32 best_id = 0;
+  u32 best_dist = cap + 1;
+  bool tie = false;
+  for (It it = begin; it != end; ++it) {
+    u32 cand_id = get(*it);
+    if (!cand_id)
+      continue;
+    u32 d = edit_distance(name, interner.str(Symbol{cand_id}), cap);
+    if (d < best_dist) {
+      best_dist = d;
+      best_id = cand_id;
+      tie = false;
+    } else if (d == best_dist) {
+      tie = true;
+    }
+  }
+  if (tie)
+    return 0;
+  return best_dist <= cap ? best_id : 0;
+}
 
 Type *make_simple(Arena &a, TypeKind k) {
   Type *t = a.make<Type>();
@@ -1448,9 +1514,17 @@ private:
         if (si && p->fields[i].name.valid() &&
             !si->field_index.contains(p->fields[i].name.id)) {
           Symbol struct_sym{t->struct_name_id};
-          diag_.error(p->range.begin, "no field '{}' on struct '{}'",
-                      interner_.str(p->fields[i].name),
-                      interner_.str(struct_sym));
+          u32 hint =
+              nearest_match(interner_.str(p->fields[i].name),
+                            si->field_names.begin(), si->field_names.end(),
+                            [](Symbol s) { return s.id; }, interner_);
+          auto b = diag_.error(p->range.begin,
+                               "no field '{}' on struct '{}'",
+                               interner_.str(p->fields[i].name),
+                               interner_.str(struct_sym));
+          if (hint)
+            b.note(p->range.begin, "did you mean '{}'?",
+                   interner_.str(Symbol{hint}));
         }
         if (p->fields[i].pat)
           bind_pattern(p->fields[i].pat, field_ty(p->fields[i].name.id));
@@ -1832,8 +1906,17 @@ private:
             if (f.name.valid() &&
                 !sit->second.field_index.contains(f.name.id)) {
               Symbol struct_sym{st_t->struct_name_id};
-              diag_.error(e->range.begin, "no field '{}' on struct '{}'",
-                          interner_.str(f.name), interner_.str(struct_sym));
+              u32 hint = nearest_match(
+                  interner_.str(f.name), sit->second.field_names.begin(),
+                  sit->second.field_names.end(),
+                  [](Symbol s) { return s.id; }, interner_);
+              auto b = diag_.error(e->range.begin,
+                                   "no field '{}' on struct '{}'",
+                                   interner_.str(f.name),
+                                   interner_.str(struct_sym));
+              if (hint)
+                b.note(e->range.begin, "did you mean '{}'?",
+                       interner_.str(Symbol{hint}));
             }
           }
         }
@@ -1873,8 +1956,20 @@ private:
       // and surprising the user with a downstream IR/codegen crash.
       if (!ft && struct_known_but_missing) {
         Symbol struct_sym{recv->struct_name_id};
-        diag_.error(e->range.begin, "no field '{}' on struct '{}'",
-                    interner_.str(e->name), interner_.str(struct_sym));
+        auto sit = out_->structs.find(recv->struct_name_id);
+        u32 hint = sit != out_->structs.end()
+                       ? nearest_match(
+                             interner_.str(e->name),
+                             sit->second.field_names.begin(),
+                             sit->second.field_names.end(),
+                             [](Symbol s) { return s.id; }, interner_)
+                       : 0;
+        auto b = diag_.error(e->range.begin, "no field '{}' on struct '{}'",
+                             interner_.str(e->name),
+                             interner_.str(struct_sym));
+        if (hint)
+          b.note(e->range.begin, "did you mean '{}'?",
+                 interner_.str(Symbol{hint}));
       }
       t = ft ? ft : unknown();
       break;
