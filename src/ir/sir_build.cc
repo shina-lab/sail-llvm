@@ -846,92 +846,196 @@ private:
   //     applied recursively.
   // This is what folds slice bounds like `result[(os * 2 - 1) .. os]`
   // inside sail-x86's exec_mul body into literal SIR slice indices.
-  // Decompose `e` into a (base expression, integer offset) pair such
-  // that `e == base + offset`. Chases let bindings transparently. The
-  // base may itself be a Call/Var/whatever — we just guarantee the
-  // offset is exactly the literal-int contribution under additions
-  // and subtractions. Used by `eval_const_diff` for the slice-width
-  // computation; not a general algebraic simplifier.
-  void split_offset(Expr *e, Expr **base, i64 *offset) {
-    *offset = 0;
-    Expr *cur = e;
-    // Walk through chains of `Call(+/-, lhs, IntLit)`, accumulating
-    // the offset and replacing `cur` with the non-literal half. Also
-    // chase let-bound Vars to their rhs so a let-bound name folds
-    // through naturally. Cap depth so a pathological expression can't
-    // loop forever.
-    for (int depth = 0; depth < 64; depth++) {
-      if (!cur)
-        break;
-      if (cur->kind == ExprKind::Var) {
-        auto it = local_let_rhs_.find(cur->name.id);
-        if (it == local_let_rhs_.end())
-          break;
-        cur = it->second;
-        continue;
+  // Linear-integer form: a sum of `coefficient * atom` terms plus a
+  // constant. Used by `linearize` / `eval_const_diff` to reason
+  // about slice-width questions like `(i*2 + 7) - (2*i)` → 7
+  // without growing per-shape rules in the slice handler. Atoms are
+  // expressions we can't decompose further (Var, Field, Call to a
+  // user fn, etc.); they're compared via `same_expr` so two
+  // distinct AST nodes with the same shape collapse to one term.
+  struct LinearInt {
+    std::vector<std::pair<Expr *, i64>> terms;
+    i64 constant = 0;
+  };
+
+  // Add `coef * atom` into `lin`. Atoms with coefficient 0 after the
+  // add are dropped to keep the canonical form compact.
+  void linear_add_term(LinearInt &lin, Expr *atom, i64 coef) {
+    if (coef == 0)
+      return;
+    for (auto &t : lin.terms) {
+      if (same_expr(t.first, atom)) {
+        t.second += coef;
+        if (t.second == 0) {
+          // Remove the now-zero term so is_constant() can just
+          // check terms.empty().
+          t = lin.terms.back();
+          lin.terms.pop_back();
+        }
+        return;
       }
-      if (cur->kind == ExprKind::Call && cur->n_children == 2) {
-        std::string_view op = interner_.str(cur->name);
-        if (op == "+" && cur->children[1] &&
-            cur->children[1]->kind == ExprKind::IntLit) {
-          *offset += cur->children[1]->int_val;
-          cur = cur->children[0];
-          continue;
-        }
-        if (op == "+" && cur->children[0] &&
-            cur->children[0]->kind == ExprKind::IntLit) {
-          *offset += cur->children[0]->int_val;
-          cur = cur->children[1];
-          continue;
-        }
-        if (op == "-" && cur->children[1] &&
-            cur->children[1]->kind == ExprKind::IntLit) {
-          *offset -= cur->children[1]->int_val;
-          cur = cur->children[0];
-          continue;
-        }
-      }
-      break;
     }
-    *base = cur;
+    lin.terms.push_back({atom, coef});
   }
 
-  // Try to compute `lhs - rhs` at compile time. Two strategies:
-  //   1. Both sides eval_const_int_expr to literals → straight sub.
-  //   2. Decompose each as `base + offset` (chasing let bindings)
-  //      and, when the bases are structurally the same expression
-  //      (same Var, same field reference, etc.), return the offset
-  //      difference. This is the principled "what's the slice width
-  //      of `b[hi..lo]`" question — the width is `hi - lo + 1`
-  //      regardless of whether hi or lo are individually constant.
-  bool eval_const_diff(Expr *lhs, Expr *rhs, i64 *out) {
-    i64 a = 0, b = 0;
-    if (eval_const_int_expr(lhs, &a) && eval_const_int_expr(rhs, &b)) {
-      *out = a - b;
-      return true;
+  void linear_scale(LinearInt &lin, i64 k) {
+    if (k == 0) {
+      lin.terms.clear();
+      lin.constant = 0;
+      return;
     }
-    Expr *la = nullptr, *lb = nullptr;
-    i64 oa = 0, ob = 0;
-    split_offset(lhs, &la, &oa);
-    split_offset(rhs, &lb, &ob);
-    // Bases identical (same AST Var ID, or same pointer): the
-    // difference is exactly the offset diff.
-    auto same_base = [](Expr *x, Expr *y) {
-      if (x == y)
-        return true;
-      if (!x || !y)
-        return false;
-      if (x->kind != y->kind)
-        return false;
-      if (x->kind == ExprKind::Var)
-        return x->name.id == y->name.id;
+    lin.constant *= k;
+    for (auto &t : lin.terms)
+      t.second *= k;
+  }
+
+  void linear_add(LinearInt &lhs, const LinearInt &rhs) {
+    lhs.constant += rhs.constant;
+    for (const auto &t : rhs.terms)
+      linear_add_term(lhs, t.first, t.second);
+  }
+
+  void linear_sub(LinearInt &lhs, const LinearInt &rhs) {
+    lhs.constant -= rhs.constant;
+    for (const auto &t : rhs.terms)
+      linear_add_term(lhs, t.first, -t.second);
+  }
+
+  // Try to express `e` as a linear-int form. Returns false on shapes
+  // we can't model (multiplication by a non-constant, division,
+  // etc.) — the caller treats failure as "give up on the static
+  // question". The walker is transparent over let bindings, the
+  // four prelude binops `+`/`-`/`*`/(unary)`neg`, IntLit, and
+  // anything else becomes a single-coefficient atom term.
+  bool linearize(Expr *e, LinearInt *out) {
+    if (!e)
       return false;
-    };
-    if (same_base(la, lb)) {
-      *out = oa - ob;
+    if (e->kind == ExprKind::IntLit) {
+      out->constant = e->int_val;
       return true;
     }
-    return false;
+    if (e->kind == ExprKind::Var) {
+      // Chase let-bound names through to their rhs so a let-bound
+      // name folds the same way as inlining its rhs.
+      auto it = local_let_rhs_.find(e->name.id);
+      if (it != local_let_rhs_.end())
+        return linearize(it->second, out);
+      // Otherwise try the integer-folding helpers (top-level let
+      // constants, refined-set bindings, typevars). On hit, the
+      // expression collapses to a pure constant.
+      i64 v = 0;
+      if (eval_const_int_expr(e, &v)) {
+        out->constant = v;
+        return true;
+      }
+      // Atom: opaque variable contributing `1 * Var` to the sum.
+      out->terms.push_back({e, 1});
+      return true;
+    }
+    if (e->kind == ExprKind::Call && e->n_children == 1) {
+      std::string_view op = interner_.str(e->name);
+      if (op == "neg") {
+        LinearInt inner;
+        if (!linearize(e->children[0], &inner))
+          return false;
+        linear_scale(inner, -1);
+        *out = std::move(inner);
+        return true;
+      }
+    }
+    if (e->kind == ExprKind::Call && e->n_children == 2) {
+      std::string_view op = interner_.str(e->name);
+      if (op == "+" || op == "-") {
+        LinearInt l, r;
+        if (!linearize(e->children[0], &l))
+          return false;
+        if (!linearize(e->children[1], &r))
+          return false;
+        if (op == "+")
+          linear_add(l, r);
+        else
+          linear_sub(l, r);
+        *out = std::move(l);
+        return true;
+      }
+      if (op == "*") {
+        // Multiplication is linear only when one side is a constant.
+        // Linearise both halves and check whether either reduces to
+        // pure constant; scale the other half by it.
+        LinearInt l, r;
+        if (!linearize(e->children[0], &l))
+          return false;
+        if (!linearize(e->children[1], &r))
+          return false;
+        if (l.terms.empty()) {
+          linear_scale(r, l.constant);
+          *out = std::move(r);
+          return true;
+        }
+        if (r.terms.empty()) {
+          linear_scale(l, r.constant);
+          *out = std::move(l);
+          return true;
+        }
+        return false;
+      }
+    }
+    // Conservative atom for everything else (Field, function calls,
+    // Index, etc.). Two structurally identical occurrences of the
+    // same expression collapse to one term so e.g. two appearances
+    // of `r.x` cancel under subtraction.
+    out->terms.push_back({e, 1});
+    return true;
+  }
+
+  // Try to compute `lhs - rhs` at compile time. Linearises both
+  // sides then subtracts; succeeds only when every atom cancels and
+  // a pure integer remains. Handles the all-literal case, the
+  // `(base + N) - base` case, more interesting forms like
+  // `(i*2 + 7) - (2*i)` and `((i+1)*2) - (i*2)`, and any chain of
+  // these through let bindings transparently.
+  bool eval_const_diff(Expr *lhs, Expr *rhs, i64 *out) {
+    LinearInt l, r;
+    if (!linearize(lhs, &l) || !linearize(rhs, &r))
+      return false;
+    linear_sub(l, r);
+    if (!l.terms.empty())
+      return false;
+    *out = l.constant;
+    return true;
+  }
+
+  // Structural-equality predicate over Expr trees. Used by
+  // `linear_add_term` to bucket atoms with identical AST shapes
+  // (so two distinct nodes spelling `i * 2` collapse to a single
+  // linear term). Conservative — returns false for shapes it
+  // doesn't model rather than guessing.
+  bool same_expr(Expr *x, Expr *y) {
+    if (x == y)
+      return true;
+    if (!x || !y)
+      return false;
+    if (x->kind != y->kind)
+      return false;
+    switch (x->kind) {
+    case ExprKind::Var:
+      return x->name.id == y->name.id;
+    case ExprKind::IntLit:
+      return x->int_val == y->int_val;
+    case ExprKind::BoolLit:
+      return x->bool_val == y->bool_val;
+    case ExprKind::Call:
+      if (x->name.id != y->name.id || x->n_children != y->n_children)
+        return false;
+      for (u32 i = 0; i < x->n_children; i++)
+        if (!same_expr(x->children[i], y->children[i]))
+          return false;
+      return true;
+    case ExprKind::Field:
+      return x->name.id == y->name.id && same_expr(x->value, y->value);
+    default:
+      return false;
+    }
   }
 
   bool eval_const_int_expr(Expr *e, i64 *out) {
