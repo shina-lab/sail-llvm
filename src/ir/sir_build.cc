@@ -178,10 +178,9 @@ public:
           (!fnt->result || fnt->result->kind == TypeKind::Unknown) &&
           !fd->return_ty && fd->body) {
         std::vector<SType> param_tys;
-        if (fnt->n_children) {
-          for (u32 i = 0; i < fnt->n_children; i++)
-            param_tys.push_back(lower_type_into(out_, fnt->children[i]));
-        }
+        param_tys.reserve(fnt->n_children);
+        for (u32 i = 0; i < fnt->n_children; i++)
+          param_tys.push_back(lower_type_into(out_, fnt->children[i]));
         ret_override = infer_body_return_type(fd->body, param_tys, fd);
       }
       cache_->enqueue_from_signature(fd, ret_override);
@@ -609,8 +608,7 @@ private:
   // assign-via-setter path). Returns the chosen alternative's name id,
   // or `name_id` itself if no alt matched.
   u32 resolve_overload(u32 name_id, const std::vector<SType> &arg_tys,
-                       u32 extra_arity = 0,
-                       bool require_unit_return = false) {
+                       u32 extra_arity = 0, bool require_unit_return = false) {
     auto *alts = overload_set(name_id);
     if (!alts || alts->empty())
       return name_id;
@@ -3071,8 +3069,8 @@ private:
           ValueId av = lower_expr(e->children[ci]);
           arg_tys.push_back(value_ty_for(av));
         }
-        resolved_id =
-            resolve_overload(e->name.id, arg_tys, /*require_unit_return=*/false);
+        resolved_id = resolve_overload(e->name.id, arg_tys,
+                                       /*require_unit_return=*/false);
       }
       // User-defined function: specialize on the call-site arg types.
       // Lower the args, gather their concrete SIR types, look up or
@@ -4227,9 +4225,9 @@ private:
           ValueId av = lower_expr(lhs->children[ci]);
           lhs_arg_tys.push_back(value_ty_for(av));
         }
-        Symbol callee_name{
-            resolve_overload(lhs->name.id, lhs_arg_tys, /*extra_arity=*/1,
-                             /*require_unit_return=*/true)};
+        Symbol callee_name{resolve_overload(lhs->name.id, lhs_arg_tys,
+                                            /*extra_arity=*/1,
+                                            /*require_unit_return=*/true)};
         // Synthesize a new Expr* for the setter call. The Expr
         // nodes leak (parser arena would be cleaner, but the SIR
         // builder doesn't own one) — fine, lowering is one-shot.
