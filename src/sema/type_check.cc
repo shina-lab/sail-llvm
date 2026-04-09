@@ -1408,6 +1408,54 @@ private:
       }
       break;
     }
+    case PatKind::IntLit:
+    case PatKind::StringLit:
+    case PatKind::BoolLit:
+    case PatKind::BitsLit: {
+      // Literal patterns can only match scrutinees of the matching
+      // primitive kind. Skip when the scrutinee type is unknown
+      // (permissive resolver) or when it's a Bits literal pattern
+      // against a Bits/Int scrutinee (bits literals routinely match
+      // both via Sail's literal coercion). The remaining mismatches
+      // are unambiguous typos like a string literal matched against
+      // an int.
+      if (t && t->kind != TypeKind::Unknown) {
+        TypeKind want = TypeKind::Unknown;
+        const char *kind_name = "literal";
+        switch (p->kind) {
+        case PatKind::IntLit:
+          want = TypeKind::Int;
+          kind_name = "integer";
+          break;
+        case PatKind::StringLit:
+          want = TypeKind::String;
+          kind_name = "string";
+          break;
+        case PatKind::BoolLit:
+          want = TypeKind::Bool;
+          kind_name = "boolean";
+          break;
+        case PatKind::BitsLit:
+          // Bits-literal pattern is widely used to match both Bits
+          // and Int scrutinees in real Sail code; only flag truly
+          // unrelated kinds (e.g. string scrutinee).
+          if (t->kind == TypeKind::Bits || t->kind == TypeKind::Int)
+            want = t->kind;
+          else
+            want = TypeKind::Bits;
+          kind_name = "bits";
+          break;
+        default:
+          break;
+        }
+        if (want != TypeKind::Unknown && t->kind != want) {
+          diag_.error(p->range.begin,
+                      "{} literal pattern cannot match this scrutinee",
+                      kind_name);
+        }
+      }
+      break;
+    }
     default:
       break;
     }
