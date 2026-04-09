@@ -171,6 +171,24 @@ public:
       out_->registers.push_back(r);
     }
 
+    // Side-band globals carrying the per-throw constructor arguments.
+    // The exception payload itself remains a single i64 holding the
+    // constructor's tag (so the may-throw 3-tuple stays {T, i64, i64}
+    // and nothing else has to know about exceptions). When `throw
+    // Foo(a, b)` runs, the SIR builder stores `a`/`b` to these
+    // globals and then propagates the tag through the existing path;
+    // a `catch { Foo(x, y) => ... }` arm reloads them when binding
+    // the constructor's children. Sized to the maximum-arity variant
+    // we need to handle in sail-x86 (Fault and VMExit are both 2-ary).
+    for (const char *nm :
+         {"__exn_arg0", "__exn_arg1", "__exn_arg2", "__exn_arg3"}) {
+      SModule::Register r;
+      r.name = interner_.intern(nm);
+      r.ty = st(SKind::FInt, 64);
+      out_->registers.push_back(r);
+      exn_arg_ids_.push_back(r.name.id);
+    }
+
     // Find every monomorphic root: any function whose declared
     // signature has fully concrete parameter types. These are the
     // entry points; everything else is reached on-demand from their
@@ -381,6 +399,16 @@ private:
       return;
     }
   }
+
+  // Side-band global register ids for exception constructor arguments.
+  // Populated in `build()` from the same `out_->registers` table that
+  // holds Sail registers, so codegen emits one i64 global per id.
+  // Indexed by argument position (0..3). Used by ExprKind::Throw to
+  // stash a thrown constructor's args before propagating just the
+  // constructor tag through the may-throw return tuple, and by the
+  // catch-arm pattern matcher (test_pattern / bind_pattern_locals)
+  // to recover them.
+  std::vector<u32> exn_arg_ids_;
 
   // Walk a function body and try to determine its result type without
   // actually lowering anything. Used so the Call instruction at the
@@ -2423,6 +2451,16 @@ private:
         ValueId k = emit_const_int(*eval, w);
         return emit_bool_op(IKind::ICmpEq, scrut, k);
       }
+      // Side-band catch path: scrutinee is the i64 exception payload
+      // holding the constructor's variant tag, and the constructor's
+      // children come from __exn_arg<i> globals. Used by catch arms
+      // like `Fault(vec, err) => ...` against the i64 exn payload.
+      if (auto *uvr = union_variant_for(p->name.id);
+          uvr && is_int_like(scrut_ty.k)) {
+        u32 w = scrut_ty.width ? scrut_ty.width : 64;
+        ValueId k = emit_const_int(uvr->tag, w);
+        return emit_bool_op(IKind::ICmpEq, scrut, k);
+      }
       // Union variant pattern: tag check AND each payload sub-pattern.
       if (auto *uvr = union_variant_for(p->name.id);
           uvr && scrut_ty.k == SKind::Union) {
@@ -2591,6 +2629,19 @@ private:
         std::string mangled = cache_->mangle(interner_.str(back), {scrut_ty});
         ValueId v = emit_call(mangled, lhs_ty, {scrut});
         bind_pattern_locals(p->children[0], v, lhs_ty);
+        return;
+      }
+      // Side-band catch path: scrutinee is the i64 exception payload
+      // (the variant tag). The constructor's argument values are in
+      // the __exn_arg<i> globals stashed by the matching `throw`.
+      // Used by sail-x86 catches like `Fault(vec, err) => ...`
+      // against the i64-tag payload.
+      if (auto *uvr = union_variant_for(p->name.id);
+          uvr && is_int_like(scrut_ty.k)) {
+        for (u32 i = 0; i < p->n_children && i < exn_arg_ids_.size(); i++) {
+          ValueId v = emit_reg_load(exn_arg_ids_[i], st(SKind::FInt, 64));
+          bind_pattern_locals(p->children[i], v, st(SKind::FInt, 64));
+        }
         return;
       }
       // Union pattern: extract each payload field at the variant's
@@ -4659,8 +4710,29 @@ private:
       //     loads it back and binds the catch pattern.
       //   - At function level: build {zero, payload, 1} and Ret.
       // Inference guarantees one of the two cases applies.
+      //
+      // Constructor payloads (`throw Foo(a, b)`): the payload field
+      // of the may-throw 3-tuple is just an i64 holding the variant
+      // tag, and the per-argument values are stashed in the
+      // __exn_arg<i> side-band globals so the catch arm can recover
+      // them when binding the constructor's children. This avoids
+      // widening the may-throw return shape across the entire call
+      // graph just to carry exception field bytes.
       ValueId payload;
-      if (e->value) {
+      if (e->value && e->value->kind == ExprKind::Call) {
+        if (auto *uvr = union_variant_for(e->value->name.id)) {
+          for (u32 i = 0; i < e->value->n_children && i < exn_arg_ids_.size();
+               i++) {
+            ValueId av = lower_expr(e->value->children[i]);
+            av = coerce(av, st(SKind::FInt, 64));
+            emit_reg_store(exn_arg_ids_[i], st(SKind::FInt, 64), av);
+          }
+          payload = emit_const_int(uvr->tag, 64);
+        } else {
+          payload = lower_expr(e->value);
+          payload = coerce(payload, st(SKind::FInt, 64));
+        }
+      } else if (e->value) {
         payload = lower_expr(e->value);
         payload = coerce(payload, st(SKind::FInt, 64));
       } else {
