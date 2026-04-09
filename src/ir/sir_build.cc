@@ -7,6 +7,7 @@
 
 #include "ir/sir_build.h"
 
+#include <algorithm>
 #include <cstring>
 #include <format>
 #include <memory>
@@ -3040,7 +3041,7 @@ private:
           rty = (ta.k == SKind::FBits) ? st(SKind::FBits, wa)
                                        : st(SKind::FInt, wa);
         } else if (ta.k == SKind::FBits && tb.k == SKind::FBits) {
-          rty = st(SKind::FBits, wa > wb ? wa : wb);
+          rty = st(SKind::FBits, std::max(wa, wb));
         } else if (ta.k == SKind::FBits) {
           // bits(N) op int: bits(N) with modular wrap.
           rty = st(SKind::FBits, wa);
@@ -3048,11 +3049,11 @@ private:
           // int op bits(N): keep the int kind so a (instr & 0xfff)
           // pattern returns an int (the masking literal is just a
           // bits-shaped constant). The bits operand is widened.
-          rty = st(SKind::FInt, wa > wb ? wa : wb);
+          rty = st(SKind::FInt, std::max(wa, wb));
         } else if (ta.k == SKind::Bool && tb.k == SKind::Bool) {
           rty = st(SKind::Bool);
         } else {
-          rty = st(SKind::FInt, wa > wb ? wa : wb);
+          rty = st(SKind::FInt, std::max(wa, wb));
         }
         // Coerce both operands to match rty so LLVM accepts the binop.
         a = coerce(a, rty);
@@ -3080,7 +3081,7 @@ private:
         SType tb = value_ty_for(b);
         u32 wa = type_bit_width(ta);
         u32 wb = type_bit_width(tb);
-        u32 w = wa > wb ? wa : wb;
+        u32 w = std::max(wa, wb);
         SType common = (ta.k == SKind::FBits || tb.k == SKind::FBits)
                            ? st(SKind::FBits, w)
                            : st(SKind::FInt, w);
