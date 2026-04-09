@@ -16,3 +16,4 @@ function main() -> unit = print_int(describe(JustVal(42)))
 
 // EXPECT-ERROR:
 // sema_constructor_wrong_union.sail:12:5: error: constructor 'LeftV' does not belong to union 'Maybe'
+// sema_constructor_wrong_union.sail:12:5: note: 'LeftV' is a variant of union 'Either'

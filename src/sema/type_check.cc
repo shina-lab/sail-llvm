@@ -1462,12 +1462,18 @@ private:
           // union. Catches `match (x : Maybe) { Color => ... }` and
           // similar typos. Skipped if the scrutinee type isn't known
           // (Unknown, polymorphic, etc.) — sema is permissive there.
+          // The follow-up `note` points at the union the constructor
+          // *does* belong to so the user can see they grabbed a name
+          // from the wrong namespace.
           if (t && t->kind == TypeKind::Union && t->struct_name_id != 0 &&
               it->second.union_id != t->struct_name_id) {
             Symbol scrut_sym{t->struct_name_id};
+            Symbol owner_sym{it->second.union_id};
             diag_.error(p->range.begin,
                         "constructor '{}' does not belong to union '{}'",
-                        interner_.str(p->name), interner_.str(scrut_sym));
+                        interner_.str(p->name), interner_.str(scrut_sym))
+                .note(p->range.begin, "'{}' is a variant of union '{}'",
+                      interner_.str(p->name), interner_.str(owner_sym));
           }
           // Arity check, applied only when the pattern wrote at least
           // one child (the nullary surface form is always permissive
