@@ -311,10 +311,16 @@ public:
     // declarations with the exact OCaml Sail calling convention
     // (sail_int for ints, lbits for polymorphic bits, out-pointer
     // for wide/polymorphic returns).
-    auto classify_sail_type = [](const Type *t) -> SModule::SailCppKind {
+    auto classify_sail_type = [&](const Type *t) -> SModule::SailCppKind {
       if (!t) return SModule::SailCppKind::Other;
       switch (t->kind) {
-      case TypeKind::Int: return SModule::SailCppKind::SailInt;
+      case TypeKind::Int:
+        // Check if this Int actually originated from an enum.
+        // sema resolves enum types to Int, so we cross-check
+        // against the known enum name table.
+        if (t->struct_name_id && prog_.enums.count(t->struct_name_id))
+          return SModule::SailCppKind::Enum;
+        return SModule::SailCppKind::SailInt;
       case TypeKind::Bool: return SModule::SailCppKind::Bool;
       case TypeKind::Unit: return SModule::SailCppKind::Unit;
       case TypeKind::String: return SModule::SailCppKind::Str;
@@ -352,8 +358,7 @@ public:
       auto add_param = [&](const Type *pt) {
         sig.params.push_back(classify_sail_type(pt));
         sig.param_name_ids.push_back(
-            pt && (pt->kind == TypeKind::Union || pt->kind == TypeKind::Tuple)
-                ? pt->struct_name_id : 0);
+            pt ? pt->struct_name_id : 0);
       };
       if (fnt->n_children == 1 && fnt->children[0] &&
           fnt->children[0]->kind == TypeKind::Tuple &&

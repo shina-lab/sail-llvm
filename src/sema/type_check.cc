@@ -163,9 +163,14 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
       if (Type *t = resolve_struct_or_union(tn->name.id, a, prog)) {
         return t;
       }
-      // Could be an enum: lower as Int
+      // Could be an enum: lower as Int, but preserve the enum name
+      // id on struct_name_id so downstream passes (e.g. the wrapper
+      // emitter) can distinguish enum-typed Ints from plain Ints.
       if (prog->enums.find(tn->name.id) != prog->enums.end()) {
-        return make_simple(a, TypeKind::Int);
+        Type *t = a.make<Type>();
+        t->kind = TypeKind::Int;
+        t->struct_name_id = tn->name.id;
+        return t;
       }
     }
     return make_simple(a, TypeKind::Unknown);

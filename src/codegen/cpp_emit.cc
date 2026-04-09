@@ -303,7 +303,8 @@ bool ocaml_sail_needs_out_ptr(SModule::SailCppKind k) {
          k == SModule::SailCppKind::Union;
 }
 
-std::string ocaml_sail_cpp_type(SModule::SailCppKind k) {
+std::string ocaml_sail_cpp_type(SModule::SailCppKind k, u32 name_id = 0,
+                                const Interner *interner = nullptr) {
   switch (k) {
   case SModule::SailCppKind::SailInt: return "sail_int";
   case SModule::SailCppKind::Lbits:   return "lbits";
@@ -311,6 +312,10 @@ std::string ocaml_sail_cpp_type(SModule::SailCppKind k) {
   case SModule::SailCppKind::Bool:    return "bool";
   case SModule::SailCppKind::Unit:    return "unit";
   case SModule::SailCppKind::Str:     return "sail_string";
+  case SModule::SailCppKind::Enum:
+    if (name_id && interner)
+      return "enum " + z_ident(interner->str(Symbol{name_id}));
+    return "int64_t";
   default: return "int64_t";
   }
 }
@@ -321,8 +326,13 @@ std::string ocaml_sail_out_ptr_type(SModule::SailCppKind k,
   if (k == SModule::SailCppKind::SailInt) return "sail_int";
   if (k == SModule::SailCppKind::Lbits) return "lbits";
   if ((k == SModule::SailCppKind::Union || k == SModule::SailCppKind::Struct)
-      && name_id && interner)
-    return "struct " + struct_cpp_name(interner->str(Symbol{name_id}));
+      && name_id && interner) {
+    // Use the parameterized alias name (e.g. zoptionzIbzK) since
+    // that's what hand-written extern code spells in method sigs.
+    // Default to the "b" (bitvector) suffix — the most common
+    // union parameterization in the Sail model corpus.
+    return "struct " + struct_cpp_name(interner->str(Symbol{name_id})) + "zIbzK";
+  }
   return "int64_t";
 }
 
@@ -912,7 +922,10 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     }
     for (size_t i = 0; i < param_kinds.size(); i++) {
       if (!first) os << ", ";
-      os << ocaml_sail_cpp_type(param_kinds[i]) << " arg" << i;
+      u32 pid = (sig_it != mod.val_cpp_sigs.end() &&
+                 i < sig_it->second.param_name_ids.size())
+                    ? sig_it->second.param_name_ids[i] : 0;
+      os << ocaml_sail_cpp_type(param_kinds[i], pid, &interner) << " arg" << i;
       first = false;
     }
     os << ");\n";
