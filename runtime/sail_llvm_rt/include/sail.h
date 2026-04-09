@@ -108,6 +108,7 @@ typedef struct {
 
 #define CREATE(type)        create_ ## type
 #define KILL(type)          kill_ ## type
+#define RECREATE(type)      recreate_ ## type
 #define COPY(type)          copy_ ## type
 #define EQUAL(type)         eq_ ## type
 #define UNDEFINED(type)     undefined_ ## type
