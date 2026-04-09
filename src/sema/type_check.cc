@@ -971,6 +971,18 @@ private:
       StructInfo info;
       for (u32 i = 0; i < d->n_fields; i++) {
         const StructField &f = d->fields[i];
+        // Reject a duplicate field name within the same struct decl.
+        // Two fields with the same name would silently overwrite each
+        // other in field_index and break field-by-name lookups; the
+        // user almost certainly meant to type two distinct names.
+        if (f.name.valid() && info.field_index.contains(f.name.id)) {
+          diag_.error(d->loc,
+                      std::string("duplicate field '") +
+                          std::string(interner_.str(f.name)) +
+                          "' in struct '" +
+                          std::string(interner_.str(d->name)) + "'");
+          continue;
+        }
         info.field_names.push_back(f.name);
         info.field_types.push_back(f.ty ? lower_type_node(f.ty, arena_, out_)
                                         : unknown());
@@ -987,9 +999,23 @@ private:
       // handles both — it default-constructs the slot if missing.
       UnionInfo &info = out_->unions[d->name.id];
       u32 base = u32(info.variants.size());
+      // Track variant names introduced by THIS decl. Cross-decl
+      // duplicates are legal (scattered/clause unions accumulate
+      // variants across multiple decls); within a single decl they're
+      // a typo.
+      std::unordered_set<u32> local_names;
       for (u32 i = 0; i < d->n_union_vars; i++) {
+        Symbol vname = d->union_vars[i].name;
+        if (vname.valid() && !local_names.insert(vname.id).second) {
+          diag_.error(d->loc,
+                      std::string("duplicate variant '") +
+                          std::string(interner_.str(vname)) +
+                          "' in union '" +
+                          std::string(interner_.str(d->name)) + "'");
+          continue;
+        }
         UnionVariantInfo vi;
-        vi.name = d->union_vars[i].name;
+        vi.name = vname;
         if (d->union_vars[i].ty) {
           // Payload type may be a tuple — flatten it.
           const TypeNode *pty = d->union_vars[i].ty;
@@ -1017,8 +1043,19 @@ private:
       // as the UnionDef case above.
       EnumInfo &info = out_->enums[d->name.id];
       u32 base = u32(info.variants.size());
+      // Same single-decl scoping as the union case: scattered enums
+      // legitimately re-open across decls, but a duplicate variant
+      // within a single decl is a typo.
+      std::unordered_set<u32> local_names;
       for (u32 i = 0; i < d->n_enum_vars; i++) {
         Symbol vn = d->enum_vars[i];
+        if (vn.valid() && !local_names.insert(vn.id).second) {
+          diag_.error(d->loc,
+                      std::string("duplicate variant '") +
+                          std::string(interner_.str(vn)) + "' in enum '" +
+                          std::string(interner_.str(d->name)) + "'");
+          continue;
+        }
         i64 tag = i64(base + i);
         info.variants.push_back(vn);
         out_->globals[vn.id] = make_simple(arena_, TypeKind::Int);
