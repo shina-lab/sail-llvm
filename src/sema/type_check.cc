@@ -381,6 +381,15 @@ public:
           register_decl(d);
       }
     }
+    // Pass 1b-validate: walk every TypeNode reachable from a top-level
+    // decl and flag any Named/App that doesn't resolve to anything in
+    // the registries — same conservative typo-only policy as the
+    // unknown-name check, so a sail-x86 type we haven't tracked yet
+    // stays silent unless it's close to a name we do know.
+    for (const File &f : files) {
+      for (u32 i = 0; i < f.n_decls; i++)
+        validate_decl_types(f.decls[i]);
+    }
     // Pass 1c: merge `function clause` groups. Multiple FunDefs with
     // the same name get combined into one whose body is a match over
     // a tuple of synthetic arguments, with one arm per clause.
@@ -1561,6 +1570,113 @@ private:
       }
       break;
     }
+    default:
+      break;
+    }
+  }
+
+  // True iff `id` is the name of any registered type. Used by the
+  // type-name validation walker below.
+  bool is_known_type(u32 id) {
+    return out_->type_aliases.contains(id) || out_->structs.contains(id) ||
+           out_->unions.contains(id) || out_->enums.contains(id) ||
+           out_->bitfields.contains(id);
+  }
+
+  // Walk a TypeNode and diagnose any Named/App child whose name
+  // resolves to nothing in the registries. Conservative: only fires
+  // when there's a close match by Levenshtein distance, so legit-
+  // but-unmodeled names (TypeNodeKind::Var typevars, prelude
+  // builtins like `option` already injected, etc.) stay quiet
+  // unless the user typo'd a name that IS in scope.
+  void validate_type_node(const TypeNode *tn, SourceLoc fallback_loc) {
+    if (!tn)
+      return;
+    switch (tn->kind) {
+    case TypeNodeKind::Named:
+    case TypeNodeKind::App: {
+      if (tn->name.valid() && !is_known_type(tn->name.id)) {
+        // Build a flat list of all known type names so nearest_match
+        // can scan it. Ad hoc but the registries are small.
+        std::vector<u32> all_names;
+        all_names.reserve(out_->type_aliases.size() + out_->structs.size() +
+                          out_->unions.size() + out_->enums.size() +
+                          out_->bitfields.size());
+        for (const auto &kv : out_->type_aliases)
+          all_names.push_back(kv.first);
+        for (const auto &kv : out_->structs)
+          all_names.push_back(kv.first);
+        for (const auto &kv : out_->unions)
+          all_names.push_back(kv.first);
+        for (const auto &kv : out_->enums)
+          all_names.push_back(kv.first);
+        for (const auto &kv : out_->bitfields)
+          all_names.push_back(kv.first);
+        u32 hint = nearest_match(
+            interner_.str(tn->name), all_names.begin(), all_names.end(),
+            [](u32 id) { return id; }, interner_);
+        if (hint) {
+          SourceLoc loc =
+              tn->range.begin.valid() ? tn->range.begin : fallback_loc;
+          diag_.error(loc, "unknown type '{}'", interner_.str(tn->name))
+              .note(loc, "did you mean '{}'?", interner_.str(Symbol{hint}));
+        }
+      }
+      // App's type-argument children — `option(Foo)` etc — also
+      // need to be walked.
+      for (u32 i = 0; i < tn->n_children; i++)
+        validate_type_node(tn->children[i], fallback_loc);
+      break;
+    }
+    case TypeNodeKind::Tuple:
+      for (u32 i = 0; i < tn->n_children; i++)
+        validate_type_node(tn->children[i], fallback_loc);
+      break;
+    case TypeNodeKind::Fn:
+      for (u32 i = 0; i < tn->n_children; i++)
+        validate_type_node(tn->children[i], fallback_loc);
+      validate_type_node(tn->result, fallback_loc);
+      break;
+    case TypeNodeKind::Vector:
+    case TypeNodeKind::List:
+      validate_type_node(tn->elem, fallback_loc);
+      break;
+    default:
+      break;
+    }
+  }
+
+  // Walk a Decl's type-bearing fields. Currently the type annotations
+  // on val specs, function signatures, struct fields, union variant
+  // payloads, register decls, and top-level lets — anywhere
+  // lower_type_node is called from register_decl.
+  void validate_decl_types(const Decl *d) {
+    if (!d)
+      return;
+    switch (d->kind) {
+    case DeclKind::ValSpec:
+    case DeclKind::TypeAlias:
+    case DeclKind::Let:
+    case DeclKind::RegisterDef:
+      validate_type_node(d->type, d->loc);
+      break;
+    case DeclKind::FunDef:
+      if (d->fun) {
+        for (u32 i = 0; i < d->fun->n_params; i++)
+          validate_type_node(d->fun->params[i] ? d->fun->params[i]->ty
+                                               : nullptr,
+                             d->loc);
+        validate_type_node(d->fun->return_ty, d->loc);
+      }
+      break;
+    case DeclKind::StructDef:
+      for (u32 i = 0; i < d->n_fields; i++)
+        validate_type_node(d->fields[i].ty, d->loc);
+      break;
+    case DeclKind::UnionDef:
+      for (u32 i = 0; i < d->n_union_vars; i++)
+        validate_type_node(d->union_vars[i].ty, d->loc);
+      break;
     default:
       break;
     }
