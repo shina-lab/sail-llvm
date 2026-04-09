@@ -732,6 +732,11 @@ private:
       // can't pick the int return type.
       if (n == "neg" && body->n_children == 1)
         return infer_body_return_type(body->children[0], params, fd, depth + 1);
+      // Unary bitwise complement `~` / `not_vec`: result matches the
+      // operand type (FBits or Bool).
+      if ((n == "~" || n == "not_vec" || n == "not_bool") &&
+          body->n_children == 1)
+        return infer_body_return_type(body->children[0], params, fd, depth + 1);
       // Bitvector→int casts always return i64. Without this a clause
       // body shaped `unsigned(b)` (where b is a constructor-pattern
       // binding rather than a function param) infers to Unit.
