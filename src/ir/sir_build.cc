@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "ir/sir_specialize.h"
 #include "support/bits_lit.h"
@@ -231,14 +232,12 @@ public:
     // The funcs_by_name and overload_set_of_alt maps themselves come
     // from sema on `prog_`.
     for (const auto &kv : prog_.overloads) {
-      bool any_user = false;
       for (u32 alt : kv.second) {
         if (prog_.funcs_by_name.contains(alt)) {
-          any_user = true;
+          overload_has_user_alt_.insert(kv.first);
           break;
         }
       }
-      overload_has_user_alt_[kv.first] = any_user;
     }
 
     // Emit a global per register.
@@ -1855,7 +1854,7 @@ private:
   // Cache: operator name id -> whether at least one of its overload
   // alternatives is a user-defined function (not a val-only stub).
   // Avoids re-walking prog_.overloads on every binop.
-  std::unordered_map<u32, bool> overload_has_user_alt_;
+  std::unordered_set<u32> overload_has_user_alt_;
 
   // Type variable bindings for the current specialization. When a
   // function's parameter is `bits('n)` and the spec is built with
@@ -3756,9 +3755,7 @@ private:
       // set. The has-user-alt flag is precomputed in build().
       bool dispatch_via_overload = false;
       if (e->n_children == 2 && cur_in_overload_id_ != e->name.id) {
-        auto it = overload_has_user_alt_.find(e->name.id);
-        dispatch_via_overload =
-            it != overload_has_user_alt_.end() && it->second;
+        dispatch_via_overload = overload_has_user_alt_.contains(e->name.id);
       }
       // Logical and / or (Sail's &&, ||): lower as bool binops.
       // We don't yet implement true short-circuit evaluation, but
