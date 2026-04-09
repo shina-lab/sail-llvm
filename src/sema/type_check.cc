@@ -675,6 +675,9 @@ private:
   // intentionally not tracked here — they're folded together by the
   // merge_clauses pass below and may legitimately appear repeatedly.
   std::unordered_set<u32> nonclause_funcs_;
+  // Top-level let names. Separate from out_->globals because that map
+  // is shared with functions, val specs, registers, and builtins.
+  std::unordered_set<u32> top_lets_;
 
   void declare(const char *name, Type *ty) {
     Symbol s = interner_.intern(name);
@@ -958,6 +961,17 @@ private:
       break;
     }
     case DeclKind::Let: {
+      // Top-level lets share out_->globals with functions, registers,
+      // val specs, and builtins, so we can't use that map alone for
+      // dedup. Track let names in their own set instead. A second
+      // top-level `let x = ...` would silently overwrite the first
+      // entry in let_const_value / let_const_width and any inlined
+      // reference downstream would resolve to the wrong value.
+      if (d->name.valid() && !top_lets_.insert(d->name.id).second) {
+        diag_.error(d->loc, "redefinition of let '{}'",
+                    interner_.str(d->name));
+        break;
+      }
       Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
       out_->globals[d->name.id] = ty;
       // Record the declared bits width if the annotation is bits(N).
