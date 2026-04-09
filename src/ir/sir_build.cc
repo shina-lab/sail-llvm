@@ -579,6 +579,20 @@ private:
       }
       return widest;
     }
+    case ExprKind::Try: {
+      // Walk the success body first; fall back to the catch arms if
+      // the success path bottoms out.
+      SType t = infer_body_return_type(body->body, params, fd, depth + 1);
+      if (t.k != SKind::Unit)
+        return t;
+      for (u32 i = 0; i < body->n_arms; i++) {
+        SType ta =
+            infer_body_return_type(body->arms[i].body, params, fd, depth + 1);
+        if (ta.k != SKind::Unit)
+          return ta;
+      }
+      return st(SKind::Unit);
+    }
     case ExprKind::Field: {
       // Bitfield-style field on a bits parent: lower as a slice of
       // the registered hi..lo range.
