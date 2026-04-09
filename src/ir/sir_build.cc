@@ -1992,12 +1992,14 @@ private:
           const NExp *rhs = we->r;
           if (lhs->kind == NExpKind::Const && rhs->kind == NExpKind::Var &&
               rhs->name.valid() && lhs->int_val != 0 &&
-              i64(sty.width) % lhs->int_val == 0) {
+              i64(sty.width) % lhs->int_val == 0 &&
+              !typevar_bindings_.contains(rhs->name.id)) {
             typevar_bindings_[rhs->name.id] = i64(sty.width) / lhs->int_val;
           }
           if (rhs->kind == NExpKind::Const && lhs->kind == NExpKind::Var &&
               lhs->name.valid() && rhs->int_val != 0 &&
-              i64(sty.width) % rhs->int_val == 0) {
+              i64(sty.width) % rhs->int_val == 0 &&
+              !typevar_bindings_.contains(lhs->name.id)) {
             typevar_bindings_[lhs->name.id] = i64(sty.width) / rhs->int_val;
           }
         }
@@ -4248,10 +4250,10 @@ private:
               return kInvalidValue;
             }
           }
-          // Second case-split form: an int arg shaped like Var(x)
-          // or `Op(Var(x), IntLit(k))` where x is an immutable let-
-          // bound name with a tracked finite value set. Generates a
-          // cascaded `if x == v_k then call_with_lit(eval(v_k))`
+          // Second case-split form: an int arg shaped like Var(x),
+          // `Op(Var(x), IntLit(k))`, or `Op(Call(set_fn, ...), IntLit(k))`
+          // where x / the call result has a tracked finite value set.
+          // Generates a cascaded `if x == v_k then call_with_lit(eval(v_k))`
           // chain so each branch sees a literal at the call site.
           for (u32 i = 0; i < e->n_children; i++) {
             Expr *arg = e->children[i];
@@ -4275,14 +4277,62 @@ private:
                 op_rhs = arg->children[1]->int_val;
               }
             }
-            if (!var_e)
-              continue;
-            auto vit = int_var_set_.find(var_e->name.id);
-            if (vit == int_var_set_.end() || vit->second.empty())
-              continue;
-            const std::vector<i64> vals = vit->second;
+            // Third sub-form: Op(Call(set_fn, ...), IntLit(k)) where
+            // set_fn returns a Set type. The call result has a known
+            // finite set of values; applying the op to each gives the
+            // arg's possible values.
+            std::vector<i64> call_set_vals;
+            Expr *call_set_expr = nullptr;
+            if (!var_e && arg->kind == ExprKind::Call &&
+                arg->n_children == 2 && arg->children[0] &&
+                arg->children[0]->kind == ExprKind::Call &&
+                arg->children[1] &&
+                arg->children[1]->kind == ExprKind::IntLit) {
+              std::string_view op_name = interner_.str(arg->name);
+              if (op_name == "/" || op_name == "*" || op_name == "+" ||
+                  op_name == "-") {
+                Expr *inner_call = arg->children[0];
+                const TypeNode *inner_sig =
+                    fn_sig_node(inner_call->name.id);
+                // Resolve the return type through type aliases
+                // (e.g. `address_size = {16, 32, 64}`).
+                const TypeNode *inner_rt =
+                    inner_sig && inner_sig->kind == TypeNodeKind::Fn
+                        ? inner_sig->result
+                        : nullptr;
+                if (inner_rt && inner_rt->kind == TypeNodeKind::Named) {
+                  auto ait = prog_.type_aliases.find(inner_rt->name.id);
+                  if (ait != prog_.type_aliases.end())
+                    inner_rt = ait->second;
+                }
+                if (inner_rt && inner_rt->kind == TypeNodeKind::Set &&
+                    inner_rt->set_vals && inner_rt->n_set > 0) {
+                  opn = op_name;
+                  has_op = true;
+                  op_rhs = arg->children[1]->int_val;
+                  call_set_expr = inner_call;
+                  call_set_vals.assign(inner_rt->set_vals,
+                                       inner_rt->set_vals +
+                                           inner_rt->n_set);
+                }
+              }
+            }
 
-            ValueId xv = lower_expr(var_e);
+            if (!var_e && call_set_vals.empty())
+              continue;
+
+            std::vector<i64> vals;
+            ValueId xv;
+            if (var_e) {
+              auto vit = int_var_set_.find(var_e->name.id);
+              if (vit == int_var_set_.end() || vit->second.empty())
+                continue;
+              vals = vit->second;
+              xv = lower_expr(var_e);
+            } else {
+              vals = std::move(call_set_vals);
+              xv = lower_expr(call_set_expr);
+            }
             xv = coerce(xv, st(SKind::FInt, 64));
 
             Expr **mut_children = const_cast<Expr **>(e->children);
@@ -4577,17 +4627,67 @@ private:
             // single Var (the simplest, safest shape) so we don't
             // re-introduce the `zeros$R120` spec-body mismatch.
             //
+            // Guard: do NOT apply Source 3 when the return typevar
+            // is the same as an implicit parameter that the call site
+            // passes explicitly as a non-literal. In that case, the
+            // runtime argument determines the width, not the expected
+            // return type. Without this, `fetch(get_address_size(pfx)/8)`
+            // binds 'n=8 from the expected bits(64) return instead of
+            // using the runtime argument value 2.
             if (!expected_ty_stack_.empty()) {
+              // Collect typevars that are explicitly provided via
+              // non-literal implicit args — Source 3 must not override.
+              std::unordered_set<u32> explicitly_provided;
+              if (implicit_off == 0) {
+                u32 n_implicit = sig_leading_implicit_count(fn_tn);
+                for (u32 i = 0; i < n_implicit && i < e->n_children; i++) {
+                  const TypeNode *pt = sig_pi(i);
+                  Expr *arg_e = e->children[i];
+                  if (pt &&
+                      (pt->kind == TypeNodeKind::Implicit ||
+                       pt->kind == TypeNodeKind::IntLit ||
+                       pt->kind == TypeNodeKind::Atom) &&
+                      pt->width_nexp &&
+                      pt->width_nexp->kind == NExpKind::Var &&
+                      pt->width_nexp->name.valid() && arg_e &&
+                      arg_e->kind != ExprKind::IntLit) {
+                    explicitly_provided.insert(pt->width_nexp->name.id);
+                  }
+                }
+              }
               const SType &ext = expected_ty_stack_.back();
               const TypeNode *rt0 = fn_tn->result;
               if (ext.k == SKind::FBits && ext.width > 0 && rt0 &&
-                  rt0->kind == TypeNodeKind::Bits && rt0->width_nexp &&
-                  rt0->width_nexp->kind == NExpKind::Var &&
-                  rt0->width_nexp->name.valid()) {
-                u32 tv = rt0->width_nexp->name.id;
-                if (!typevar_bindings_.contains(tv)) {
-                  typevar_bindings_[tv] = i64(ext.width);
-                  any_bound = true;
+                  rt0->kind == TypeNodeKind::Bits && rt0->width_nexp) {
+                // Check if the return nexp references any of the
+                // explicitly-provided typevars. For simple `bits('n)`,
+                // check the Var directly. For `bits(k * 'n)`, check
+                // both sides of the Mul.
+                auto nexp_uses_provided = [&](const NExp *ne) -> bool {
+                  if (!ne) return false;
+                  if (ne->kind == NExpKind::Var && ne->name.valid())
+                    return explicitly_provided.contains(ne->name.id);
+                  if (ne->kind == NExpKind::Mul) {
+                    if (ne->l && ne->l->kind == NExpKind::Var &&
+                        ne->l->name.valid() &&
+                        explicitly_provided.contains(ne->l->name.id))
+                      return true;
+                    if (ne->r && ne->r->kind == NExpKind::Var &&
+                        ne->r->name.valid() &&
+                        explicitly_provided.contains(ne->r->name.id))
+                      return true;
+                  }
+                  return false;
+                };
+                if (!nexp_uses_provided(rt0->width_nexp)) {
+                  u32 tv = 0;
+                  if (rt0->width_nexp->kind == NExpKind::Var &&
+                      rt0->width_nexp->name.valid())
+                    tv = rt0->width_nexp->name.id;
+                  if (tv && !typevar_bindings_.contains(tv)) {
+                    typevar_bindings_[tv] = i64(ext.width);
+                    any_bound = true;
+                  }
                 }
               }
             }
