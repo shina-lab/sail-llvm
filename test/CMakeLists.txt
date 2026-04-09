@@ -175,19 +175,16 @@ add_test(NAME emit_cpp_wrapper_smoke
     -DSAILC=$<TARGET_FILE:sailc>
     -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/hello.sail
     -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/cpp_wrapper_smoke
+    -DRT_INCLUDE=${CMAKE_CURRENT_SOURCE_DIR}/../runtime/sail_llvm_rt/include
+    -DRT_LIB=$<TARGET_FILE:sail_llvm_rt>
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_cpp_wrapper_smoke.cmake)
 
-# Sail-x86 smoke tests are temporarily disabled while the codegen is
-# being migrated to the state-pointer / C++ class wrapper model. The
-# old harnesses (test/sail_x86/main*.c) reference Sail registers as
-# bare globals (`extern uint64_t RIP;`, `extern uint64_t GPR[16];`,
-# etc.), which only worked when sailc emitted one global per
-# register. Phase 1 of the OCaml-Sail-compatible C++ wrapper work
-# replaces those globals with a per-instance ModelState struct
-# threaded through every function, so the harnesses no longer link.
-# Phase 2 / Phase 3 will rewrite them against the generated C++ class
-# API; until then, leave the tests off so CI stays green.
-if(FALSE AND EXISTS /home/ruiu/sail-x86/model/x86.sail_project)
+# Sail-x86 smoke tests. After Phase 1's state-pointer refactor the
+# harnesses (test/sail_x86/main*.c) reach into the per-instance
+# ModelState through `__sail_off_<regname>()` byte-offset accessors
+# emitted by sailc, instead of the bare register globals they used
+# pre-refactor. Skipped automatically when ~/sail-x86 is absent.
+if(EXISTS /home/ruiu/sail-x86/model/x86.sail_project)
   add_test(NAME sail_x86_smoke
     COMMAND ${CMAKE_COMMAND}
       -DSAILC=$<TARGET_FILE:sailc>

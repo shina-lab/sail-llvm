@@ -61,3 +61,52 @@ endif()
 if(NOT _nm MATCHES "__sail_state_size")
   message(FATAL_ERROR ".o missing __sail_state_size symbol")
 endif()
+
+# End-to-end compile+link+run check: write a tiny C++ main that
+# instantiates the generated class, calls the entry method, and
+# links the wrappers.cpp + .o + runtime library + sail.h shim into
+# a real binary. Validates that the wrapper text is valid C++ that
+# binds correctly to the .o symbols (asm-labels, ModelState
+# casting, the sail.h scalar typedefs, etc.).
+file(WRITE ${OUTDIR}/test_main.cpp "
+#include \"MyModel.h\"
+int main() {
+  my::ns::MyModel m;
+  m.zmain();
+  return 0;
+}
+")
+
+# Stub for the user-supplied base class. The wrapper smoke test
+# passes --cpp-derive-from \"public Base\", so the C++ compile
+# needs *some* `Base` to actually exist. Make it empty.
+file(WRITE ${OUTDIR}/Base.h "
+struct Base {};
+")
+
+execute_process(
+  COMMAND clang++ -std=c++23 -O0
+                  -I${OUTDIR}
+                  -I${RT_INCLUDE}
+                  -include ${OUTDIR}/Base.h
+                  ${OUTDIR}/test_main.cpp
+                  ${_base}_wrappers.cpp
+                  ${_base}.o
+                  ${RT_LIB}
+                  -o ${OUTDIR}/test_bin
+  RESULT_VARIABLE _rc
+  ERROR_VARIABLE  _err
+  OUTPUT_VARIABLE _out
+)
+if(NOT _rc EQUAL 0)
+  message(FATAL_ERROR "wrapper compile/link failed (rc=${_rc}):\n${_err}\n${_out}")
+endif()
+
+execute_process(
+  COMMAND ${OUTDIR}/test_bin
+  RESULT_VARIABLE _rc
+  OUTPUT_VARIABLE _out
+)
+if(NOT _rc EQUAL 0)
+  message(FATAL_ERROR "wrapper test_bin exit ${_rc}, output:\n${_out}")
+endif()

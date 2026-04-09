@@ -11,32 +11,42 @@
  *   - the slice/concat fix (so read_descriptor walks to the right
  *     GDT byte offset for non-zero selectors)
  *   - the actual JMP far / load_segment_register / mode-update path
+ *
+ * Reaches into ModelState through sailc-emitted byte-offset
+ * accessors (see test/sail_x86/main.c for the rationale).
  */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-extern void sail_register_init(void);
-extern void enable_features_all(void);
-extern void step(void);
+extern long long __sail_state_size(void);
+extern void sail_register_init(void *state);
+extern void enable_features_all(void *state);
+extern void step(void *state);
 extern void sail_x86_host_init(void);
 extern uint8_t *sail_x86_host_ram(void);
-extern uint64_t RIP;
-extern uint8_t fault_pending;
-extern int64_t fault_vector;
-extern int64_t system_state;
-extern uint32_t fault_error_code;
-extern uint64_t GPR[16];
-extern uint8_t SegCache[];
-extern int64_t cur_mode;
+
+extern long long __sail_off_RIP(void);
+extern long long __sail_off_fault_pending(void);
+extern long long __sail_off_fault_vector(void);
+extern long long __sail_off_fault_error_code(void);
+extern long long __sail_off_system_state(void);
+extern long long __sail_off_GPR(void);
+extern long long __sail_off_SegCache(void);
+extern long long __sail_off_cur_mode(void);
+
+static inline void *reg_ptr(void *state, long long off) {
+  return (void *)((char *)state + off);
+}
 
 /* Permissive real-mode default for every segment cache entry —
  * matches main.c. Without this, sail_register_init leaves
  * seg_limit = 0 and the very first memory access faults. */
-static void seg_init(void) {
+static void seg_init(void *state) {
+  uint8_t *seg_cache = reg_ptr(state, __sail_off_SegCache());
   for (int i = 0; i < 6; i++) {
-    uint8_t *s = &SegCache[i * 32];
+    uint8_t *s = &seg_cache[i * 32];
     memset(s, 0, 8);
     *(uint32_t *)(s + 8) = 0xFFFFFFFFu;
     s[24] = 1;
@@ -44,10 +54,22 @@ static void seg_init(void) {
 }
 
 int main(void) {
+  void *state = calloc(1, (size_t)__sail_state_size());
+  if (!state) { fprintf(stderr, "state alloc failed\n"); return 1; }
+
   sail_x86_host_init();
-  sail_register_init();
-  enable_features_all();
-  seg_init();
+  sail_register_init(state);
+  enable_features_all(state);
+  seg_init(state);
+
+  uint64_t *gpr = (uint64_t *)reg_ptr(state, __sail_off_GPR());
+  uint64_t *rip = (uint64_t *)reg_ptr(state, __sail_off_RIP());
+  uint8_t  *fault_pending = (uint8_t *)reg_ptr(state, __sail_off_fault_pending());
+  int64_t  *fault_vector = (int64_t *)reg_ptr(state, __sail_off_fault_vector());
+  uint32_t *fault_error_code =
+      (uint32_t *)reg_ptr(state, __sail_off_fault_error_code());
+  int64_t  *system_state = (int64_t *)reg_ptr(state, __sail_off_system_state());
+  int64_t  *cur_mode = (int64_t *)reg_ptr(state, __sail_off_cur_mode());
 
   uint8_t *ram = sail_x86_host_ram();
 
@@ -70,7 +92,7 @@ int main(void) {
   ram[0x4000] = 0x17; ram[0x4001] = 0;
   ram[0x4002] = 0;    ram[0x4003] = 0x20;
   ram[0x4004] = 0;    ram[0x4005] = 0;
-  GPR[3] = 0x4000;
+  gpr[3] = 0x4000;
 
   /* Real-mode preamble at 0x1000:
    *   lgdt [bx]                       0F 01 17
@@ -99,20 +121,22 @@ int main(void) {
   for (unsigned i = 0; i < sizeof(prog32); i++)
     ram[0x1100 + i] = prog32[i];
 
-  RIP = 0x1000;
+  *rip = 0x1000;
   for (int i = 0; i < 30; i++) {
-    step();
-    if (fault_pending) {
+    step(state);
+    if (*fault_pending) {
       fprintf(stderr, "fault vec=%ld err=0x%x at step %d RIP=0x%lx\n",
-              (long)fault_vector, (unsigned)fault_error_code, i,
-              (unsigned long)RIP);
+              (long)*fault_vector, (unsigned)*fault_error_code, i,
+              (unsigned long)*rip);
+      free(state);
       return 1;
     }
-    if (system_state)
+    if (*system_state)
       break;
   }
   printf("mode=%ld EBX=0x%lx system_state=%ld\n",
-         (long)cur_mode, (unsigned long)(GPR[3] & 0xffffffff),
-         (long)system_state);
+         (long)*cur_mode, (unsigned long)(gpr[3] & 0xffffffff),
+         (long)*system_state);
+  free(state);
   return 0;
 }

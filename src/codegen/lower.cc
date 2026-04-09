@@ -7,6 +7,8 @@
 
 #include "codegen/lower.h"
 
+#include "codegen/mangle.h"
+
 #include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
@@ -40,26 +42,13 @@ namespace sail {
 
 namespace {
 
-// Sail's user-defined `main` function becomes `sail_main` so the C
-// runtime's main() can call it. Other names get sanitised so any
-// characters LLVM doesn't allow in unquoted identifiers are mapped to
-// $XX hex escapes.
-std::string mangle_name(std::string_view name) {
-  if (name == "main")
-    return "sail_main";
-  std::string out;
-  out.reserve(name.size());
-  for (char c : name) {
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '.') {
-      out += c;
-    } else {
-      out += std::format("${:02X}", (unsigned char)c);
-    }
-  }
-  if (out.empty() || (out[0] >= '0' && out[0] <= '9'))
-    out = "_" + out;
-  return out;
+// The internal symbol mangler — `sailc_mangle` from
+// codegen/mangle.h. Re-exported under the local name the rest of
+// this file uses (and which existing comments still reference) to
+// keep the diff small.
+using sail::sailc_mangle;
+inline std::string mangle_name(std::string_view name) {
+  return sailc_mangle(name);
 }
 
 class Lowerer {
@@ -740,25 +729,50 @@ private:
     state_struct_ty_ = llvm::StructType::create(*ctx_, fields, "ModelState");
 
     auto *i64 = llvm::Type::getInt64Ty(*ctx_);
-    uint64_t size = mod_->getDataLayout().getTypeAllocSize(state_struct_ty_);
+    const llvm::DataLayout &dl = mod_->getDataLayout();
+    uint64_t size = dl.getTypeAllocSize(state_struct_ty_);
     // Empty ModelState (test programs with no registers) lowers to a
     // 1-byte struct in LLVM; emit at least 1 so calloc(1, size) works.
     if (size == 0) size = 1;
 
-    // Emit `i64 __sail_state_size(void) { return <size>; }` so the
-    // runtime can read the value through a function call. We avoided
-    // a global constant here because the C runtime's weak fallback
-    // value gets constant-folded inside rt_main.c by clang, which
-    // would silently override the strong sailc-emitted definition at
-    // the call site (the linker still picks the strong address, but
-    // the consumer never reads from it).
-    auto *fn_ty = llvm::FunctionType::get(i64, {}, /*isVarArg=*/false);
-    auto *fn = llvm::Function::Create(
-        fn_ty, llvm::GlobalValue::ExternalLinkage, "__sail_state_size",
-        mod_.get());
-    auto *bb = llvm::BasicBlock::Create(*ctx_, "entry", fn);
-    llvm::IRBuilder<> b(bb);
-    b.CreateRet(llvm::ConstantInt::get(i64, size));
+    // Helper: emit `i64 <name>(void) { return <constant>; }`. We use
+    // functions rather than global constants for two reasons:
+    // (1) the runtime library's weak fallback for __sail_state_size
+    //     gets constant-folded inside rt_main.c by clang otherwise;
+    //     using a function defeats the inliner across TUs.
+    // (2) per-register offset accessors compose cleanly into a
+    //     single extern "C" header that hand-written C harnesses
+    //     can declare and call without needing to know the .o's
+    //     internal symbol naming or layout.
+    auto emit_const_fn = [&](const std::string &name, uint64_t value) {
+      auto *fn_ty = llvm::FunctionType::get(i64, {}, /*isVarArg=*/false);
+      auto *fn = llvm::Function::Create(
+          fn_ty, llvm::GlobalValue::ExternalLinkage, name, mod_.get());
+      auto *bb = llvm::BasicBlock::Create(*ctx_, "entry", fn);
+      llvm::IRBuilder<> b(bb);
+      b.CreateRet(llvm::ConstantInt::get(i64, value));
+    };
+
+    emit_const_fn("__sail_state_size", size);
+
+    // One offset accessor per Sail register, named
+    // `__sail_off_<sailc_mangle(register_name)>`. The hand-written
+    // C harnesses (test/sail_x86/main.c, etc.) call these once at
+    // startup to cache offsets and then read/write registers
+    // through `*(T *)((char *)state + offset)`. This decouples the
+    // C harness from the C++ class API: the same scheme works for
+    // scalar registers (RIP), arrays (GPR), and aggregate types
+    // (SegCache) without the harness having to express the field
+    // types as C++.
+    const llvm::StructLayout *sl = dl.getStructLayout(state_struct_ty_);
+    for (const auto &kv : reg_field_idx_) {
+      u32 reg_id = kv.first;
+      unsigned idx = kv.second;
+      uint64_t off = sl->getElementOffset(idx);
+      std::string accessor =
+          std::string("__sail_off_") + sailc_mangle(interner_.str(Symbol{reg_id}));
+      emit_const_fn(accessor, off);
+    }
   }
 
   // Create (or look up) an LLVM Function with the given mangled name
