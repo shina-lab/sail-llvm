@@ -1008,11 +1008,23 @@ private:
     SType pty = lower_type_into(out_, pt);
     if (pty.k == SKind::Unit)
       return true; // Unknown declared type — accept.
-    if (pty.k != aty.k)
+    // FInt and FBits are interchangeable for overload picking — they
+    // both lower to the same iN at LLVM level, and our existing
+    // arith lowering routinely returns FInt where Sail says FBits
+    // (e.g. `zeros() - x` until recently). Treating a kind mismatch
+    // here as a hard fail caused the overload resolver to fall
+    // through to alts[0] (the first alternative declared in the
+    // overload set), so a `write_mem(memref, value)` call where
+    // value happened to be FInt would silently route to
+    // write_mem_linear (qword addr) instead of write_mem_ref
+    // (MemRef addr). The structural-tuple check below still
+    // protects against MemRef-vs-qword aliasing on the addr arg.
+    bool both_int_like = (pty.k == SKind::FBits || pty.k == SKind::FInt) &&
+                         (aty.k == SKind::FBits || aty.k == SKind::FInt);
+    if (!both_int_like && pty.k != aty.k)
       return false;
     bool src_bits_polymorphic = pt->kind == TypeKind::Bits && pt->width == 0;
-    if (!src_bits_polymorphic &&
-        (pty.k == SKind::FBits || pty.k == SKind::FInt) && pty.width != 0 &&
+    if (!src_bits_polymorphic && both_int_like && pty.width != 0 &&
         aty.width != 0 && pty.width != aty.width) {
       return false;
     }
@@ -3561,11 +3573,18 @@ private:
         }
         if (w == 0)
           w = 64;
+        // Sail's `zeros : forall 'n. int('n) -> bits('n)` returns
+        // *bits*, not int. Producing an FInt const here used to make
+        // `zeros() - x` (sail-x86's NEG dispatch) infer as int op
+        // bits → FInt result, which then propagated as the spec key
+        // for `write_rm_val`'s third param. The downstream
+        // `write_mem_linear` overload pick saw an i64 and treated
+        // the MemRef arg as a qword.
         if (all_one) {
           // -1 sign-extends to all-ones in any LLVM iN.
-          return emit_const_int(-1, w);
+          return emit_const_bits(-1, w);
         }
-        return emit_const_int(0, w);
+        return emit_const_bits(0, w);
       }
       if (name == "length" && e->n_children == 1) {
         ValueId v = lower_expr(e->children[0]);
