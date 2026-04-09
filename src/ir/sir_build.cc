@@ -441,10 +441,18 @@ private:
       // instead of 0x100. Picking the widest gives the generic
       // spec a return ABI big enough to carry every concrete arm's
       // value losslessly.
+      // Walk arm patterns to bind any constructor / tuple pattern
+      // vars to their payload SType, so an arm body shaped `Leaf(n)
+      // => n` can resolve `n` instead of falling through to Unit.
+      SType scrut_guess =
+          infer_body_return_type(body->body, params, fd, depth + 1);
       SType widest = st(SKind::Unit);
       for (u32 i = 0; i < body->n_arms; i++) {
+        auto saved = infer_local_binds_;
+        bind_pattern_for_inference(body->arms[i].pat, scrut_guess);
         SType t =
             infer_body_return_type(body->arms[i].body, params, fd, depth + 1);
+        infer_local_binds_ = std::move(saved);
         if (t.k == SKind::Unit)
           continue;
         if (widest.k == SKind::Unit ||
