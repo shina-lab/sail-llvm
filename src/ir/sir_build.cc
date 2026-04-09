@@ -296,6 +296,12 @@ private:
   // T, not the wrapped {T, payload, status} tuple — used by `throw`
   // and call-site error checks to build the error-return tuple.
   SType cur_user_ret_ty_{};
+  // The FunDef and SIR-level param types of the function currently
+  // being lowered. Used by infer_match_arms_widest() so the Match
+  // handler can fall back to body inference when sema didn't type
+  // the match expression.
+  FunDef *cur_fd_ = nullptr;
+  std::vector<SType> cur_params_;
   // Stack of pending exception landings. Each entry is a (handler
   // basic block, payload alloca) pair. Pushed on entry to a `try`
   // body, popped on exit. When non-empty, an in-flight exception
@@ -437,6 +443,12 @@ private:
       return st(SKind::Unit);
     }
     case ExprKind::Call: {
+      // Union constructor in call position (`Some(x)`, `None()`):
+      // resolve to the parent union type so a clause body whose RHS
+      // is just a constructor call still tells us the function's
+      // return shape.
+      if (auto *uvr = union_variant_for(body->name.id))
+        return out_->make_union_ty(uvr->union_id);
       // Built-in arithmetic or comparison: result type matches the
       // first arg's type (which may itself be a parameter).
       std::string_view n = interner_.str(body->name);
@@ -453,6 +465,12 @@ private:
         if (tb.k != SKind::Unit)
           return tb;
       }
+      // Unary `neg` (parser desugars `-IntLit` into `neg(IntLit)`):
+      // result type matches the operand. Without this an arm body
+      // shaped `-1` infers to Unit and a Match's widest-arm fallback
+      // can't pick the int return type.
+      if (n == "neg" && body->n_children == 1)
+        return infer_body_return_type(body->children[0], params, fd, depth + 1);
       if (lookup_cmp_op(n))
         return st(SKind::Bool);
       // Look up declared return type.
@@ -994,6 +1012,8 @@ private:
       user_ret_ty = cur_->return_ty.elems[0];
     }
     cur_user_ret_ty_ = user_ret_ty;
+    cur_fd_ = fd;
+    cur_params_ = params;
     expected_ty_stack_.push_back(may_throw ? user_ret_ty : cur_->return_ty);
     ValueId result = lower_expr(fd->body);
     expected_ty_stack_.pop_back();
@@ -4735,6 +4755,23 @@ private:
       // Determine result_ty from sema's widest-of-arms annotation,
       // falling back to the surrounding expected type below.
       SType result_ty = sema_ty(e);
+      // If sema didn't annotate the match — typical for clause-merged
+      // function bodies whose return type is being pre-inferred — walk
+      // the arm bodies and pick the widest non-Unit type. Without this
+      // a callsite that supplies no expected type (e.g. `print_int(
+      // match r { Some(v) => v, None() => -1 })`) leaves result_ty at
+      // Unit, no result slot is allocated, and each arm's value is
+      // dropped on the join.
+      if (result_ty.k == SKind::Unit && cur_fd_) {
+        for (u32 i = 0; i < e->n_arms; i++) {
+          SType t =
+              infer_body_return_type(e->arms[i].body, cur_params_, cur_fd_);
+          if (t.k != SKind::Unit) {
+            result_ty = t;
+            break;
+          }
+        }
+      }
       // If sema gave us a Tuple result with default-width elements
       // (Bits with width=0 widened to i64) and the surrounding
       // expected type is a more specific Tuple, prefer expected.
