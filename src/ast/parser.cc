@@ -1791,16 +1791,10 @@ private:
     }
     case TokKind::LParen: {
       advance();
-      if (consume(TokKind::RParen)) {
+      auto elems = parse_comma_list(TokKind::RParen, &Parser::parse_type);
+      if (elems.empty()) {
         t->kind = TypeNodeKind::Unit;
-        break;
-      }
-      std::vector<TypeNode *> elems;
-      elems.push_back(parse_type());
-      while (consume(TokKind::Comma))
-        elems.push_back(parse_type());
-      expect(TokKind::RParen);
-      if (elems.size() == 1) {
+      } else if (elems.size() == 1) {
         *t = *elems[0];
       } else {
         t->kind = TypeNodeKind::Tuple;
