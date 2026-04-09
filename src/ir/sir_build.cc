@@ -667,21 +667,10 @@ private:
         if (eat->kind == TypeKind::Tuple && eat->struct_name_id != 0)
           return lower_type_into(out_, eat);
       }
-      for (const auto &kv : prog_.structs) {
-        const StructInfo &cand = kv.second;
-        if (cand.field_names.size() != body->n_fields)
-          continue;
-        bool all_in = true;
-        for (u32 i = 0; i < body->n_fields; i++) {
-          if (cand.field_index.find(body->fields[i].name.id) ==
-              cand.field_index.end()) {
-            all_in = false;
-            break;
-          }
-        }
-        if (all_in)
-          return lower_struct_info_to_tuple(cand, kv.first);
-      }
+      u32 sid = 0;
+      if (const StructInfo *si =
+              find_struct_by_field_set(body->n_fields, body->fields, &sid))
+        return lower_struct_info_to_tuple(*si, sid);
       return st(SKind::Unit);
     }
     case ExprKind::Call: {
@@ -1691,6 +1680,37 @@ private:
     }
     SType tt = out_->make_tuple_ty(std::move(elem_tys));
     return emit_op(IKind::MakeTuple, tt, std::move(vals));
+  }
+
+  // Identify a struct by matching the literal's field-name set against
+  // every registered struct: a candidate matches if its declared field
+  // count equals `n_fields` and every supplied field name appears in
+  // its field_index. Returns the StructInfo and stashes its name id in
+  // *out_id on a hit, nullptr otherwise. Used by both StructLit body
+  // inference and the StructLit lowering's "no sema annotation" fallback
+  // — both need the same field-set lookup when sema didn't pin the
+  // struct identity from the surrounding context.
+  const StructInfo *find_struct_by_field_set(u32 n_fields,
+                                             const StructFieldInit *fields,
+                                             u32 *out_id) const {
+    for (const auto &kv : prog_.structs) {
+      const StructInfo &cand = kv.second;
+      if (cand.field_names.size() != n_fields)
+        continue;
+      bool all_in = true;
+      for (u32 i = 0; i < n_fields; i++) {
+        if (!cand.field_index.contains(fields[i].name.id)) {
+          all_in = false;
+          break;
+        }
+      }
+      if (all_in) {
+        if (out_id)
+          *out_id = kv.first;
+        return &cand;
+      }
+    }
+    return nullptr;
   }
 
   // Build a struct'd Tuple SType from a StructInfo + its name id.
@@ -4912,23 +4932,8 @@ private:
       // already did this, but top-level register inits and similar
       // contexts where sema doesn't walk the expression body still
       // arrive here unannotated.
-      if (!si) {
-        for (const auto &kv : prog_.structs) {
-          const StructInfo &cand = kv.second;
-          if (cand.field_names.size() != e->n_fields)
-            continue;
-          bool all_in =
-              std::all_of(e->fields, e->fields + e->n_fields,
-                          [&](const StructFieldInit &f) {
-                            return cand.field_index.contains(f.name.id);
-                          });
-          if (all_in) {
-            struct_id = kv.first;
-            si = &cand;
-            break;
-          }
-        }
-      }
+      if (!si)
+        si = find_struct_by_field_set(e->n_fields, e->fields, &struct_id);
       if (!si) {
         // Fall back: build an anonymous tuple in source order.
         return build_anonymous_tuple(e->n_fields,
