@@ -3218,6 +3218,28 @@ private:
       // build a specialization with that signature. Unit-typed args
       // are dropped so the LLVM function doesn't end up with a
       // void parameter.
+      // Mapping called as a function in the wrong direction: e.g.
+      // `let b : bits(2) = op(s)` where `op` is a `mapping bits(2) <->
+      // string` and `s : string`. The forward function expects bits(2)
+      // and would be specialised on `str`, producing a body whose
+      // pattern tests are all const-false (the literal bits arms can
+      // never match a string scrutinee). Detect the kind mismatch and
+      // redirect to the synthesised `<name>_backwards` companion.
+      if (FunDef *fwd = user_function(resolved_id);
+          fwd && e->n_children == 1 && e->children[0] && e->children[0]->type) {
+        Symbol back_sym = mapping_backwards_name(fwd->name);
+        if (back_sym.valid() && user_function(back_sym.id)) {
+          const Type *fwd_t = fn_global(fwd->name.id);
+          const Type *arg_t = static_cast<const Type *>(e->children[0]->type);
+          if (fwd_t && fwd_t->kind == TypeKind::Fn && fwd_t->n_children == 1 &&
+              fwd_t->children[0] && arg_t &&
+              fwd_t->children[0]->kind != TypeKind::Unknown &&
+              arg_t->kind != TypeKind::Unknown &&
+              fwd_t->children[0]->kind != arg_t->kind) {
+            resolved_id = back_sym.id;
+          }
+        }
+      }
       if (FunDef *callee_fd = user_function(resolved_id)) {
         // Case-split-on-bounded-set rewrite. The Sail type checker
         // refines `let os = opsize(pfx)` to `{16, 32, 64}` and uses
