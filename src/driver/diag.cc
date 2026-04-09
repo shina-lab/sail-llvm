@@ -48,6 +48,21 @@ void DiagEngine::print_all() const {
     } else {
       std::fprintf(stderr, "error: %s\n", d.message.c_str());
     }
+    // Secondary spans. Print each with the same file:line:col + caret
+    // shape as the primary, just labeled `note:` instead of `error:`.
+    // Skipped (header-only) when the note has no valid loc.
+    for (const auto &n : d.notes) {
+      if (n.loc.valid()) {
+        u32 line = 0, col = 0;
+        sm_->loc_to_line_col(n.loc, &line, &col);
+        std::fprintf(stderr, "%s:%u:%u: note: %s\n",
+                     sm_->path(n.loc.file()).c_str(), line, col,
+                     n.message.c_str());
+        print_source_snippet(*sm_, n.loc, col);
+      } else {
+        std::fprintf(stderr, "note: %s\n", n.message.c_str());
+      }
+    }
   }
 }
 

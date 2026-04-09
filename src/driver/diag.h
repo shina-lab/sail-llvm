@@ -10,9 +10,56 @@
 
 namespace sail {
 
+// A secondary-span attached to a primary error. Used for "previously
+// defined here", "see also", and similar follow-up location pointers
+// that turn a one-liner into a real story the user can act on.
+struct DiagNote {
+  SourceLoc loc;
+  std::string message;
+};
+
 struct Diagnostic {
   SourceLoc loc;
   std::string message;
+  std::vector<DiagNote> notes;
+};
+
+class DiagEngine;
+
+// RAII builder returned by DiagEngine::error. Holds a Diagnostic by
+// value, lets the caller chain `.note(loc, fmt, ...)` to attach
+// secondary spans, and on destruction commits the assembled diag
+// into the engine. The temporary's lifetime extends through the
+// chained calls (C++ full-expression rule), so a single statement
+// like
+//
+//   diag_.error(loc, "redefinition of '{}'", name)
+//        .note(prior, "previously defined here");
+//
+// reads naturally and stays a single push into the engine's vector.
+// Move-only — the destructor of any moved-from instance is a no-op.
+class DiagBuilder {
+public:
+  DiagBuilder(DiagEngine *e, Diagnostic d) : e_(e), d_(std::move(d)) {}
+  ~DiagBuilder();
+  DiagBuilder(DiagBuilder &&o) noexcept : e_(o.e_), d_(std::move(o.d_)) {
+    o.e_ = nullptr;
+  }
+  DiagBuilder(const DiagBuilder &) = delete;
+  DiagBuilder &operator=(const DiagBuilder &) = delete;
+  DiagBuilder &operator=(DiagBuilder &&) = delete;
+
+  template <typename... Args>
+  DiagBuilder &note(SourceLoc loc, std::format_string<Args...> fmt,
+                    Args &&...args) {
+    d_.notes.push_back(
+        {loc, std::format(fmt, std::forward<Args>(args)...)});
+    return *this;
+  }
+
+private:
+  DiagEngine *e_;
+  Diagnostic d_;
 };
 
 class DiagEngine {
@@ -21,13 +68,15 @@ public:
 
   // std::format-style error reporting. Compile-time-checked format
   // string, runs through std::vformat so a 26-call-site signature
-  // collapses to one templated entry. Using the variadic form keeps
-  // the zero-arg case (error(loc, "expected pattern")) syntactically
-  // identical to the old std::string overload.
+  // collapses to one templated entry. The DiagBuilder return value
+  // commits the diag on destruction; callers that don't need notes
+  // get the same single-statement shape they had before.
   template <typename... Args>
-  void error(SourceLoc loc, std::format_string<Args...> fmt, Args &&...args) {
-    diags_.push_back(
-        {loc, std::format(fmt, std::forward<Args>(args)...)});
+  DiagBuilder error(SourceLoc loc, std::format_string<Args...> fmt,
+                    Args &&...args) {
+    return DiagBuilder(
+        this,
+        Diagnostic{loc, std::format(fmt, std::forward<Args>(args)...), {}});
   }
 
   bool has_errors() const { return !diags_.empty(); }
@@ -42,10 +91,18 @@ public:
       diags_.push_back(d);
   }
 
+  // Internal entry point used by DiagBuilder's destructor.
+  void commit_(Diagnostic d) { diags_.push_back(std::move(d)); }
+
 private:
   SourceManager *sm_;
   std::vector<Diagnostic> diags_;
 };
+
+inline DiagBuilder::~DiagBuilder() {
+  if (e_)
+    e_->commit_(std::move(d_));
+}
 
 } // namespace sail
 
