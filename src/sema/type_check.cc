@@ -1262,6 +1262,16 @@ private:
         return si->field_types[it->second];
       };
       for (u32 i = 0; i < p->n_fields; i++) {
+        // Same shape as the StructLit/Update typo check: when the
+        // scrutinee's struct identity is known, a pattern field name
+        // not in the struct's field_index is unambiguously a typo.
+        if (si && p->fields[i].name.valid() &&
+            !si->field_index.contains(p->fields[i].name.id)) {
+          Symbol struct_sym{t->struct_name_id};
+          diag_.error(p->range.begin, "no field '{}' on struct '{}'",
+                      interner_.str(p->fields[i].name),
+                      interner_.str(struct_sym));
+        }
         if (p->fields[i].pat)
           bind_pattern(p->fields[i].pat, field_ty(p->fields[i].name.id));
         else if (p->fields[i].name.valid())
