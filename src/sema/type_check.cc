@@ -1077,7 +1077,19 @@ private:
       if (fd->params[i]->name.valid())
         locals_[fd->params[i]->name.id] = pt;
     }
-    check_expr(fd->body);
+    Type *body_t = check_expr(fd->body);
+    // If the function's declared return is Unknown but the body
+    // inferred something concrete, propagate the body type back into
+    // the function's globals entry. The SIR builder's spec-time return
+    // type lookup hits this via `decl_rt` and avoids re-walking the
+    // body itself. Don't overwrite an existing concrete declared
+    // return type — a real annotation always wins over body inference.
+    if (fn && fn->kind == TypeKind::Fn && body_t &&
+        body_t->kind != TypeKind::Unknown &&
+        (!fn->result || fn->result->kind == TypeKind::Unknown) &&
+        !fd->return_ty) {
+      fn->result = body_t;
+    }
   }
 
   void bind_pattern(const Pattern *p, Type *t) {
