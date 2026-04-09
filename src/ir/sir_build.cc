@@ -162,18 +162,25 @@ public:
     // union. Done here so that any downstream lowering (parameter
     // types, register types, codegen) can look up variant payload
     // STypes by union name id without re-walking the sema layer.
+    // Pre-populate per-union payload types and variant names in a
+    // single pass. union_info carries the SIR-lowered payload types;
+    // union_variant_names carries the parallel variant name table
+    // the wrapper pass uses to declare named C++ variant fields.
     for (const auto &kv : prog_.unions) {
       const UnionInfo &ui = kv.second;
       auto &slot = out_->union_info[kv.first];
+      auto &name_slot = out_->union_variant_names[kv.first];
       slot.clear();
+      name_slot.clear();
       slot.reserve(ui.variants.size());
+      name_slot.reserve(ui.variants.size());
       for (const UnionVariantInfo &v : ui.variants) {
         std::vector<SType> payload;
         payload.reserve(v.payload_types.size());
-        for (const Type *pt : v.payload_types) {
+        for (const Type *pt : v.payload_types)
           payload.push_back(lower_type_into(out_, pt));
-        }
         slot.push_back(std::move(payload));
+        name_slot.push_back(v.name);
       }
     }
 
@@ -196,20 +203,6 @@ public:
         v.tag = (vit != prog_.enum_variant_value.end()) ? vit->second : 0;
         slot.push_back(v);
       }
-    }
-
-    // Per-union variant name table. The existing `union_info`
-    // pull above carries payload SIR types but drops names —
-    // wrap the same loop to also fill `union_variant_names`
-    // parallel to it, so the wrapper pass can declare a named
-    // C++ variant field per tag.
-    for (const auto &kv : prog_.unions) {
-      const UnionInfo &ui = kv.second;
-      auto &name_slot = out_->union_variant_names[kv.first];
-      name_slot.clear();
-      name_slot.reserve(ui.variants.size());
-      for (const UnionVariantInfo &v : ui.variants)
-        name_slot.push_back(v.name);
     }
 
     // Mirror the same eager pull for Sail record types. Each
@@ -335,7 +328,8 @@ public:
     // (sail_int for ints, lbits for polymorphic bits, out-pointer
     // for wide/polymorphic returns).
     auto classify_sail_type = [&](const Type *t) -> SModule::SailCppKind {
-      if (!t) return SModule::SailCppKind::Other;
+      if (!t)
+        return SModule::SailCppKind::Other;
       switch (t->kind) {
       case TypeKind::Int:
         // Check if this Int actually originated from an enum.
@@ -344,18 +338,24 @@ public:
         if (t->struct_name_id && prog_.enums.count(t->struct_name_id))
           return SModule::SailCppKind::Enum;
         return SModule::SailCppKind::SailInt;
-      case TypeKind::Bool: return SModule::SailCppKind::Bool;
-      case TypeKind::Unit: return SModule::SailCppKind::Unit;
-      case TypeKind::String: return SModule::SailCppKind::Str;
+      case TypeKind::Bool:
+        return SModule::SailCppKind::Bool;
+      case TypeKind::Unit:
+        return SModule::SailCppKind::Unit;
+      case TypeKind::String:
+        return SModule::SailCppKind::Str;
       case TypeKind::Bits:
         if (t->width == 0 || t->width > 64)
           return SModule::SailCppKind::Lbits;
         return SModule::SailCppKind::Fbits;
       case TypeKind::Tuple:
-        if (t->struct_name_id) return SModule::SailCppKind::Struct;
+        if (t->struct_name_id)
+          return SModule::SailCppKind::Struct;
         return SModule::SailCppKind::Other;
-      case TypeKind::Union: return SModule::SailCppKind::Union;
-      default: return SModule::SailCppKind::Other;
+      case TypeKind::Union:
+        return SModule::SailCppKind::Union;
+      default:
+        return SModule::SailCppKind::Other;
       }
     };
 
@@ -378,8 +378,7 @@ public:
       // children (for single-param). Unwrap accordingly.
       auto add_param = [&](const Type *pt) {
         sig.params.push_back(classify_sail_type(pt));
-        sig.param_name_ids.push_back(
-            pt ? pt->struct_name_id : 0);
+        sig.param_name_ids.push_back(pt ? pt->struct_name_id : 0);
         sig.param_sir_types.push_back(lower_type_into(out_, pt));
       };
       if (fnt->n_children == 1 && fnt->children[0] &&
