@@ -1432,6 +1432,30 @@ private:
                       interner_.str(p->name));
         }
         auto it = out_->union_variant_ref.find(p->name.id);
+        // Unknown constructor: name doesn't resolve to anything at
+        // all in the global scope (not a union variant, not an enum
+        // variant, not a builtin like Some/None/Cons/Nil, not a
+        // mapping). The resolver would silently fall through and
+        // bind nothing useful, and the IR builder would lower a
+        // dead arm. Use the broad globals lookup so list builtins
+        // and mappings stay permissive — only completely unknown
+        // names are flagged. Look for a near-miss in the union
+        // variant table to suggest the intended name.
+        if (it == out_->union_variant_ref.end() &&
+            !out_->enum_variant_value.contains(p->name.id) &&
+            !out_->globals.contains(p->name.id)) {
+          u32 hint = nearest_match(
+              interner_.str(p->name),
+              out_->union_variant_ref.begin(),
+              out_->union_variant_ref.end(),
+              [](const auto &kv) { return kv.first; }, interner_);
+          auto b = diag_.error(p->range.begin,
+                               "unknown constructor '{}'",
+                               interner_.str(p->name));
+          if (hint)
+            b.note(p->range.begin, "did you mean '{}'?",
+                   interner_.str(Symbol{hint}));
+        }
         if (it != out_->union_variant_ref.end()) {
           // Cross-union check: when the scrutinee's type is a known
           // union, the pattern's constructor must belong to that
