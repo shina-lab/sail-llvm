@@ -147,4 +147,21 @@ if(EXISTS /home/ruiu/sail-x86/model/x86.sail_project)
       -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/sail_x86
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sail_x86_smoke.cmake)
   set_tests_properties(sail_x86_smoke PROPERTIES TIMEOUT 600)
+
+  # Sail-x86 32-bit protected-mode entry smoke test. Reuses the
+  # sail_x86.o that the realmode smoke test built (DEPENDS) and
+  # links it with a new main that sets up a GDT, switches to PM,
+  # JMP-fars into a 32-bit code segment, and runs a 32-bit MOV
+  # imm32. Locks in the slice/concat fix and the constructor-arg
+  # exception side-band, both of which the JMP far + descriptor
+  # walk + #GP-on-bad-selector path exercises end-to-end.
+  add_test(NAME sail_x86_pm32_smoke
+    COMMAND ${CMAKE_COMMAND}
+      -DRT=$<TARGET_FILE:sail_llvm_rt>
+      -DSRCDIR=${CMAKE_CURRENT_SOURCE_DIR}/sail_x86
+      -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/sail_x86
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sail_x86_pm32.cmake)
+  set_tests_properties(sail_x86_pm32_smoke PROPERTIES
+    TIMEOUT 600
+    DEPENDS sail_x86_smoke)
 endif()
