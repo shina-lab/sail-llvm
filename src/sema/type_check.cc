@@ -1331,6 +1331,26 @@ private:
         !fd->return_ty) {
       fn->result = body_t;
     }
+    // Check return type mismatch: if the function has a declared
+    // return type and the body inferred a different concrete type,
+    // flag it. Skip clauses (their bodies are match arms that may
+    // only cover one branch of the dispatch), calls (overload
+    // resolution can change the effective return type), and Error
+    // bodies (already diagnosed).
+    // Check return type mismatch. Skip when the body is a Call — the
+    // callee's sema return type can diverge from the runtime result when
+    // overload resolution or type-polymorphism is involved (e.g. `-n`
+    // resolving through a negation overload whose sema type is bool).
+    if (fn && fn->kind == TypeKind::Fn && fn->result &&
+        is_concrete(fn->result) && is_concrete(body_t) &&
+        !fd->is_clause && body_t->kind != TypeKind::Error &&
+        fd->body && fd->body->kind != ExprKind::Call &&
+        !types_compatible(fn->result, body_t)) {
+      diag_.error(fd->body->range.begin,
+                  "function '{}' declared to return {} but body has type {}",
+                  interner_.str(fd->name), type_name(fn->result),
+                  type_name(body_t));
+    }
   }
 
   void bind_pattern(const Pattern *p, Type *t) {
