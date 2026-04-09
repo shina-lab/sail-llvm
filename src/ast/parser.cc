@@ -86,6 +86,24 @@ private:
     return false;
   }
 
+  // Sail has a handful of contextual keywords (`with`, `downto`,
+  // `effect`, `internal_plet`) that the lexer emits as plain Ident
+  // tokens. Both helpers compare the current Ident token's spelling to
+  // `kw`; `consume_contextual_kw` also advances past the token on a
+  // match. They replace the
+  //   at(TokKind::Ident) && interner_.str(peek().value) == "<word>"
+  // pattern that used to spell each contextual-keyword check inline.
+  bool at_contextual_kw(std::string_view kw) const {
+    return at(TokKind::Ident) && interner_.str(peek().value) == kw;
+  }
+
+  bool consume_contextual_kw(std::string_view kw) {
+    if (!at_contextual_kw(kw))
+      return false;
+    advance();
+    return true;
+  }
+
   bool expect(TokKind k) {
     if (consume(k))
       return true;
@@ -1607,8 +1625,7 @@ private:
       // Optional effect set: `-> ty effect { rmem, wmem, ... }`. We
       // don't track effects yet, so consume and discard. Some specs
       // also write `pure` instead of an effect block.
-      if (at(TokKind::Ident) && interner_.str(peek().value) == "effect") {
-        advance();
+      if (consume_contextual_kw("effect")) {
         if (at(TokKind::LBrace))
           skip_braced();
       } else {
@@ -2096,8 +2113,7 @@ private:
     // Sail's `internal_plet pat = e in body` form, used by lowered
     // output and some hand-written specs. Check before the generic
     // Ident path so it isn't swallowed as a Var lookup.
-    if (at(TokKind::Ident) && interner_.str(peek().value) == "internal_plet") {
-      advance();
+    if (consume_contextual_kw("internal_plet")) {
       return parse_let_in_body(start);
     }
     // Plain identifier or numeric type variable: both lower to a Var
@@ -2221,12 +2237,9 @@ private:
         }
         if (depth == 1 && at(TokKind::Semicolon))
           break;
-        if (depth == 1 && peek().kind == TokKind::Ident) {
-          std::string_view n = interner_.str(peek().value);
-          if (n == "with") {
-            is_update = true;
-            break;
-          }
+        if (depth == 1 && at_contextual_kw("with")) {
+          is_update = true;
+          break;
         }
         advance();
       }
@@ -2235,9 +2248,7 @@ private:
         advance(); // {
         Expr *base = parse_expr();
         // Expect 'with' identifier
-        if (at(TokKind::Ident) && interner_.str(peek().value) == "with") {
-          advance();
-        }
+        consume_contextual_kw("with");
         auto fields = parse_struct_field_inits();
         Expr *e = make_expr(ExprKind::StructUpdate);
         e->value = base;
@@ -2315,9 +2326,7 @@ private:
           e->iter_lo = parse_expr();
         if (consume(TokKind::Kw_to)) {
           e->iter_hi = parse_expr();
-        } else if (at(TokKind::Ident) &&
-                   interner_.str(peek().value) == "downto") {
-          advance();
+        } else if (consume_contextual_kw("downto")) {
           e->iter_hi = parse_expr();
           e->iter_downto = true;
         }
