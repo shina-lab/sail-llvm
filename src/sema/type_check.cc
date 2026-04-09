@@ -1380,6 +1380,31 @@ private:
           }
         }
       }
+      // For a `{ base with f = v, ... }` update we know the struct
+      // identity from the base's struct_name_id, so any field name in
+      // the update list that doesn't actually exist on the struct is
+      // unambiguously a typo. (Fresh StructLits are identified BY their
+      // field-name set above, so a typo there just causes the match
+      // loop to find no candidate; we can't single it out without more
+      // context, so the fresh-literal case is intentionally skipped.)
+      if (e->kind == ExprKind::StructUpdate && st_t &&
+          st_t->struct_name_id != 0) {
+        auto sit = out_->structs.find(st_t->struct_name_id);
+        if (sit != out_->structs.end()) {
+          for (u32 i = 0; i < e->n_fields; i++) {
+            const StructFieldInit &f = e->fields[i];
+            if (f.name.valid() &&
+                !sit->second.field_index.contains(f.name.id)) {
+              Symbol struct_sym{st_t->struct_name_id};
+              diag_.error(e->range.begin,
+                          std::string("no field '") +
+                              std::string(interner_.str(f.name)) +
+                              "' on struct '" +
+                              std::string(interner_.str(struct_sym)) + "'");
+            }
+          }
+        }
+      }
       t = st_t ? st_t : unknown();
       break;
     }
