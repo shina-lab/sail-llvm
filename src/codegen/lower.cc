@@ -1029,6 +1029,41 @@ private:
     return sty_[v];
   }
 
+  // Recursively coerce an aggregate value to a target struct type by
+  // extracting each element, converting it (trunc/zext for integers,
+  // recurse for nested structs), and re-inserting. Falls back to undef
+  // for element count mismatches or unsupported element types.
+  llvm::Value *coerce_aggregate(llvm::IRBuilder<> &b, llvm::Value *v,
+                                llvm::Type *dst) {
+    if (v->getType() == dst)
+      return v;
+    if (!dst->isStructTy() || !v->getType()->isStructTy())
+      return as_or_undef(v, dst);
+    auto *st_src = llvm::cast<llvm::StructType>(v->getType());
+    auto *st_dst = llvm::cast<llvm::StructType>(dst);
+    if (st_src->getNumElements() != st_dst->getNumElements())
+      return as_or_undef(v, dst);
+    llvm::Value *result = llvm::UndefValue::get(dst);
+    for (unsigned k = 0; k < st_dst->getNumElements(); k++) {
+      llvm::Value *elem = b.CreateExtractValue(v, k);
+      llvm::Type *dst_elem = st_dst->getElementType(k);
+      if (elem->getType() != dst_elem) {
+        if (elem->getType()->isIntegerTy() && dst_elem->isIntegerTy()) {
+          unsigned sw = elem->getType()->getIntegerBitWidth();
+          unsigned dw = dst_elem->getIntegerBitWidth();
+          elem = sw > dw ? b.CreateTrunc(elem, dst_elem)
+                         : b.CreateZExt(elem, dst_elem);
+        } else if (elem->getType()->isStructTy() && dst_elem->isStructTy()) {
+          elem = coerce_aggregate(b, elem, dst_elem);
+        } else {
+          elem = as_or_undef(elem, dst_elem);
+        }
+      }
+      result = b.CreateInsertValue(result, elem, k);
+    }
+    return result;
+  }
+
   void emit_instr(llvm::IRBuilder<> &b, const SFunction &fn, const SInstr &i,
                   std::unordered_map<i64, llvm::BasicBlock *> &blocks) {
     switch (i.k) {
@@ -1160,7 +1195,7 @@ private:
       // text emitter would produce ill-typed IR — so substitute an
       // undef of the declared return type when the SSA value drifted.
       if (rt->isStructTy() || rt->isArrayTy()) {
-        b.CreateRet(as_or_undef(v, rt));
+        b.CreateRet(coerce_aggregate(b, v, rt));
       } else if (rt->isPointerTy()) {
         b.CreateRet(v->getType()->isPointerTy()
                         ? v
