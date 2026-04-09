@@ -579,6 +579,23 @@ private:
       }
       return widest;
     }
+    case ExprKind::Field: {
+      // Bitfield-style field on a bits parent: lower as a slice of
+      // the registered hi..lo range.
+      if (auto *bf = bitfield_field(body->name.id))
+        return st(SKind::FBits, u32(bf->hi - bf->lo + 1));
+      // Regular struct field: walk the receiver type and look up the
+      // field by index.
+      SType rt = infer_body_return_type(body->value, params, fd, depth + 1);
+      if (rt.k == SKind::Tuple && rt.struct_name_id != 0) {
+        if (const StructInfo *si = struct_info(rt.struct_name_id)) {
+          auto fi = si->field_index.find(body->name.id);
+          if (fi != si->field_index.end() && fi->second < rt.n_elems)
+            return rt.elems[fi->second];
+        }
+      }
+      return st(SKind::Unit);
+    }
     case ExprKind::Index: {
       // For `vec[i]` where vec is a vector parameter, return the
       // element type. For `bv[hi..lo]` slice on a bitvector
