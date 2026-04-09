@@ -33,6 +33,7 @@
 #include <format>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace sail {
@@ -117,7 +118,7 @@ public:
 
     collect_strings();
     emit_string_globals();
-    emit_register_globals();
+    build_state_type();
     declare_externs();
     declare_functions(); // forward-declare every SFunction
 
@@ -282,6 +283,26 @@ private:
   // mangled-name → SType return type for callee return-type recovery
   // (matches the original code's func_return_ty_).
   std::unordered_map<std::string, SType> func_return_ty_;
+  // Set of mangled names that take a `ModelState*` as their first
+  // parameter. Populated for every Sail function (declare_functions,
+  // lazy_declare_callee). Externs declared via declare_externs are
+  // stateless C runtime helpers and are NOT in this set, so the call
+  // lowering knows whether to prepend the current state pointer.
+  std::unordered_set<std::string> takes_state_;
+
+  // The %ModelState LLVM struct type, built once at the top of run()
+  // from module_.registers. Sail registers are lowered to fields of
+  // this struct; RegLoad/RegStore become getelementptr+load/store
+  // through the per-function state pointer below. Replaces the old
+  // module-level register globals so multiple Model instances can
+  // coexist in the same process.
+  llvm::StructType *state_struct_ty_ = nullptr;
+  // Sail register Symbol id → field index in state_struct_ty_.
+  std::unordered_map<u32, unsigned> reg_field_idx_;
+  // The first LLVM argument of the function currently being emitted —
+  // a `ptr` to the caller's ModelState. RegLoad/RegStore and Call (for
+  // sail-to-sail edges) read it. Reset on every emit_function entry.
+  llvm::Value *cur_state_arg_ = nullptr;
 
   // Per-function value table. ValueIds are dense (0..n) within a
   // function, so use parallel vectors instead of unordered_maps.
@@ -701,28 +722,66 @@ private:
     }
   }
 
-  void emit_register_globals() {
+  // Build the %ModelState LLVM struct type from module_.registers and
+  // populate reg_field_idx_ so RegLoad/RegStore can locate each
+  // register inside the per-instance state. Also emit a constant
+  // global `__sail_state_size` that the runtime reads to allocate a
+  // fresh ModelState — sailc owns the layout, so the runtime never
+  // needs to know the field list, only the total byte size.
+  void build_state_type() {
+    std::vector<llvm::Type *> fields;
+    fields.reserve(module_.registers.size());
+    reg_field_idx_.clear();
+    unsigned idx = 0;
     for (const auto &r : module_.registers) {
-      llvm::Type *ty = value_llvm_type(r.ty);
-      auto *init = llvm::Constant::getNullValue(ty);
-      new llvm::GlobalVariable(*mod_, ty, /*isConstant=*/false,
-                               llvm::GlobalValue::ExternalLinkage, init,
-                               llvm::StringRef(interner_.str(r.name)));
+      fields.push_back(value_llvm_type(r.ty));
+      reg_field_idx_[r.name.id] = idx++;
     }
+    state_struct_ty_ = llvm::StructType::create(*ctx_, fields, "ModelState");
+
+    auto *i64 = llvm::Type::getInt64Ty(*ctx_);
+    uint64_t size = mod_->getDataLayout().getTypeAllocSize(state_struct_ty_);
+    // Empty ModelState (test programs with no registers) lowers to a
+    // 1-byte struct in LLVM; emit at least 1 so calloc(1, size) works.
+    if (size == 0) size = 1;
+
+    // Emit `i64 __sail_state_size(void) { return <size>; }` so the
+    // runtime can read the value through a function call. We avoided
+    // a global constant here because the C runtime's weak fallback
+    // value gets constant-folded inside rt_main.c by clang, which
+    // would silently override the strong sailc-emitted definition at
+    // the call site (the linker still picks the strong address, but
+    // the consumer never reads from it).
+    auto *fn_ty = llvm::FunctionType::get(i64, {}, /*isVarArg=*/false);
+    auto *fn = llvm::Function::Create(
+        fn_ty, llvm::GlobalValue::ExternalLinkage, "__sail_state_size",
+        mod_.get());
+    auto *bb = llvm::BasicBlock::Create(*ctx_, "entry", fn);
+    llvm::IRBuilder<> b(bb);
+    b.CreateRet(llvm::ConstantInt::get(i64, size));
   }
 
   // Create (or look up) an LLVM Function with the given mangled name
   // and SIR signature. Idempotent: a second call with an already-known
   // name returns the cached Function without touching the module.
   // Shared by declare_externs / declare_functions / lazy_declare_callee.
+  //
+  // If `with_state` is true, the function takes a `ptr` (ModelState*)
+  // as its first parameter ahead of the SIR-declared params. Sail
+  // functions are state-taking; runtime externs (sail_print_endline,
+  // pow2, ...) are not. Lazy callees default to state-taking — they
+  // are by definition Sail callees that just weren't pre-declared,
+  // since every C extern goes through declare_externs.
   llvm::Function *declare_fn(const std::string &name,
                              const std::vector<SType> &param_tys,
-                             SType ret_ty) {
+                             SType ret_ty, bool with_state) {
     auto it = fn_table_.find(name);
     if (it != fn_table_.end())
       return it->second;
     std::vector<llvm::Type *> params;
-    params.reserve(param_tys.size());
+    params.reserve(param_tys.size() + (with_state ? 1 : 0));
+    if (with_state)
+      params.push_back(llvm::PointerType::getUnqual(*ctx_));
     for (const SType &p : param_tys)
       params.push_back(value_llvm_type(p));
     auto *fty = llvm::FunctionType::get(llvm_type(ret_ty), params,
@@ -731,6 +790,8 @@ private:
                                       name, mod_.get());
     fn_table_[name] = fn;
     func_return_ty_[name] = ret_ty;
+    if (with_state)
+      takes_state_.insert(name);
     return fn;
   }
 
@@ -739,24 +800,23 @@ private:
     // on a name collision — so duplicate extern decls fall through
     // without us needing a separate "seen" set here.
     for (const auto &e : module_.externs)
-      declare_fn(std::string(interner_.str(e.name)), e.params, e.ret);
+      declare_fn(std::string(interner_.str(e.name)), e.params, e.ret,
+                 /*with_state=*/false);
   }
 
   void declare_functions() {
     for (const auto &fn : module_.functions) {
       declare_fn(mangle_name(interner_.str(fn.name)), fn.param_tys,
-                 fn.return_ty);
+                 fn.return_ty, /*with_state=*/true);
     }
   }
 
   // Lazily declare a callee whose signature isn't otherwise known
-  // (e.g. a `val` declaration in the Sail source that didn't make it
-  // into module_.externs). The signature is inferred from the SIR Call
-  // instruction itself: the return type comes from i.ty, and the
-  // argument types come from sty_ (whose entries were populated as we
-  // walked earlier instructions in the same function). This is good
-  // enough because Sail's type inference already pinned the call site
-  // to a concrete type even when the declaration is opaque to codegen.
+  // (e.g. a `val` declaration in the Sail source whose body lives in
+  // a hand-written C file rather than in the runtime extern table).
+  // Every Sail-defined function is pre-declared by declare_functions,
+  // so anything reaching this path is by elimination a stateless C
+  // extern — declare it without a state pointer prefix.
   llvm::Function *lazy_declare_callee(const std::string &callee,
                                       const SInstr &call) {
     auto it = fn_table_.find(callee);
@@ -766,7 +826,7 @@ private:
     param_tys.reserve(call.args.size());
     for (ValueId a : call.args)
       param_tys.push_back(sty_for(a));
-    return declare_fn(callee, param_tys, call.ty);
+    return declare_fn(callee, param_tys, call.ty, /*with_state=*/false);
   }
 
   // Function emission ------------------------------------------------------
@@ -795,15 +855,27 @@ private:
     auto *entry = llvm::BasicBlock::Create(*ctx_, "entry", F);
     llvm::IRBuilder<> b(entry);
 
-    // Bind parameters: SIR uses ValueId 0..N-1 for the function's params.
+    // Bind parameters: every Sail function takes a ModelState* as its
+    // first LLVM argument (added by declare_fn with with_state=true).
+    // The remaining LLVM args correspond to SIR ValueIds 0..N-1, in
+    // order. Stash the state pointer on cur_state_arg_ so RegLoad/
+    // RegStore lowering can issue GEPs through it.
+    cur_state_arg_ = nullptr;
     {
+      auto arg_it = F->args().begin();
+      auto arg_end = F->args().end();
+      if (arg_it != arg_end) {
+        cur_state_arg_ = &*arg_it;
+        cur_state_arg_->setName("state");
+        ++arg_it;
+      }
       unsigned i = 0;
-      for (auto &arg : F->args()) {
+      for (; arg_it != arg_end; ++arg_it) {
         ValueId vid = ValueId(i);
         // Coerce to the SIR-declared type if it differs (Unit→i64).
         SType pty = value_sty((i < fn.param_tys.size()) ? fn.param_tys[i]
                                                         : st(SKind::FInt, 64));
-        bind_value(vid, &arg, pty);
+        bind_value(vid, &*arg_it, pty);
         i++;
       }
     }
@@ -960,12 +1032,21 @@ private:
       llvm::Function *callee_fn = lazy_declare_callee(callee, i);
       llvm::FunctionType *fty = callee_fn->getFunctionType();
 
+      // Sail-to-Sail edges thread the current ModelState* through.
+      // Stateless C externs (runtime helpers + user-provided extern
+      // val implementations) get the SIR args verbatim.
+      bool prepend_state = takes_state_.count(callee) > 0;
+      unsigned param_offset = prepend_state ? 1 : 0;
+
       std::vector<llvm::Value *> args;
-      args.reserve(i.args.size());
+      args.reserve(i.args.size() + param_offset);
+      if (prepend_state)
+        args.push_back(cur_state_arg_);
       for (size_t k = 0; k < i.args.size(); k++) {
         llvm::Type *want;
-        if (!fty->isVarArg() && k < fty->getNumParams()) {
-          want = fty->getParamType(k);
+        size_t fty_idx = k + param_offset;
+        if (!fty->isVarArg() && fty_idx < fty->getNumParams()) {
+          want = fty->getParamType(fty_idx);
         } else {
           // Varargs slot or unknown — pick the value's apparent type
           // from sty_, then promote i1→i32 to mimic C calling.
@@ -1105,29 +1186,42 @@ private:
       break;
     }
     case IKind::RegLoad: {
-      llvm::StringRef rname(interner_.str(i.str_val));
-      auto *gv = mod_->getNamedGlobal(rname);
-      if (!gv) {
-        // Should have been emitted already, but be defensive.
-        llvm::Type *t = value_llvm_type(i.ty);
-        gv = new llvm::GlobalVariable(*mod_, t, false,
-                                      llvm::GlobalValue::ExternalLinkage,
-                                      llvm::Constant::getNullValue(t), rname);
+      // Look up this register's slot in the ModelState struct and
+      // load through the per-instance state pointer that the function
+      // received as its first arg. The pre-state-pointer codegen used
+      // a module-level global per register; that broke multi-instance
+      // and is gone.
+      auto rit = reg_field_idx_.find(i.str_val.id);
+      if (rit == reg_field_idx_.end() || !cur_state_arg_) {
+        llvm::Type *lt = value_llvm_type(i.ty);
+        value_map_[i.result] = llvm::Constant::getNullValue(lt);
+        break;
       }
+      unsigned idx = rit->second;
+      llvm::Type *fty = state_struct_ty_->getElementType(idx);
+      llvm::Value *gep =
+          b.CreateStructGEP(state_struct_ty_, cur_state_arg_, idx);
       llvm::Type *lt = value_llvm_type(i.ty);
-      value_map_[i.result] = b.CreateLoad(lt, gv);
+      llvm::Value *loaded = b.CreateLoad(fty, gep);
+      // Coerce the field's storage type back to the SIR-declared type
+      // if they differ (e.g. Bool stored as i8 but consumed as i1).
+      if (loaded->getType() != lt)
+        loaded = coerce_to(b, loaded, lt);
+      value_map_[i.result] = loaded;
       break;
     }
     case IKind::RegStore: {
-      llvm::StringRef rname(interner_.str(i.str_val));
-      auto *gv = mod_->getNamedGlobal(rname);
-      if (!gv)
+      auto rit = reg_field_idx_.find(i.str_val.id);
+      if (rit == reg_field_idx_.end() || !cur_state_arg_)
         break;
-      llvm::Type *vt = gv->getValueType();
+      unsigned idx = rit->second;
+      llvm::Type *vt = state_struct_ty_->getElementType(idx);
+      llvm::Value *gep =
+          b.CreateStructGEP(state_struct_ty_, cur_state_arg_, idx);
       llvm::Value *val = val_for(i.args[0], vt);
       if (vt->isIntegerTy())
         val = coerce_to(b, val, vt);
-      b.CreateStore(val, gv);
+      b.CreateStore(val, gep);
       break;
     }
     case IKind::VecLit: {
