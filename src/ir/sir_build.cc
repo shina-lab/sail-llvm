@@ -815,32 +815,34 @@ private:
     return false;
   }
 
-  // Same idea, but for the sema-lowered `Type *` shape: a function
-  // type is `Fn{[A, B], C}` for arity > 1 — except that sema also
-  // collapses `(A,B) -> C` to `Fn{[Tuple{A,B}], C}`. Returns nullptr
-  // for out-of-range / non-Fn inputs.
-  static const Type *sema_param_at(const Type *fn, u32 i) {
+  // Source-level parameter span of a sema Fn type, accounting for
+  // sema's `(A,B) -> C` collapse to `Fn{[Tuple{A,B}], C}` — exactly
+  // one Fn child that is itself a Tuple unwraps to that tuple's
+  // children. Returns {nullptr, 0} for null / non-Fn inputs.
+  struct SemaParamSpan {
+    const Type *const *items;
+    u32 n;
+  };
+  static SemaParamSpan sema_param_span(const Type *fn) {
     if (!fn || fn->kind != TypeKind::Fn)
-      return nullptr;
+      return {nullptr, 0};
     if (fn->n_children == 1 && fn->children[0] &&
         fn->children[0]->kind == TypeKind::Tuple) {
       const Type *t = fn->children[0];
-      return i < t->n_children ? t->children[i] : nullptr;
+      return {t->children, t->n_children};
     }
-    return i < fn->n_children ? fn->children[i] : nullptr;
+    return {fn->children, fn->n_children};
   }
 
-  // Number of source-level parameters in a sema Fn type, with the
-  // same `(A,B) -> C` Tuple-unwrap convention sema_param_at uses.
-  static u32 sema_param_count(const Type *fn) {
-    if (!fn || fn->kind != TypeKind::Fn)
-      return 0;
-    if (fn->n_children == 1 && fn->children[0] &&
-        fn->children[0]->kind == TypeKind::Tuple) {
-      return fn->children[0]->n_children;
-    }
-    return fn->n_children;
+  // The i-th source-level parameter type from a sema Fn, or nullptr
+  // when `i` is out of range.
+  static const Type *sema_param_at(const Type *fn, u32 i) {
+    SemaParamSpan p = sema_param_span(fn);
+    return i < p.n ? p.items[i] : nullptr;
   }
+
+  // Number of source-level parameters in a sema Fn type.
+  static u32 sema_param_count(const Type *fn) { return sema_param_span(fn).n; }
 
   // True iff a call-site arg of SIR type `aty` is compatible with a
   // source-level parameter declared as sema `Type *pt`. Used by both
