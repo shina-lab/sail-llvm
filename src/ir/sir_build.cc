@@ -1279,6 +1279,16 @@ private:
     return &it->second;
   }
 
+  // Look up a user-defined function by name id. Returns the FunDef *
+  // or nullptr. Wraps the funcs_by_name_ map so call sites don't
+  // have to iterator-juggle.
+  FunDef *user_function(u32 name_id) const {
+    auto it = funcs_by_name_.find(name_id);
+    if (it == funcs_by_name_.end())
+      return nullptr;
+    return it->second;
+  }
+
   SType value_ty_for(ValueId v) {
     if (v == kInvalidValue)
       return st(SKind::Unit);
@@ -2824,7 +2834,7 @@ private:
           bool any_user = false;
           if (auto *alts = overload_set(e->name.id)) {
             for (u32 alt : *alts) {
-              if (funcs_by_name_.find(alt) != funcs_by_name_.end()) {
+              if (user_function(alt)) {
                 any_user = true;
                 break;
               }
@@ -3194,9 +3204,7 @@ private:
       // build a specialization with that signature. Unit-typed args
       // are dropped so the LLVM function doesn't end up with a
       // void parameter.
-      auto user_it = funcs_by_name_.find(resolved_id);
-      if (user_it != funcs_by_name_.end()) {
-        FunDef *callee_fd = user_it->second;
+      if (FunDef *callee_fd = user_function(resolved_id)) {
         // Case-split-on-bounded-set rewrite. The Sail type checker
         // refines `let os = opsize(pfx)` to `{16, 32, 64}` and uses
         // it as a width parameter at call sites like
@@ -4317,10 +4325,8 @@ private:
               const Type *fn = fn_global(alt_id);
               if (!fn)
                 continue;
-              auto fdit = funcs_by_name_.find(alt_id);
-              u32 src_n = (fdit != funcs_by_name_.end())
-                              ? fdit->second->n_params
-                              : fn->n_children;
+              FunDef *alt_fd = user_function(alt_id);
+              u32 src_n = alt_fd ? alt_fd->n_params : fn->n_children;
               u32 implicit_n = 0;
               if (const TypeNode *sig_tn = fn_sig_node(alt_id)) {
                 for (u32 k = 0;; k++) {
