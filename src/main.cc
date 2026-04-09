@@ -17,6 +17,15 @@ void print_usage() {
       "  -O0/-O1/-O2/-O3 optimization level (default -O0)\n"
       "  --emit-ll       emit LLVM IR text and stop\n"
       "  --emit-obj      emit object file and stop\n"
+      "  --emit-cpp-wrapper\n"
+      "                  emit OCaml-Sail-compatible C++ class wrapper\n"
+      "                  (writes <out>.h, <out>_wrappers.cpp, <out>.o)\n"
+      "  --cpp-class-name <id>\n"
+      "                  C++ class name for --emit-cpp-wrapper (default 'Model')\n"
+      "  --cpp-namespace <id>\n"
+      "                  C++ namespace name for --emit-cpp-wrapper (default 'model')\n"
+      "  --cpp-derive-from <list>\n"
+      "                  comma-separated base classes, e.g. 'public Base, private B2'\n"
       "  --dump-sir      print SIR text after build and stop\n"
       "  --dump-ast      print parsed AST and stop\n"
       "  --dump-sema     print elaborated sema program and stop\n"
@@ -36,6 +45,14 @@ int main(int argc, char **argv) {
       opts.emit_ll = true;
     } else if (a == "--emit-obj") {
       opts.emit_obj = true;
+    } else if (a == "--emit-cpp-wrapper") {
+      opts.emit_cpp_wrapper = true;
+    } else if (a == "--cpp-class-name" && i + 1 < argc) {
+      opts.cpp_class_name = argv[++i];
+    } else if (a == "--cpp-namespace" && i + 1 < argc) {
+      opts.cpp_namespace = argv[++i];
+    } else if (a == "--cpp-derive-from" && i + 1 < argc) {
+      opts.cpp_derive_from = argv[++i];
     } else if (a == "--check") {
       opts.check_only = true;
     } else if (a == "--parse-only") {

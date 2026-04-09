@@ -36,6 +36,7 @@ add_executable(sailc
   src/ir/sir_dump.cc
   src/ir/sir_specialize.cc
   src/codegen/lower.cc
+  src/codegen/cpp_emit.cc
 )
 target_include_directories(sailc PRIVATE src)
 target_link_libraries(sailc PRIVATE TBB::tbb sail::llvm)

@@ -37,6 +37,7 @@
 #include "ast/ast_dump.h"
 #include "ast/lexer.h"
 #include "ast/parser.h"
+#include "codegen/cpp_emit.h"
 #include "codegen/lower.h"
 #include "driver/diag.h"
 #include "driver/project_file.h"
@@ -438,29 +439,65 @@ int run_driver(const DriverOptions &opts) {
     return 1;
   }
 
-  if (opts.emit_obj) {
-    // Merge the partitions into a single relocatable object file via
-    // `ld -r`. The merge is sequential but cheap relative to codegen,
-    // so the user still gets the wall-clock win from parallel MC
-    // emission while seeing exactly one .o on disk.
+  // Helper: collapse the per-partition .o files in `obj_paths` into a
+  // single relocatable object at `dest`. Used by both --emit-obj and
+  // --emit-cpp-wrapper. Sequential `ld -r` is cheap relative to
+  // codegen so the user still gets the wall-clock win from parallel
+  // MC emission while seeing exactly one .o on disk.
+  auto merge_partitions_to = [&](const std::string &dest) -> int {
     if (obj_paths.size() == 1) {
-      std::remove(out.c_str());
-      if (obj_paths[0] != out &&
-          std::rename(obj_paths[0].c_str(), out.c_str()) != 0) {
+      std::remove(dest.c_str());
+      if (obj_paths[0] != dest &&
+          std::rename(obj_paths[0].c_str(), dest.c_str()) != 0) {
         std::fprintf(stderr, "sailc: cannot move object file to '%s'\n",
-                     out.c_str());
+                     dest.c_str());
         return 1;
       }
-    } else {
-      std::vector<std::string> ld_cmd{"ld", "-r", "-o", out};
-      for (const auto &p : obj_paths)
-        ld_cmd.push_back(p);
-      int rc = run_command(ld_cmd, opts.verbose);
-      if (rc != 0) {
-        std::fprintf(stderr, "sailc: ld -r merge failed\n");
-        return 1;
-      }
-      cleanup_partition_objs(obj_paths, opts.verbose);
+      return 0;
+    }
+    std::vector<std::string> ld_cmd{"ld", "-r", "-o", dest};
+    for (const auto &p : obj_paths)
+      ld_cmd.push_back(p);
+    int rc = run_command(ld_cmd, opts.verbose);
+    if (rc != 0) {
+      std::fprintf(stderr, "sailc: ld -r merge failed\n");
+      return 1;
+    }
+    cleanup_partition_objs(obj_paths, opts.verbose);
+    return 0;
+  };
+
+  if (opts.emit_obj) {
+    if (int rc = merge_partitions_to(out); rc != 0)
+      return rc;
+    return 0;
+  }
+
+  if (opts.emit_cpp_wrapper) {
+    // Triple-output mode: <out>.o + <out>.h + <out>_wrappers.cpp.
+    // The .o is the same merged object --emit-obj produces; the .h
+    // and _wrappers.cpp are textual artifacts written from the
+    // SModule by the cpp_emit module.
+    std::string obj_dest = out + ".o";
+    std::string hdr_dest = out + ".h";
+    std::string wrp_dest = out + "_wrappers.cpp";
+
+    if (int rc = merge_partitions_to(obj_dest); rc != 0)
+      return rc;
+
+    CppEmitOptions cpp_opts;
+    cpp_opts.class_name = opts.cpp_class_name;
+    cpp_opts.ns = opts.cpp_namespace;
+    cpp_opts.derive_from = opts.cpp_derive_from;
+
+    if (!write_file(hdr_dest, emit_cpp_header(module, interner, cpp_opts))) {
+      std::fprintf(stderr, "sailc: cannot write '%s'\n", hdr_dest.c_str());
+      return 1;
+    }
+    if (!write_file(wrp_dest,
+                    emit_cpp_wrappers(module, interner, cpp_opts))) {
+      std::fprintf(stderr, "sailc: cannot write '%s'\n", wrp_dest.c_str());
+      return 1;
     }
     return 0;
   }

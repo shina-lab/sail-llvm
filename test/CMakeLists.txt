@@ -163,6 +163,20 @@ add_test(NAME di_emit_obj
 # auto-generated weak abort stubs from gen_stubs.sh, and runs a
 # small fixed number of step()s starting from RIP=0. Skipped
 # automatically when ~/sail-x86 is not present.
+# --emit-cpp-wrapper plumbing smoke test: invoke sailc on a tiny
+# Sail program with --emit-cpp-wrapper, then assert the three
+# expected sibling files exist (.h, _wrappers.cpp, .o), the .h
+# carries the configured class name and namespace, and the .o still
+# defines the sail_main symbol with the state-pointer signature.
+# Catches regressions where the driver wrapper-output path drops a
+# file or the cpp_emit module changes the metadata layout.
+add_test(NAME emit_cpp_wrapper_smoke
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/hello.sail
+    -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/cpp_wrapper_smoke
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_cpp_wrapper_smoke.cmake)
+
 # Sail-x86 smoke tests are temporarily disabled while the codegen is
 # being migrated to the state-pointer / C++ class wrapper model. The
 # old harnesses (test/sail_x86/main*.c) reference Sail registers as
