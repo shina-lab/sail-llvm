@@ -358,6 +358,7 @@ public:
         sig.params.push_back(classify_sail_type(pt));
         sig.param_name_ids.push_back(
             pt ? pt->struct_name_id : 0);
+        sig.param_sir_types.push_back(lower_type_into(out_, pt));
       };
       if (fnt->n_children == 1 && fnt->children[0] &&
           fnt->children[0]->kind == TypeKind::Tuple &&
@@ -4715,7 +4716,8 @@ private:
       // family is just a "sail_"-prefix rename of the source name.
       Symbol callee;
       if (name == "print_endline" || name == "prerr_endline" ||
-          name == "print" || name == "prerr" || name == "print_int") {
+          name == "print" || name == "prerr" || name == "print_int" ||
+          name == "exit") {
         callee = interner_.intern(std::format("sail_{}", name));
       } else if (name == "print_bits" && e->n_children == 1) {
         // sail_print_bits(zext_to_i64(val), width)

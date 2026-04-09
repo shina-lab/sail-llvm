@@ -224,6 +224,11 @@ struct SModule {
     SType ret_sir_type; // SIR-lowered return type (for tuple name computation)
     std::vector<SailCppKind> params;
     std::vector<u32> param_name_ids; // parallel; 0 for non-named types
+    // SIR-lowered parameter types from the val declaration. Used by
+    // lazy_declare_callee to declare user externs with the correct
+    // types (the val declaration is authoritative; call-site types
+    // may be wider due to polymorphism).
+    std::vector<SType> param_sir_types;
   };
   std::unordered_map<u32, SailCppSig> val_cpp_sigs;
 

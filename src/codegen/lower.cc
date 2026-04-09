@@ -869,23 +869,48 @@ private:
     auto it = fn_table_.find(callee);
     if (it != fn_table_.end())
       return it->second;
+
+    // Start from call-site expression types, then override with
+    // val-declaration types where available. The val declaration
+    // is authoritative for parameter widths (call-site types may
+    // be wider due to Sail polymorphism), but sailc may elide
+    // unit params that the val declares — so we keep the call-
+    // site param COUNT and only narrow the TYPES.
     std::vector<SType> param_tys;
     param_tys.reserve(call.args.size());
     for (ValueId a : call.args)
       param_tys.push_back(sty_for(a));
+    SType ret_ty = call.ty;
+
+    auto sig_it = module_.val_cpp_sigs.find(call.callee.id);
+    if (sig_it != module_.val_cpp_sigs.end()) {
+      // Walk the val's non-unit params and override the matching
+      // call-site param types. Skip val params classified as Unit
+      // (elided by sailc at call sites).
+      const auto &val_ptys = sig_it->second.param_sir_types;
+      const auto &val_kinds = sig_it->second.params;
+      size_t ci = 0; // call-site param index
+      for (size_t vi = 0; vi < val_ptys.size() && ci < param_tys.size(); vi++) {
+        if (vi < val_kinds.size() &&
+            val_kinds[vi] == SModule::SailCppKind::Unit)
+          continue; // elided unit — skip
+        param_tys[ci] = val_ptys[vi];
+        ci++;
+      }
+      // Also override the return type.
+      ret_ty = sig_it->second.ret_sir_type;
+    }
 
     bool with_state = module_.user_externs_take_state;
-    auto *fn = declare_fn(callee, param_tys, call.ty, with_state);
+    auto *fn = declare_fn(callee, param_tys, ret_ty, with_state);
 
-    // Record the user extern on the SModule so the wrapper-emit
-    // pass can declare class methods and reverse trampolines.
     if (with_state) {
       SModule::UserExtern ue;
       ue.symbol = callee;
       ue.raw_name = std::string(interner_.str(call.callee));
       ue.name_id = call.callee.id;
       ue.params = param_tys;
-      ue.ret = call.ty;
+      ue.ret = ret_ty;
       module_.user_externs.push_back(std::move(ue));
     }
     return fn;
