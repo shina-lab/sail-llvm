@@ -1623,7 +1623,13 @@ private:
       break;
     }
     case ExprKind::If: {
-      check_expr(e->cond);
+      Type *ct = check_expr(e->cond);
+      // Same shape as the match-arm-guard check: an `if` condition
+      // must be a boolean. A definite non-bool is unambiguously a
+      // typo (typically a forgotten comparison or wrong operator).
+      if (ct && ct->kind != TypeKind::Unknown && ct->kind != TypeKind::Bool) {
+        diag_.error(e->cond->range.begin, "if condition must be boolean");
+      }
       Type *ta = check_expr(e->then_e);
       Type *tb = e->else_e ? check_expr(e->else_e) : nullptr;
       // Pick the wider Bits arm so a polymorphic-width function whose
