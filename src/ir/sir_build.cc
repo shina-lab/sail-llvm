@@ -5082,8 +5082,23 @@ private:
       // Pre-allocated so both paths converge through memory and
       // mem2reg phis it later. The result type comes from sema's
       // widest-of-arms annotation; falls back to expected_ty_stack_
-      // below when sema couldn't compute it.
+      // below when sema couldn't compute it. As a final fallback,
+      // walk the body and arm bodies via infer_body_return_type so
+      // a try whose body is `Call go(...)` to a clause-merged
+      // unannotated function still gets a real result_ty.
       SType result_ty = refine_with_expected(sema_ty(e));
+      if (result_ty.k == SKind::Unit && cur_fd_) {
+        SType t = infer_body_return_type(e->body, cur_params_, cur_fd_);
+        if (t.k == SKind::Unit) {
+          for (u32 i = 0; i < e->n_arms; i++) {
+            t = infer_body_return_type(e->arms[i].body, cur_params_, cur_fd_);
+            if (t.k != SKind::Unit)
+              break;
+          }
+        }
+        if (t.k != SKind::Unit)
+          result_ty = t;
+      }
       ValueId result_slot = kInvalidValue;
       if (result_ty.k != SKind::Unit)
         result_slot = emit_alloca(result_ty);
