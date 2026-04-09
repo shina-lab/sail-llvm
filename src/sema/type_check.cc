@@ -652,6 +652,11 @@ private:
   // would be technically wrong in Sail but is fine for permissive
   // resolution at this stage.
   std::unordered_set<u32> type_names_;
+  // Names of non-clause FunDefs we've already seen during pass 1b.
+  // Used to reject a second body for the same function. Clauses are
+  // intentionally not tracked here — they're folded together by the
+  // merge_clauses pass below and may legitimately appear repeatedly.
+  std::unordered_set<u32> nonclause_funcs_;
 
   void declare(const char *name, Type *ty) {
     Symbol s = interner_.intern(name);
@@ -901,6 +906,21 @@ private:
     }
     case DeclKind::FunDef: {
       FunDef *fd = d->fun;
+      // Reject a second non-clause definition of the same function name.
+      // Multiple `function clause f ...` decls are deliberate (sema's
+      // merge_clauses pass folds them into a single match function),
+      // and a `val f` followed by `function f` is also fine — only the
+      // case where two real bodies would silently overwrite each other
+      // is the bug. Tracked here on a name set rather than reading
+      // out_->functions because the latter mixes clauses and non-clauses.
+      if (!fd->is_clause && fd->name.valid()) {
+        if (!nonclause_funcs_.insert(fd->name.id).second) {
+          diag_.error(d->loc,
+                      std::string("redefinition of function '") +
+                          std::string(interner_.str(fd->name)) + "'");
+          break;
+        }
+      }
       std::vector<Type *> params;
       for (u32 i = 0; i < fd->n_params; i++)
         params.push_back(fd->params[i]->ty
