@@ -2447,6 +2447,17 @@ private:
     return block;
   }
 
+  // Wrap `inner` in a PatKind::Typed pattern carrying `ty`. Shared by
+  // both concat-sub-pattern paths so the typed-wrap boilerplate lives
+  // in one place.
+  Pattern *wrap_typed(Pattern *inner, TypeNode *ty, SourceLoc start) {
+    Pattern *t = make_pattern(PatKind::Typed);
+    t->inner = inner;
+    t->ty = ty;
+    t->range = SourceRange{start, peek().loc};
+    return t;
+  }
+
   // Wrap `inner` in a PatKind::Typed pattern if the next tokens are
   // `: <type>` AND a `@` follows after the type. Used by concat
   // pattern parsing so `x : bits(5) @ y : bits(3)` sees each child
@@ -2463,11 +2474,7 @@ private:
       pos_ = saved; // backtrack — this `:` belongs to a caller.
       return inner;
     }
-    Pattern *t = make_pattern(PatKind::Typed);
-    t->inner = inner;
-    t->ty = ty;
-    t->range = SourceRange{start, peek().loc};
-    return t;
+    return wrap_typed(inner, ty, start);
   }
 
   // Parse a concat sub-pattern: atom followed by an optional `: ty`.
@@ -2476,14 +2483,8 @@ private:
   Pattern *parse_concat_child() {
     SourceLoc start = peek().loc;
     Pattern *p = parse_pattern_atom();
-    if (p && consume(TokKind::Colon)) {
-      TypeNode *ty = parse_type();
-      Pattern *t = make_pattern(PatKind::Typed);
-      t->inner = p;
-      t->ty = ty;
-      t->range = SourceRange{start, peek().loc};
-      return t;
-    }
+    if (p && consume(TokKind::Colon))
+      return wrap_typed(p, parse_type(), start);
     return p;
   }
 
