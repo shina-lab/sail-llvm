@@ -73,8 +73,8 @@ public:
   Builder(const ElaboratedProgram &prog, Interner &interner, DiagEngine &diag,
           SModule *out)
       : prog_(prog), interner_(interner), diag_(diag), out_(out),
-        cache_(std::make_unique<SpecializationCache>(
-            prog, interner, out, prog.may_throw_funcs)) {}
+        cache_(std::make_unique<SpecializationCache>(prog, interner, out,
+                                                     prog.may_throw_funcs)) {}
 
   void build() {
     // Externs the runtime always provides.
@@ -675,8 +675,8 @@ private:
     // First, allocate spec-parameter ValueIds (0..n_params-1). These
     // become the LLVM function parameters.
     std::vector<ValueId> param_vals(params.size());
-    for (u32 i = 0; i < params.size(); i++)
-      param_vals[i] = cur_->fresh();
+    std::generate(param_vals.begin(), param_vals.end(),
+                  [&] { return cur_->fresh(); });
     // Sail function signatures `(A, B) -> C` are represented in our
     // type system as a single Tuple{A, B} parameter, but the function
     // definition has two source-level params (a, b). When we see this
