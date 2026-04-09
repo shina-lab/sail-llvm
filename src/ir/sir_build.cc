@@ -5560,6 +5560,36 @@ private:
         store_var_sink(sink, merged, base_ty);
         return kInvalidValue;
       }
+      // Bitvector single-bit assignment with runtime index:
+      // v[n] = bit where n is a runtime variable.
+      // Generates: v = (v & ~(1 << n)) | (zext(bit) << n)
+      if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
+          lhs->value->kind == ExprKind::Var && lhs->idx_lo &&
+          !lhs->idx_hi &&
+          lhs->idx_lo->kind != ExprKind::IntLit) {
+        VarSink sink = load_var_sink(lhs->value->name.id);
+        if (sink.ok && sink.ty.k == SKind::FBits) {
+          SType base_ty = sink.ty;
+          ValueId base_val = sink.value;
+          ValueId idx = lower_expr(lhs->idx_lo);
+          idx = coerce(idx, base_ty);
+          // bit_val = zext(rhs) to base width
+          ValueId bit_val = coerce(rhs, base_ty);
+          // one = 1 (base width)
+          ValueId one = emit_const_int(1, base_ty.width);
+          // mask = 1 << idx
+          ValueId mask = emit_op(IKind::Shl, base_ty, {one, idx});
+          // cleared = base & ~mask
+          ValueId not_mask = emit_op(IKind::Not, base_ty, {mask});
+          ValueId cleared = emit_op(IKind::And, base_ty, {base_val, not_mask});
+          // shifted_bit = bit_val << idx
+          ValueId shifted = emit_op(IKind::Shl, base_ty, {bit_val, idx});
+          // result = cleared | shifted_bit
+          ValueId result = emit_op(IKind::Or, base_ty, {cleared, shifted});
+          store_var_sink(sink, result, base_ty);
+          return kInvalidValue;
+        }
+      }
       // Setter-form assignment: f(args...) = rhs becomes a call
       // f(args..., rhs). Used by Sail to desugar overloaded
       // setters; sail-x86 uses it heavily for `v(reg) = ...`
