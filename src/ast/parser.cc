@@ -212,16 +212,6 @@ private:
   // Build a Call expression with the given callee name and arguments,
   // arena-copying the argument list. Used by binop / unary lowering,
   // list-literal Cons chains, and the assert / postfix-call sites.
-  Expr *make_call(Symbol callee, std::initializer_list<Expr *> args,
-                  SourceRange range) {
-    Expr *call = make_expr(ExprKind::Call);
-    call->name = callee;
-    call->n_children = u32(args.size());
-    call->children = arena_.copy_array(args.begin(), args.size());
-    call->range = range;
-    return call;
-  }
-
   Expr *make_call(Symbol callee, const std::vector<Expr *> &args,
                   SourceRange range) {
     Expr *call = make_expr(ExprKind::Call);
@@ -230,6 +220,11 @@ private:
     call->children = arena_.copy_vec(args);
     call->range = range;
     return call;
+  }
+
+  Expr *make_call(Symbol callee, std::initializer_list<Expr *> args,
+                  SourceRange range) {
+    return make_call(callee, std::vector<Expr *>(args), range);
   }
 
   // Parse a brace-delimited list of `field = expr` pairs, used by both
