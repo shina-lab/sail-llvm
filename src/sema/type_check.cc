@@ -1139,13 +1139,38 @@ private:
       type_names_.insert(d->name.id);
       ElaboratedProgram::BitfieldInfo bi;
       bi.width = d->bf_width;
+      // Validate every field's bit range against the parent width and
+      // against the hi >= lo invariant. The parser doesn't catch this
+      // (it just stores the literals); a typo'd `foo : 35 .. 0` on a
+      // 32-bit underlying width used to silently produce an out-of-
+      // bounds slice that the IR builder later read past the end.
+      // Also flag duplicate field names within the same bitfield —
+      // bf_field_names is a parallel array with no built-in dedup.
+      std::unordered_set<u32> bf_local_names;
       for (u32 i = 0; i < d->bf_n_fields; i++) {
-        bi.field_range[d->bf_field_names[i].id] = {d->bf_field_hi[i],
-                                                   d->bf_field_lo[i]};
-      }
-      for (u32 i = 0; i < d->bf_n_fields; i++) {
-        out_->bitfield_field[d->bf_field_names[i].id] = {
-            d->bf_field_hi[i], d->bf_field_lo[i], d->bf_width};
+        i32 hi = d->bf_field_hi[i];
+        i32 lo = d->bf_field_lo[i];
+        Symbol fname = d->bf_field_names[i];
+        if (fname.valid() && !bf_local_names.insert(fname.id).second) {
+          diag_.error(d->loc, "duplicate field '{}' in bitfield '{}'",
+                      interner_.str(fname), interner_.str(d->name));
+          continue;
+        }
+        if (hi < lo) {
+          diag_.error(d->loc,
+                      "bitfield field '{}' has hi ({}) < lo ({})",
+                      interner_.str(fname), hi, lo);
+          continue;
+        }
+        if (u32(hi) >= d->bf_width) {
+          diag_.error(d->loc,
+                      "bitfield field '{}' high bit {} is out of range "
+                      "for parent width {}",
+                      interner_.str(fname), hi, d->bf_width);
+          continue;
+        }
+        bi.field_range[fname.id] = {hi, lo};
+        out_->bitfield_field[fname.id] = {hi, lo, d->bf_width};
       }
       out_->bitfields[d->name.id] = std::move(bi);
       // Create a TypeNode for bits(width) and register it as the
