@@ -1882,119 +1882,50 @@ private:
   //   <  *,/,%
   // Bitwise ops are below comparisons so `x > 0 & y > 0` parses as
   // `(x > 0) & (y > 0)` rather than `((x > 0) & y) > 0`.
+  // Single source of truth for infix-operator precedence and the
+  // operator-spelling that the binop call site interns. Both
+  // infix_prec and infix_name look up this table.
+  //
+  // `::` desugars to Cons at parse time so the existing list builtin
+  // routing in sir_build picks it up unchanged.
+  struct InfixOp {
+    TokKind kind;
+    int prec;
+    const char *name;
+  };
+  static constexpr InfixOp kInfixOps[] = {
+      {TokKind::PipePipe, 1, "||"},    {TokKind::AmpAmp, 2, "&&"},
+      {TokKind::Pipe, 3, "|"},         {TokKind::Caret, 4, "^"},
+      {TokKind::Amp, 5, "&"},          {TokKind::EqualEqual, 6, "=="},
+      {TokKind::BangEqual, 6, "!="},   {TokKind::ColonColon, 6, "Cons"},
+      {TokKind::Lt, 7, "<"},           {TokKind::Le, 7, "<="},
+      {TokKind::Gt, 7, ">"},           {TokKind::Ge, 7, ">="},
+      {TokKind::LtSigned, 7, "<_s"},   {TokKind::LeSigned, 7, "<=_s"},
+      {TokKind::GtSigned, 7, ">_s"},   {TokKind::GeSigned, 7, ">=_s"},
+      {TokKind::LtUnsigned, 7, "<_u"}, {TokKind::LeUnsigned, 7, "<=_u"},
+      {TokKind::GtUnsigned, 7, ">_u"}, {TokKind::GeUnsigned, 7, ">=_u"},
+      {TokKind::At, 8, "@"},           {TokKind::ShiftL, 9, "<<"},
+      {TokKind::ShiftR, 9, ">>"},      {TokKind::AShiftR, 9, ">>>"},
+      {TokKind::Plus, 10, "+"},        {TokKind::Minus, 10, "-"},
+      {TokKind::Star, 11, "*"},        {TokKind::Slash, 11, "/"},
+      {TokKind::Percent, 11, "%"},
+  };
+
+  static const InfixOp *lookup_infix(TokKind k) {
+    for (const InfixOp &op : kInfixOps)
+      if (op.kind == k)
+        return &op;
+    return nullptr;
+  }
+
   int infix_prec(TokKind k) {
-    switch (k) {
-    case TokKind::PipePipe:
-      return 1;
-    case TokKind::AmpAmp:
-      return 2;
-    case TokKind::Pipe:
-      return 3;
-    case TokKind::Caret:
-      return 4;
-    case TokKind::Amp:
-      return 5;
-    case TokKind::EqualEqual:
-    case TokKind::BangEqual:
-      return 6;
-    case TokKind::Lt:
-    case TokKind::Le:
-    case TokKind::Gt:
-    case TokKind::Ge:
-    case TokKind::LtSigned:
-    case TokKind::LeSigned:
-    case TokKind::GtSigned:
-    case TokKind::GeSigned:
-    case TokKind::LtUnsigned:
-    case TokKind::LeUnsigned:
-    case TokKind::GtUnsigned:
-    case TokKind::GeUnsigned:
-      return 7;
-    case TokKind::At:
-      return 8; // Sail concat
-    case TokKind::ColonColon:
-      return 6; // list cons (right-assoc)
-    case TokKind::ShiftL:
-    case TokKind::ShiftR:
-    case TokKind::AShiftR:
-      return 9;
-    case TokKind::Plus:
-    case TokKind::Minus:
-      return 10;
-    case TokKind::Star:
-    case TokKind::Slash:
-    case TokKind::Percent:
-      return 11;
-    default:
-      return -1;
-    }
+    const InfixOp *op = lookup_infix(k);
+    return op ? op->prec : -1;
   }
 
   const char *infix_name(TokKind k) {
-    switch (k) {
-    case TokKind::PipePipe:
-      return "||";
-    case TokKind::AmpAmp:
-      return "&&";
-    case TokKind::EqualEqual:
-      return "==";
-    case TokKind::BangEqual:
-      return "!=";
-    case TokKind::Lt:
-      return "<";
-    case TokKind::Le:
-      return "<=";
-    case TokKind::Gt:
-      return ">";
-    case TokKind::Ge:
-      return ">=";
-    case TokKind::LtSigned:
-      return "<_s";
-    case TokKind::LeSigned:
-      return "<=_s";
-    case TokKind::GtSigned:
-      return ">_s";
-    case TokKind::GeSigned:
-      return ">=_s";
-    case TokKind::LtUnsigned:
-      return "<_u";
-    case TokKind::LeUnsigned:
-      return "<=_u";
-    case TokKind::GtUnsigned:
-      return ">_u";
-    case TokKind::GeUnsigned:
-      return ">=_u";
-    case TokKind::Plus:
-      return "+";
-    case TokKind::Minus:
-      return "-";
-    case TokKind::Star:
-      return "*";
-    case TokKind::Slash:
-      return "/";
-    case TokKind::Percent:
-      return "%";
-    case TokKind::Amp:
-      return "&";
-    case TokKind::Pipe:
-      return "|";
-    case TokKind::Caret:
-      return "^";
-    case TokKind::At:
-      return "@";
-    // `::` desugars to Cons at parse time so the existing list
-    // builtin routing in sir_build picks it up unchanged.
-    case TokKind::ColonColon:
-      return "Cons";
-    case TokKind::ShiftL:
-      return "<<";
-    case TokKind::ShiftR:
-      return ">>";
-    case TokKind::AShiftR:
-      return ">>>";
-    default:
-      return "?";
-    }
+    const InfixOp *op = lookup_infix(k);
+    return op ? op->name : "?";
   }
 
   Expr *parse_expr_or() { return parse_expr_binop(1); }
