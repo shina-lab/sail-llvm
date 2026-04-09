@@ -5450,6 +5450,30 @@ private:
         if (ttv.k != SKind::Unit)
           result_ty = ttv;
       }
+      // If sema gave a Tuple result whose elements have default
+      // widths (Bits with width=0 -> lowered to FBits 64) but the
+      // then-arm produced a narrower concrete tuple, prefer the
+      // narrower one. Without this, `if b then (1, 0xFF) else (0,
+      // 0x00)` returned through a `{i64, b64}` slot — the b8
+      // literal was zext'd to b64 on store, and the function's
+      // declared `{i64, b8}` return type read back garbage.
+      if (tv != kInvalidValue && result_ty.k == SKind::Tuple) {
+        SType ttv = value_ty_for(tv);
+        if (ttv.k == SKind::Tuple && ttv.n_elems == result_ty.n_elems) {
+          bool any_widen = false;
+          for (u32 i = 0; i < ttv.n_elems; i++) {
+            const SType &re = result_ty.elems[i];
+            const SType &te = ttv.elems[i];
+            if (re.k == te.k && (re.k == SKind::FBits || re.k == SKind::FInt) &&
+                re.width != te.width) {
+              any_widen = true;
+              break;
+            }
+          }
+          if (any_widen)
+            result_ty = ttv;
+        }
+      }
       // If the then-arm yielded a narrow concrete bitvector but the
       // else-arm's static-inferred type is wider — typically because
       // the else-arm calls a polymorphic function whose return width
