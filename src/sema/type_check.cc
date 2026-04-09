@@ -92,9 +92,7 @@ void set_single_elem_child(Type *t, const TypeNode *elem, Arena &a,
                            const ElaboratedProgram *prog) {
   if (!elem)
     return;
-  Type **kids = a.make_array<Type *>(1);
-  kids[0] = lower_type_node(elem, a, prog);
-  t->children = kids;
+  t->children = a.make<Type *>(lower_type_node(elem, a, prog));
   t->n_children = 1;
 }
 
@@ -1438,9 +1436,7 @@ private:
       if (et) {
         Type *vt = make_simple(arena_, TypeKind::Vector);
         vt->width = i64(e->n_children);
-        Type **kids = arena_.make_array<Type *>(1);
-        kids[0] = et;
-        vt->children = kids;
+        vt->children = arena_.make<Type *>(et);
         vt->n_children = 1;
         t = vt;
       } else {
