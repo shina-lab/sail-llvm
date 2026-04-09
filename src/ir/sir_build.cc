@@ -1695,15 +1695,25 @@ private:
         // m)` whose body slices `d['os - 1 .. 0]` and `d['os + 15 ..
         // 'os]` — without the binding `os` reads through a runtime
         // ValueId and eval_const_idx can't fold the slice.
-        // Extract the typevar nexp from the parameter TypeNode.
+        // Extract the typevar nexp from INTEGER-valued parameter
+        // TypeNodes. Only int-like shapes go into int_var_set_; a
+        // `bits('n)` parameter carries a bitvector value, not an
+        // integer, so it must NOT be added (otherwise the case-split
+        // replaces the bitvector data with the width constant).
         // Shapes handled:
         //   implicit('n)      → kind=Implicit, width_nexp='n
-        //   int('n)           → kind=App("int"), child=IntLit('n)
+        //   int('n)           → kind=IntLit, width_nexp='n
+        //   int('n)           → kind=App("int"), child[0]->width_nexp='n
         //   atom('n)          → kind=Atom, width_nexp='n
         //   range('n)         → kind=Range, width_nexp='n
-        const NExp *param_nexp = pt->width_nexp;
-        if (!param_nexp && pt->kind == TypeNodeKind::App &&
-            pt->n_children > 0 && pt->children[0]) {
+        const NExp *param_nexp = nullptr;
+        if (pt->kind == TypeNodeKind::Implicit ||
+            pt->kind == TypeNodeKind::IntLit ||
+            pt->kind == TypeNodeKind::Atom ||
+            pt->kind == TypeNodeKind::Range) {
+          param_nexp = pt->width_nexp;
+        } else if (pt->kind == TypeNodeKind::App &&
+                   pt->n_children > 0 && pt->children[0]) {
           param_nexp = pt->children[0]->width_nexp;
         }
         if (param_nexp && param_nexp->kind == NExpKind::Var &&
