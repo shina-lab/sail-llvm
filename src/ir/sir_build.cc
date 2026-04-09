@@ -760,12 +760,14 @@ private:
         if (w > 0 && w <= 4096)
           return st(SKind::FBits, u32(w));
       }
-      // truncate / truncate_lsb: same shape, first arg is width.
+      // truncate / truncate_lsb: Sail's prelude form is
+      // `truncate(value, length)` — value first, length second. The
+      // length literal is what we read for the result width.
       if ((n == "truncate" || n == "truncate_lsb" || n == "sail_truncate" ||
            n == "sail_truncate_lsb") &&
-          body->n_children == 2 && body->children[0] &&
-          body->children[0]->kind == ExprKind::IntLit) {
-        i64 w = body->children[0]->int_val;
+          body->n_children == 2 && body->children[1] &&
+          body->children[1]->kind == ExprKind::IntLit) {
+        i64 w = body->children[1]->int_val;
         if (w > 0 && w <= 4096)
           return st(SKind::FBits, u32(w));
       }
