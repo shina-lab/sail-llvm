@@ -279,8 +279,7 @@ private:
         while (consume(TokKind::Pipe)) {
           alts.push_back(parse_pattern());
         }
-        Pattern *or_pat = arena_.make<Pattern>();
-        or_pat->kind = PatKind::Or;
+        Pattern *or_pat = make_pattern(PatKind::Or);
         or_pat->n_children = u32(alts.size());
         or_pat->children = arena_.copy_vec(alts);
         a.pat = or_pat;
