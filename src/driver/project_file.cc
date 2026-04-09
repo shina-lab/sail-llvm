@@ -189,9 +189,8 @@ bool parse_project_file(const std::string &path, std::vector<std::string> *out,
   std::vector<size_t> order;
   std::unordered_set<size_t> visited;
   std::function<void(size_t)> visit = [&](size_t i) {
-    if (visited.count(i))
+    if (!visited.insert(i).second)
       return;
-    visited.insert(i);
     for (const auto &r : groups[i].requires_) {
       auto it = by_name.find(r);
       if (it != by_name.end())
