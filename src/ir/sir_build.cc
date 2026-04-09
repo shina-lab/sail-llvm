@@ -492,9 +492,8 @@ private:
       // \`define void @read_memref_val\`, and every caller's value
       // would be lost — exec_movs's \`v(dst) = v(os, src)\` then
       // wrote \`i64 0\` to memory instead of the loaded value.
-      auto oit = prog_.overloads.find(body->name.id);
-      if (oit != prog_.overloads.end()) {
-        for (u32 alt_id : oit->second) {
+      if (auto *alts = overload_set(body->name.id)) {
+        for (u32 alt_id : *alts) {
           const Type *fnt = fn_global(alt_id);
           if (!fnt || !fnt->result)
             continue;
@@ -1266,6 +1265,16 @@ private:
   const i64 *enum_variant_value_for(u32 name_id) const {
     auto it = prog_.enum_variant_value.find(name_id);
     if (it == prog_.enum_variant_value.end())
+      return nullptr;
+    return &it->second;
+  }
+
+  // Look up a name as an overload set. Returns the vector of
+  // alternative function name ids registered for it, or nullptr if
+  // the name isn't an overload.
+  const std::vector<u32> *overload_set(u32 name_id) const {
+    auto it = prog_.overloads.find(name_id);
+    if (it == prog_.overloads.end())
       return nullptr;
     return &it->second;
   }
@@ -2813,9 +2822,8 @@ private:
         auto cit = overload_has_user_alt_.find(e->name.id);
         if (cit == overload_has_user_alt_.end()) {
           bool any_user = false;
-          auto oit = prog_.overloads.find(e->name.id);
-          if (oit != prog_.overloads.end()) {
-            for (u32 alt : oit->second) {
+          if (auto *alts = overload_set(e->name.id)) {
+            for (u32 alt : *alts) {
               if (funcs_by_name_.find(alt) != funcs_by_name_.end()) {
                 any_user = true;
                 break;
@@ -3138,51 +3146,48 @@ private:
       // (the explicit os) but differ on the second arg
       // (gpr_idx int / GPRRef struct / RM Union).
       u32 resolved_id = e->name.id;
-      {
-        auto oit = prog_.overloads.find(e->name.id);
-        if (oit != prog_.overloads.end() && !oit->second.empty()) {
-          // Lower every arg once so we can read its SIR type for
-          // comparison. Value numbering keeps the lowering dup-free.
-          std::vector<SType> arg_tys;
-          arg_tys.reserve(e->n_children);
-          for (u32 ci = 0; ci < e->n_children; ci++) {
-            ValueId av = lower_expr(e->children[ci]);
-            arg_tys.push_back(value_ty_for(av));
+      if (auto *alts = overload_set(e->name.id); alts && !alts->empty()) {
+        // Lower every arg once so we can read its SIR type for
+        // comparison. Value numbering keeps the lowering dup-free.
+        std::vector<SType> arg_tys;
+        arg_tys.reserve(e->n_children);
+        for (u32 ci = 0; ci < e->n_children; ci++) {
+          ValueId av = lower_expr(e->children[ci]);
+          arg_tys.push_back(value_ty_for(av));
+        }
+        u32 pick = (*alts)[0];
+        for (u32 alt_id : *alts) {
+          const Type *fn = fn_global(alt_id);
+          if (!fn || fn->n_children == 0)
+            continue;
+          u32 src_n = sema_param_count(fn);
+          // Implicit params lower to TypeKind::Unknown.
+          u32 implicit_n = 0;
+          for (u32 k = 0; k < src_n; k++) {
+            const Type *t = sema_param_at(fn, k);
+            if (t && t->kind == TypeKind::Unknown)
+              implicit_n++;
+            else
+              break;
           }
-          u32 pick = oit->second[0];
-          for (u32 alt_id : oit->second) {
-            const Type *fn = fn_global(alt_id);
-            if (!fn || fn->n_children == 0)
-              continue;
-            u32 src_n = sema_param_count(fn);
-            // Implicit params lower to TypeKind::Unknown.
-            u32 implicit_n = 0;
-            for (u32 k = 0; k < src_n; k++) {
-              const Type *t = sema_param_at(fn, k);
-              if (t && t->kind == TypeKind::Unknown)
-                implicit_n++;
-              else
-                break;
-            }
-            bool elided = (src_n - implicit_n) == arg_tys.size();
-            bool explicit_match = src_n == arg_tys.size();
-            if (!elided && !explicit_match)
-              continue;
-            bool all_match = true;
-            for (u32 ai = 0; ai < arg_tys.size(); ai++) {
-              u32 pi = elided ? (implicit_n + ai) : ai;
-              if (!overload_arg_matches(arg_tys[ai], sema_param_at(fn, pi))) {
-                all_match = false;
-                break;
-              }
-            }
-            if (all_match) {
-              pick = alt_id;
+          bool elided = (src_n - implicit_n) == arg_tys.size();
+          bool explicit_match = src_n == arg_tys.size();
+          if (!elided && !explicit_match)
+            continue;
+          bool all_match = true;
+          for (u32 ai = 0; ai < arg_tys.size(); ai++) {
+            u32 pi = elided ? (implicit_n + ai) : ai;
+            if (!overload_arg_matches(arg_tys[ai], sema_param_at(fn, pi))) {
+              all_match = false;
               break;
             }
           }
-          resolved_id = pick;
+          if (all_match) {
+            pick = alt_id;
+            break;
+          }
         }
+        resolved_id = pick;
       }
       // User-defined function: specialize on the call-site arg types.
       // Lower the args, gather their concrete SIR types, look up or
@@ -4297,9 +4302,8 @@ private:
         // returns the *getter* read_gpr_ref because both setters
         // and getters share the GPRRef first arg.
         Symbol callee_name = lhs->name;
-        {
-          auto oit = prog_.overloads.find(lhs->name.id);
-          if (oit != prog_.overloads.end()) {
+        if (auto *alts = overload_set(lhs->name.id)) {
+          {
             u32 want_arity = lhs->n_children + 1;
             // Lower the lhs args once so we can read their SIR
             // types for the param-match comparison. Value numbering
@@ -4310,7 +4314,7 @@ private:
               ValueId av = lower_expr(lhs->children[ci]);
               lhs_arg_tys.push_back(value_ty_for(av));
             }
-            for (u32 alt_id : oit->second) {
+            for (u32 alt_id : *alts) {
               const Type *fn = fn_global(alt_id);
               if (!fn)
                 continue;
