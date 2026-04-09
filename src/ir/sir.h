@@ -186,6 +186,33 @@ struct SModule {
   // Filled in by codegen/lower.cc; consumed by codegen/cpp_emit.cc.
   // See StateLayout's docstring for the contract.
   StateLayout state_layout;
+
+  // When true, the LLVM lowering pass prepends a ModelState*
+  // parameter to every user-provided extern (the lazy-declared
+  // callees from `val` declarations whose body lives outside
+  // the project). Set by the driver before emit_llvm when
+  // --emit-cpp-wrapper is active; the wrapper-emit pass then
+  // provides reverse trampolines that downcast the state pointer
+  // back to the class and call the user-defined member method.
+  // When false (the default, used for --emit-obj and standalone
+  // binaries), user externs stay stateless so they can be linked
+  // against plain C implementations.
+  bool user_externs_take_state = false;
+
+  // User-provided extern declarations discovered during LLVM
+  // lowering (by lazy_declare_callee). Populated only when
+  // user_externs_take_state is true. Each entry records the
+  // sailc-mangled .o symbol name, the SIR parameter types (NOT
+  // including the state pointer), and the return type. The
+  // wrapper-emit pass reads this to emit class method
+  // declarations and reverse trampolines.
+  struct UserExtern {
+    std::string symbol;       // sailc_mangle(name)
+    std::string raw_name;     // interned Sail source name
+    std::vector<SType> params;
+    SType ret;
+  };
+  std::vector<UserExtern> user_externs;
   // External callee declarations the runtime provides.
   // (callee_name, return_ty, param_tys)
   struct Extern {

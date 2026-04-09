@@ -845,8 +845,15 @@ private:
   // (e.g. a `val` declaration in the Sail source whose body lives in
   // a hand-written C file rather than in the runtime extern table).
   // Every Sail-defined function is pre-declared by declare_functions,
-  // so anything reaching this path is by elimination a stateless C
-  // extern — declare it without a state pointer prefix.
+  // so anything reaching this path is by elimination a user-provided
+  // extern.
+  //
+  // When module_.user_externs_take_state is true (--emit-cpp-wrapper
+  // mode), the user extern takes a state pointer like any Sail
+  // function — the wrapper's reverse trampolines will downcast it
+  // and call the user-defined member method. When false (standalone
+  // / --emit-obj), the extern stays stateless so it can be linked
+  // against a plain C implementation.
   llvm::Function *lazy_declare_callee(const std::string &callee,
                                       const SInstr &call) {
     auto it = fn_table_.find(callee);
@@ -856,7 +863,21 @@ private:
     param_tys.reserve(call.args.size());
     for (ValueId a : call.args)
       param_tys.push_back(sty_for(a));
-    return declare_fn(callee, param_tys, call.ty, /*with_state=*/false);
+
+    bool with_state = module_.user_externs_take_state;
+    auto *fn = declare_fn(callee, param_tys, call.ty, with_state);
+
+    // Record the user extern on the SModule so the wrapper-emit
+    // pass can declare class methods and reverse trampolines.
+    if (with_state) {
+      SModule::UserExtern ue;
+      ue.symbol = callee;
+      ue.raw_name = std::string(interner_.str(call.callee));
+      ue.params = param_tys;
+      ue.ret = call.ty;
+      module_.user_externs.push_back(std::move(ue));
+    }
+    return fn;
   }
 
   // Function emission ------------------------------------------------------

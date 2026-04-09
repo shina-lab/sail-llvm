@@ -287,6 +287,11 @@ int run_driver(const DriverOptions &opts) {
                      opts.output_path);
   }
 
+  // In wrapper mode, user externs take a state pointer so the
+  // wrapper can provide reverse trampolines with `this`. In
+  // standalone / emit-obj mode they stay stateless for C compat.
+  module.user_externs_take_state = opts.emit_cpp_wrapper;
+
   // ---- Build llvm::Module from SIR ----
   EmittedModule emitted = emit_llvm(module, interner, sm);
   llvm::Module *mod = emitted.mod.get();

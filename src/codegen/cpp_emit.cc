@@ -482,15 +482,16 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
        << ");\n";
   };
 
-  // Sailc-implemented Sail functions become class methods. Runtime
-  // externs (sail_print_endline, pow2, ...) are stateless C
-  // helpers, NOT class API surface, so they're omitted. User-
-  // provided extern val implementations (e.g. sail-x86's
-  // hand-written `Model::z__read_mem`) will be enumerated in a
-  // follow-up Phase 3 commit once sir_build tracks them on the
-  // SModule alongside the runtime extern table.
+  // Sailc-implemented Sail functions become class methods.
   for (const auto &fn : mod.functions)
     emit_method_decl(interner.str(fn.name), fn.param_tys, fn.return_ty);
+
+  // User-provided externs (hand-written member methods like
+  // sail-x86's `Model::z__read_mem`). Only populated when
+  // --emit-cpp-wrapper mode is active, so this section is
+  // empty for standalone / --emit-obj builds.
+  for (const auto &ue : mod.user_externs)
+    emit_method_decl(ue.raw_name, ue.params, ue.ret);
 
   os << "};\n";
   os << "\n";
@@ -653,14 +654,49 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
   os << "} // namespace " << opts.ns << "\n";
   os << "\n";
 
-  // Reverse trampolines for hand-written user externs (the OCaml
-  // Sail equivalent of `extern "C" Ret <sym>(ModelState *state, ...)
-  // { return static_cast<Class*>(state)->z<name>(...); }`) will be
-  // emitted here in a Phase 3.x follow-up commit, once sir_build
-  // surfaces the user-extern list separately from the runtime
-  // helper table.
+  // ---- Reverse trampolines for user-provided externs ----------------
+  //
+  // When --emit-cpp-wrapper is active, the .o calls user externs
+  // with a state pointer prepended: `<ret> <sym>(state, args...)`.
+  // The user defines them as member methods on the C++ class:
+  // `<ret> Class::z<name>(args...)`. We bridge the two here:
+  // emit `extern "C" <ret> <forward>(state*, args...) { return
+  // reinterpret_cast<Class*>(state)->z<name>(args...); }` for
+  // each entry in mod.user_externs. The asm-label on the forward
+  // binds it to the sailc-mangled symbol name.
+  if (!mod.user_externs.empty()) {
+    os << "// Reverse trampolines: route .o's state-taking calls\n";
+    os << "// back into user-defined member methods on the class.\n";
+    os << "extern \"C\" {\n";
+    for (const auto &ue : mod.user_externs) {
+      std::string ret_cpp;
+      if (!cpp_type_for(ue.ret, &ret_cpp))
+        continue;
+      std::string param_list;
+      if (!render_param_list(ue.params, state_qual, &param_list))
+        continue;
+
+      std::string forward_id =
+          std::string("__sail_ue_") + zencode(ue.raw_name);
+      std::string method_id = zencode(ue.raw_name);
+      os << ret_cpp << " " << forward_id << "(" << param_list
+         << ") asm(\"" << ue.symbol << "\");\n";
+      os << ret_cpp << " " << forward_id << "(" << param_list << ") {\n";
+      std::string args;
+      for (size_t i = 0; i < ue.params.size(); i++) {
+        if (!args.empty())
+          args += ", ";
+        args += "arg";
+        args += std::to_string(i);
+      }
+      os << "  return reinterpret_cast<" << class_ptr
+         << ">(state)->" << method_id << "(" << args << ");\n";
+      os << "}\n\n";
+    }
+    os << "} // extern \"C\"\n\n";
+  }
+
   (void)class_qual;
-  (void)class_ptr;
   return os.str();
 }
 
