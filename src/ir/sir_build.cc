@@ -2733,22 +2733,15 @@ private:
       // overload_has_user_alt_ map is populated lazily.
       bool dispatch_via_overload = false;
       if (e->n_children == 2 && cur_in_overload_id_ != e->name.id) {
-        auto cit = overload_has_user_alt_.find(e->name.id);
-        if (cit == overload_has_user_alt_.end()) {
-          bool any_user = false;
-          if (auto *alts = overload_set(e->name.id)) {
-            for (u32 alt : *alts) {
-              if (user_function(alt)) {
-                any_user = true;
-                break;
-              }
-            }
-          }
-          overload_has_user_alt_[e->name.id] = any_user;
-          dispatch_via_overload = any_user;
-        } else {
-          dispatch_via_overload = cit->second;
+        auto [it, inserted] =
+            overload_has_user_alt_.try_emplace(e->name.id, false);
+        if (inserted) {
+          if (auto *alts = overload_set(e->name.id))
+            it->second = std::any_of(alts->begin(), alts->end(), [&](u32 alt) {
+              return user_function(alt) != nullptr;
+            });
         }
+        dispatch_via_overload = it->second;
       }
       // Logical and / or (Sail's &&, ||): lower as bool binops.
       // We don't yet implement true short-circuit evaluation, but
