@@ -18,7 +18,6 @@
 
 #include "ast/parser.h"
 
-#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -515,8 +514,7 @@ private:
     default:
       break;
     }
-    auto b = diag_.error(peek().loc,
-                         "expected top-level declaration, got {}",
+    auto b = diag_.error(peek().loc, "expected top-level declaration, got {}",
                          tok_kind_str(peek().kind));
     // When the rejecting token is an Ident, the user might have
     // typo'd a top-level keyword (`funtion` for `function`,
@@ -525,10 +523,10 @@ private:
     // when there's a unique close match.
     if (at(TokKind::Ident)) {
       static const char *const kKeywords[] = {
-          "default",  "function", "val",     "let",        "type",
-          "enum",     "struct",   "union",   "register",   "overload",
-          "scattered","clause",   "mapping", "bitfield",   "infix",
-          "infixl",   "infixr",   "constraint",
+          "default",   "function", "val",        "let",      "type",
+          "enum",      "struct",   "union",      "register", "overload",
+          "scattered", "clause",   "mapping",    "bitfield", "infix",
+          "infixl",    "infixr",   "constraint",
       };
       std::string_view name = interner_.str(peek().value);
       // Synthesize Symbol-id-like ints by interning each keyword and
@@ -540,11 +538,10 @@ private:
       for (const char *kw : kKeywords)
         kw_ids.push_back(interner_.intern(kw).id);
       u32 hint = nearest_match(
-          name, kw_ids.begin(), kw_ids.end(),
-          [](u32 id) { return id; }, interner_);
+          name, kw_ids.begin(), kw_ids.end(), [](u32 id) { return id; },
+          interner_);
       if (hint)
-        b.note(peek().loc, "did you mean '{}'?",
-               interner_.str(Symbol{hint}));
+        b.note(peek().loc, "did you mean '{}'?", interner_.str(Symbol{hint}));
     }
     advance();
     return nullptr;
