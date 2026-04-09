@@ -2827,12 +2827,19 @@ private:
       return;
     }
     if (p->kind == PatKind::Tuple) {
-      for (u32 i = 0; i < p->n_children; i++) {
-        if (i >= scrut_ty.n_elems)
-          break;
-        SType ety = scrut_ty.elems[i];
-        ValueId child = emit_tuple_field(scrut, i, ety);
-        bind_pattern_locals(p->children[i], child, ety);
+      if (scrut_ty.k == SKind::Tuple) {
+        for (u32 i = 0; i < p->n_children && i < scrut_ty.n_elems; i++) {
+          SType ety = scrut_ty.elems[i];
+          ValueId child = emit_tuple_field(scrut, i, ety);
+          bind_pattern_locals(p->children[i], child, ety);
+        }
+      } else {
+        // Tuple pattern over a non-tuple scrutinee: bind each sub-
+        // pattern to a fresh zero so the body can lower.
+        for (u32 i = 0; i < p->n_children; i++) {
+          ValueId zero = emit_const_int(0);
+          bind_pattern_locals(p->children[i], zero, st(SKind::FInt, 64));
+        }
       }
     }
     if (p->kind == PatKind::Constructor) {
@@ -2912,13 +2919,6 @@ private:
         bind_pattern_locals(p->inner, scrut, scrut_ty);
       if (p->name.valid())
         locals_[p->name.id] = scrut;
-    }
-    if (p->kind == PatKind::Tuple && scrut_ty.k != SKind::Tuple) {
-      // Same fallback for tuple patterns where the scrut isn't a tuple.
-      for (u32 i = 0; i < p->n_children; i++) {
-        ValueId zero = emit_const_int(0);
-        bind_pattern_locals(p->children[i], zero, st(SKind::FInt, 64));
-      }
     }
     if (p->kind == PatKind::Or) {
       // Best-effort: bind any Vars from the first alternative. Real
