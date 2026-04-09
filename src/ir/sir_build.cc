@@ -380,6 +380,47 @@ private:
       }
       return st(SKind::Unit);
     }
+    case ExprKind::StructLit: {
+      // Resolve the struct id from sema's elaborated type if present;
+      // otherwise match the literal's field set against the registered
+      // structs (parser-clause-merged functions arrive here without a
+      // sema annotation on the body).
+      if (body->type) {
+        const Type *eat = static_cast<const Type *>(body->type);
+        if (eat->kind == TypeKind::Tuple && eat->struct_name_id != 0) {
+          if (const StructInfo *si = struct_info(eat->struct_name_id)) {
+            std::vector<SType> elems;
+            for (const Type *ft : si->field_types)
+              elems.push_back(lower_type_into(out_, ft));
+            SType s = out_->make_tuple_ty(std::move(elems));
+            s.struct_name_id = eat->struct_name_id;
+            return s;
+          }
+        }
+      }
+      for (const auto &kv : prog_.structs) {
+        const StructInfo &cand = kv.second;
+        if (cand.field_names.size() != body->n_fields)
+          continue;
+        bool all_in = true;
+        for (u32 i = 0; i < body->n_fields; i++) {
+          if (cand.field_index.find(body->fields[i].name.id) ==
+              cand.field_index.end()) {
+            all_in = false;
+            break;
+          }
+        }
+        if (all_in) {
+          std::vector<SType> elems;
+          for (const Type *ft : cand.field_types)
+            elems.push_back(lower_type_into(out_, ft));
+          SType s = out_->make_tuple_ty(std::move(elems));
+          s.struct_name_id = kv.first;
+          return s;
+        }
+      }
+      return st(SKind::Unit);
+    }
     case ExprKind::Call: {
       // Built-in arithmetic or comparison: result type matches the
       // first arg's type (which may itself be a parameter).
