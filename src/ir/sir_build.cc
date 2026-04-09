@@ -372,14 +372,14 @@ private:
     while (changed) {
       changed = false;
       for (const auto &kv : info) {
-        if (may_throw_funcs_.count(kv.first))
+        if (may_throw_funcs_.contains(kv.first))
           continue;
-        for (u32 callee : kv.second.calls) {
-          if (may_throw_funcs_.count(callee)) {
-            may_throw_funcs_.insert(kv.first);
-            changed = true;
-            break;
-          }
+        if (std::any_of(kv.second.calls.begin(), kv.second.calls.end(),
+                        [&](u32 callee) {
+                          return may_throw_funcs_.contains(callee);
+                        })) {
+          may_throw_funcs_.insert(kv.first);
+          changed = true;
         }
       }
     }
