@@ -475,6 +475,17 @@ private:
         return st(SKind::Unit);
       return out_->make_tuple_ty(std::move(elems));
     }
+    case ExprKind::Vector: {
+      // [e1, e2, ...] vector literal — element type comes from the
+      // first child via the same recursive walk.
+      if (body->n_children == 0)
+        return st(SKind::Unit);
+      SType ety =
+          infer_body_return_type(body->children[0], params, fd, depth + 1);
+      if (ety.k == SKind::Unit)
+        ety = st(SKind::FInt, 64);
+      return out_->make_vector_ty(ety, body->n_children);
+    }
     case ExprKind::If: {
       SType t = infer_body_return_type(body->then_e, params, fd, depth + 1);
       if (t.k != SKind::Unit)
