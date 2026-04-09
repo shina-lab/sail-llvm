@@ -1298,6 +1298,18 @@ private:
       // Only flag the unambiguous mismatches; the rest hit the
       // catch-all bind path and stay permissive.
       if (p->name.valid()) {
+        // Enum variants are nullary by definition, so a pattern like
+        // `Red(x)` where Red is an enum variant is unambiguously a
+        // typo. Check this before falling into the union path so an
+        // enum variant whose id happens to also be in union_variant_ref
+        // (shouldn't happen, but defensively) doesn't bypass the
+        // simpler enum check.
+        if (p->n_children > 0 &&
+            out_->enum_variant_value.contains(p->name.id)) {
+          diag_.error(p->range.begin,
+                      "enum variant '{}' takes no arguments",
+                      interner_.str(p->name));
+        }
         auto it = out_->union_variant_ref.find(p->name.id);
         if (it != out_->union_variant_ref.end()) {
           // Cross-union check: when the scrutinee's type is a known
