@@ -106,21 +106,33 @@ typedef struct {
 // and the macro expansion picks the matching `<verb>_<type>`
 // inline below.
 
-#define CREATE(type)        create_ ## type
-#define KILL(type)          kill_ ## type
-#define RECREATE(type)      recreate_ ## type
-#define COPY(type)          copy_ ## type
-#define EQUAL(type)         eq_ ## type
-#define UNDEFINED(type)     undefined_ ## type
-#define CONVERT_OF(t1, t2)  convert_ ## t1 ## _of_ ## t2
-#define CREATE_OF(t1, t2)   create_ ## t1 ## _of_ ## t2
-#define RECREATE_OF(t1, t2) recreate_ ## t1 ## _of_ ## t2
+#define CREATE(type) create_##type
+#define KILL(type) kill_##type
+#define RECREATE(type) recreate_##type
+#define COPY(type) copy_##type
+#define EQUAL(type) eq_##type
+#define UNDEFINED(type) undefined_##type
+#define CONVERT_OF(t1, t2) convert_##t1##_of_##t2
+#define CREATE_OF(t1, t2) create_##t1##_of_##t2
+#define RECREATE_OF(t1, t2) recreate_##t1##_of_##t2
+
+// Helper: compute a bitmask of `width` low bits. Returns all-ones for width
+// >= 64.
+static inline uint64_t bitmask(uint64_t width) {
+  return width >= 64 ? ~(uint64_t)0 : ((uint64_t)1 << width) - 1;
+}
 
 // ---- unit ------------------------------------------------------
-static inline bool eq_unit(const unit a, const unit b) { (void)a; (void)b; return true; }
+static inline bool eq_unit(const unit a, const unit b) {
+  (void)a;
+  (void)b;
+  return true;
+}
 
 // ---- mach_int --------------------------------------------------
-static inline bool eq_mach_int(const mach_int a, const mach_int b) { return a == b; }
+static inline bool eq_mach_int(const mach_int a, const mach_int b) {
+  return a == b;
+}
 
 // ---- bool ------------------------------------------------------
 static inline bool eq_bool(const bool a, const bool b) { return a == b; }
@@ -130,8 +142,10 @@ static inline bool eq_fbits(const fbits a, const fbits b) { return a == b; }
 
 // ---- sail_string -----------------------------------------------
 static inline bool eq_sail_string(const_sail_string a, const_sail_string b) {
-  if (a == b) return true;
-  if (!a || !b) return false;
+  if (a == b)
+    return true;
+  if (!a || !b)
+    return false;
   return strcmp(a, b) == 0;
 }
 
@@ -152,7 +166,8 @@ static inline bool eq_sail_int(const sail_int a, const sail_int b) {
 static inline void create_sail_int_of_mach_int(sail_int *p, const mach_int v) {
   (*p)[0] = v;
 }
-static inline void recreate_sail_int_of_mach_int(sail_int *p, const mach_int v) {
+static inline void recreate_sail_int_of_mach_int(sail_int *p,
+                                                 const mach_int v) {
   (*p)[0] = v;
 }
 static inline void convert_sail_int_of_mach_int(sail_int *p, const mach_int v) {
@@ -167,19 +182,23 @@ static inline mach_int convert_mach_int_of_sail_int(const sail_int v) {
 // int64_t[1], `mpz_get_si(n)` is just `n[0]` and `mpz_set_si(p, v)`
 // is `p[0] = v`. We provide them as macros so they look like the
 // GMP function-call expressions in source.
-#define mpz_get_si(n)       ((n)[0])
-#define mpz_set_si(p, v)    ((void)((p)[0] = (v)))
+#define mpz_get_si(n) ((n)[0])
+#define mpz_set_si(p, v) ((void)((p)[0] = (v)))
 
 // ---- lbits -----------------------------------------------------
 //
 // CREATE/KILL/COPY zero or memcpy the inline buffer; the upstream
 // API expects the type to be reusable across multiple writes
 // inside one extern function, so we initialise to len=0.
-static inline void create_lbits(lbits *p) { p->len = 0; memset(p->bits, 0, sizeof p->bits); }
+static inline void create_lbits(lbits *p) {
+  p->len = 0;
+  memset(p->bits, 0, sizeof p->bits);
+}
 static inline void kill_lbits(lbits *p) { (void)p; }
 static inline void copy_lbits(lbits *dst, const lbits src) { *dst = src; }
 static inline bool eq_lbits(const lbits a, const lbits b) {
-  if (a.len != b.len) return false;
+  if (a.len != b.len)
+    return false;
   uint64_t words = (a.len + 63) / 64;
   return memcmp(a.bits, b.bits, words * sizeof(uint64_t)) == 0;
 }
@@ -202,7 +221,7 @@ static inline void convert_lbits_of_fbits(lbits *out, const fbits v,
   (void)_ord;
   out->len = width;
   memset(out->bits, 0, sizeof out->bits);
-  out->bits[0] = (width >= 64) ? v : (v & (((uint64_t)1 << width) - 1));
+  out->bits[0] = v & bitmask(width);
 }
 static inline void convert_lbits_of_sbits(lbits *out, const sbits v,
                                           const bool _ord) {
@@ -253,21 +272,31 @@ static inline void slice(lbits *out, const lbits src, const sail_int start,
                          const sail_int len) {
   uint64_t s = (uint64_t)start[0];
   uint64_t l = (uint64_t)len[0];
-  if (l == 0 || src.len == 0) { out->len = l; out->bits[0] = 0; return; }
-  if (s >= src.len) { out->len = l; memset(out->bits, 0, sizeof out->bits); return; }
-  if (l > 64 || src.len > 64) { __sail_runtime_abort("slice"); }
+  if (l == 0 || src.len == 0) {
+    out->len = l;
+    out->bits[0] = 0;
+    return;
+  }
+  if (s >= src.len) {
+    out->len = l;
+    memset(out->bits, 0, sizeof out->bits);
+    return;
+  }
+  if (l > 64 || src.len > 64) {
+    __sail_runtime_abort("slice");
+  }
   uint64_t v = src.bits[0] >> s;
-  if (l < 64)
-    v &= ((uint64_t)1 << l) - 1;
+  v &= bitmask(l);
   out->len = l;
   memset(out->bits, 0, sizeof out->bits);
   out->bits[0] = v;
 }
 
 static inline void append(lbits *out, const lbits hi, const lbits lo) {
-  if (hi.len + lo.len > 64) { __sail_runtime_abort("append"); }
-  uint64_t v = (hi.bits[0] << lo.len) | (lo.bits[0] & (lo.len == 64 ? ~(uint64_t)0
-                                                                    : (((uint64_t)1 << lo.len) - 1)));
+  if (hi.len + lo.len > 64) {
+    __sail_runtime_abort("append");
+  }
+  uint64_t v = (hi.bits[0] << lo.len) | (lo.bits[0] & bitmask(lo.len));
   out->len = hi.len + lo.len;
   memset(out->bits, 0, sizeof out->bits);
   out->bits[0] = v;
@@ -329,49 +358,44 @@ static inline void bits_to_bytes(sail_bits_field<N> val, uint8_t *out,
 }
 
 template <int N>
-static inline void bytes_to_bits(sail_bits_field<N> *out,
-                                 const uint8_t *in, size_t nbytes,
-                                 size_t nbits) {
+static inline void bytes_to_bits(sail_bits_field<N> *out, const uint8_t *in,
+                                 size_t nbytes, size_t nbits) {
   (void)nbytes;
   (void)nbits;
   out->__value = {};
   std::memcpy(&out->__value, in, (nbits + 7) / 8);
 }
 
-template <int N>
-static inline void create_lbits(sail_bits_field<N> *p) {
+template <int N> static inline void create_lbits(sail_bits_field<N> *p) {
+  p->__value = {};
+}
+template <int N> static inline void kill_lbits(sail_bits_field<N> *) {}
+template <int N> static inline void recreate_lbits(sail_bits_field<N> *p) {
   p->__value = {};
 }
 template <int N>
-static inline void kill_lbits(sail_bits_field<N> *) {}
-template <int N>
-static inline void recreate_lbits(sail_bits_field<N> *p) {
-  p->__value = {};
-}
-template <int N>
-static inline void copy_lbits(sail_bits_field<N> *dst,
-                               const lbits &src) {
+static inline void copy_lbits(sail_bits_field<N> *dst, const lbits &src) {
   *dst = src;
 }
 template <int N>
-static inline void convert_lbits_of_fbits(sail_bits_field<N> *out,
-                                           fbits v, uint64_t width,
-                                           bool ord) {
-  (void)width; (void)ord;
+static inline void convert_lbits_of_fbits(sail_bits_field<N> *out, fbits v,
+                                          uint64_t width, bool ord) {
+  (void)width;
+  (void)ord;
   out->__value = static_cast<unsigned _BitInt(N)>(v);
 }
 template <int N>
-static inline void create_lbits_of_fbits(sail_bits_field<N> *p,
-                                          fbits v, uint64_t width,
-                                          bool ord) {
-  (void)width; (void)ord;
+static inline void create_lbits_of_fbits(sail_bits_field<N> *p, fbits v,
+                                         uint64_t width, bool ord) {
+  (void)width;
+  (void)ord;
   p->__value = static_cast<unsigned _BitInt(N)>(v);
 }
 template <int N>
-static inline void recreate_lbits_of_fbits(sail_bits_field<N> *p,
-                                            fbits v, uint64_t width,
-                                            bool ord) {
-  (void)width; (void)ord;
+static inline void recreate_lbits_of_fbits(sail_bits_field<N> *p, fbits v,
+                                           uint64_t width, bool ord) {
+  (void)width;
+  (void)ord;
   p->__value = static_cast<unsigned _BitInt(N)>(v);
 }
 

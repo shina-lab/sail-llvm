@@ -12,12 +12,15 @@ namespace sail {
 // Packed source location: 64 bits = 24-bit file id + 40-bit byte offset.
 // File id 0 is reserved for "no file".
 struct SourceLoc {
+  static constexpr u32 kOffsetBits = 40;
+  static constexpr u64 kOffsetMask = (1ull << kOffsetBits) - 1;
+
   u64 bits = 0;
-  u32 file() const { return bits >> 40; }
-  u64 offset() const { return bits & ((1ull << 40) - 1); }
+  u32 file() const { return bits >> kOffsetBits; }
+  u64 offset() const { return bits & kOffsetMask; }
   static SourceLoc make(u32 file, u64 off) {
     SourceLoc l;
-    l.bits = (u64(file) << 40) | (off & ((1ull << 40) - 1));
+    l.bits = (u64(file) << kOffsetBits) | (off & kOffsetMask);
     return l;
   }
   bool valid() const { return file() != 0; }

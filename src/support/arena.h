@@ -24,10 +24,10 @@ public:
   }
 
   void *allocate(size_t size, size_t align) {
-    size_t cur = (reinterpret_cast<uintptr_t>(ptr_) + align - 1) & ~(align - 1);
+    uintptr_t cur = align_up(reinterpret_cast<uintptr_t>(ptr_), align);
     if (cur + size > reinterpret_cast<uintptr_t>(end_)) {
       grow(size + align);
-      cur = (reinterpret_cast<uintptr_t>(ptr_) + align - 1) & ~(align - 1);
+      cur = align_up(reinterpret_cast<uintptr_t>(ptr_), align);
     }
     ptr_ = reinterpret_cast<char *>(cur + size);
     return reinterpret_cast<void *>(cur);
@@ -71,6 +71,10 @@ public:
   }
 
 private:
+  static uintptr_t align_up(uintptr_t addr, size_t align) {
+    return (addr + align - 1) & ~(align - 1);
+  }
+
   static constexpr size_t kBlockSize = 64 * 1024;
   std::vector<void *> blocks_;
   char *ptr_ = nullptr;
