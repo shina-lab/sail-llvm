@@ -1260,6 +1260,16 @@ private:
     return &it->second;
   }
 
+  // Look up a name as an enum variant. Returns the registered tag
+  // value, or nullptr if the name isn't an enum variant. Pointer
+  // (instead of std::optional) keeps the call sites terse.
+  const i64 *enum_variant_value_for(u32 name_id) const {
+    auto it = prog_.enum_variant_value.find(name_id);
+    if (it == prog_.enum_variant_value.end())
+      return nullptr;
+    return &it->second;
+  }
+
   SType value_ty_for(ValueId v) {
     if (v == kInvalidValue)
       return st(SKind::Unit);
@@ -2061,10 +2071,9 @@ private:
       // position. Some of those are actually nullary enum or union
       // variants used without parens. Disambiguate by checking the
       // registries before falling back to the catch-all bind.
-      auto eit = prog_.enum_variant_value.find(p->name.id);
-      if (eit != prog_.enum_variant_value.end()) {
+      if (const i64 *eval = enum_variant_value_for(p->name.id)) {
         u32 w = scrut_ty.width ? scrut_ty.width : 64;
-        ValueId k = emit_const_int(eit->second, w);
+        ValueId k = emit_const_int(*eval, w);
         return emit_bool_op(IKind::ICmpEq, scrut, k);
       }
       if (auto *uvr = union_variant_for(p->name.id);
@@ -2144,10 +2153,10 @@ private:
         return emit_const_int(1, 1);
       }
       // Enum variant pattern: compare scrutinee against the variant tag.
-      auto eit = prog_.enum_variant_value.find(p->name.id);
-      if (eit != prog_.enum_variant_value.end() && p->n_children == 0) {
+      if (const i64 *eval = enum_variant_value_for(p->name.id);
+          eval && p->n_children == 0) {
         u32 w = scrut_ty.width ? scrut_ty.width : 64;
-        ValueId k = emit_const_int(eit->second, w);
+        ValueId k = emit_const_int(*eval, w);
         return emit_bool_op(IKind::ICmpEq, scrut, k);
       }
       // Union variant pattern: tag check AND each payload sub-pattern.
@@ -2284,13 +2293,11 @@ private:
     if (p->kind == PatKind::Var && p->name.valid()) {
       // Don't bind enum or nullary union variants — those are
       // constructor patterns mis-parsed as Vars, not bindings.
-      bool is_enum_variant = prog_.enum_variant_value.find(p->name.id) !=
-                             prog_.enum_variant_value.end();
+      bool is_enum_variant = enum_variant_value_for(p->name.id) != nullptr;
       auto *uvr = union_variant_for(p->name.id);
       bool is_nullary_union = uvr && uvr->arity == 0;
-      if (!is_enum_variant && !is_nullary_union) {
+      if (!is_enum_variant && !is_nullary_union)
         locals_[p->name.id] = scrut;
-      }
       return;
     }
     if (p->kind == PatKind::Tuple) {
@@ -2511,10 +2518,8 @@ private:
         return emit_const_int(lit->second);
       }
       // Enum variant in expression position: emit its tag value.
-      auto eit = prog_.enum_variant_value.find(e->name.id);
-      if (eit != prog_.enum_variant_value.end()) {
-        return emit_const_int(eit->second);
-      }
+      if (const i64 *eval = enum_variant_value_for(e->name.id))
+        return emit_const_int(*eval);
       // Nullary union variant in expression position: emit a
       // UnionMake with no payload arguments. The codegen layer
       // sizes the union storage from the SModule registry, so we
