@@ -21,8 +21,6 @@
 #include "sema/type_check.h"
 
 #include <algorithm>
-#include <cstdarg>
-#include <cstring>
 #include <string>
 #include <unordered_set>
 

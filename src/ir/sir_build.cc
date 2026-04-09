@@ -8,7 +8,6 @@
 #include "ir/sir_build.h"
 
 #include <algorithm>
-#include <cstring>
 #include <format>
 #include <memory>
 #include <optional>
