@@ -271,6 +271,44 @@ std::string render_field_decl(const SType &t, std::string_view name,
 // user-visible C++ identifier (struct field, class method).
 std::string z_ident(std::string_view raw) { return zencode(raw); }
 
+// OCaml Sail C++ convention: does this return type need an
+// out-pointer (`void` return + `<type> *rop` first param) instead
+// of returning by value? True for FInt and FBits(>64).
+bool ocaml_sail_needs_out_ptr(const SType &t) {
+  if (t.k == SKind::FInt)
+    return true;
+  if (t.k == SKind::FBits && t.width > 64)
+    return true;
+  return false;
+}
+
+// OCaml Sail C++ convention: the parameter type string for a given
+// SIR type. Differs from sailc's native type mapping:
+//   FInt(64) → "sail_int" (passes as pointer via array decay)
+//   FBits(>64) → "lbits" (by value)
+//   everything else → same as sailc's native mapping
+std::string ocaml_sail_param_type(const SType &t) {
+  if (t.k == SKind::FInt)
+    return "sail_int";
+  if (t.k == SKind::FBits && t.width > 64)
+    return "lbits";
+  // Fall through to the native mapping for scalars.
+  std::string s;
+  if (cpp_type_for(t, nullptr, nullptr, &s))
+    return s;
+  return "int64_t";
+}
+
+// OCaml Sail C++ convention: the out-pointer type for a return
+// value that needs one.
+std::string ocaml_sail_out_ptr_type(const SType &t) {
+  if (t.k == SKind::FInt)
+    return "sail_int";
+  if (t.k == SKind::FBits && t.width > 64)
+    return "lbits";
+  return "int64_t"; // shouldn't reach here
+}
+
 // Comma-glue helper.
 void append_with_comma(std::string *dst, const std::string &item) {
   if (!dst->empty())
@@ -658,11 +696,29 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     emit_method_decl(interner.str(fn.name), fn.param_tys, fn.return_ty);
 
   // User-provided externs (hand-written member methods like
-  // sail-x86's `Model::z__read_mem`). Only populated when
-  // --emit-cpp-wrapper mode is active, so this section is
-  // empty for standalone / --emit-obj builds.
-  for (const auto &ue : mod.user_externs)
-    emit_method_decl(ue.raw_name, ue.params, ue.ret);
+  // sail-x86's `Model::z__read_mem`). These are declared with
+  // OCaml Sail's C++ type conventions (sail_int for Sail int,
+  // lbits for wide bits, out-pointer for int/wide-bits returns)
+  // so the hand-written extern code can define them without
+  // modification. Only populated when --emit-cpp-wrapper mode
+  // is active.
+  for (const auto &ue : mod.user_externs) {
+    bool has_rop = ocaml_sail_needs_out_ptr(ue.ret);
+    std::string ret_cpp = has_rop ? "void" : ocaml_sail_param_type(ue.ret);
+
+    os << "  " << ret_cpp << " " << z_ident(ue.raw_name) << "(";
+    bool first = true;
+    if (has_rop) {
+      os << ocaml_sail_out_ptr_type(ue.ret) << " *rop";
+      first = false;
+    }
+    for (size_t i = 0; i < ue.params.size(); i++) {
+      if (!first) os << ", ";
+      os << ocaml_sail_param_type(ue.params[i]) << " arg" << i;
+      first = false;
+    }
+    os << ");\n";
+  }
 
   os << "};\n";
   os << "\n";
@@ -881,34 +937,86 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
   // reinterpret_cast<Class*>(state)->z<name>(args...); }` for
   // each entry in mod.user_externs. The asm-label on the forward
   // binds it to the sailc-mangled symbol name.
+  // ---- Reverse trampolines with type conversion ---------------------
+  //
+  // The .o calls user externs with sailc's native types. The user
+  // defines them as member methods with OCaml Sail's C++ types. The
+  // trampoline bridges:
+  //   - FInt(64) params: .o passes int64_t → trampoline passes &arg
+  //     (address of stack int64_t = valid sail_int)
+  //   - FBits(>64) params: .o passes _BitInt(N) → trampoline wraps
+  //     in lbits{ .len=N, .bits={...} }
+  //   - FInt/FBits(>64) returns: method writes to out-pointer →
+  //     trampoline extracts value and returns native type
+  //   - Everything else: passes through unchanged
   if (!mod.user_externs.empty()) {
-    os << "// Reverse trampolines: route .o's state-taking calls\n";
-    os << "// back into user-defined member methods on the class.\n";
+    os << "// Reverse trampolines: .o native types ↔ OCaml Sail C++ types.\n";
     os << "extern \"C\" {\n";
     for (const auto &ue : mod.user_externs) {
-      std::string ret_cpp;
-      if (!cpp_type_for(ue.ret, &mod, &interner, &ret_cpp, &anon_tuples_w))
+      // Build the .o-side (native) signature.
+      std::string native_ret;
+      if (!cpp_type_for(ue.ret, &mod, &interner, &native_ret, &anon_tuples_w))
         continue;
-      std::string param_list;
-      if (!render_param_list(ue.params, state_qual, &param_list, &mod,
+      std::string native_params;
+      if (!render_param_list(ue.params, state_qual, &native_params, &mod,
                              &interner, &anon_tuples_w))
         continue;
 
-      std::string forward_id =
-          std::string("__sail_ue_") + zencode(ue.raw_name);
-      std::string method_id = zencode(ue.raw_name);
-      os << ret_cpp << " " << forward_id << "(" << param_list
+      std::string fwd = std::string("__sail_ue_") + zencode(ue.raw_name);
+      std::string method = zencode(ue.raw_name);
+      bool has_rop = ocaml_sail_needs_out_ptr(ue.ret);
+
+      // Declaration with asm label binding to .o symbol.
+      os << native_ret << " " << fwd << "(" << native_params
          << ") asm(\"" << ue.symbol << "\");\n";
-      os << ret_cpp << " " << forward_id << "(" << param_list << ") {\n";
-      std::string args;
-      for (size_t i = 0; i < ue.params.size(); i++) {
-        if (!args.empty())
-          args += ", ";
-        args += "arg";
-        args += std::to_string(i);
+      // Definition: convert + call member method + convert back.
+      os << native_ret << " " << fwd << "(" << native_params << ") {\n";
+      os << "  auto *self = reinterpret_cast<" << class_ptr << ">(state);\n";
+
+      // Build the member-method call arguments.
+      std::string method_args;
+      if (has_rop) {
+        // Allocate out-buffer on the stack.
+        os << "  " << ocaml_sail_out_ptr_type(ue.ret) << " __rop = {};\n";
+        method_args = "&__rop";
       }
-      os << "  return reinterpret_cast<" << class_ptr
-         << ">(state)->" << method_id << "(" << args << ");\n";
+      for (size_t i = 0; i < ue.params.size(); i++) {
+        if (!method_args.empty())
+          method_args += ", ";
+        const SType &pt = ue.params[i];
+        if (pt.k == SKind::FInt) {
+          // int64_t → sail_int: pass address of the stack arg.
+          method_args += "&arg" + std::to_string(i);
+        } else if (pt.k == SKind::FBits && pt.width > 64) {
+          // _BitInt(N) → lbits: wrap in inline struct.
+          std::string tmp = "__lb" + std::to_string(i);
+          os << "  lbits " << tmp << " = {}; " << tmp << ".len = "
+             << pt.width << "; memcpy(" << tmp << ".bits, &arg"
+             << i << ", sizeof(arg" << i << "));\n";
+          method_args += tmp;
+        } else {
+          method_args += "arg" + std::to_string(i);
+        }
+      }
+
+      os << "  ";
+      if (!has_rop && native_ret != "void" && native_ret != "unit") {
+        os << "return ";
+      }
+      os << "self->" << method << "(" << method_args << ");\n";
+
+      // Extract result from out-pointer if needed.
+      if (has_rop) {
+        if (ue.ret.k == SKind::FInt) {
+          os << "  return __rop[0];\n";
+        } else if (ue.ret.k == SKind::FBits && ue.ret.width > 64) {
+          os << "  " << native_ret << " __ret = {};\n";
+          os << "  memcpy(&__ret, __rop.bits, sizeof(__ret));\n";
+          os << "  return __ret;\n";
+        }
+      } else if (native_ret == "unit") {
+        os << "  return UNIT;\n";
+      }
       os << "}\n\n";
     }
     os << "} // extern \"C\"\n\n";
