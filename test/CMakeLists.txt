@@ -170,6 +170,19 @@ add_test(NAME di_emit_obj
 # defines the sail_main symbol with the state-pointer signature.
 # Catches regressions where the driver wrapper-output path drops a
 # file or the cpp_emit module changes the metadata layout.
+# Compile-only smoke test for the GMP-free sail.h shim. The wrapper
+# triple's header pulls sail.h in, so any drift in its surface (a
+# missing macro, a renamed function, an accidental GMP dependency)
+# would otherwise surface as a downstream sail-x86 build break. We
+# preempt that by compiling a tiny C++ TU that exercises every
+# entry point hand-written extern code reaches for and asserting
+# nm | grep mpz_ comes back empty.
+add_test(NAME sail_h_compile
+  COMMAND ${CMAKE_COMMAND}
+    -DRT_INCLUDE=${CMAKE_CURRENT_SOURCE_DIR}/../runtime/sail_llvm_rt/include
+    -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/sail_h_probe
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_sail_h_compile.cmake)
+
 add_test(NAME emit_cpp_wrapper_smoke
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
