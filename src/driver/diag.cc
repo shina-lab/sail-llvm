@@ -92,9 +92,21 @@ static void print_header(const SourceManager &sm, SourceLoc loc,
   }
 }
 
+// After this many errors a single pipeline stage is almost
+// certainly drowning the user in cascade. Stop printing further
+// primary diagnostics and emit a single tail line summarizing how
+// many were suppressed. The first N still show in full, with all
+// of their note spans, so the user has the most context for the
+// likely root cause.
+static constexpr size_t kErrorCap = 20;
+
 void DiagEngine::print_all() const {
   const ColorScheme &c = color_scheme();
+  size_t shown = 0;
   for (const auto &d : diags_) {
+    if (shown >= kErrorCap)
+      break;
+    shown++;
     print_header(*sm_, d.loc, "error", c.red, d.message);
     if (d.loc.valid()) {
       u32 line = 0, col = 0;
@@ -112,6 +124,12 @@ void DiagEngine::print_all() const {
         print_source_snippet(*sm_, n.loc, col);
       }
     }
+  }
+  if (diags_.size() > shown) {
+    std::fprintf(stderr,
+                 "%serror%s: %zu more error(s) suppressed; fix the "
+                 "ones above and re-run\n",
+                 c.red, c.reset, diags_.size() - shown);
   }
 }
 
