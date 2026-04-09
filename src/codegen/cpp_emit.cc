@@ -19,6 +19,58 @@ namespace {
 // from a field type. Wraps zencode() so callers stay concise.
 std::string struct_cpp_name(std::string_view raw) { return zencode(raw); }
 
+// Build a stable string key for an anonymous tuple type (one with
+// struct_name_id == 0) based on its element SIR types. Two tuples
+// with the same element kinds/widths map to the same key, so we
+// can dedup them to a single emitted C++ struct. The key format is
+// `<kind>_<width>` per element, joined by `__`.
+std::string anon_tuple_key(const SType &t) {
+  if (t.k != SKind::Tuple || t.struct_name_id != 0 || t.n_elems == 0)
+    return {};
+  std::string key;
+  for (u32 i = 0; i < t.n_elems; i++) {
+    if (i)
+      key += "__";
+    const SType &e = t.elems[i];
+    key += std::to_string(int(e.k));
+    key += "_";
+    key += std::to_string(e.width);
+    if (e.struct_name_id)
+      key += "_s" + std::to_string(e.struct_name_id);
+  }
+  return key;
+}
+
+// Anonymous tuple registry — maps tuple-key → C++ struct name.
+// Populated by a first pass over all function signatures before
+// the struct / ModelState / class sections are emitted.
+struct AnonTupleRegistry {
+  std::unordered_map<std::string, std::string> key_to_name;
+  std::vector<std::pair<std::string, SType>> ordered; // (name, type)
+  unsigned next_id = 0;
+
+  // Register an anonymous tuple and return its C++ struct name.
+  // Idempotent: second call with the same key returns the same name.
+  std::string ensure(const SType &t) {
+    std::string k = anon_tuple_key(t);
+    if (k.empty())
+      return {};
+    auto it = key_to_name.find(k);
+    if (it != key_to_name.end())
+      return it->second;
+    std::string name = "__sail_tuple_" + std::to_string(next_id++);
+    key_to_name[k] = name;
+    ordered.push_back({name, t});
+    return name;
+  }
+
+  std::string lookup(const SType &t) const {
+    std::string k = anon_tuple_key(t);
+    auto it = key_to_name.find(k);
+    return (it != key_to_name.end()) ? it->second : std::string{};
+  }
+};
+
 // Map a SIR type to the C++ type used in the generated header.
 //
 // Supports the scalar shapes (Unit, Bool, Str, FInt, FBits ≤ 64,
@@ -35,20 +87,12 @@ std::string struct_cpp_name(std::string_view raw) { return zencode(raw); }
 // Takes the SModule by const-pointer so the named-struct lookup
 // can resolve `SType::struct_name_id` against `mod.struct_info`.
 // Pass nullptr for contexts that don't have a module handy
-// (e.g. unit tests).
+// (e.g. unit tests). `anon_tuples` is an optional registry for
+// anonymous tuple types — when present, Tuple(struct_name_id==0)
+// types are resolved through it.
 bool cpp_type_for(const SType &t, const SModule *mod, const Interner *interner,
-                  std::string *out);
-
-// Backwards-compatible single-arg overload that doesn't try to
-// resolve struct types. Kept so the existing callers below don't
-// all need updating in one go; they upgrade to the SModule-aware
-// path lazily.
-inline bool cpp_type_for(const SType &t, std::string *out) {
-  return cpp_type_for(t, nullptr, nullptr, out);
-}
-
-bool cpp_type_for(const SType &t, const SModule *mod, const Interner *interner,
-                  std::string *out) {
+                  std::string *out,
+                  const AnonTupleRegistry *anon_tuples = nullptr) {
   switch (t.k) {
   case SKind::Unit:
     *out = "unit";
@@ -95,12 +139,20 @@ bool cpp_type_for(const SType &t, const SModule *mod, const Interner *interner,
     // SType::struct_name_id. When that's set and we have access
     // to the SModule's struct_info table, render the field's
     // type as the matching C++ struct name (z-encoded). Anonymous
-    // tuples (struct_name_id == 0) and named tuples that aren't
-    // in struct_info fall through to the unsupported sentinel.
+    // tuples (struct_name_id == 0) are resolved through the
+    // AnonTupleRegistry if one was provided. Remaining cases
+    // fall through to the unsupported sentinel.
     if (t.struct_name_id != 0 && mod && interner) {
       auto it = mod->struct_info.find(t.struct_name_id);
       if (it != mod->struct_info.end()) {
         *out = struct_cpp_name(interner->str(Symbol{t.struct_name_id}));
+        return true;
+      }
+    }
+    if (t.struct_name_id == 0 && t.n_elems > 0 && anon_tuples) {
+      std::string name = anon_tuples->lookup(t);
+      if (!name.empty()) {
+        *out = name;
         return true;
       }
     }
@@ -235,7 +287,10 @@ void append_with_comma(std::string *dst, const std::string &item) {
 // Returns false if any param type is unsupported, in which case the
 // caller should skip the declaration entirely.
 bool render_param_list(const std::vector<SType> &param_tys,
-                       std::string_view state_qual, std::string *out) {
+                       std::string_view state_qual, std::string *out,
+                       const SModule *mod = nullptr,
+                       const Interner *interner = nullptr,
+                       const AnonTupleRegistry *anon_tuples = nullptr) {
   std::string buf;
   if (!state_qual.empty()) {
     buf = std::string(state_qual);
@@ -243,7 +298,7 @@ bool render_param_list(const std::vector<SType> &param_tys,
   }
   for (size_t i = 0; i < param_tys.size(); i++) {
     std::string pty;
-    if (!cpp_type_for(param_tys[i], &pty))
+    if (!cpp_type_for(param_tys[i], mod, interner, &pty, anon_tuples))
       return false;
     if (!buf.empty())
       buf += ", ";
@@ -294,6 +349,41 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "\n";
   os << "namespace " << opts.ns << " {\n";
   os << "\n";
+
+  // ---- Anonymous tuple collection -----------------------------------
+  //
+  // Walk every function's param/return types and register any
+  // anonymous tuples we encounter. The resulting struct
+  // definitions are emitted ahead of the class so method
+  // signatures can reference them by name.
+  AnonTupleRegistry anon_tuples;
+  auto scan_type = [&](const SType &t) {
+    if (t.k == SKind::Tuple && t.struct_name_id == 0 && t.n_elems > 0) {
+      // Only register if all element types are renderable.
+      bool all_ok = true;
+      for (u32 i = 0; i < t.n_elems; i++) {
+        std::string tmp;
+        if (!cpp_type_for(t.elems[i], &mod, &interner, &tmp, &anon_tuples))
+          all_ok = false;
+      }
+      if (all_ok)
+        anon_tuples.ensure(t);
+    }
+  };
+  for (const auto &fn : mod.functions) {
+    scan_type(fn.return_ty);
+    for (const auto &p : fn.param_tys)
+      scan_type(p);
+  }
+  for (const auto &ue : mod.user_externs) {
+    scan_type(ue.ret);
+    for (const auto &p : ue.params)
+      scan_type(p);
+  }
+
+  // (Anonymous tuple struct definitions are emitted after structs/
+  // enums/unions below, because some tuples reference named struct
+  // types that need to be declared first.)
 
   // Sail enum types — one C++ `enum` per entry in mod.enum_info.
   // Emitted with explicit tag values so the constants match what
@@ -426,6 +516,22 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "\n";
   }
 
+  // Emit anonymous tuple struct definitions now that all named
+  // struct / enum / union types they may reference are in scope.
+  if (!anon_tuples.ordered.empty()) {
+    os << "// Anonymous tuple types used in function signatures.\n";
+    for (const auto &[name, ty] : anon_tuples.ordered) {
+      os << "struct " << name << " {\n";
+      for (u32 i = 0; i < ty.n_elems; i++) {
+        std::string ety;
+        cpp_type_for(ty.elems[i], &mod, &interner, &ety, &anon_tuples);
+        os << "  " << ety << " e" << i << ";\n";
+      }
+      os << "};\n";
+    }
+    os << "\n";
+  }
+
   // ModelState — one field per Sail register, in the same order
   // sailc lays out the LLVM struct, so the C++ type's field offsets
   // and sizes match the .o's getelementptr indices byte-for-byte.
@@ -523,15 +629,26 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
                               const std::vector<SType> &params,
                               const SType &ret) {
     std::string ret_cpp;
-    if (!cpp_type_for(ret, &ret_cpp)) {
+    if (!cpp_type_for(ret, &mod, &interner, &ret_cpp, &anon_tuples)) {
       os << "  // TODO: unsupported return type for `" << name << "`\n";
       return;
     }
-    std::string param_list;
-    if (!render_param_list(params, /*state_qual=*/"", &param_list)) {
+    // Check params with anon_tuples awareness.
+    bool params_ok = true;
+    for (const auto &p : params) {
+      std::string tmp;
+      if (!cpp_type_for(p, &mod, &interner, &tmp, &anon_tuples)) {
+        params_ok = false;
+        break;
+      }
+    }
+    if (!params_ok) {
       os << "  // TODO: unsupported parameter type for `" << name << "`\n";
       return;
     }
+    std::string param_list;
+    render_param_list(params, /*state_qual=*/"", &param_list, &mod,
+                      &interner, &anon_tuples);
     os << "  " << ret_cpp << " " << z_ident(name) << "(" << param_list
        << ");\n";
   };
@@ -568,6 +685,12 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
   os << "// the extern \"C\" forward declarations.\n";
   os << "\n";
   os << "#include \"" << opts.class_name << ".h\"\n";
+  os << "\n";
+  // Pull the wrapper namespace's types into scope so the extern "C"
+  // forward declarations below (which live outside any namespace) can
+  // reference enums, structs, unions, and anonymous tuple types by
+  // their unqualified names.
+  os << "using namespace " << opts.ns << ";\n";
   os << "\n";
 
   // Fully-qualified types used in extern "C" signatures. Class is
@@ -606,19 +729,57 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
   std::vector<WrapEntry> functions;
   std::vector<WrapEntry> externs;
 
+  // Same anon_tuples registry as the header emitter — since both
+  // files see the same SModule functions, the deterministic
+  // sequential numbering will produce the same struct names.
+  AnonTupleRegistry anon_tuples_w;
+  for (const auto &fn : mod.functions) {
+    auto scan = [&](const SType &t) {
+      if (t.k == SKind::Tuple && t.struct_name_id == 0 && t.n_elems > 0) {
+        bool ok = true;
+        for (u32 i = 0; i < t.n_elems; i++) {
+          std::string tmp;
+          if (!cpp_type_for(t.elems[i], &mod, &interner, &tmp,
+                            &anon_tuples_w))
+            ok = false;
+        }
+        if (ok)
+          anon_tuples_w.ensure(t);
+      }
+    };
+    scan(fn.return_ty);
+    for (const auto &p : fn.param_tys)
+      scan(p);
+  }
+  for (const auto &ue : mod.user_externs) {
+    auto scan = [&](const SType &t) {
+      if (t.k == SKind::Tuple && t.struct_name_id == 0 && t.n_elems > 0) {
+        bool ok = true;
+        for (u32 i = 0; i < t.n_elems; i++) {
+          std::string tmp;
+          if (!cpp_type_for(t.elems[i], &mod, &interner, &tmp,
+                            &anon_tuples_w))
+            ok = false;
+        }
+        if (ok)
+          anon_tuples_w.ensure(t);
+      }
+    };
+    scan(ue.ret);
+    for (const auto &p : ue.params)
+      scan(p);
+  }
+
   auto try_make_entry = [&](std::string_view name,
                             const std::vector<SType> &params,
                             const SType &ret, bool is_extern,
                             WrapEntry *out_entry) -> bool {
     std::string ret_cpp;
-    if (!cpp_type_for(ret, &ret_cpp))
+    if (!cpp_type_for(ret, &mod, &interner, &ret_cpp, &anon_tuples_w))
       return false;
-    // Walk params just to confirm they're all renderable; the
-    // forward decl below builds the list explicitly with the state
-    // pointer prepended.
     for (const auto &p : params) {
       std::string ignored;
-      if (!cpp_type_for(p, &ignored))
+      if (!cpp_type_for(p, &mod, &interner, &ignored, &anon_tuples_w))
         return false;
     }
     out_entry->raw_name = std::string(name);
@@ -640,7 +801,8 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
     // is also the symbol the .o calls back into — so we still want
     // the state pointer first. (See the reverse-trampoline body
     // below for the per-extern definition.)
-    render_param_list(params, state_qual, &param_list);
+    render_param_list(params, state_qual, &param_list, &mod, &interner,
+                       &anon_tuples_w);
     os << "  " << e.ret_cpp << " " << e.forward_id << "(" << param_list
        << ") asm(\"" << e.symbol << "\");\n";
   };
@@ -686,7 +848,8 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
     if (!fn)
       continue;
     std::string param_list;
-    render_param_list(fn->param_tys, /*state_qual=*/"", &param_list);
+    render_param_list(fn->param_tys, /*state_qual=*/"", &param_list, &mod,
+                       &interner, &anon_tuples_w);
 
     os << e.ret_cpp << " " << opts.class_name << "::" << e.method_id << "("
        << param_list << ") {\n";
@@ -724,10 +887,11 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
     os << "extern \"C\" {\n";
     for (const auto &ue : mod.user_externs) {
       std::string ret_cpp;
-      if (!cpp_type_for(ue.ret, &ret_cpp))
+      if (!cpp_type_for(ue.ret, &mod, &interner, &ret_cpp, &anon_tuples_w))
         continue;
       std::string param_list;
-      if (!render_param_list(ue.params, state_qual, &param_list))
+      if (!render_param_list(ue.params, state_qual, &param_list, &mod,
+                             &interner, &anon_tuples_w))
         continue;
 
       std::string forward_id =
