@@ -1466,10 +1466,24 @@ private:
       if (p->n_children > 0)
         bind_pattern(p->children[0], t);
       break;
-    case PatKind::Typed:
+    case PatKind::Typed: {
+      // `(p : T)` in a pattern context (function param, match arm,
+      // etc.). Bind the inner pattern with the annotated type rather
+      // than the scrutinee's inferred type so the rest of the scope
+      // sees what the user declared. The let-binding form has its
+      // annotation stored on the Let expr node directly, not via a
+      // Typed pattern, and is checked separately in ExprKind::Let.
+      Type *ann = p->ty ? lower_type_node(p->ty, arena_, out_) : nullptr;
+      if (ann && ann->kind != TypeKind::Unknown && t &&
+          t->kind != TypeKind::Unknown && !types_compatible(ann, t)) {
+        diag_.error(p->range.begin,
+                    "type annotation says {} but value has type {}",
+                    type_kind_name(ann), type_kind_name(t));
+      }
       if (p->inner)
-        bind_pattern(p->inner, t);
+        bind_pattern(p->inner, ann ? ann : t);
       break;
+    }
     case PatKind::Struct: {
       // For a real struct'd-Tuple scrutinee type, look each field up
       // by name and bind to the declared field type.
@@ -1692,6 +1706,95 @@ private:
       diag_.error(e->range.begin, "{} must be boolean", what);
   }
 
+  // Conservative type-equality predicate: returns true when one type
+  // could plausibly inhabit the other's slot under Sail's coercion
+  // rules. The "could plausibly" part is the entire point — sema is
+  // permissive and we'd rather false-negative than break sail-x86.
+  // Specifically:
+  //
+  //   - Unknown matches anything (the deferred-resolution escape hatch).
+  //   - Bits matches Bits regardless of width (polymorphic widths
+  //     are erased here; the spec-time machinery handles them).
+  //   - Int matches Bits in either direction (Sail's literal-coercion
+  //     rule, which the SIR builder also relies on).
+  //   - Tuples with the same struct_name_id are the same struct;
+  //     anonymous tuples must match pairwise.
+  //   - Unions match by struct_name_id (the lowered Type for a union).
+  //   - Same primitive kind (Bool / String / Unit) matches.
+  //
+  // Anything else returns false. The caller is then responsible for
+  // deciding whether to emit a diagnostic — most call sites also
+  // require both types to be concrete first.
+  static bool types_compatible(const Type *a, const Type *b) {
+    if (!a || !b)
+      return true;
+    if (a->kind == TypeKind::Unknown || b->kind == TypeKind::Unknown)
+      return true;
+    if (a->kind == b->kind) {
+      switch (a->kind) {
+      case TypeKind::Bits:
+        return true; // width equivalence handled at spec time
+      case TypeKind::Tuple: {
+        if (a->struct_name_id != b->struct_name_id)
+          return false;
+        if (a->struct_name_id != 0)
+          return true; // same named struct
+        if (a->n_children != b->n_children)
+          return false;
+        for (u32 i = 0; i < a->n_children; i++)
+          if (!types_compatible(a->children[i], b->children[i]))
+            return false;
+        return true;
+      }
+      case TypeKind::Union:
+        return a->struct_name_id == 0 || b->struct_name_id == 0 ||
+               a->struct_name_id == b->struct_name_id;
+      default:
+        return true; // Bool / String / Unit / Int / Fn / Vector / List
+      }
+    }
+    // Cross-kind: int and bits are mutually coercible.
+    if ((a->kind == TypeKind::Int && b->kind == TypeKind::Bits) ||
+        (a->kind == TypeKind::Bits && b->kind == TypeKind::Int))
+      return true;
+    return false;
+  }
+
+  // Human-readable label for a Type kind, used by diagnostics that
+  // print "expected X, got Y". Loses width info for Bits and
+  // identity for Tuple/Union, which is fine — the labels are
+  // surface-level enough that the user can match them against
+  // the type annotations they actually wrote.
+  static const char *type_kind_name(const Type *t) {
+    if (!t)
+      return "<null>";
+    switch (t->kind) {
+    case TypeKind::Unknown:
+      return "<unknown>";
+    case TypeKind::Unit:
+      return "unit";
+    case TypeKind::Bool:
+      return "bool";
+    case TypeKind::Int:
+      return "int";
+    case TypeKind::Bits:
+      return "bits";
+    case TypeKind::String:
+      return "string";
+    case TypeKind::Tuple:
+      return t->struct_name_id != 0 ? "struct" : "tuple";
+    case TypeKind::Fn:
+      return "function";
+    case TypeKind::Union:
+      return "union";
+    case TypeKind::Vector:
+      return "vector";
+    case TypeKind::List:
+      return "list";
+    }
+    return "<?>";
+  }
+
   // Source-level arity range for `fd`, returned as [min, max]. Walks
   // the val spec TypeNode in fn_signature_node when present so the
   // count reflects what the user actually wrote, not the lowered Fn
@@ -1908,7 +2011,31 @@ private:
     }
     case ExprKind::Let: {
       Type *vt = check_expr(e->value);
-      bind_pattern(e->pat, vt);
+      // `let x : T = value` — the parser stashes T on e->ty rather
+      // than wrapping the pattern in a Typed node. Flag when both
+      // sides have definite types and they're not compatible under
+      // Sail's coercion rules. Bind the inner pattern with the
+      // annotated type when present so the rest of the body sees
+      // what the user declared.
+      //
+      // Skipped when the value is a Call: the SIR builder has
+      // intercept logic for unary operators (`neg` / `not`
+      // shadowing builtins) and bidirectional mapping calls
+      // (`op(s)` redirecting to `op_backwards`) whose runtime
+      // result type differs from sema's view of the callee. Both
+      // were a source of false positives — leave Call results
+      // permissive and rely on the call-arity / unknown-function
+      // checks for the typo cases.
+      Type *ann = e->ty ? lower_type_node(e->ty, arena_, out_) : nullptr;
+      if (ann && ann->kind != TypeKind::Unknown && vt &&
+          vt->kind != TypeKind::Unknown && e->value &&
+          e->value->kind != ExprKind::Call &&
+          !types_compatible(ann, vt)) {
+        diag_.error(e->range.begin,
+                    "let annotation says {} but value has type {}",
+                    type_kind_name(ann), type_kind_name(vt));
+      }
+      bind_pattern(e->pat, ann ? ann : vt);
       if (e->body)
         t = check_expr(e->body);
       else
