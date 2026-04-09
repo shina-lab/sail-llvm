@@ -5356,6 +5356,54 @@ private:
           }
         }
       }
+      // Dynamic-offset slice with a compile-time-constant WIDTH:
+      // `b[lo+N..lo]` (or `b[N+lo..lo]`) where N is a literal int and
+      // lo is any runtime expression. Lower as `trunc((b >> lo),
+      // N+1)` so the result has the right fixed width and the runtime
+      // shift handles the offset. Without this, dynamic-offset slices
+      // returned the unsliced value and got truncated to bit 0 by the
+      // caller's expected width.
+      if (!ok && vt.k == SKind::FBits && e->idx_lo && e->idx_hi) {
+        // Try to detect `hi = lo + N` (or `N + lo`) and pull out N.
+        Expr *lo_e = e->idx_hi;
+        Expr *hi_e = e->idx_lo;
+        i64 width_minus_1 = -1;
+        if (hi_e && hi_e->kind == ExprKind::Call && hi_e->n_children == 2) {
+          std::string_view op = interner_.str(hi_e->name);
+          if (op == "+") {
+            // Match (lo + N) or (N + lo).
+            auto same_expr = [](Expr *a, Expr *b) {
+              if (!a || !b)
+                return false;
+              if (a->kind != b->kind)
+                return false;
+              if (a->kind == ExprKind::Var)
+                return a->name.id == b->name.id;
+              if (a->kind == ExprKind::IntLit)
+                return a->int_val == b->int_val;
+              return false;
+            };
+            if (hi_e->children[1] &&
+                hi_e->children[1]->kind == ExprKind::IntLit &&
+                same_expr(hi_e->children[0], lo_e)) {
+              width_minus_1 = hi_e->children[1]->int_val;
+            } else if (hi_e->children[0] &&
+                       hi_e->children[0]->kind == ExprKind::IntLit &&
+                       same_expr(hi_e->children[1], lo_e)) {
+              width_minus_1 = hi_e->children[0]->int_val;
+            }
+          }
+        }
+        if (width_minus_1 >= 0 && width_minus_1 < i64(vt.width)) {
+          u32 w = u32(width_minus_1) + 1;
+          ValueId off = lower_expr(lo_e);
+          ValueId shamt = coerce(off, vt);
+          ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});
+          if (vt.width > w)
+            return emit_op(IKind::Trunc, st(SKind::FBits, w), {shifted});
+          return shifted;
+        }
+      }
       if (!ok || vt.k != SKind::FBits)
         return v;
       return emit_bits_slice(v, vt, u32(lo), u32(hi - lo + 1));
