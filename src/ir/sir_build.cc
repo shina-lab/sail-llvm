@@ -4458,14 +4458,11 @@ private:
           const StructInfo &cand = kv.second;
           if (cand.field_names.size() != e->n_fields)
             continue;
-          bool all_in = true;
-          for (u32 i = 0; i < e->n_fields; i++) {
-            if (cand.field_index.find(e->fields[i].name.id) ==
-                cand.field_index.end()) {
-              all_in = false;
-              break;
-            }
-          }
+          bool all_in =
+              std::all_of(e->fields, e->fields + e->n_fields,
+                          [&](const StructFieldInit &f) {
+                            return cand.field_index.contains(f.name.id);
+                          });
           if (all_in) {
             struct_id = kv.first;
             si = &cand;
