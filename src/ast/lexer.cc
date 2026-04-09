@@ -252,6 +252,14 @@ struct KwEntry {
   TokKind kind;
 };
 
+// `$`-prefixed compile-time directives. Anything not in this table
+// stays as a generic Hash token holding the directive name.
+const KwEntry kDirectives[] = {
+    {"$include", TokKind::HashInclude}, {"$ifdef", TokKind::HashIfdef},
+    {"$endif", TokKind::HashEndif},     {"$else", TokKind::HashElse},
+    {"$option", TokKind::HashOption},
+};
+
 // NOTE: type names (`bits`, `int`, `bool`, `string`, `unit`, `bit`, `nat`,
 // `real`) are NOT lexer keywords because Sail allows them as ordinary
 // identifiers (`let bits : word = ...`). They are recognized in
@@ -514,18 +522,13 @@ private:
       cur_++;
       consume_while([](char d) { return is_alnum(d) || d == '_'; });
       std::string_view name = current_lexeme();
-      if (name == "$include")
-        emit(TokKind::HashInclude);
-      else if (name == "$ifdef")
-        emit(TokKind::HashIfdef);
-      else if (name == "$endif")
-        emit(TokKind::HashEndif);
-      else if (name == "$else")
-        emit(TokKind::HashElse);
-      else if (name == "$option")
-        emit(TokKind::HashOption);
-      else
-        emit(TokKind::Hash, interner_.intern(name));
+      for (const auto &dir : kDirectives) {
+        if (name == dir.name) {
+          emit(dir.kind);
+          return;
+        }
+      }
+      emit(TokKind::Hash, interner_.intern(name));
       return;
     }
     // Punctuation.
