@@ -381,22 +381,12 @@ public:
     merged.reserve(out_->functions.size());
     for (u32 nid : order) {
       const std::vector<size_t> &idxs = groups[nid];
-      // Count clauses in this group. A lone non-clause FunDef stays
-      // as-is. A mix of clause and non-clause with the same name
-      // shouldn't happen in well-formed Sail, but if it does we
-      // merge anyway — all clause bodies become match arms and any
-      // non-clause body is kept as the fallback (last arm).
-      bool has_clause = false;
-      for (size_t i : idxs)
-        if (out_->functions[i]->is_clause) {
-          has_clause = true;
-          break;
-        }
-      if (!has_clause) {
-        merged.push_back(out_->functions[idxs[0]]);
-        continue;
-      }
-      // Pick the first clause's arity as the merged function's arity.
+      // Find the first clause in this group, which we'll use for the
+      // merged function's arity. A lone non-clause FunDef stays as-is.
+      // A mix of clause and non-clause with the same name shouldn't
+      // happen in well-formed Sail, but if it does we merge anyway —
+      // all clause bodies become match arms and any non-clause body
+      // is kept as the fallback (last arm).
       FunDef *first = nullptr;
       for (size_t i : idxs) {
         if (out_->functions[i]->is_clause) {
