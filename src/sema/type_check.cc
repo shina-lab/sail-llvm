@@ -366,6 +366,14 @@ public:
     // exception escape upward to their caller, and stash the result
     // on `out_->may_throw_funcs` for the SIR builder.
     compute_may_throw();
+    // Pass 4: build name lookup tables. After clause merging the
+    // `functions` list is final, so the SIR builder can read these
+    // back without re-deriving them.
+    for (FunDef *fd : out_->functions)
+      out_->funcs_by_name[fd->name.id] = fd;
+    for (const auto &kv : out_->overloads)
+      for (u32 alt : kv.second)
+        out_->overload_set_of_alt[alt] = kv.first;
   }
 
   // Walk an expression and collect (1) whether it has a directly visible

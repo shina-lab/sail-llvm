@@ -124,6 +124,14 @@ struct ElaboratedProgram {
   // fully consumes the throw effect). Selective catches are
   // conservatively treated as not consuming.
   std::unordered_set<u32> may_throw_funcs;
+  // Function name id -> FunDef *. Built by sema as a flat lookup so
+  // downstream consumers (the SIR builder) don't have to re-iterate
+  // `functions` linearly. Same FunDef* lifetime as `functions`.
+  std::unordered_map<u32, FunDef *> funcs_by_name;
+  // alt name id -> the overload set name id it belongs to. Reverse of
+  // `overloads`; built by sema in one pass so call-site lookups
+  // ("am I inside an overload alt?") are O(1).
+  std::unordered_map<u32, u32> overload_set_of_alt;
 };
 
 void type_check(const std::vector<File> &files, Arena &type_arena,

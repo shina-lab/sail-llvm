@@ -142,24 +142,19 @@ public:
       }
     }
 
-    // Build a name -> FunDef map so Call lowering can find callees
-    // without iterating prog_.functions linearly.
-    for (FunDef *fd : prog_.functions)
-      funcs_by_name_[fd->name.id] = fd;
-
-    // Reverse map: alt name id -> the overload set id it belongs to.
-    // Lets `build_specialization` answer "am I inside an overload alt?"
-    // in O(1) instead of walking prog_.overloads every spec.
-    // Also flag overload sets that have at least one user-defined alt
-    // — operator-name dispatch only routes through the overload set
-    // when there's a real user function to call, otherwise it falls
-    // through to the built-in operator lowering.
+    // Flag overload sets that have at least one user-defined
+    // alternative — operator-name dispatch only routes through the
+    // overload set when there's a real user function to call,
+    // otherwise it falls through to the built-in operator lowering.
+    // The funcs_by_name and overload_set_of_alt maps themselves come
+    // from sema on `prog_`.
     for (const auto &kv : prog_.overloads) {
       bool any_user = false;
       for (u32 alt : kv.second) {
-        overload_set_of_alt_[alt] = kv.first;
-        if (funcs_by_name_.count(alt))
+        if (prog_.funcs_by_name.count(alt)) {
           any_user = true;
+          break;
+        }
       }
       overload_has_user_alt_[kv.first] = any_user;
     }
@@ -318,10 +313,6 @@ private:
   };
 
 
-  // Monomorphisation: name id -> FunDef* (for callee lookup).
-  std::unordered_map<u32, FunDef *> funcs_by_name_;
-  // Reverse of prog_.overloads: alt name id -> overload set name id.
-  std::unordered_map<u32, u32> overload_set_of_alt_;
   // The original (user-declared) return type of the function being
   // lowered. While inside a may-throw function this is the unwrapped
   // T, not the wrapped {T, payload, status} tuple — used by `throw`
@@ -857,8 +848,8 @@ private:
     // the set's name id so the binop dispatch keeps the built-in
     // lowering for the operator (otherwise the body would recurse
     // back through the overload).
-    if (auto it = overload_set_of_alt_.find(fd->name.id);
-        it != overload_set_of_alt_.end())
+    if (auto it = prog_.overload_set_of_alt.find(fd->name.id);
+        it != prog_.overload_set_of_alt.end())
       cur_in_overload_id_ = it->second;
     else
       cur_in_overload_id_ = 0;
@@ -1391,11 +1382,11 @@ private:
   }
 
   // Look up a user-defined function by name id. Returns the FunDef *
-  // or nullptr. Wraps the funcs_by_name_ map so call sites don't
-  // have to iterator-juggle.
+  // or nullptr. Wraps the prog_.funcs_by_name map so call sites
+  // don't have to iterator-juggle.
   FunDef *user_function(u32 name_id) const {
-    auto it = funcs_by_name_.find(name_id);
-    if (it == funcs_by_name_.end())
+    auto it = prog_.funcs_by_name.find(name_id);
+    if (it == prog_.funcs_by_name.end())
       return nullptr;
     return it->second;
   }
