@@ -4501,8 +4501,12 @@ private:
         // can't find the struct registry).
         std::vector<SType> expected_param_tys;
         if (const Type *fnt = fn_global(callee_fd->name.id)) {
-          for (u32 i = 0; i < fnt->n_children; i++) {
-            const Type *cty = fnt->children[i];
+          // fn_global may represent multi-parameter functions as a
+          // single Tuple child (e.g. `(segreg_idx, word) -> unit`
+          // stored as Fn({Tuple(segreg_idx, word)}, unit)).  Flatten
+          // such cases so expected_param_tys has one entry per
+          // call-site argument.
+          auto push_param = [&](const Type *cty) {
             SType pty = lower_type_into(out_, cty);
             // For polymorphic-width Bits (`bits('n)` with no
             // concrete width on the source TypeNode), don't push
@@ -4514,6 +4518,17 @@ private:
               pty = st(SKind::Unit); // sentinel: no expected
             }
             expected_param_tys.push_back(pty);
+          };
+          if (fnt->n_children == 1 && fnt->children[0] &&
+              fnt->children[0]->kind == TypeKind::Tuple &&
+              fnt->children[0]->struct_name_id == 0 &&
+              fnt->children[0]->n_children == e->n_children) {
+            const Type *tup = fnt->children[0];
+            for (u32 i = 0; i < tup->n_children; i++)
+              push_param(tup->children[i]);
+          } else {
+            for (u32 i = 0; i < fnt->n_children; i++)
+              push_param(fnt->children[i]);
           }
         }
         // Width-propagation: when the val spec has a literal-int
