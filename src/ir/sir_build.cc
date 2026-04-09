@@ -373,6 +373,31 @@ private:
   };
   std::vector<ExnLanding> exn_landing_stack_;
 
+  // Translate a (possibly null) TypeNode into the SIR SType for the
+  // common shapes used by let/var annotations in clause bodies. Used
+  // by the body-inference Block walker so an explicit `var b :
+  // bits(8) = ...` carries through to the binding type. Returns Unit
+  // for shapes the inference walker doesn't model.
+  SType sty_from_typenode_or_unit(const TypeNode *tn) {
+    if (!tn)
+      return st(SKind::Unit);
+    if (tn->kind == TypeNodeKind::Bits) {
+      i64 w = 0;
+      if (tn->bits_width > 0)
+        w = tn->bits_width;
+      else if (tn->width_nexp)
+        (void)eval_nexp(tn->width_nexp, &w);
+      if (w > 0 && w <= 4096)
+        return st(SKind::FBits, u32(w));
+    }
+    if (tn->kind == TypeNodeKind::Bool)
+      return st(SKind::Bool);
+    if (tn->kind == TypeNodeKind::Int || tn->kind == TypeNodeKind::Atom ||
+        tn->kind == TypeNodeKind::Range || tn->kind == TypeNodeKind::IntLit)
+      return st(SKind::FInt, 64);
+    return st(SKind::Unit);
+  }
+
   // Walk a Pattern and stash any var bindings into infer_local_binds_
   // using the supplied scrutinee type. Lightweight pattern-binding
   // helper used only by the Match-handler return-type fallback —
@@ -466,8 +491,12 @@ private:
       for (u32 i = 0; i + 1 < body->n_children; i++) {
         Expr *stmt = body->children[i];
         if (stmt && stmt->kind == ExprKind::Let && stmt->pat) {
-          SType rhs =
-              infer_body_return_type(stmt->value, params, fd, depth + 1);
+          // Prefer the let/var's explicit type annotation when one is
+          // present — `var b : bits(8) = 0x00` should bind b at
+          // FBits(8) regardless of the rhs literal's default width.
+          SType rhs = sty_from_typenode_or_unit(stmt->ty);
+          if (rhs.k == SKind::Unit)
+            rhs = infer_body_return_type(stmt->value, params, fd, depth + 1);
           bind_pattern_for_inference(stmt->pat, rhs);
         }
       }
