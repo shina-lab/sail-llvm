@@ -74,6 +74,16 @@ bool write_file(const std::string &path, const std::string &content) {
   return true;
 }
 
+// Write `content` to `path`, printing a diagnostic and returning 1 on
+// failure. The caller can propagate the value as the driver's exit code.
+int write_file_or_err(const std::string &path, const std::string &content) {
+  if (!write_file(path, content)) {
+    std::fprintf(stderr, "sailc: cannot write '%s'\n", path.c_str());
+    return 1;
+  }
+  return 0;
+}
+
 // Write a textual dump (--dump-ast / --dump-sema / --dump-sir) to either
 // stdout or `out_path`. Returns 0 on success, 1 on write failure — the
 // caller propagates the value as the driver's exit code.
@@ -82,11 +92,7 @@ int emit_dump(const std::string &text, const std::string &out_path) {
     std::fwrite(text.data(), 1, text.size(), stdout);
     return 0;
   }
-  if (!write_file(out_path, text)) {
-    std::fprintf(stderr, "sailc: cannot write '%s'\n", out_path.c_str());
-    return 1;
-  }
-  return 0;
+  return write_file_or_err(out_path, text);
 }
 
 // Remove the intermediate per-partition object files emitted by parallel
@@ -335,10 +341,8 @@ int run_driver(const DriverOptions &opts) {
     llvm::raw_string_ostream os(s);
     mod->print(os, /*AAW=*/nullptr);
     os.flush();
-    if (!write_file(out, s)) {
-      std::fprintf(stderr, "sailc: cannot write '%s'\n", out.c_str());
-      return 1;
-    }
+    if (int rc = write_file_or_err(out, s))
+      return rc;
     return 0;
   }
 
@@ -353,24 +357,20 @@ int run_driver(const DriverOptions &opts) {
   // each partition to bitcode here on the main thread, then have each
   // worker thread reparse it into its own private LLVMContext.
   std::vector<std::string> partition_bitcode;
-  if (partitions == 1) {
-    // No split: just bitcode the whole module once.
+  auto serialize = [&](llvm::Module &m) {
     std::string buf;
     llvm::raw_string_ostream os(buf);
-    llvm::WriteBitcodeToFile(*mod, os);
+    llvm::WriteBitcodeToFile(m, os);
     os.flush();
     partition_bitcode.push_back(std::move(buf));
+  };
+  if (partitions == 1) {
+    serialize(*mod);
   } else {
     partition_bitcode.reserve(partitions);
     llvm::SplitModule(
         *mod, partitions,
-        [&](std::unique_ptr<llvm::Module> part) {
-          std::string buf;
-          llvm::raw_string_ostream os(buf);
-          llvm::WriteBitcodeToFile(*part, os);
-          os.flush();
-          partition_bitcode.push_back(std::move(buf));
-        },
+        [&](std::unique_ptr<llvm::Module> part) { serialize(*part); },
         /*PreserveLocals=*/true);
   }
 
@@ -501,15 +501,12 @@ int run_driver(const DriverOptions &opts) {
           (pos != std::string::npos) ? hdr_dest.substr(pos + 1) : hdr_dest;
     }
 
-    if (!write_file(hdr_dest, emit_cpp_header(module, interner, cpp_opts))) {
-      std::fprintf(stderr, "sailc: cannot write '%s'\n", hdr_dest.c_str());
-      return 1;
-    }
-    if (!write_file(wrp_dest,
-                    emit_cpp_wrappers(module, interner, cpp_opts))) {
-      std::fprintf(stderr, "sailc: cannot write '%s'\n", wrp_dest.c_str());
-      return 1;
-    }
+    if (int rc = write_file_or_err(hdr_dest,
+                                   emit_cpp_header(module, interner, cpp_opts)))
+      return rc;
+    if (int rc = write_file_or_err(
+            wrp_dest, emit_cpp_wrappers(module, interner, cpp_opts)))
+      return rc;
     return 0;
   }
 
