@@ -876,6 +876,13 @@ private:
         *out = cit->second;
         return true;
       }
+      // Local immutable lets whose rhs folded to a compile-time int.
+      // Populated by the Let lowering when the rhs is foldable.
+      auto lit = local_const_int_.find(e->name.id);
+      if (lit != local_const_int_.end()) {
+        *out = lit->second;
+        return true;
+      }
       return false;
     }
     if (e->kind == ExprKind::Call && e->n_children == 2) {
@@ -1138,6 +1145,7 @@ private:
     mutables_.clear();
     typevar_bindings_.clear();
     int_var_set_.clear();
+    local_const_int_.clear();
     value_ty_.clear();
     // Parse `$T<id>_<value>` suffixes from the mangled name and seed
     // typevar_bindings_ from them. The call site appends these for
@@ -1492,6 +1500,12 @@ private:
   // FBits(8), 'n is bound to 8 here. References to 'n in expression
   // position lower to that constant.
   std::unordered_map<u32, i64> typevar_bindings_;
+  // Local immutable lets bound to a compile-time integer constant.
+  // Populated during the Let lowering when the rhs is foldable, and
+  // consulted by eval_const_int_expr / the to_bits inline so that
+  // `let w = 8; to_bits(w, n)` folds the same way as a top-level let
+  // constant or a literal `to_bits(8, n)`.
+  std::unordered_map<u32, i64> local_const_int_;
 
   // Try to evaluate a numeric type expression to a constant int
   // given a set of typevar bindings. Returns true on success and
@@ -3569,17 +3583,12 @@ private:
       // evaluator can fold (handles `let WIDTH = 16` and similar).
       if (name == "to_bits" && e->n_children == 2 && e->children[0]) {
         i64 w_val = -1;
-        if (e->children[0]->kind == ExprKind::IntLit) {
-          w_val = e->children[0]->int_val;
-        } else if (e->children[0]->kind == ExprKind::Var) {
-          auto it = prog_.let_const_value.find(e->children[0]->name.id);
-          if (it != prog_.let_const_value.end())
-            w_val = it->second;
-        } else {
-          i64 v = 0;
-          if (eval_const_int_expr(e->children[0], &v))
-            w_val = v;
-        }
+        // eval_const_int_expr already handles literals, Vars pointing
+        // at top-level let constants, local-let folded constants, and
+        // simple arith on those.
+        i64 v = 0;
+        if (eval_const_int_expr(e->children[0], &v))
+          w_val = v;
         if (w_val > 0) {
           u32 w = u32(w_val);
           if (w > 64)
@@ -4656,6 +4665,15 @@ private:
           locals_[pat->name.id] = v;
           if (!bind_set.empty())
             int_var_set_[pat->name.id] = bind_set;
+          // Stash the constant integer value of the rhs if it folds,
+          // so subsequent uses (e.g. `to_bits(w, n)` or any other
+          // const-int width context) can read it without re-walking
+          // the rhs expression.
+          {
+            i64 lit = 0;
+            if (eval_const_int_expr(e->value, &lit))
+              local_const_int_[pat->name.id] = lit;
+          }
           // Mirror an apostrophe-spelled `let 'n = ...` binding under
           // the bare `n` name. Sail-x86 references the same value as
           // either `'os` or `os` interchangeably (e.g. inside the
