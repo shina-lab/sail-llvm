@@ -1462,6 +1462,16 @@ private:
       // reason it matters is read_gpr-style dispatch where every arm
       // returns a concrete bits(N) but the slot needs to fit the
       // widest one).
+      //
+      // A `match` with zero arms is a non-exhaustive match that can
+      // never produce a value, and the IR builder happily lowers it
+      // to a switch with no cases that traps at runtime. Reject it
+      // here so the user gets a useful source location instead. Try
+      // with zero arms is left alone — it just means "run the body
+      // and don't catch anything", which is occasionally useful.
+      if (e->kind == ExprKind::Match && e->n_arms == 0) {
+        diag_.error(e->range.begin, "match expression has no arms");
+      }
       Type *body_t = check_expr(e->body);
       Type *widest = nullptr;
       if (e->kind == ExprKind::Try && body_t &&
