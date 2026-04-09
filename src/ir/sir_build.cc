@@ -207,6 +207,7 @@ public:
     locals_.clear();
     mutables_.clear();
     typevar_bindings_.clear();
+    value_ty_.clear();
     cur_in_overload_id_ = 0;
     for (const auto &kv : prog_.register_init) {
       u32 reg_id = kv.first;
@@ -240,6 +241,11 @@ private:
   std::unique_ptr<SpecializationCache> cache_;
 
   SFunction *cur_ = nullptr;
+  // ValueId -> SIR type. Indexed by ValueId; resized as fresh value
+  // ids are minted. Lets `value_ty_for` answer in O(1) instead of
+  // walking `cur_->instrs` from the end every time. Cleared and
+  // re-seeded for each spec by `build_specialization`.
+  std::vector<SType> value_ty_;
   // Local name -> ValueId. Updated as the function body is walked.
   std::unordered_map<u32, ValueId> locals_;
 
@@ -733,6 +739,7 @@ private:
     mutables_.clear();
     typevar_bindings_.clear();
     int_var_set_.clear();
+    value_ty_.clear();
     // Function-scope source location: use the FunDef's body range if
     // we have one. Falls back to invalid (no debug info attached) for
     // synthetic functions or specialisations of external decls.
@@ -813,6 +820,10 @@ private:
     std::vector<ValueId> param_vals(params.size());
     std::generate(param_vals.begin(), param_vals.end(),
                   [&] { return cur_->fresh(); });
+    // Seed the value-type cache with each param's declared type so
+    // value_ty_for(param_id) answers immediately.
+    for (size_t i = 0; i < param_vals.size(); i++)
+      record_value_ty(param_vals[i], cur_->param_tys[i]);
     // Sail function signatures `(A, B) -> C` are represented in our
     // type system as a single Tuple{A, B} parameter, but the function
     // definition has two source-level params (a, b). When we see this
@@ -1249,19 +1260,21 @@ private:
   }
 
   SType value_ty_for(ValueId v) {
-    if (v == kInvalidValue)
+    if (v == kInvalidValue || v >= value_ty_.size())
       return st(SKind::Unit);
-    // Parameters are 0..n_params-1 and have known types.
-    if (v < u32(cur_->param_tys.size()))
-      return cur_->param_tys[v];
-    for (auto it = cur_->instrs.rbegin(); it != cur_->instrs.rend(); ++it) {
-      if (it->result == v)
-        return it->ty;
-    }
-    for (const auto &a : cur_->entry_allocas)
-      if (a.result == v)
-        return st(SKind::FInt, 64); // pointer slot — type elided
-    return st(SKind::Unit);
+    return value_ty_[v];
+  }
+
+  // Record the SIR type of a freshly-minted ValueId. Resizes the
+  // backing vector as ids grow. Pass a Unit type to leave the slot
+  // empty (callers who treat the value as a placeholder will see Unit
+  // back from `value_ty_for`).
+  void record_value_ty(ValueId v, SType ty) {
+    if (v == kInvalidValue)
+      return;
+    if (v >= value_ty_.size())
+      value_ty_.resize(v + 1);
+    value_ty_[v] = ty;
   }
 
   ValueId emit(SInstr instr) {
@@ -1269,6 +1282,7 @@ private:
         instr.k != IKind::Br && instr.k != IKind::CondBr &&
         instr.k != IKind::Label) {
       instr.result = cur_->fresh();
+      record_value_ty(instr.result, instr.ty);
     }
     if (!instr.loc.valid())
       instr.loc = cur_loc_;
@@ -1620,6 +1634,11 @@ private:
     i.k = IKind::Alloca;
     i.ty = ty; // ty is the *pointed-to* type; LLVM emitter prints accordingly
     i.result = cur_->fresh();
+    // The alloca's ValueId names a pointer slot — value_ty_for has
+    // historically returned FInt 64 here as a "pointer placeholder",
+    // so preserve that contract for the int-like-kind tests scattered
+    // around the lowering.
+    record_value_ty(i.result, st(SKind::FInt, 64));
     // Entry-block allocas are emitted before any source-driven
     // instruction, so cur_loc_ is usually invalid here. Fall back to
     // the function-scope loc so codegen can attach a !dbg under the
