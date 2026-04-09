@@ -1571,13 +1571,9 @@ private:
     }
   }
 
-  // True iff `id` is the name of any registered type. Used by the
-  // type-name validation walker below.
-  bool is_known_type(u32 id) {
-    return out_->type_aliases.contains(id) || out_->structs.contains(id) ||
-           out_->unions.contains(id) || out_->enums.contains(id) ||
-           out_->bitfields.contains(id);
-  }
+  // True iff `id` is the name of any registered type. type_names_
+  // mirrors the union of structs/unions/enums/aliases/bitfields keys.
+  bool is_known_type(u32 id) { return type_names_.contains(id); }
 
   // Walk a TypeNode and diagnose any Named/App child whose name
   // resolves to nothing in the registries. Conservative: only fires
@@ -1592,24 +1588,11 @@ private:
     case TypeNodeKind::Named:
     case TypeNodeKind::App: {
       if (tn->name.valid() && !is_known_type(tn->name.id)) {
-        // Build a flat list of all known type names so nearest_match
-        // can scan it. Ad hoc but the registries are small.
-        std::vector<u32> all_names;
-        all_names.reserve(out_->type_aliases.size() + out_->structs.size() +
-                          out_->unions.size() + out_->enums.size() +
-                          out_->bitfields.size());
-        for (const auto &kv : out_->type_aliases)
-          all_names.push_back(kv.first);
-        for (const auto &kv : out_->structs)
-          all_names.push_back(kv.first);
-        for (const auto &kv : out_->unions)
-          all_names.push_back(kv.first);
-        for (const auto &kv : out_->enums)
-          all_names.push_back(kv.first);
-        for (const auto &kv : out_->bitfields)
-          all_names.push_back(kv.first);
+        // type_names_ already tracks every registered type id
+        // (structs, unions, enums, aliases, bitfields), so we can
+        // scan it directly instead of rebuilding a flat list.
         u32 hint = nearest_match(
-            interner_.str(tn->name), all_names.begin(), all_names.end(),
+            interner_.str(tn->name), type_names_.begin(), type_names_.end(),
             [](u32 id) { return id; }, interner_);
         if (hint) {
           SourceLoc loc =
