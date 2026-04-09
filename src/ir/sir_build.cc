@@ -4672,8 +4672,22 @@ private:
       }
       // Dynamic single-bit access bv[i] on FBits: lower as
       // trunc((bv >> i) & 1, 1). Used by popcount-style loops.
-      if (vt.k == SKind::FBits && e->idx_lo && !e->idx_hi &&
-          e->idx_lo->kind != ExprKind::IntLit) {
+      // Also accept the bv[i..i] shape when both endpoints are the
+      // same Var (or both fail const folding equally) — Sail's
+      // single-bit slice spelled with an explicit range. Otherwise
+      // a non-const range fell through to the const-fold path,
+      // which silently returned the whole bitvector and then got
+      // truncated to bit 0 by the caller's expected width.
+      bool is_dyn_single_bit =
+          (vt.k == SKind::FBits && e->idx_lo && !e->idx_hi &&
+           e->idx_lo->kind != ExprKind::IntLit);
+      if (!is_dyn_single_bit && vt.k == SKind::FBits && e->idx_lo &&
+          e->idx_hi && e->idx_lo->kind == ExprKind::Var &&
+          e->idx_hi->kind == ExprKind::Var &&
+          e->idx_lo->name.id == e->idx_hi->name.id) {
+        is_dyn_single_bit = true;
+      }
+      if (is_dyn_single_bit) {
         ValueId idx = lower_expr(e->idx_lo);
         ValueId shamt = coerce(idx, vt);
         ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});
