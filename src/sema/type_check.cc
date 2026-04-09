@@ -1194,7 +1194,42 @@ private:
         bind_pattern(p->children[i], ct);
       }
       break;
-    case PatKind::Constructor:
+    case PatKind::Constructor: {
+      // Arity check against the union registry. union_variant_ref's
+      // arity is the *flattened* payload count: a `Foo : (int, int)`
+      // payload registers as arity 2, and a `NoVal : unit` payload
+      // registers as arity 1. Both have surface spellings that don't
+      // match that count one-for-one — `NoVal()` parses as zero
+      // children, and `Pair((a, b))` parses as one Tuple child of two
+      // elements. Tolerate both rather than risk false positives:
+      //
+      //   - 0 children:        always accepted (nullary surface form
+      //                        for unit-payload variants).
+      //   - 1 Tuple child:     accepted if its Tuple width matches the
+      //                        flattened arity (parenthesized payload).
+      //   - N>0 children:      must equal the flattened arity exactly.
+      //
+      // Only flag the unambiguous mismatches; the rest hit the
+      // catch-all bind path and stay permissive.
+      if (p->name.valid() && p->n_children > 0) {
+        auto it = out_->union_variant_ref.find(p->name.id);
+        if (it != out_->union_variant_ref.end()) {
+          u32 arity = it->second.arity;
+          bool wrapped_tuple_match =
+              p->n_children == 1 && p->children[0] &&
+              p->children[0]->kind == PatKind::Tuple &&
+              p->children[0]->n_children == arity;
+          if (!wrapped_tuple_match && p->n_children != arity) {
+            diag_.error(p->range.begin,
+                        "constructor '{}' expects {} argument(s), got {}",
+                        interner_.str(p->name), arity, p->n_children);
+          }
+        }
+      }
+      for (u32 i = 0; i < p->n_children; i++)
+        bind_pattern(p->children[i], unknown());
+      break;
+    }
     case PatKind::BitsConcat:
       for (u32 i = 0; i < p->n_children; i++)
         bind_pattern(p->children[i], unknown());
