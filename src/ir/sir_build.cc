@@ -846,6 +846,94 @@ private:
   //     applied recursively.
   // This is what folds slice bounds like `result[(os * 2 - 1) .. os]`
   // inside sail-x86's exec_mul body into literal SIR slice indices.
+  // Decompose `e` into a (base expression, integer offset) pair such
+  // that `e == base + offset`. Chases let bindings transparently. The
+  // base may itself be a Call/Var/whatever — we just guarantee the
+  // offset is exactly the literal-int contribution under additions
+  // and subtractions. Used by `eval_const_diff` for the slice-width
+  // computation; not a general algebraic simplifier.
+  void split_offset(Expr *e, Expr **base, i64 *offset) {
+    *offset = 0;
+    Expr *cur = e;
+    // Walk through chains of `Call(+/-, lhs, IntLit)`, accumulating
+    // the offset and replacing `cur` with the non-literal half. Also
+    // chase let-bound Vars to their rhs so a let-bound name folds
+    // through naturally. Cap depth so a pathological expression can't
+    // loop forever.
+    for (int depth = 0; depth < 64; depth++) {
+      if (!cur)
+        break;
+      if (cur->kind == ExprKind::Var) {
+        auto it = local_let_rhs_.find(cur->name.id);
+        if (it == local_let_rhs_.end())
+          break;
+        cur = it->second;
+        continue;
+      }
+      if (cur->kind == ExprKind::Call && cur->n_children == 2) {
+        std::string_view op = interner_.str(cur->name);
+        if (op == "+" && cur->children[1] &&
+            cur->children[1]->kind == ExprKind::IntLit) {
+          *offset += cur->children[1]->int_val;
+          cur = cur->children[0];
+          continue;
+        }
+        if (op == "+" && cur->children[0] &&
+            cur->children[0]->kind == ExprKind::IntLit) {
+          *offset += cur->children[0]->int_val;
+          cur = cur->children[1];
+          continue;
+        }
+        if (op == "-" && cur->children[1] &&
+            cur->children[1]->kind == ExprKind::IntLit) {
+          *offset -= cur->children[1]->int_val;
+          cur = cur->children[0];
+          continue;
+        }
+      }
+      break;
+    }
+    *base = cur;
+  }
+
+  // Try to compute `lhs - rhs` at compile time. Two strategies:
+  //   1. Both sides eval_const_int_expr to literals → straight sub.
+  //   2. Decompose each as `base + offset` (chasing let bindings)
+  //      and, when the bases are structurally the same expression
+  //      (same Var, same field reference, etc.), return the offset
+  //      difference. This is the principled "what's the slice width
+  //      of `b[hi..lo]`" question — the width is `hi - lo + 1`
+  //      regardless of whether hi or lo are individually constant.
+  bool eval_const_diff(Expr *lhs, Expr *rhs, i64 *out) {
+    i64 a = 0, b = 0;
+    if (eval_const_int_expr(lhs, &a) && eval_const_int_expr(rhs, &b)) {
+      *out = a - b;
+      return true;
+    }
+    Expr *la = nullptr, *lb = nullptr;
+    i64 oa = 0, ob = 0;
+    split_offset(lhs, &la, &oa);
+    split_offset(rhs, &lb, &ob);
+    // Bases identical (same AST Var ID, or same pointer): the
+    // difference is exactly the offset diff.
+    auto same_base = [](Expr *x, Expr *y) {
+      if (x == y)
+        return true;
+      if (!x || !y)
+        return false;
+      if (x->kind != y->kind)
+        return false;
+      if (x->kind == ExprKind::Var)
+        return x->name.id == y->name.id;
+      return false;
+    };
+    if (same_base(la, lb)) {
+      *out = oa - ob;
+      return true;
+    }
+    return false;
+  }
+
   bool eval_const_int_expr(Expr *e, i64 *out) {
     if (!e)
       return false;
@@ -5366,63 +5454,20 @@ private:
           }
         }
       }
-      // Dynamic-offset slice with a compile-time-constant WIDTH:
-      // `b[lo+N..lo]` (or `b[N+lo..lo]`) where N is a literal int and
-      // lo is any runtime expression. Lower as `trunc((b >> lo),
-      // N+1)` so the result has the right fixed width and the runtime
-      // shift handles the offset. Without this, dynamic-offset slices
-      // returned the unsliced value and got truncated to bit 0 by the
-      // caller's expected width.
+      // Dynamic-offset slice with a compile-time-constant WIDTH.
+      // The slice `b[hi..lo]` has width `hi - lo + 1`. When the
+      // *difference* hi - lo folds to a literal — even if hi and lo
+      // individually don't — the result width is fixed and we can
+      // lower the slice as `trunc((b >> lo), width)`. eval_const_diff
+      // is the principled symbolic-difference helper that handles
+      // both the all-literal case and the `same_base + offset_diff`
+      // case (transparent through let bindings via local_let_rhs_).
       if (!ok && vt.k == SKind::FBits && e->idx_lo && e->idx_hi) {
-        // Try to detect `hi = lo + N` (or `N + lo`) and pull out N.
-        // Chase let-bound Vars back to their rhs first so the
-        // pattern detector sees the underlying arith — e.g. for
-        // `let hi = pos + 7; b[hi..pos]`, hi is a Var that resolves
-        // to `Call +(Var pos, IntLit 7)`.
-        Expr *lo_e = e->idx_hi;
-        Expr *hi_e = e->idx_lo;
-        auto chase_let = [&](Expr *x) {
-          while (x && x->kind == ExprKind::Var) {
-            auto it = local_let_rhs_.find(x->name.id);
-            if (it == local_let_rhs_.end())
-              break;
-            x = it->second;
-          }
-          return x;
-        };
-        Expr *hi_resolved = chase_let(hi_e);
-        Expr *lo_resolved = chase_let(lo_e);
-        i64 width_minus_1 = -1;
-        if (hi_resolved && hi_resolved->kind == ExprKind::Call &&
-            hi_resolved->n_children == 2) {
-          std::string_view op = interner_.str(hi_resolved->name);
-          if (op == "+") {
-            // Match (lo + N) or (N + lo).
-            auto same_expr = [](Expr *a, Expr *b) {
-              if (!a || !b)
-                return false;
-              if (a->kind != b->kind)
-                return false;
-              if (a->kind == ExprKind::Var)
-                return a->name.id == b->name.id;
-              if (a->kind == ExprKind::IntLit)
-                return a->int_val == b->int_val;
-              return false;
-            };
-            if (hi_resolved->children[1] &&
-                hi_resolved->children[1]->kind == ExprKind::IntLit &&
-                same_expr(hi_resolved->children[0], lo_resolved)) {
-              width_minus_1 = hi_resolved->children[1]->int_val;
-            } else if (hi_resolved->children[0] &&
-                       hi_resolved->children[0]->kind == ExprKind::IntLit &&
-                       same_expr(hi_resolved->children[1], lo_resolved)) {
-              width_minus_1 = hi_resolved->children[0]->int_val;
-            }
-          }
-        }
-        if (width_minus_1 >= 0 && width_minus_1 < i64(vt.width)) {
+        i64 width_minus_1 = 0;
+        if (eval_const_diff(e->idx_lo, e->idx_hi, &width_minus_1) &&
+            width_minus_1 >= 0 && width_minus_1 < i64(vt.width)) {
           u32 w = u32(width_minus_1) + 1;
-          ValueId off = lower_expr(lo_e);
+          ValueId off = lower_expr(e->idx_hi);
           ValueId shamt = coerce(off, vt);
           ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});
           if (vt.width > w)
