@@ -14,3 +14,4 @@ function main() -> unit = ()
 
 // EXPECT-ERROR:
 // sema_duplicate_bitfield.sail:9:1: error: redefinition of bitfield 'Reg'
+// sema_duplicate_bitfield.sail:6:1: note: previously defined here

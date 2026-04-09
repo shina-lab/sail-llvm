@@ -12,3 +12,4 @@ function main() -> unit = ()
 
 // EXPECT-ERROR:
 // sema_duplicate_struct.sail:9:1: error: redefinition of struct 'Point'
+// sema_duplicate_struct.sail:8:1: note: previously defined here

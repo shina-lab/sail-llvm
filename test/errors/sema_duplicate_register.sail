@@ -10,3 +10,4 @@ function main() -> unit = ()
 
 // EXPECT-ERROR:
 // sema_duplicate_register.sail:7:1: error: redefinition of register 'r'
+// sema_duplicate_register.sail:6:1: note: previously defined here

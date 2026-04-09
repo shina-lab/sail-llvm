@@ -9,3 +9,4 @@ function foo() = 2
 
 // EXPECT-ERROR:
 // sema_duplicate_function.sail:8:1: error: redefinition of function 'foo'
+// sema_duplicate_function.sail:7:1: note: previously defined here

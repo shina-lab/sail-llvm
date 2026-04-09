@@ -10,3 +10,4 @@ function main() -> unit = ()
 
 // EXPECT-ERROR:
 // sema_duplicate_type_alias.sail:7:1: error: redefinition of type 'Word'
+// sema_duplicate_type_alias.sail:6:1: note: previously defined here

@@ -10,3 +10,4 @@ function main() -> unit = print_int(answer)
 
 // EXPECT-ERROR:
 // sema_duplicate_let.sail:7:1: error: redefinition of let 'answer'
+// sema_duplicate_let.sail:6:1: note: previously defined here

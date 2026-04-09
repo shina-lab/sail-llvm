@@ -336,14 +336,17 @@ public:
     // collisions across decls are unambiguously typos. Enums and
     // unions are deliberately *not* deduped here — both have
     // scattered/clause forms that legitimately re-open the same name.
-    std::unordered_set<u32> seen_struct_names;
+    std::unordered_map<u32, SourceLoc> seen_struct_locs;
     for (const File &f : files) {
       for (u32 i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
         if (d->kind == DeclKind::StructDef && d->name.valid()) {
-          if (!seen_struct_names.insert(d->name.id).second) {
+          auto [it, inserted] =
+              seen_struct_locs.try_emplace(d->name.id, d->loc);
+          if (!inserted) {
             diag_.error(d->loc, "redefinition of struct '{}'",
-                        interner_.str(d->name));
+                        interner_.str(d->name))
+                .note(it->second, "previously defined here");
             continue;
           }
         }
@@ -673,14 +676,19 @@ private:
   // would be technically wrong in Sail but is fine for permissive
   // resolution at this stage.
   std::unordered_set<u32> type_names_;
-  // Names of non-clause FunDefs we've already seen during pass 1b.
-  // Used to reject a second body for the same function. Clauses are
-  // intentionally not tracked here — they're folded together by the
-  // merge_clauses pass below and may legitimately appear repeatedly.
-  std::unordered_set<u32> nonclause_funcs_;
-  // Top-level let names. Separate from out_->globals because that map
-  // is shared with functions, val specs, registers, and builtins.
-  std::unordered_set<u32> top_lets_;
+  // First-seen source locs per dedup namespace. Each map is `name id
+  // -> SourceLoc of the first occurrence`. The presence of a key both
+  // satisfies the "have I seen this name?" check AND lets the
+  // diagnostic for the second occurrence attach a "previously defined
+  // here" note pointing at the original. Five separate maps because
+  // Sail keeps functions / lets / registers / type aliases / bitfields
+  // in distinct namespaces (e.g. `val foo` followed by `function foo`
+  // is fine; `function foo` followed by `function foo` is not).
+  std::unordered_map<u32, SourceLoc> nonclause_func_locs_;
+  std::unordered_map<u32, SourceLoc> top_let_locs_;
+  std::unordered_map<u32, SourceLoc> register_locs_;
+  std::unordered_map<u32, SourceLoc> type_alias_locs_;
+  std::unordered_map<u32, SourceLoc> bitfield_locs_;
   // Counter for the Call arity check: bumped while walking the LHS of
   // an Assign so setter-shorthand calls (`f(args) = v` ⇒ `f(args, v)`)
   // don't get flagged as one arg short. Use a counter rather than a
@@ -943,9 +951,12 @@ private:
       // is the bug. Tracked here on a name set rather than reading
       // out_->functions because the latter mixes clauses and non-clauses.
       if (!fd->is_clause && fd->name.valid()) {
-        if (!nonclause_funcs_.insert(fd->name.id).second) {
+        auto [it, inserted] =
+            nonclause_func_locs_.try_emplace(fd->name.id, d->loc);
+        if (!inserted) {
           diag_.error(d->loc, "redefinition of function '{}'",
-                      interner_.str(fd->name));
+                      interner_.str(fd->name))
+              .note(it->second, "previously defined here");
           break;
         }
       }
@@ -975,9 +986,15 @@ private:
       // top-level `let x = ...` would silently overwrite the first
       // entry in let_const_value / let_const_width and any inlined
       // reference downstream would resolve to the wrong value.
-      if (d->name.valid() && !top_lets_.insert(d->name.id).second) {
-        diag_.error(d->loc, "redefinition of let '{}'", interner_.str(d->name));
-        break;
+      if (d->name.valid()) {
+        auto [it, inserted] =
+            top_let_locs_.try_emplace(d->name.id, d->loc);
+        if (!inserted) {
+          diag_.error(d->loc, "redefinition of let '{}'",
+                      interner_.str(d->name))
+              .note(it->second, "previously defined here");
+          break;
+        }
       }
       Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
       out_->globals[d->name.id] = ty;
@@ -1000,10 +1017,15 @@ private:
       // A second `type X = ...` would silently overwrite the first
       // alias body, and any later use of `X` would resolve to whichever
       // body the user didn't expect. Reject the duplicate.
-      if (d->name.valid() && out_->type_aliases.contains(d->name.id)) {
-        diag_.error(d->loc, "redefinition of type '{}'",
-                    interner_.str(d->name));
-        break;
+      if (d->name.valid()) {
+        auto [it, inserted] =
+            type_alias_locs_.try_emplace(d->name.id, d->loc);
+        if (!inserted) {
+          diag_.error(d->loc, "redefinition of type '{}'",
+                      interner_.str(d->name))
+              .note(it->second, "previously defined here");
+          break;
+        }
       }
       type_names_.insert(d->name.id);
       out_->globals[d->name.id] = unknown();
@@ -1105,10 +1127,15 @@ private:
       // A second `register r : T` would silently overwrite the first
       // entry in out_->registers and out_->globals, and append a stale
       // initializer to register_init. Reject the duplicate up front.
-      if (d->name.valid() && out_->registers.contains(d->name.id)) {
-        diag_.error(d->loc, "redefinition of register '{}'",
-                    interner_.str(d->name));
-        break;
+      if (d->name.valid()) {
+        auto [it, inserted] =
+            register_locs_.try_emplace(d->name.id, d->loc);
+        if (!inserted) {
+          diag_.error(d->loc, "redefinition of register '{}'",
+                      interner_.str(d->name))
+              .note(it->second, "previously defined here");
+          break;
+        }
       }
       Type *rt = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
       out_->globals[d->name.id] = rt;
@@ -1138,10 +1165,15 @@ private:
       // annotations like `r : Reg` lower to a fixed-width FBits.
       // Also register Mk_<name> as a synthetic constructor and
       // remember the field bit ranges.
-      if (d->name.valid() && out_->bitfields.contains(d->name.id)) {
-        diag_.error(d->loc, "redefinition of bitfield '{}'",
-                    interner_.str(d->name));
-        break;
+      if (d->name.valid()) {
+        auto [it, inserted] =
+            bitfield_locs_.try_emplace(d->name.id, d->loc);
+        if (!inserted) {
+          diag_.error(d->loc, "redefinition of bitfield '{}'",
+                      interner_.str(d->name))
+              .note(it->second, "previously defined here");
+          break;
+        }
       }
       type_names_.insert(d->name.id);
       ElaboratedProgram::BitfieldInfo bi;
