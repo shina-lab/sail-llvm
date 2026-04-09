@@ -61,10 +61,26 @@ void __mem_write_crossing(int64_t addr, int64_t nbits, int64_t data) {
   __write_mem(addr, nbits, data);
 }
 
-/* ---- TLB (no-op stubs) -------------------------------------------- */
+/* ---- TLB (no-op stubs) --------------------------------------------
+ *
+ * Sail signature is `__tlb_lookup : (qword, bool) -> option(qword)`,
+ * which lowers to a `{i64 tag, [8 x i8] payload}` struct return at
+ * the LLVM level. A void C function would leave the caller-saved
+ * registers holding garbage that the IR interprets as the union —
+ * sometimes hitting tag 0 (Some) and propagating a garbage payload
+ * as a "cached" page-walked address. Always return None (tag = 1)
+ * here so the page walker actually runs.
+ *
+ * The IR's caller passes the result slot via a hidden sret pointer
+ * in rdi (LLVM's struct-return ABI for `{i64, [8 x i8]}`), so the
+ * C signature has to take it as the first explicit argument. */
+struct sail_option_qword { int64_t tag; uint8_t payload[8]; };
 
-void __tlb_lookup(int64_t linear, bool is_write) {
+void __tlb_lookup(struct sail_option_qword *result,
+                  int64_t linear, bool is_write) {
   (void)linear; (void)is_write;
+  result->tag = 1; /* None */
+  memset(result->payload, 0, sizeof result->payload);
 }
 void __tlb_insert(int64_t linear, int64_t paddr, bool is_write) {
   (void)linear; (void)paddr; (void)is_write;
