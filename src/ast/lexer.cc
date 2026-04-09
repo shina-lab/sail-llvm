@@ -237,6 +237,16 @@ const char *tok_kind_str(TokKind k) {
 
 namespace {
 
+// `std::isalpha` and friends take an int and behave undefinedly when
+// passed a `char` whose top bit is set; the standard wrapper is to
+// cast to `unsigned char` first. These thin helpers do the cast in
+// one place so the lexer's predicate lambdas read in terms of the
+// character itself.
+bool is_alpha(char c) { return std::isalpha(static_cast<unsigned char>(c)); }
+bool is_alnum(char c) { return std::isalnum(static_cast<unsigned char>(c)); }
+bool is_digit(char c) { return std::isdigit(static_cast<unsigned char>(c)); }
+bool is_xdigit(char c) { return std::isxdigit(static_cast<unsigned char>(c)); }
+
 struct KwEntry {
   std::string_view name;
   TokKind kind;
@@ -418,11 +428,10 @@ private:
   void lex_one() {
     char c = src_[cur_];
     // Identifier / keyword.
-    if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
+    if (is_alpha(c) || c == '_') {
       cur_++;
       consume_while([](char d) {
-        return std::isalnum(static_cast<unsigned char>(d)) || d == '_' ||
-               d == '\'' || d == '#' || d == '?';
+        return is_alnum(d) || d == '_' || d == '\'' || d == '#' || d == '?';
       });
       std::string_view name = current_lexeme();
       if (name == "_") {
@@ -440,27 +449,21 @@ private:
     // Type variable: 'name
     if (c == '\'') {
       cur_++;
-      consume_while([](char d) {
-        return std::isalnum(static_cast<unsigned char>(d)) || d == '_';
-      });
+      consume_while([](char d) { return is_alnum(d) || d == '_'; });
       emit(TokKind::TypeVar, interner_.intern(current_lexeme()));
       return;
     }
     // Numeric literal.
-    if (std::isdigit(static_cast<unsigned char>(c))) {
+    if (is_digit(c)) {
       // Hex/bin literals start with 0x / 0b → BitsLit-style.
       if (c == '0' && (peek(1) == 'x' || peek(1) == 'X' || peek(1) == 'b' ||
                        peek(1) == 'B')) {
         cur_ += 2;
-        consume_while([](char d) {
-          return std::isxdigit(static_cast<unsigned char>(d)) || d == '_';
-        });
+        consume_while([](char d) { return is_xdigit(d) || d == '_'; });
         emit(TokKind::BitsLit, interner_.intern(current_lexeme()));
         return;
       }
-      consume_while([](char d) {
-        return std::isdigit(static_cast<unsigned char>(d)) || d == '_';
-      });
+      consume_while([](char d) { return is_digit(d) || d == '_'; });
       emit(TokKind::IntLit, interner_.intern(current_lexeme()));
       return;
     }
@@ -509,9 +512,7 @@ private:
     // $-directives.
     if (c == '$') {
       cur_++;
-      consume_while([](char d) {
-        return std::isalnum(static_cast<unsigned char>(d)) || d == '_';
-      });
+      consume_while([](char d) { return is_alnum(d) || d == '_'; });
       std::string_view name = current_lexeme();
       if (name == "$include")
         emit(TokKind::HashInclude);
