@@ -1192,17 +1192,13 @@ private:
       t = bits_t(0);
       break;
     case ExprKind::Var: {
-      auto it = locals_.find(e->name.id);
-      if (it != locals_.end()) {
+      // Permissive: an unresolved name stays Unknown — real resolution
+      // comes in Phase 3.
+      if (auto it = locals_.find(e->name.id); it != locals_.end())
         t = it->second;
-      } else {
-        auto git = out_->globals.find(e->name.id);
-        if (git != out_->globals.end()) {
-          t = git->second;
-        } else {
-          // Permissive: warn, don't fail. Real resolution comes in Phase 3.
-        }
-      }
+      else if (auto git = out_->globals.find(e->name.id);
+               git != out_->globals.end())
+        t = git->second;
       break;
     }
     case ExprKind::Block: {
