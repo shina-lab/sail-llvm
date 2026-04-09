@@ -1290,6 +1290,18 @@ private:
   }
 
   std::vector<SType> expected_ty_stack_;
+
+  // If `ty` is Unit and the topmost expected type is non-Unit, return
+  // the expected type instead. Used by Try / Match / If result-type
+  // inference where sema may not have annotated the surrounding
+  // expression but the caller has pushed a meaningful expected type.
+  SType refine_with_expected(SType ty) const {
+    if (ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
+        expected_ty_stack_.back().k != SKind::Unit) {
+      return expected_ty_stack_.back();
+    }
+    return ty;
+  }
   // If the function currently being lowered is the body of one of
   // an operator overload's alternatives, this stores the overload
   // name id so the binop dispatch knows to keep the built-in
@@ -4819,11 +4831,7 @@ private:
       // mem2reg phis it later. The result type comes from sema's
       // widest-of-arms annotation; falls back to expected_ty_stack_
       // below when sema couldn't compute it.
-      SType result_ty = sema_ty(e);
-      if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
-          expected_ty_stack_.back().k != SKind::Unit) {
-        result_ty = expected_ty_stack_.back();
-      }
+      SType result_ty = refine_with_expected(sema_ty(e));
       ValueId result_slot = kInvalidValue;
       if (result_ty.k != SKind::Unit)
         result_slot = emit_alloca(result_ty);
@@ -5057,10 +5065,7 @@ private:
           !tuple_has_default(expected_ty_stack_.back())) {
         result_ty = expected_ty_stack_.back();
       }
-      if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
-          expected_ty_stack_.back().k != SKind::Unit) {
-        result_ty = expected_ty_stack_.back();
-      }
+      result_ty = refine_with_expected(result_ty);
       ValueId scrut = lower_expr(e->body);
       SType scrut_ty = value_ty_for(scrut);
       ValueId slot = kInvalidValue;
@@ -5191,10 +5196,7 @@ private:
         if (est.k == SKind::FBits && est.width > result_ty.width)
           result_ty = est;
       }
-      if (result_ty.k == SKind::Unit && !expected_ty_stack_.empty() &&
-          expected_ty_stack_.back().k != SKind::Unit) {
-        result_ty = expected_ty_stack_.back();
-      }
+      result_ty = refine_with_expected(result_ty);
       ValueId slot = kInvalidValue;
       if (result_ty.k != SKind::Unit)
         slot = emit_alloca(result_ty);
