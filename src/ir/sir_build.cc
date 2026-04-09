@@ -4858,9 +4858,8 @@ private:
 
 } // namespace
 
-void build_sir(const std::vector<File> &files, const ElaboratedProgram &prog,
-               Interner &interner, DiagEngine &diag, SModule *out) {
-  (void)files;
+void build_sir(const ElaboratedProgram &prog, Interner &interner,
+               DiagEngine &diag, SModule *out) {
   Builder b(prog, interner, diag, out);
   b.build();
 }

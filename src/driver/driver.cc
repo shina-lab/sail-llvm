@@ -208,7 +208,7 @@ int run_driver(const DriverOptions &opts) {
 
   // ---- Build SIR ----
   SModule module;
-  build_sir(files, prog, interner, diag, &module);
+  build_sir(prog, interner, diag, &module);
   if (report_if_errors(diag))
     return 1;
 
