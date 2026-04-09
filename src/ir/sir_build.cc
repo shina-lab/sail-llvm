@@ -507,34 +507,17 @@ private:
     }
     case ExprKind::Cast: {
       // `(e : ty)` — the target type is in `body->ty` (a TypeNode).
-      // For the common Bits cast we read the literal width directly
-      // so a clause body shaped `(0b0001 : bits(4)) @ rd @ imm` can
-      // carry an FBits 4 type for the literal even when sema didn't
-      // annotate the inner expression.
+      // For the common Bits / Bool / Int casts the helper reads the
+      // annotation directly, so a clause body shaped `(0b0001 : bits(4))
+      // @ rd @ imm` can carry an FBits 4 type for the literal even when
+      // sema didn't annotate the inner expression. Anything the helper
+      // can't model collapses to Unit and we fall back to inferring the
+      // inner expression's type.
       if (body->ty) {
-        switch (body->ty->kind) {
-        case TypeNodeKind::Bits: {
-          i64 w = 0;
-          if (body->ty->bits_width > 0)
-            w = body->ty->bits_width;
-          else if (body->ty->width_nexp)
-            (void)eval_nexp(body->ty->width_nexp, &w);
-          if (w > 0 && w <= 4096)
-            return st(SKind::FBits, u32(w));
-          break;
-        }
-        case TypeNodeKind::Bool:
-          return st(SKind::Bool);
-        case TypeNodeKind::Int:
-        case TypeNodeKind::Atom:
-        case TypeNodeKind::Range:
-        case TypeNodeKind::IntLit:
-          return st(SKind::FInt, 64);
-        default:
-          break;
-        }
+        SType ty = sty_from_typenode_or_unit(body->ty);
+        if (ty.k != SKind::Unit)
+          return ty;
       }
-      // Fall back to inferring the inner expression's type.
       return infer_body_return_type(body->value, params, fd, depth + 1);
     }
     case ExprKind::Tuple: {
