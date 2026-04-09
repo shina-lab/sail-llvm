@@ -4914,18 +4914,36 @@ private:
     }
     case ExprKind::StructLit: {
       // Identify the struct so we can lay fields out in declaration
-      // order. Prefer sema's elaborated `e->type` (which already
-      // does the field-set lookup), then the surrounding expected
-      // type, then fall back to a fresh field-set walk.
+      // order. Prefer the surrounding expected type (it carries the
+      // most precise call-site information), then sema's elaborated
+      // `e->type`, then fall back to a fresh field-set walk. Sema's
+      // StructLit case picks the FIRST matching struct from its
+      // unordered_map iteration, so when two distinct structs share
+      // the same field name set (e.g. `struct OneOuter = { mid :
+      // OneInner }` and `struct DeepOuter = { mid : Mid3 }`) sema
+      // can pick the wrong one. The expected_ty_stack_ entry pushed
+      // by the surrounding call/let resolves the ambiguity to the
+      // type the context actually wants.
       u32 struct_id = 0;
-      if (e->type) {
+      if (!expected_ty_stack_.empty() &&
+          expected_ty_stack_.back().k == SKind::Tuple &&
+          expected_ty_stack_.back().struct_name_id != 0) {
+        u32 cand = expected_ty_stack_.back().struct_name_id;
+        if (const StructInfo *cs = struct_info(cand);
+            cs && cs->field_names.size() == e->n_fields) {
+          bool all_in =
+              std::all_of(e->fields, e->fields + e->n_fields,
+                          [&](const StructFieldInit &f) {
+                            return cs->field_index.contains(f.name.id);
+                          });
+          if (all_in)
+            struct_id = cand;
+        }
+      }
+      if (!struct_id && e->type) {
         const Type *eat = static_cast<const Type *>(e->type);
         if (eat->kind == TypeKind::Tuple && eat->struct_name_id != 0)
           struct_id = eat->struct_name_id;
-      }
-      if (!struct_id && !expected_ty_stack_.empty() &&
-          expected_ty_stack_.back().k == SKind::Tuple) {
-        struct_id = expected_ty_stack_.back().struct_name_id;
       }
       const StructInfo *si = struct_id ? struct_info(struct_id) : nullptr;
       // Fallback: identify the struct by its field set. Sema usually

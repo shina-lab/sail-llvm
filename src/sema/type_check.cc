@@ -976,8 +976,7 @@ private:
       // entry in let_const_value / let_const_width and any inlined
       // reference downstream would resolve to the wrong value.
       if (d->name.valid() && !top_lets_.insert(d->name.id).second) {
-        diag_.error(d->loc, "redefinition of let '{}'",
-                    interner_.str(d->name));
+        diag_.error(d->loc, "redefinition of let '{}'", interner_.str(d->name));
         break;
       }
       Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
@@ -1165,8 +1164,7 @@ private:
           continue;
         }
         if (hi < lo) {
-          diag_.error(d->loc,
-                      "bitfield field '{}' has hi ({}) < lo ({})",
+          diag_.error(d->loc, "bitfield field '{}' has hi ({}) < lo ({})",
                       interner_.str(fname), hi, lo);
           continue;
         }
@@ -1212,12 +1210,18 @@ private:
     // Sail represents `(A, B) -> C` as `Fn{Tuple{A,B}}` — i.e. one
     // tuple child — but the source FunDef has two separate params.
     // When that's the case, unwrap the tuple so each param binds to
-    // its element type rather than the whole tuple.
+    // its element type rather than the whole tuple. SKIP the unwrap
+    // when the single tuple child is a *named struct* (struct_name_id
+    // != 0): a one-arg function `f(o : Outer)` where Outer happens
+    // to have arity == fd->n_params shouldn't unwrap Outer down to
+    // its first field (silently rebinding `o` to the inner type and
+    // breaking `o.field` lookups).
     Type *const *pt_list = nullptr;
     u32 n_pt = 0;
     if (fn && fn->kind == TypeKind::Fn) {
       if (fn->n_children == 1 && fn->children[0] &&
           fn->children[0]->kind == TypeKind::Tuple &&
+          fn->children[0]->struct_name_id == 0 &&
           fn->children[0]->n_children == fd->n_params) {
         pt_list = fn->children[0]->children;
         n_pt = fn->children[0]->n_children;
