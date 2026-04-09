@@ -452,6 +452,54 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "\n";
   }
 
+  // Sail record types — emitted before tagged unions because
+  // union variant payloads reference struct types by value.
+  if (!mod.struct_info.empty()) {
+    os << "// Sail record types referenced from this model.\n";
+    auto referenced_struct_ids = [&](const std::vector<SModule::StructFieldInfo>
+                                         &fields,
+                                     std::vector<u32> *out_ids) {
+      for (const auto &f : fields) {
+        const SType *cur = &f.type;
+        while (cur->k == SKind::Vector && cur->n_elems && cur->elems)
+          cur = &cur->elems[0];
+        if (cur->k == SKind::Tuple && cur->struct_name_id != 0 &&
+            mod.struct_info.count(cur->struct_name_id))
+          out_ids->push_back(cur->struct_name_id);
+      }
+    };
+    std::unordered_map<u32, int> state;
+    std::vector<u32> emit_order;
+    std::function<void(u32)> visit = [&](u32 id) {
+      auto it = state.find(id);
+      if (it != state.end() && it->second == 2) return;
+      if (it != state.end() && it->second == 1) return;
+      state[id] = 1;
+      auto fit = mod.struct_info.find(id);
+      if (fit != mod.struct_info.end()) {
+        std::vector<u32> deps;
+        referenced_struct_ids(fit->second, &deps);
+        for (u32 d : deps) visit(d);
+      }
+      state[id] = 2;
+      emit_order.push_back(id);
+    };
+    for (const auto &kv : mod.struct_info) visit(kv.first);
+    for (u32 id : emit_order) {
+      auto it = mod.struct_info.find(id);
+      if (it == mod.struct_info.end()) continue;
+      os << "struct " << struct_cpp_name(interner.str(Symbol{id})) << " {\n";
+      for (const auto &f : it->second)
+        os << "  "
+           << render_field_decl(f.type, z_ident(interner.str(f.name)), &mod,
+                                &interner) << ";\n";
+      if (it->second.empty())
+        os << "  char __sail_struct_padding = 0;\n";
+      os << "};\n";
+    }
+    os << "\n";
+  }
+
   // Sail tagged unions — one C++ struct per entry in
   // mod.union_info, with the same `{ int64_t kind; uint8_t
   // payload[N]; }` layout LLVM uses for the .o's
@@ -484,81 +532,80 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         payload_sz = 1;
       os << "struct " << union_name << " {\n";
       os << "  int64_t kind;\n";
-      os << "  uint8_t __payload[" << payload_sz << "];\n";
-      os << "};\n";
-    }
-    os << "\n";
-  }
-
-  // Sail record types — one C++ struct per entry in
-  // mod.struct_info. Field types are rendered through the same
-  // cpp_type_for path the ModelState fields use, so a record
-  // referenced from a register slot lines up with the LLVM struct
-  // layout sailc baked into the .o. Emission order is topological
-  // (each struct's field-type dependencies come first) so a
-  // record `B { a : A }` lands after `A`.
-  if (!mod.struct_info.empty()) {
-    os << "// Sail record types referenced from this model.\n";
-
-    // For each struct, walk its field types and collect any other
-    // struct names referenced. Used as the dependency graph for
-    // the topological emission below.
-    auto referenced_struct_ids = [&](const std::vector<SModule::StructFieldInfo>
-                                         &fields,
-                                     std::vector<u32> *out_ids) {
-      for (const auto &f : fields) {
-        const SType *cur = &f.type;
-        while (cur->k == SKind::Vector && cur->n_elems && cur->elems)
-          cur = &cur->elems[0];
-        if (cur->k == SKind::Tuple && cur->struct_name_id != 0 &&
-            mod.struct_info.count(cur->struct_name_id))
-          out_ids->push_back(cur->struct_name_id);
+      // Named variant fields inside a `variants` union, matching
+      // OCaml Sail's convention so hand-written code can write
+      // `rop->variants.zSomezIbzK = ...`. Each variant's payload
+      // is typed as sail_bits_field<W> (for bits) or int64_t (for
+      // int/unit), ensuring the template overloads for CREATE_OF/
+      // KILL/COPY handle the calls. The `__payload` byte array
+      // is kept as a union member for raw access.
+      auto vnames_it = mod.union_variant_names.find(kv.first);
+      bool has_variants = vnames_it != mod.union_variant_names.end();
+      os << "  union {\n";
+      os << "    uint8_t __payload[" << payload_sz << "];\n";
+      if (has_variants) {
+        const auto &payloads = kv.second;
+        const auto &vnames = vnames_it->second;
+        for (size_t vi = 0; vi < vnames.size() && vi < payloads.size();
+             vi++) {
+          const auto &payload_tys = payloads[vi];
+          if (payload_tys.empty())
+            continue; // nullary variant (None) — no field needed
+          // For single-element payloads, emit the element directly.
+          // For multi-element, emit a struct.
+          std::string vfield_name = z_ident(interner.str(vnames[vi]));
+          // Also emit parameterized aliases (zSomezIbzK etc.)
+          if (payload_tys.size() == 1) {
+            const SType &pt = payload_tys[0];
+            std::string pty;
+            // Use sail_bits_field<W> for ALL scalar payloads so
+            // the template overloads for CREATE_OF/KILL/etc. apply.
+            // Hand-written code treats variant payloads as lbits
+            // regardless of the Sail-level type, because OCaml Sail
+            // uses lbits for all bitvector variant payloads.
+            u32 w = 64;
+            if (pt.k == SKind::FBits && pt.width > 0)
+              w = pt.width;
+            else if (pt.k == SKind::FInt)
+              w = 64;
+            else if (pt.k == SKind::Bool)
+              w = 8;
+            if (pt.k == SKind::FBits || pt.k == SKind::FInt ||
+                pt.k == SKind::Bool || pt.k == SKind::Unit) {
+              pty = "sail_bits_field<" + std::to_string(w) + ">";
+            } else {
+              std::string tmp;
+              if (cpp_type_for(pt, &mod, &interner, &tmp, nullptr))
+                pty = tmp;
+              else
+                pty = "uint8_t __v" + std::to_string(vi) +
+                      "[" + std::to_string(payload_sz) + "]";
+            }
+            os << "    " << pty << " " << vfield_name << ";\n";
+            // Parameterized aliases
+            for (const char *abbrev : {"b", "i"}) {
+              os << "    " << pty << " " << vfield_name << "zI"
+                 << abbrev << "zK;\n";
+            }
+          } else {
+            // Multi-element payload — emit as a struct.
+            os << "    struct {\n";
+            for (size_t ei = 0; ei < payload_tys.size(); ei++) {
+              std::string ety;
+              if (!cpp_type_for(payload_tys[ei], &mod, &interner, &ety,
+                                nullptr))
+                ety = "int64_t";
+              os << "      " << ety << " e" << ei << ";\n";
+            }
+            os << "    } " << vfield_name << ";\n";
+            for (const char *abbrev : {"b", "i"}) {
+              os << "    // " << vfield_name << "zI" << abbrev << "zK"
+                 << " = " << vfield_name << " (parameterized alias)\n";
+            }
+          }
+        }
       }
-    };
-
-    // Topological sort via DFS over `referenced_struct_ids`.
-    // `state[id] == 0` unvisited, 1 in-progress (cycle detect),
-    // 2 done. Cycles in Sail records are unusual but possible
-    // through indirection — fall back to the original map order
-    // for any cyclic component, since C++ forward declarations
-    // would let us emit them anyway as long as the field types
-    // aren't by-value.
-    std::unordered_map<u32, int> state;
-    std::vector<u32> emit_order;
-    std::function<void(u32)> visit = [&](u32 id) {
-      auto it = state.find(id);
-      if (it != state.end() && it->second == 2)
-        return;
-      if (it != state.end() && it->second == 1)
-        return; // cycle — caller emits whatever order
-      state[id] = 1;
-      auto fit = mod.struct_info.find(id);
-      if (fit != mod.struct_info.end()) {
-        std::vector<u32> deps;
-        referenced_struct_ids(fit->second, &deps);
-        for (u32 d : deps)
-          visit(d);
-      }
-      state[id] = 2;
-      emit_order.push_back(id);
-    };
-    for (const auto &kv : mod.struct_info)
-      visit(kv.first);
-
-    for (u32 id : emit_order) {
-      auto it = mod.struct_info.find(id);
-      if (it == mod.struct_info.end())
-        continue;
-      os << "struct " << struct_cpp_name(interner.str(Symbol{id})) << " {\n";
-      for (const auto &f : it->second) {
-        os << "  "
-           << render_field_decl(f.type, z_ident(interner.str(f.name)), &mod,
-                                &interner)
-           << ";\n";
-      }
-      if (it->second.empty()) {
-        os << "  char __sail_struct_padding = 0;\n";
-      }
+      os << "  } variants;\n";
       os << "};\n";
     }
     os << "\n";
