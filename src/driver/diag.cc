@@ -27,11 +27,11 @@ const ColorScheme &color_scheme() {
     if (!on)
       return ColorScheme{"", "", "", "", ""};
     return ColorScheme{
-        "\033[0m",   // reset
-        "\033[1m",   // bold
-        "\033[31m",  // red
-        "\033[36m",  // cyan
-        "\033[32m",  // green
+        "\033[0m",  // reset
+        "\033[1m",  // bold
+        "\033[31m", // red
+        "\033[36m", // cyan
+        "\033[32m", // green
     };
   }();
   return s;
@@ -140,10 +140,9 @@ static void print_header(const SourceManager &sm, SourceLoc loc,
   if (loc.valid()) {
     u32 line = 0, col = 0;
     sm.loc_to_line_col(loc, &line, &col);
-    std::fprintf(stderr, "%s%s:%u:%u:%s %s%s%s: %s%s%s\n",
-                 c.bold, sm.path(loc.file()).c_str(), line, col, c.reset,
-                 label_color, label, c.reset,
-                 c.bold, message.c_str(), c.reset);
+    std::fprintf(stderr, "%s%s:%u:%u:%s %s%s%s: %s%s%s\n", c.bold,
+                 sm.path(loc.file()).c_str(), line, col, c.reset, label_color,
+                 label, c.reset, c.bold, message.c_str(), c.reset);
   } else {
     std::fprintf(stderr, "%s%s%s: %s\n", label_color, label, c.reset,
                  message.c_str());
@@ -181,23 +180,18 @@ void DiagEngine::print_all() const {
     if (cap != 0 && shown >= cap)
       break;
     shown++;
-    print_header(*sm_, d.loc, "error", c.red, d.message);
-    if (d.loc.valid()) {
-      u32 line = 0, col = 0;
-      sm_->loc_to_line_col(d.loc, &line, &col);
-      print_source_snippet(*sm_, d.loc, col);
-    }
-    // Secondary spans. Same shape as the primary, labeled `note:`
-    // and colored cyan instead of red. Skipped (header-only) when
-    // the note has no valid loc.
-    for (const auto &n : d.notes) {
-      print_header(*sm_, n.loc, "note", c.cyan, n.message);
-      if (n.loc.valid()) {
+    auto emit = [&](SourceLoc loc, const char *label, const char *color,
+                    const std::string &msg) {
+      print_header(*sm_, loc, label, color, msg);
+      if (loc.valid()) {
         u32 line = 0, col = 0;
-        sm_->loc_to_line_col(n.loc, &line, &col);
-        print_source_snippet(*sm_, n.loc, col);
+        sm_->loc_to_line_col(loc, &line, &col);
+        print_source_snippet(*sm_, loc, col);
       }
-    }
+    };
+    emit(d.loc, "error", c.red, d.message);
+    for (const auto &n : d.notes)
+      emit(n.loc, "note", c.cyan, n.message);
   }
   if (diags_.size() > shown) {
     std::fprintf(stderr,
