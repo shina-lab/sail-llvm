@@ -2035,6 +2035,23 @@ private:
                     "let annotation says {} but value has type {}",
                     type_kind_name(ann), type_kind_name(vt));
       }
+      // A let pattern that's a bare literal (`let 5 = ...`) binds
+      // nothing and only succeeds when the value happens to equal
+      // the literal at runtime — i.e. it's a refutable pattern in
+      // an irrefutable position. Always a typo.
+      if (e->pat) {
+        switch (e->pat->kind) {
+        case PatKind::IntLit:
+        case PatKind::StringLit:
+        case PatKind::BoolLit:
+        case PatKind::BitsLit:
+          diag_.error(e->pat->range.begin,
+                      "let pattern is a literal — use a name or wildcard");
+          break;
+        default:
+          break;
+        }
+      }
       bind_pattern(e->pat, ann ? ann : vt);
       if (e->body)
         t = check_expr(e->body);
