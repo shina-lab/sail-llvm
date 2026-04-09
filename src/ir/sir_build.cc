@@ -5579,8 +5579,22 @@ private:
           return shifted;
         }
       }
-      if (!ok || vt.k != SKind::FBits)
+      if (!ok || vt.k != SKind::FBits) {
+        // We reached here for a bits slice whose width didn't reduce
+        // to a compile-time constant via eval_const_diff. Sail's
+        // type system would assign this slice a dependent type like
+        // `bits(j - i + 1)` where the width is symbolic in a runtime
+        // value; LLVM IR can only represent fixed-width integer
+        // types so a slice whose width isn't statically known has
+        // no honest lowering. Diagnose it instead of silently
+        // returning the unsliced base.
+        if (vt.k == SKind::FBits && e->idx_lo && e->idx_hi) {
+          diag_.error(e->range.begin,
+                      "bit slice width does not reduce to a compile-time "
+                      "constant");
+        }
         return v;
+      }
       return emit_bits_slice(v, vt, u32(lo), u32(hi - lo + 1));
     }
     case ExprKind::Match: {
