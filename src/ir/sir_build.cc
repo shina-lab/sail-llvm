@@ -1674,6 +1674,24 @@ private:
     return i.result;
   }
 
+  // Extract every field of a struct-typed value into parallel
+  // (vals, elem_tys) vectors, ready for the caller to override one
+  // or more slots and emit a new MakeTuple. Callers must have
+  // already validated `struct_ty.k == SKind::Tuple` and resolved
+  // `si` from struct_ty.struct_name_id.
+  void explode_struct_fields(ValueId v, SType struct_ty, const StructInfo &si,
+                             std::vector<ValueId> *vals,
+                             std::vector<SType> *elem_tys) {
+    vals->assign(si.field_names.size(), kInvalidValue);
+    elem_tys->reserve(si.field_names.size());
+    for (u32 i = 0; i < si.field_names.size(); i++) {
+      SType ety =
+          (i < struct_ty.n_elems) ? struct_ty.elems[i] : st(SKind::FInt, 64);
+      (*vals)[i] = emit_tuple_field(v, i, ety);
+      elem_tys->push_back(ety);
+    }
+  }
+
   // Update the value at `lhs` to `new_val`. lhs may be a Var (write
   // through register / mutable / immutable rebind) or a nested Field
   // chain rooted at a Var. Used by Field-LHS assignment lowering to
@@ -1713,14 +1731,9 @@ private:
       if (fi == si.field_index.end())
         return kInvalidValue;
       u32 fidx = fi->second;
-      std::vector<ValueId> vals(si.field_names.size(), kInvalidValue);
+      std::vector<ValueId> vals;
       std::vector<SType> elem_tys;
-      for (u32 i = 0; i < si.field_names.size(); i++) {
-        SType ety =
-            (i < parent_ty.n_elems) ? parent_ty.elems[i] : st(SKind::FInt, 64);
-        vals[i] = emit_tuple_field(parent_val, i, ety);
-        elem_tys.push_back(ety);
-      }
+      explode_struct_fields(parent_val, parent_ty, si, &vals, &elem_tys);
       vals[fidx] = coerce(new_val, elem_tys[fidx]);
       SType tt = out_->make_tuple_ty(elem_tys);
       tt.struct_name_id = parent_ty.struct_name_id;
@@ -4613,13 +4626,9 @@ private:
         return base;
       const StructInfo &si = *si_p;
       // Extract every field, override the named ones.
-      std::vector<ValueId> vals(si.field_names.size(), kInvalidValue);
+      std::vector<ValueId> vals;
       std::vector<SType> elem_tys;
-      for (u32 i = 0; i < si.field_names.size(); i++) {
-        SType ety = (i < bt.n_elems) ? bt.elems[i] : st(SKind::FInt, 64);
-        vals[i] = emit_tuple_field(base, i, ety);
-        elem_tys.push_back(ety);
-      }
+      explode_struct_fields(base, bt, si, &vals, &elem_tys);
       for (u32 i = 0; i < e->n_fields; i++) {
         auto fi = si.field_index.find(e->fields[i].name.id);
         if (fi == si.field_index.end())
