@@ -271,42 +271,32 @@ std::string render_field_decl(const SType &t, std::string_view name,
 // user-visible C++ identifier (struct field, class method).
 std::string z_ident(std::string_view raw) { return zencode(raw); }
 
-// OCaml Sail C++ convention: does this return type need an
-// out-pointer (`void` return + `<type> *rop` first param) instead
-// of returning by value? True for FInt and FBits(>64).
-bool ocaml_sail_needs_out_ptr(const SType &t) {
-  if (t.k == SKind::FInt)
-    return true;
-  if (t.k == SKind::FBits && t.width > 64)
-    return true;
-  return false;
+// OCaml Sail C++ convention helpers. These use the SailCppKind
+// classification (derived from the original Sail type, NOT the
+// monomorphized SIR type) to determine the C++ type and calling
+// convention that the OCaml Sail backend would use.
+
+bool ocaml_sail_needs_out_ptr(SModule::SailCppKind k) {
+  return k == SModule::SailCppKind::SailInt ||
+         k == SModule::SailCppKind::Lbits;
 }
 
-// OCaml Sail C++ convention: the parameter type string for a given
-// SIR type. Differs from sailc's native type mapping:
-//   FInt(64) → "sail_int" (passes as pointer via array decay)
-//   FBits(>64) → "lbits" (by value)
-//   everything else → same as sailc's native mapping
-std::string ocaml_sail_param_type(const SType &t) {
-  if (t.k == SKind::FInt)
-    return "sail_int";
-  if (t.k == SKind::FBits && t.width > 64)
-    return "lbits";
-  // Fall through to the native mapping for scalars.
-  std::string s;
-  if (cpp_type_for(t, nullptr, nullptr, &s))
-    return s;
+std::string ocaml_sail_cpp_type(SModule::SailCppKind k) {
+  switch (k) {
+  case SModule::SailCppKind::SailInt: return "sail_int";
+  case SModule::SailCppKind::Lbits:   return "lbits";
+  case SModule::SailCppKind::Fbits:   return "uint64_t";
+  case SModule::SailCppKind::Bool:    return "bool";
+  case SModule::SailCppKind::Unit:    return "unit";
+  case SModule::SailCppKind::Str:     return "sail_string";
+  default: return "int64_t";
+  }
+}
+
+std::string ocaml_sail_out_ptr_type(SModule::SailCppKind k) {
+  if (k == SModule::SailCppKind::SailInt) return "sail_int";
+  if (k == SModule::SailCppKind::Lbits) return "lbits";
   return "int64_t";
-}
-
-// OCaml Sail C++ convention: the out-pointer type for a return
-// value that needs one.
-std::string ocaml_sail_out_ptr_type(const SType &t) {
-  if (t.k == SKind::FInt)
-    return "sail_int";
-  if (t.k == SKind::FBits && t.width > 64)
-    return "lbits";
-  return "int64_t"; // shouldn't reach here
 }
 
 // Comma-glue helper.
@@ -695,6 +685,71 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   for (const auto &fn : mod.functions)
     emit_method_decl(interner.str(fn.name), fn.param_tys, fn.return_ty);
 
+  // Base-name overloads for specialized methods. When sailc
+  // monomorphizes a polymorphic function it emits a unique mangled
+  // name like `ztranslate_addrz4B64_i64` (where `z4` is the zencode
+  // of `$`, the specialization suffix delimiter). Hand-written
+  // extern code on the class calls the BASE name
+  // (`ztranslate_addr`), so we emit inline forwarding overloads
+  // under the base name that dispatch to the specialized method.
+  // C++ overload resolution picks the right specialization
+  // automatically based on parameter types.
+  {
+    // For each method, extract the base name (before the first
+    // `z4` zencode-of-$). Methods without `z4` already have
+    // their base name and don't need an alias.
+    const std::string spec_sep = "z4"; // zencode of '$'
+
+    // First pass: collect (base_name, param_type_key) pairs and
+    // detect collisions where two specializations share both the
+    // base name AND parameter types (differing only in return type).
+    // C++ can't overload on return type alone, so we skip aliases
+    // for those groups.
+    struct AliasEntry {
+      std::string full_name, ret_cpp, param_decl, arg_pass;
+    };
+    // key = base_name + ":" + param_type_key
+    std::unordered_map<std::string, std::vector<AliasEntry>> alias_groups;
+    for (const auto &fn : mod.functions) {
+      std::string full_name = z_ident(interner.str(fn.name));
+      auto pos = full_name.find(spec_sep);
+      if (pos == std::string::npos)
+        continue;
+      std::string base = full_name.substr(0, pos);
+      std::string ret_cpp;
+      if (!cpp_type_for(fn.return_ty, &mod, &interner, &ret_cpp,
+                        &anon_tuples))
+        continue;
+      bool ok = true;
+      std::string param_decl, arg_pass, param_key;
+      for (size_t i = 0; i < fn.param_tys.size(); i++) {
+        std::string pty;
+        if (!cpp_type_for(fn.param_tys[i], &mod, &interner, &pty,
+                          &anon_tuples)) { ok = false; break; }
+        if (i) { param_decl += ", "; arg_pass += ", "; param_key += ","; }
+        param_decl += pty + " a" + std::to_string(i);
+        arg_pass += "a" + std::to_string(i);
+        param_key += pty;
+      }
+      if (!ok) continue;
+      std::string group_key = base + ":" + param_key;
+      alias_groups[group_key].push_back(
+          {full_name, ret_cpp, param_decl, arg_pass});
+    }
+    // Emit only aliases where each (base, param_types) pair
+    // maps to exactly one specialization — C++ overload
+    // resolution can pick it unambiguously.
+    for (const auto &[key, entries] : alias_groups) {
+      if (entries.size() != 1)
+        continue; // return-type collision — skip
+      const auto &e = entries[0];
+      std::string base = key.substr(0, key.find(':'));
+      os << "  " << e.ret_cpp << " " << base << "(" << e.param_decl
+         << ") { return " << e.full_name << "(" << e.arg_pass << "); }\n";
+    }
+    os << "\n";
+  }
+
   // User-provided externs (hand-written member methods like
   // sail-x86's `Model::z__read_mem`). These are declared with
   // OCaml Sail's C++ type conventions (sail_int for Sail int,
@@ -703,18 +758,43 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   // modification. Only populated when --emit-cpp-wrapper mode
   // is active.
   for (const auto &ue : mod.user_externs) {
-    bool has_rop = ocaml_sail_needs_out_ptr(ue.ret);
-    std::string ret_cpp = has_rop ? "void" : ocaml_sail_param_type(ue.ret);
+    // Look up the original Sail-level type classification. If not
+    // found, fall back to SIR-based heuristics.
+    auto sig_it = mod.val_cpp_sigs.find(ue.name_id);
+
+    auto ret_kind = SModule::SailCppKind::Other;
+    std::vector<SModule::SailCppKind> param_kinds;
+    if (sig_it != mod.val_cpp_sigs.end()) {
+      ret_kind = sig_it->second.ret;
+      param_kinds = sig_it->second.params;
+    } else {
+      // Fallback: derive from SIR types.
+      ret_kind = (ue.ret.k == SKind::FInt) ? SModule::SailCppKind::SailInt
+               : (ue.ret.k == SKind::FBits && ue.ret.width > 64)
+                     ? SModule::SailCppKind::Lbits
+                     : SModule::SailCppKind::Fbits;
+      for (const auto &p : ue.params) {
+        param_kinds.push_back(
+            (p.k == SKind::FInt) ? SModule::SailCppKind::SailInt
+          : (p.k == SKind::FBits && p.width > 64)
+                ? SModule::SailCppKind::Lbits
+                : SModule::SailCppKind::Fbits);
+      }
+    }
+
+    bool has_rop = ocaml_sail_needs_out_ptr(ret_kind);
+    std::string ret_cpp =
+        has_rop ? "void" : ocaml_sail_cpp_type(ret_kind);
 
     os << "  " << ret_cpp << " " << z_ident(ue.raw_name) << "(";
     bool first = true;
     if (has_rop) {
-      os << ocaml_sail_out_ptr_type(ue.ret) << " *rop";
+      os << ocaml_sail_out_ptr_type(ret_kind) << " *rop";
       first = false;
     }
-    for (size_t i = 0; i < ue.params.size(); i++) {
+    for (size_t i = 0; i < param_kinds.size(); i++) {
       if (!first) os << ", ";
-      os << ocaml_sail_param_type(ue.params[i]) << " arg" << i;
+      os << ocaml_sail_cpp_type(param_kinds[i]) << " arg" << i;
       first = false;
     }
     os << ");\n";
@@ -962,57 +1042,76 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
                              &interner, &anon_tuples_w))
         continue;
 
+      // Look up the Sail-level type classification.
+      auto sig_it = mod.val_cpp_sigs.find(ue.name_id);
+
+      auto ret_kind = SModule::SailCppKind::Other;
+      std::vector<SModule::SailCppKind> param_kinds;
+      if (sig_it != mod.val_cpp_sigs.end()) {
+        ret_kind = sig_it->second.ret;
+        param_kinds = sig_it->second.params;
+      } else {
+        ret_kind = (ue.ret.k == SKind::FInt) ? SModule::SailCppKind::SailInt
+                 : (ue.ret.k == SKind::FBits && ue.ret.width > 64)
+                       ? SModule::SailCppKind::Lbits
+                       : SModule::SailCppKind::Fbits;
+        for (const auto &p : ue.params)
+          param_kinds.push_back(
+              (p.k == SKind::FInt) ? SModule::SailCppKind::SailInt
+            : (p.k == SKind::FBits && p.width > 64)
+                  ? SModule::SailCppKind::Lbits
+                  : SModule::SailCppKind::Fbits);
+      }
+
       std::string fwd = std::string("__sail_ue_") + zencode(ue.raw_name);
       std::string method = zencode(ue.raw_name);
-      bool has_rop = ocaml_sail_needs_out_ptr(ue.ret);
+      bool has_rop = ocaml_sail_needs_out_ptr(ret_kind);
 
-      // Declaration with asm label binding to .o symbol.
+      // Declaration with asm label.
       os << native_ret << " " << fwd << "(" << native_params
          << ") asm(\"" << ue.symbol << "\");\n";
-      // Definition: convert + call member method + convert back.
       os << native_ret << " " << fwd << "(" << native_params << ") {\n";
       os << "  auto *self = reinterpret_cast<" << class_ptr << ">(state);\n";
 
-      // Build the member-method call arguments.
+      // Build the member-method call arguments with type conversion.
       std::string method_args;
       if (has_rop) {
-        // Allocate out-buffer on the stack.
-        os << "  " << ocaml_sail_out_ptr_type(ue.ret) << " __rop = {};\n";
+        os << "  " << ocaml_sail_out_ptr_type(ret_kind) << " __rop = {};\n";
         method_args = "&__rop";
       }
-      for (size_t i = 0; i < ue.params.size(); i++) {
+      size_t n = std::min(ue.params.size(), param_kinds.size());
+      for (size_t i = 0; i < n; i++) {
         if (!method_args.empty())
           method_args += ", ";
-        const SType &pt = ue.params[i];
-        if (pt.k == SKind::FInt) {
-          // int64_t → sail_int: pass address of the stack arg.
+        auto pk = param_kinds[i];
+        if (pk == SModule::SailCppKind::SailInt) {
           method_args += "&arg" + std::to_string(i);
-        } else if (pt.k == SKind::FBits && pt.width > 64) {
-          // _BitInt(N) → lbits: wrap in inline struct.
+        } else if (pk == SModule::SailCppKind::Lbits) {
           std::string tmp = "__lb" + std::to_string(i);
           os << "  lbits " << tmp << " = {}; " << tmp << ".len = "
-             << pt.width << "; memcpy(" << tmp << ".bits, &arg"
-             << i << ", sizeof(arg" << i << "));\n";
+             << ue.params[i].width << "; memcpy(" << tmp
+             << ".bits, &arg" << i << ", sizeof(arg" << i << "));\n";
           method_args += tmp;
         } else {
           method_args += "arg" + std::to_string(i);
         }
       }
+      // Pass any remaining args not covered by param_kinds.
+      for (size_t i = n; i < ue.params.size(); i++) {
+        if (!method_args.empty()) method_args += ", ";
+        method_args += "arg" + std::to_string(i);
+      }
 
       os << "  ";
-      if (!has_rop && native_ret != "void" && native_ret != "unit") {
+      if (!has_rop && native_ret != "void" && native_ret != "unit")
         os << "return ";
-      }
       os << "self->" << method << "(" << method_args << ");\n";
 
-      // Extract result from out-pointer if needed.
       if (has_rop) {
-        if (ue.ret.k == SKind::FInt) {
+        if (ret_kind == SModule::SailCppKind::SailInt) {
           os << "  return __rop[0];\n";
-        } else if (ue.ret.k == SKind::FBits && ue.ret.width > 64) {
-          os << "  " << native_ret << " __ret = {};\n";
-          os << "  memcpy(&__ret, __rop.bits, sizeof(__ret));\n";
-          os << "  return __ret;\n";
+        } else if (ret_kind == SModule::SailCppKind::Lbits) {
+          os << "  return __rop.bits[0];\n";
         }
       } else if (native_ret == "unit") {
         os << "  return UNIT;\n";

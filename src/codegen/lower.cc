@@ -883,6 +883,7 @@ private:
       SModule::UserExtern ue;
       ue.symbol = callee;
       ue.raw_name = std::string(interner_.str(call.callee));
+      ue.name_id = call.callee.id;
       ue.params = param_tys;
       ue.ret = call.ty;
       module_.user_externs.push_back(std::move(ue));

@@ -195,6 +195,35 @@ struct SModule {
   // See StateLayout's docstring for the contract.
   StateLayout state_layout;
 
+  // OCaml Sail C++ type classification for a single value (param or
+  // return). Used by the wrapper emitter to generate method
+  // declarations that match the OCaml Sail C++ convention.
+  enum class SailCppKind : u8 {
+    SailInt,  // Sail `int` → C++ `sail_int` (pointer-passing)
+    Lbits,    // Sail `bits('n)` (polymorphic) or bits(>64) → `lbits`
+    Fbits,    // Sail `bits(N≤64)` → `uint64_t`
+    Bool,     // → `bool`
+    Unit,     // → `unit`
+    Str,      // → `sail_string`
+    Struct,   // named struct
+    Enum,     // named enum
+    Union,    // tagged union
+    Other,    // everything else
+  };
+
+  // Per-val-declaration OCaml Sail C++ type signature for functions
+  // whose body is NOT in the Sail source (user externs). Keyed by
+  // function name id. Populated by sir_build from `prog_.globals`
+  // for every `val` declaration that's not in `prog_.functions`.
+  // The wrapper emitter consults this to determine the exact OCaml
+  // Sail method signature (sail_int for ints, lbits for polymorphic
+  // bits, out-pointer for wide/polymorphic returns).
+  struct SailCppSig {
+    SailCppKind ret = SailCppKind::Other;
+    std::vector<SailCppKind> params;
+  };
+  std::unordered_map<u32, SailCppSig> val_cpp_sigs;
+
   // When true, the LLVM lowering pass prepends a ModelState*
   // parameter to every user-provided extern (the lazy-declared
   // callees from `val` declarations whose body lives outside
@@ -217,6 +246,7 @@ struct SModule {
   struct UserExtern {
     std::string symbol;       // sailc_mangle(name)
     std::string raw_name;     // interned Sail source name
+    u32 name_id = 0;          // Symbol id for val_cpp_sigs lookup
     std::vector<SType> params;
     SType ret;
   };

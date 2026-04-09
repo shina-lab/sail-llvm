@@ -305,6 +305,60 @@ public:
                          SType ret, const std::string &mangled) {
       build_specialization(fd, params, ret, mangled);
     });
+    // Pre-classify the OCaml Sail C++ type for every `val`
+    // declaration whose body isn't in the Sail source (user externs).
+    // This gives the wrapper emitter enough info to generate method
+    // declarations with the exact OCaml Sail calling convention
+    // (sail_int for ints, lbits for polymorphic bits, out-pointer
+    // for wide/polymorphic returns).
+    auto classify_sail_type = [](const Type *t) -> SModule::SailCppKind {
+      if (!t) return SModule::SailCppKind::Other;
+      switch (t->kind) {
+      case TypeKind::Int: return SModule::SailCppKind::SailInt;
+      case TypeKind::Bool: return SModule::SailCppKind::Bool;
+      case TypeKind::Unit: return SModule::SailCppKind::Unit;
+      case TypeKind::String: return SModule::SailCppKind::Str;
+      case TypeKind::Bits:
+        if (t->width == 0 || t->width > 64)
+          return SModule::SailCppKind::Lbits;
+        return SModule::SailCppKind::Fbits;
+      case TypeKind::Tuple:
+        if (t->struct_name_id) return SModule::SailCppKind::Struct;
+        return SModule::SailCppKind::Other;
+      case TypeKind::Union: return SModule::SailCppKind::Union;
+      default: return SModule::SailCppKind::Other;
+      }
+    };
+
+    // Collect a set of known Sail-defined function names so we can
+    // filter them out (they have bodies, they're not user externs).
+    std::unordered_set<u32> sail_fn_names;
+    for (FunDef *fd : prog_.functions)
+      sail_fn_names.insert(fd->name.id);
+
+    for (const auto &[name_id, fnt] : prog_.globals) {
+      if (sail_fn_names.count(name_id))
+        continue; // Sail-defined, not a user extern
+      if (!fnt || fnt->kind != TypeKind::Fn)
+        continue;
+      SModule::SailCppSig sig;
+      sig.ret = classify_sail_type(fnt->result);
+      // Sail function types pack params as children of a single
+      // Tuple wrapper (for multi-param functions) or as direct
+      // children (for single-param). Unwrap accordingly.
+      if (fnt->n_children == 1 && fnt->children[0] &&
+          fnt->children[0]->kind == TypeKind::Tuple &&
+          fnt->children[0]->struct_name_id == 0) {
+        const Type *tup = fnt->children[0];
+        for (u32 i = 0; i < tup->n_children; i++)
+          sig.params.push_back(classify_sail_type(tup->children[i]));
+      } else {
+        for (u32 i = 0; i < fnt->n_children; i++)
+          sig.params.push_back(classify_sail_type(fnt->children[i]));
+      }
+      out_->val_cpp_sigs[name_id] = std::move(sig);
+    }
+
     // Always emit `sail_register_init`. When no registers declared
     // an initializer the function is an empty unit-returning stub,
     // but the wrapper-emit pass downstream still wants the symbol
