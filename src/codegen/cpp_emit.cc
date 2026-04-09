@@ -1235,32 +1235,60 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
       os << native_ret << " " << fwd << "(" << native_params << ") {\n";
       os << "  auto *self = reinterpret_cast<" << class_ptr << ">(state);\n";
 
+      // Build method_args by walking val_cpp_sigs params and mapping
+      // each to the corresponding SIR arg from the .o. sailc may
+      // elide `unit` params (they carry no info), so val_cpp_sigs
+      // can have MORE params than the .o provides. Enum params need
+      // a cast from int64_t.
       std::string method_args;
       if (has_rop) {
         os << "  " << ocaml_sail_out_ptr_type(ret_kind, ret_name_id2, &interner) << " __rop = {};\n";
         method_args = "&__rop";
       }
-      size_t n = std::min(ue.params.size(), param_kinds.size());
-      for (size_t i = 0; i < n; i++) {
+      std::vector<u32> sail_param_name_ids;
+      if (sig_it != mod.val_cpp_sigs.end())
+        sail_param_name_ids = sig_it->second.param_name_ids;
+      size_t sir_idx = 0; // index into the .o's SIR params
+      for (size_t si = 0; si < param_kinds.size(); si++) {
         if (!method_args.empty())
           method_args += ", ";
-        auto pk = param_kinds[i];
-        if (pk == SModule::SailCppKind::SailInt) {
-          method_args += "&arg" + std::to_string(i);
-        } else if (pk == SModule::SailCppKind::Lbits) {
-          std::string tmp = "__lb" + std::to_string(i);
+        auto pk = param_kinds[si];
+        u32 pk_name = si < sail_param_name_ids.size()
+                          ? sail_param_name_ids[si] : 0;
+        if (pk == SModule::SailCppKind::Unit) {
+          // Unit params are elided from the .o's signature —
+          // synthesize UNIT.
+          method_args += "UNIT";
+        } else if (pk == SModule::SailCppKind::SailInt &&
+                   sir_idx < ue.params.size()) {
+          method_args += "&arg" + std::to_string(sir_idx++);
+        } else if (pk == SModule::SailCppKind::Lbits &&
+                   sir_idx < ue.params.size()) {
+          std::string tmp = "__lb" + std::to_string(sir_idx);
+          u32 w = ue.params[sir_idx].width;
+          if (w == 0) w = 64;
           os << "  lbits " << tmp << " = {}; " << tmp << ".len = "
-             << ue.params[i].width << "; memcpy(" << tmp
-             << ".bits, &arg" << i << ", sizeof(arg" << i << "));\n";
+             << w << "; memcpy(" << tmp << ".bits, &arg"
+             << sir_idx << ", sizeof(arg" << sir_idx << "));\n";
           method_args += tmp;
+          sir_idx++;
+        } else if (pk == SModule::SailCppKind::Enum &&
+                   sir_idx < ue.params.size()) {
+          std::string enum_name =
+              pk_name ? ("enum " + z_ident(interner.str(Symbol{pk_name})))
+                      : "int64_t";
+          method_args += "static_cast<" + enum_name + ">(arg" +
+                         std::to_string(sir_idx++) + ")";
+        } else if (sir_idx < ue.params.size()) {
+          method_args += "arg" + std::to_string(sir_idx++);
         } else {
-          method_args += "arg" + std::to_string(i);
+          method_args += "UNIT"; // fallback for unmatched
         }
       }
-      // Pass any remaining args not covered by param_kinds.
-      for (size_t i = n; i < ue.params.size(); i++) {
+      // Pass any remaining SIR args not covered by val_cpp_sigs.
+      for (; sir_idx < ue.params.size(); sir_idx++) {
         if (!method_args.empty()) method_args += ", ";
-        method_args += "arg" + std::to_string(i);
+        method_args += "arg" + std::to_string(sir_idx);
       }
 
       os << "  ";
@@ -1272,7 +1300,11 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
         if (ret_kind == SModule::SailCppKind::SailInt) {
           os << "  return __rop[0];\n";
         } else if (ret_kind == SModule::SailCppKind::Lbits) {
-          os << "  return __rop.bits[0];\n";
+          // For wide returns (> 64 bit), memcpy from the lbits buffer
+          // into the native return type. For ≤ 64 bit, bits[0] suffices.
+          os << "  " << native_ret << " __ret = {};\n";
+          os << "  memcpy(&__ret, __rop.bits, sizeof(__ret));\n";
+          os << "  return __ret;\n";
         }
       } else if (native_ret == "unit") {
         os << "  return UNIT;\n";
