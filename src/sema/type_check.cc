@@ -1994,11 +1994,12 @@ private:
         diag_.error(e->range.begin,
                     "'{}' has type {} and cannot be called",
                     interner_.str(e->name), type_name(fnt));
-      }
-      if (fnt && fnt->kind == TypeKind::Fn)
+        t = error_t();
+      } else if (fnt && fnt->kind == TypeKind::Fn) {
         t = fnt->result;
-      else
+      } else {
         t = unknown();
+      }
       break;
     }
     case ExprKind::Let: {
@@ -2174,6 +2175,7 @@ private:
             (base_t->kind != TypeKind::Tuple || base_t->struct_name_id == 0)) {
           diag_.error(e->range.begin,
                       "struct update used on a non-struct value");
+          t = error_t();
         }
       }
       // Walk every field value and remember its inferred type so the
@@ -2307,8 +2309,10 @@ private:
         if (hint)
           b.note(e->range.begin, "did you mean '{}'?",
                  interner_.str(Symbol{hint}));
+        t = error_t();
       }
-      t = ft ? ft : unknown();
+      if (!t || t->kind != TypeKind::Error)
+        t = ft ? ft : unknown();
       break;
     }
     case ExprKind::Index: {
