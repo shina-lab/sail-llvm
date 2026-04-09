@@ -208,10 +208,10 @@ void format_instr(std::string &out, const SInstr &i, const Interner &interner,
     out += std::format(" then={} else={}", i.int_val, i.int_val2);
     break;
   case IKind::TupleField:
-  case IKind::UnionGetField:
     out += std::format(" #{}", i.int_val);
-    if (i.k == IKind::UnionGetField)
-      out += std::format(".{}", i.int_val2);
+    break;
+  case IKind::UnionGetField:
+    out += std::format(" #{}.{}", i.int_val, i.int_val2);
     break;
   case IKind::UnionMake:
     out += std::format(" tag={}", i.int_val);
