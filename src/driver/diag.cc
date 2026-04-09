@@ -98,13 +98,29 @@ static void print_header(const SourceManager &sm, SourceLoc loc,
 // many were suppressed. The first N still show in full, with all
 // of their note spans, so the user has the most context for the
 // likely root cause.
-static constexpr size_t kErrorCap = 20;
+//
+// Default is 20; the SAIL_ERROR_CAP env var overrides it (set to
+// 0 to disable the cap entirely). Resolved once at first call to
+// print_all and cached.
+static size_t error_cap() {
+  static size_t cap = [] {
+    if (const char *env = std::getenv("SAIL_ERROR_CAP")) {
+      char *end = nullptr;
+      unsigned long v = std::strtoul(env, &end, 10);
+      if (end != env)
+        return size_t(v);
+    }
+    return size_t(20);
+  }();
+  return cap;
+}
 
 void DiagEngine::print_all() const {
   const ColorScheme &c = color_scheme();
+  size_t cap = error_cap();
   size_t shown = 0;
   for (const auto &d : diags_) {
-    if (shown >= kErrorCap)
+    if (cap != 0 && shown >= cap)
       break;
     shown++;
     print_header(*sm_, d.loc, "error", c.red, d.message);
