@@ -2625,20 +2625,15 @@ private:
     case PatKind::BitsLit: {
       if (!is_int_like(scrut_ty.k))
         return emit_const_int(0, 1);
-      Expr tmp{};
-      tmp.kind = ExprKind::BitsLit;
-      tmp.name = p->name;
-      ValueId k = lower_expr(&tmp);
+      BitsLitVal bl = parse_bits_literal(interner_.str(p->name));
+      ValueId k = emit_const_bits(i64(bl.value), bl.width ? bl.width : 1);
       return emit_bool_op(IKind::ICmpEq, scrut, k);
     }
     case PatKind::StringLit: {
       // Compare via runtime sail_string_eq.
       if (scrut_ty.k != SKind::Str)
         return emit_const_int(0, 1);
-      Expr tmp{};
-      tmp.kind = ExprKind::StringLit;
-      tmp.name = p->name;
-      ValueId k = lower_expr(&tmp);
+      ValueId k = emit_const_str(p->name);
       ValueId raw =
           emit_call("sail_string_eq", st(SKind::FInt, 32), {scrut, k});
       ValueId zero = emit_const_int(0, 32);
