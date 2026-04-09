@@ -2,6 +2,7 @@
 
 #include "codegen/mangle.h"
 
+#include <algorithm>
 #include <functional>
 #include <sstream>
 #include <string>
@@ -227,12 +228,11 @@ void register_anon_tuples(const SType &t, const SModule &mod,
                           const Interner &interner,
                           AnonTupleRegistry &registry) {
   if (t.k == SKind::Tuple && t.struct_name_id == 0 && t.n_elems > 0) {
-    bool all_ok = true;
-    for (u32 i = 0; i < t.n_elems; i++) {
-      std::string tmp;
-      if (!cpp_type_for(t.elems[i], &mod, &interner, &tmp, &registry))
-        all_ok = false;
-    }
+    bool all_ok =
+        std::all_of(t.elems, t.elems + t.n_elems, [&](const SType &e) {
+          std::string tmp;
+          return cpp_type_for(e, &mod, &interner, &tmp, &registry);
+        });
     if (all_ok)
       registry.ensure(t);
   }

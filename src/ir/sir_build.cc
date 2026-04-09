@@ -2107,14 +2107,9 @@ private:
       const StructInfo &cand = kv.second;
       if (cand.field_names.size() != n_fields)
         continue;
-      bool all_in = true;
-      for (u32 i = 0; i < n_fields; i++) {
-        if (!cand.field_index.contains(fields[i].name.id)) {
-          all_in = false;
-          break;
-        }
-      }
-      if (all_in) {
+      if (std::all_of(fields, fields + n_fields, [&](const StructFieldInit &f) {
+            return cand.field_index.contains(f.name.id);
+          })) {
         if (out_id)
           *out_id = kv.first;
         return &cand;
