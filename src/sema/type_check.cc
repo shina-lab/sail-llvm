@@ -326,9 +326,27 @@ public:
     // function signatures can resolve named types (struct fields, params)
     // even when they're declared later in the same file. Includes
     // RegisterDef so that registers are visible cross-file in pass 1b.
+    //
+    // We also detect duplicate struct declarations here rather than in
+    // register_decl, because pass 1a-redo below intentionally re-runs
+    // register_decl on every StructDef Decl and a name dedup inside
+    // register_decl would always trip on the second pass. Tracking the
+    // dedup at the call site keeps the redo loop oblivious. Structs
+    // can't be scattered (no `scattered struct` form), so name
+    // collisions across decls are unambiguously typos. Enums and
+    // unions are deliberately *not* deduped here — both have
+    // scattered/clause forms that legitimately re-open the same name.
+    std::unordered_set<u32> seen_struct_names;
     for (const File &f : files) {
       for (u32 i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
+        if (d->kind == DeclKind::StructDef && d->name.valid()) {
+          if (!seen_struct_names.insert(d->name.id).second) {
+            diag_.error(d->loc, "redefinition of struct '{}'",
+                        interner_.str(d->name));
+            continue;
+          }
+        }
         if (is_type_decl(d->kind))
           register_decl(d);
       }
