@@ -709,6 +709,9 @@ private:
   // don't get flagged as one arg short. Use a counter rather than a
   // bool so nested assigns DTRT.
   u32 in_assign_lhs_ = 0;
+  // Current function context for "in function 'X'" diagnostic notes.
+  Symbol current_fn_name_;
+  SourceLoc current_fn_loc_;
 
   void declare(const char *name, Type *ty) {
     Symbol s = interner_.intern(name);
@@ -1258,6 +1261,8 @@ private:
 
   void check_fundef(FunDef *fd) {
     locals_.clear();
+    current_fn_name_ = fd->name;
+    current_fn_loc_ = fd->body ? fd->body->range.begin : SourceLoc{};
     Type *fn = nullptr;
     auto it = out_->globals.find(fd->name.id);
     if (it != out_->globals.end())
@@ -1869,14 +1874,11 @@ private:
           resolved = true;
         }
       }
-      // Conservative typo detection: only flag the unresolved Var
-      // when there's a *close* match in locals or globals. The
-      // permissive resolver still has a long tail of legitimately
-      // unrecognized names — typevars like `'n`, bitfield field
-      // names used in `c[mode]` index syntax, etc. — and we'd
-      // rather stay silent on those than false-positive. But when
-      // a typo'd name is one or two edits away from a real local
-      // or global, the hint is the diagnostic worth printing.
+      // Flag every unresolved Var. All legitimately unresolved
+      // categories (typevars, overloads, bitfield fields) are marked
+      // `resolved` above, so anything still unresolved is a genuine
+      // unknown name. Attach a "did you mean?" note when a close
+      // Levenshtein match exists.
       if (!resolved && e->name.valid()) {
         u32 hint_local = nearest_match(
             interner_.str(e->name), locals_.begin(), locals_.end(),
@@ -1887,13 +1889,12 @@ private:
                                     out_->globals.begin(), out_->globals.end(),
                                     [](const auto &kv) { return kv.first; },
                                     interner_);
-        if (hint) {
-          diag_
-              .error(e->range.begin, "unknown name '{}'",
-                     interner_.str(e->name))
-              .note(e->range.begin, "did you mean '{}'?",
-                    interner_.str(Symbol{hint}));
-        }
+        auto b = diag_.error(e->range.begin, "unknown name '{}'",
+                             interner_.str(e->name));
+        if (hint)
+          b.note(e->range.begin, "did you mean '{}'?",
+                 interner_.str(Symbol{hint}));
+        t = error_t();
       }
       break;
     }
@@ -1927,6 +1928,7 @@ private:
         if (hint)
           b.note(e->range.begin, "did you mean '{}'?",
                  interner_.str(Symbol{hint}));
+        t = error_t();
       }
       for (u32 i = 0; i < e->n_children; i++)
         check_expr(e->children[i]);

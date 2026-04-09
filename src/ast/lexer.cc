@@ -369,6 +369,7 @@ private:
           cur_++;
       } else if (c == '/' && peek(1) == '*') {
         // Block comment, supports nesting
+        size_t comment_start = cur_;
         cur_ += 2;
         int depth = 1;
         while (cur_ < src_.size() && depth > 0) {
@@ -382,6 +383,9 @@ private:
             cur_++;
           }
         }
+        if (depth > 0)
+          diag_.error(SourceLoc::make(file_, comment_start),
+                      "unterminated block comment");
       } else {
         break;
       }
@@ -514,6 +518,9 @@ private:
       }
       if (cur_ < src_.size())
         cur_++; // closing "
+      else
+        diag_.error(SourceLoc::make(file_, tok_start_),
+                    "unterminated string literal");
       emit(TokKind::StringLit, interner_.intern(buf));
       return;
     }
