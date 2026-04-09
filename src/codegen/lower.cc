@@ -342,14 +342,8 @@ private:
       return llvm::ArrayType::get(value_llvm_type(e), n);
     }
     case SKind::Tuple: {
-      u32 n = t.n_elems;
-      if (n > 256)
-        n = 0;
-      std::vector<llvm::Type *> fields;
-      fields.reserve(n);
-      for (u32 i = 0; i < n; i++)
-        fields.push_back(value_llvm_type(t.elems[i]));
-      return llvm::StructType::get(*ctx_, fields);
+      u32 n = t.n_elems > 256 ? 0 : t.n_elems;
+      return variant_payload_type(std::vector<SType>(t.elems, t.elems + n));
     }
     case SKind::Union:
       return union_storage_type(t.struct_name_id);
