@@ -392,8 +392,7 @@ private:
       // The if-branch is included as-is. parse_file's main loop will
       // consume the body as ordinary decls until it hits $else or
       // $endif, both of which are handled by the cases below.
-      Decl *d = make_decl(DeclKind::Pragma);
-      return d;
+      return make_decl(DeclKind::Pragma);
     }
     if (consume(TokKind::HashElse)) {
       // We always took the if-branch, so the else-branch is dead.
@@ -418,13 +417,11 @@ private:
         }
         advance();
       }
-      Decl *d = make_decl(DeclKind::Pragma);
-      return d;
+      return make_decl(DeclKind::Pragma);
     }
     // Stray $endif at top level: consume and continue.
     if (consume(TokKind::HashEndif)) {
-      Decl *d = make_decl(DeclKind::Pragma);
-      return d;
+      return make_decl(DeclKind::Pragma);
     }
     // Shouldn't get here, but be defensive.
     advance();
@@ -493,8 +490,7 @@ private:
       advance();
       if (at(TokKind::Ident))
         advance();
-      Decl *d = make_decl(DeclKind::Pragma);
-      return d;
+      return make_decl(DeclKind::Pragma);
     }
     case TokKind::Ident: {
       // Some Sail decls start with a contextual keyword: `termination_measure`,
@@ -505,8 +501,7 @@ private:
         advance();
         skip_balanced_until([&] { return at_top_level_decl_start(); },
                             /*stop_on_unbalanced_close=*/false);
-        Decl *d = make_decl(DeclKind::Pragma);
-        return d;
+        return make_decl(DeclKind::Pragma);
       }
       diag_.error(peek().loc,
                   std::string("expected top-level declaration, got ") +
@@ -1172,8 +1167,7 @@ private:
     // Skip until newline-equivalent: Sail's $option is line-based; we
     // approximate by skipping until the next top-level start.
     skip_to_next_decl();
-    Decl *d = make_decl(DeclKind::Pragma);
-    return d;
+    return make_decl(DeclKind::Pragma);
   }
 
   Decl *parse_default() {
