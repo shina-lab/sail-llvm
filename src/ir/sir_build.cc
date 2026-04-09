@@ -1763,6 +1763,24 @@ private:
         }
       }
     }
+    // Narrow int_var_set_ entries for parameters whose value is
+    // known from const_args. E.g. exec_stos$C0_32 has os=32, so
+    // int_var_set_[os] should be {32} not {8,16,32,64}. This makes
+    // the body's case-split produce the correct single-value branch.
+    {
+      u32 imp_n2 = (fd->n_params > params.size())
+                       ? u32(fd->n_params - params.size())
+                       : 0;
+      for (auto &[arg_idx, val] : const_args) {
+        u32 fd_idx = imp_n2 + arg_idx;
+        if (fd_idx < fd->n_params && fd->params[fd_idx]->name.valid()) {
+          u32 nm = fd->params[fd_idx]->name.id;
+          auto it = int_var_set_.find(nm);
+          if (it != int_var_set_.end() && it->second.size() > 1)
+            it->second = {val};
+        }
+      }
+    }
     // If this function may throw, its return type was wrapped to
     // {T, exn_tag} by enqueue_spec. Save the unwrapped (user) T for
     // body lowering and for the success-return tuple.
