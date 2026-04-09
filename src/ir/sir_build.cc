@@ -234,9 +234,11 @@ public:
       SType rty = lower_type_into(out_, rty_it->second);
       if (rty.k == SKind::Unit)
         rty = st(SKind::FInt, 64);
-      expected_ty_stack_.push_back(rty);
-      ValueId v = lower_expr(init);
-      expected_ty_stack_.pop_back();
+      ValueId v;
+      {
+        ExpectedTyGuard _e(this, rty);
+        v = lower_expr(init);
+      }
       v = coerce(v, rty);
       emit_reg_store(reg_id, rty, v);
     }
@@ -293,6 +295,26 @@ private:
         b_->cur_loc_ = loc;
     }
     ~LocGuard() { b->cur_loc_ = saved; }
+  };
+
+  // RAII helper that pushes an expected-type onto expected_ty_stack_
+  // for the duration of a lowering scope and pops on destruction. A
+  // Unit-kind type is treated as "no expected type" and skips the push
+  // entirely, matching the manual `bool pushed` pattern the helper
+  // replaces.
+  struct ExpectedTyGuard {
+    Builder *b;
+    bool pushed;
+    ExpectedTyGuard(Builder *b_, SType ty) : b(b_), pushed(false) {
+      if (ty.k != SKind::Unit) {
+        b_->expected_ty_stack_.push_back(ty);
+        pushed = true;
+      }
+    }
+    ~ExpectedTyGuard() {
+      if (pushed)
+        b->expected_ty_stack_.pop_back();
+    }
   };
 
 
@@ -1023,9 +1045,11 @@ private:
     cur_user_ret_ty_ = user_ret_ty;
     cur_fd_ = fd;
     cur_params_ = params;
-    expected_ty_stack_.push_back(may_throw ? user_ret_ty : cur_->return_ty);
-    ValueId result = lower_expr(fd->body);
-    expected_ty_stack_.pop_back();
+    ValueId result;
+    {
+      ExpectedTyGuard _e(this, may_throw ? user_ret_ty : cur_->return_ty);
+      result = lower_expr(fd->body);
+    }
     if (!may_throw) {
       // Infer the actual return type from the body's result if the
       // declared return type was Unit/Unknown. This matters for
@@ -3534,14 +3558,13 @@ private:
         std::vector<ValueId> args;
         std::vector<SType> arg_tys;
         for (u32 i = 0; i < e->n_children; i++) {
-          bool pushed = false;
-          if (i < expected_param_tys.size()) {
-            expected_ty_stack_.push_back(expected_param_tys[i]);
-            pushed = true;
+          ValueId v;
+          {
+            ExpectedTyGuard _e(this, i < expected_param_tys.size()
+                                         ? expected_param_tys[i]
+                                         : st(SKind::Unit));
+            v = lower_expr(e->children[i]);
           }
-          ValueId v = lower_expr(e->children[i]);
-          if (pushed)
-            expected_ty_stack_.pop_back();
           SType vt = value_ty_for(v);
           if (vt.k == SKind::Unit) {
             // Substitute a placeholder i64 zero to keep the LLVM
@@ -4078,14 +4101,11 @@ private:
       // Push the annotated type as expected so a literal initializer
       // (e.g. 0xff for bits(8)) gets coerced to the declared width
       // instead of inheriting whatever the literal's default width is.
-      bool pushed_expected = false;
-      if (annotated_ty.k != SKind::Unit) {
-        expected_ty_stack_.push_back(annotated_ty);
-        pushed_expected = true;
+      ValueId v;
+      {
+        ExpectedTyGuard _e(this, annotated_ty);
+        v = lower_expr(e->value);
       }
-      ValueId v = lower_expr(e->value);
-      if (pushed_expected)
-        expected_ty_stack_.pop_back();
       // Capture refined-set int information for the bound name. Used
       // by Call lowering's case-split-on-bounded-set rewrite for
       // patterns like `let os = opsize(pfx); fetch(os / 8)`. We read
@@ -4518,14 +4538,8 @@ private:
         SType expected = (fidx < si->field_types.size())
                              ? lower_type_into(out_, si->field_types[fidx])
                              : st(SKind::Unit);
-        bool pushed_inner = false;
-        if (expected.k != SKind::Unit) {
-          expected_ty_stack_.push_back(expected);
-          pushed_inner = true;
-        }
+        ExpectedTyGuard _e(this, expected);
         vals[fidx] = lower_expr(e->fields[i].value);
-        if (pushed_inner)
-          expected_ty_stack_.pop_back();
       }
       // Fill missing fields and coerce each one to the field's LLVM
       // type so insertvalue gets matching widths.
@@ -4988,9 +5002,11 @@ private:
       SType target = sema_ty(e);
       if (target.k == SKind::Unit)
         target = st(SKind::FInt, 64);
-      expected_ty_stack_.push_back(target);
-      ValueId v = lower_expr(e->value);
-      expected_ty_stack_.pop_back();
+      ValueId v;
+      {
+        ExpectedTyGuard _e(this, target);
+        v = lower_expr(e->value);
+      }
       // For numeric targets we re-tag the literal so subsequent
       // value_ty_for sees it as the cast type. Coerce widens or
       // truncates as needed.
