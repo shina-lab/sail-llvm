@@ -1719,8 +1719,18 @@ private:
         MatchArm *a = &e->arms[i];
         if (a->pat)
           bind_pattern(a->pat, scrut_t);
-        if (a->guard)
-          check_expr(a->guard);
+        if (a->guard) {
+          Type *gt = check_expr(a->guard);
+          // Match arm guards (and `if` conditions, which use the same
+          // shape) must produce a boolean. If the guard's inferred
+          // type is a definite non-bool, the user almost certainly
+          // forgot a comparison or applied the wrong operator.
+          // Skipped on Unknown so the permissive resolver still works.
+          if (gt && gt->kind != TypeKind::Unknown && gt->kind != TypeKind::Bool) {
+            diag_.error(a->guard->range.begin,
+                        "match arm guard must be boolean");
+          }
+        }
         Type *arm_t = a->body ? check_expr(a->body) : nullptr;
         if (!arm_t || arm_t->kind == TypeKind::Unknown)
           continue;
