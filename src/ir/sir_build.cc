@@ -316,8 +316,9 @@ public:
       cache_->enqueue_from_signature(fd, ret_override);
     }
     cache_->drain([this](FunDef *fd, const std::vector<SType> &params,
-                         SType ret, const std::string &mangled) {
-      build_specialization(fd, params, ret, mangled);
+                         SType ret, const std::string &mangled,
+                         const std::vector<std::pair<u32, i64>> &const_args) {
+      build_specialization(fd, params, ret, mangled, const_args);
     });
     // Pre-classify the OCaml Sail C++ type for every `val`
     // declaration whose body isn't in the Sail source (user externs).
@@ -1458,7 +1459,8 @@ private:
   }
 
   void build_specialization(FunDef *fd, const std::vector<SType> &params,
-                            SType ret, const std::string &mangled) {
+                            SType ret, const std::string &mangled,
+                            const std::vector<std::pair<u32, i64>> &const_args = {}) {
     SFunction f;
     f.name = interner_.intern(mangled);
     f.param_tys = params;
@@ -1658,6 +1660,20 @@ private:
           locals_[fd->params[fd_idx]->name.id] = param_vals[i];
       }
     }
+    // Bind constant arg values from the call site. When a caller
+    // passes a compile-time constant for an explicit parameter,
+    // record it in local_const_int_ so the body's Var lookups and
+    // case-split-on-bounded-set can see the constant value.
+    {
+      u32 imp_n = (fd->n_params > params.size())
+                      ? u32(fd->n_params - params.size())
+                      : 0;
+      for (auto &[arg_idx, val] : const_args) {
+        u32 fd_idx = imp_n + arg_idx;
+        if (fd_idx < fd->n_params && fd->params[fd_idx]->name.valid())
+          local_const_int_[fd->params[fd_idx]->name.id] = val;
+      }
+    }
     // Populate int_var_set_ for any source param whose declared type
     // is a Set ({8, 16, 32, 64} etc.). This lets the case-split-on-
     // bounded-set rewrite fire on uses of `os` inside helpers like
@@ -1683,9 +1699,17 @@ private:
         if (!pt || !fd->params[i]->name.valid())
           continue;
         u32 nm = fd->params[i]->name.id;
-        if (pt->kind == TypeNodeKind::Set && pt->set_vals) {
+        // Resolve type aliases (e.g. operand_size → {8,16,32,64}).
+        const TypeNode *resolved_pt = pt;
+        if (pt->kind == TypeNodeKind::Named) {
+          auto ait = prog_.type_aliases.find(pt->name.id);
+          if (ait != prog_.type_aliases.end())
+            resolved_pt = ait->second;
+        }
+        if (resolved_pt->kind == TypeNodeKind::Set && resolved_pt->set_vals) {
           int_var_set_[nm] =
-              std::vector<i64>(pt->set_vals, pt->set_vals + pt->n_set);
+              std::vector<i64>(resolved_pt->set_vals,
+                               resolved_pt->set_vals + resolved_pt->n_set);
           continue;
         }
         // Single-element-set treatment for both `implicit('n)` and
@@ -4566,6 +4590,36 @@ private:
           args.push_back(v);
           arg_tys.push_back(vt);
         }
+        // Collect constant integer arg values. These go into the
+        // spec key suffix so that calls like exec_stos(16, asz) and
+        // exec_stos(32, asz) get distinct specializations. Inside
+        // the spec body, the constants are available via
+        // local_const_int_ on the parameter name.
+        std::vector<std::pair<u32, i64>> const_args; // (arg_idx, value)
+        for (u32 ci = 0; ci < e->n_children; ci++) {
+          Expr *arg_e = e->children[ci];
+          if (!arg_e) continue;
+          i64 cv = 0;
+          if (arg_e->kind == ExprKind::IntLit) {
+            cv = arg_e->int_val;
+          } else if (arg_e->kind == ExprKind::Var &&
+                     arg_e->name.valid()) {
+            auto li = local_const_int_.find(arg_e->name.id);
+            if (li != local_const_int_.end())
+              cv = li->second;
+            else {
+              auto si = int_var_set_.find(arg_e->name.id);
+              if (si != int_var_set_.end() && si->second.size() == 1)
+                cv = si->second[0];
+              else
+                continue;
+            }
+          } else {
+            continue;
+          }
+          const_args.push_back({ci, cv});
+        }
+
         // If the callee's val spec has a polymorphic-width return
         // (bits with a non-trivial width_nexp), evaluate the
         // width_nexp using bindings derived from constant-int call
@@ -4611,19 +4665,43 @@ private:
               Expr *arg_e = e->children[i];
               if (!pt)
                 continue;
-              // Source 1: int literal arg paired with a numeric-typevar
-              // param shape — `int('n)` / `atom('n)` / `range('n)`, or
-              // an `implicit('n)` whose value is being supplied
-              // explicitly (`to_bits_truncate(3, x)`).
-              if (arg_e && arg_e->kind == ExprKind::IntLit &&
+              // Source 1: int literal (or constant-valued Var) arg
+              // paired with a numeric-typevar param shape —
+              // `int('n)` / `atom('n)` / `range('n)` / `implicit('n)`.
+              if (arg_e &&
                   (pt->kind == TypeNodeKind::IntLit ||
                    pt->kind == TypeNodeKind::Atom ||
                    pt->kind == TypeNodeKind::Range ||
                    pt->kind == TypeNodeKind::Implicit) &&
                   pt->width_nexp && pt->width_nexp->kind == NExpKind::Var &&
                   pt->width_nexp->name.valid()) {
-                typevar_bindings_[pt->width_nexp->name.id] = arg_e->int_val;
-                any_bound = true;
+                i64 const_val = 0;
+                bool is_const = false;
+                if (arg_e->kind == ExprKind::IntLit) {
+                  const_val = arg_e->int_val;
+                  is_const = true;
+                } else if (arg_e->kind == ExprKind::Var &&
+                           arg_e->name.valid()) {
+                  // Check local_const_int_ for let-bound constants
+                  // and single-value int_var_set_ entries (from
+                  // case-split replicas).
+                  auto ci = local_const_int_.find(arg_e->name.id);
+                  if (ci != local_const_int_.end()) {
+                    const_val = ci->second;
+                    is_const = true;
+                  } else {
+                    auto si = int_var_set_.find(arg_e->name.id);
+                    if (si != int_var_set_.end() &&
+                        si->second.size() == 1) {
+                      const_val = si->second[0];
+                      is_const = true;
+                    }
+                  }
+                }
+                if (is_const) {
+                  typevar_bindings_[pt->width_nexp->name.id] = const_val;
+                  any_bound = true;
+                }
               }
               // Source 2: bits('n) param with FBits-typed arg.
               if (pt->kind == TypeNodeKind::Bits && pt->width_nexp &&
@@ -4794,6 +4872,16 @@ private:
             typevar_bindings_ = std::move(saved);
           }
         }
+        // Append constant arg values to the spec key so each
+        // combination gets a distinct specialization.
+        if (!const_args.empty()) {
+          for (auto &[ci, cv] : const_args) {
+            ret_suffix += "$C";
+            ret_suffix += std::to_string(ci);
+            ret_suffix += "_";
+            ret_suffix += std::to_string(cv);
+          }
+        }
         // Compute the spec key, look up or queue the spec.
         std::string key = cache_->spec_key(callee_fd->name.id, arg_tys,
                                            std::string_view(ret_suffix));
@@ -4870,7 +4958,8 @@ private:
           // `cache_->add` wraps may-throw return types to
           // {T, exn_tag}. Use its returned value so the local
           // matches what the eventual specialization actually returns.
-          ret_ty = cache_->add(callee_fd, arg_tys, ret_ty, mangled, key);
+          ret_ty = cache_->add(callee_fd, arg_tys, ret_ty, mangled, key,
+                               std::move(const_args));
         }
         ValueId call_result = emit_call(mangled, ret_ty, std::move(args));
         // If the callee may throw, ret_ty is the wrapped

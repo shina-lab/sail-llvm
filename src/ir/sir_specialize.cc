@@ -277,7 +277,8 @@ bool SpecializationCache::find(const std::string &key, std::string *out_mangled,
 }
 
 SType SpecializationCache::add(FunDef *fd, std::vector<SType> params, SType ret,
-                               std::string mangled, const std::string &key) {
+                               std::string mangled, const std::string &key,
+                               std::vector<std::pair<u32, i64>> const_args) {
   // For may-throw functions the declared return type T is wrapped to
   // {T, exn_tag} so the optimizer sees the entire exception path in
   // pure SIR.  exn_tag: 0 = ok, >0 = threw (value is the variant tag
@@ -301,7 +302,8 @@ SType SpecializationCache::add(FunDef *fd, std::vector<SType> params, SType ret,
     return spec_return_ty_[it->second];
   spec_cache_[full_key] = mangled;
   spec_return_ty_[mangled] = ret;
-  spec_worklist_.push_back({fd, std::move(params), ret, std::move(mangled)});
+  spec_worklist_.push_back(
+      {fd, std::move(params), ret, std::move(mangled), std::move(const_args)});
   return ret;
 }
 
@@ -309,7 +311,7 @@ void SpecializationCache::drain(BodyBuilder build_one) {
   while (!spec_worklist_.empty()) {
     PendingSpec ps = std::move(spec_worklist_.back());
     spec_worklist_.pop_back();
-    build_one(ps.fd, ps.params, ps.ret, ps.mangled);
+    build_one(ps.fd, ps.params, ps.ret, ps.mangled, ps.const_args);
   }
 }
 

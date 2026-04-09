@@ -75,13 +75,15 @@ public:
   // wraps it to `{T, payload, status}` and returns the wrapped form.
   // The caller should use the returned SType for the Call instruction.
   SType add(FunDef *fd, std::vector<SType> params, SType ret,
-            std::string mangled, const std::string &key);
+            std::string mangled, const std::string &key,
+            std::vector<std::pair<u32, i64>> const_args = {});
 
   // Drain the worklist by calling `build_one(fd, params, ret, mangled)`
   // for each pending spec. The body builder is responsible for the
   // actual SIR lowering of the function body.
-  using BodyBuilder = std::function<void(FunDef *, const std::vector<SType> &,
-                                         SType, const std::string &)>;
+  using BodyBuilder = std::function<void(
+      FunDef *, const std::vector<SType> &, SType, const std::string &,
+      const std::vector<std::pair<u32, i64>> &)>;
   void drain(BodyBuilder build_one);
 
   // Update the recorded return type for a mangled spec. Used by
@@ -106,6 +108,12 @@ private:
     std::vector<SType> params;
     SType ret;
     std::string mangled;
+    // Constant integer values for explicit params. When the call site
+    // passes a compile-time-constant arg (literal or case-split-bound
+    // variable), the (arg_index, value) pair is recorded here. The
+    // body builder uses these to populate local_const_int_ so the
+    // function body can case-split on the parameter's value.
+    std::vector<std::pair<u32, i64>> const_args;
   };
   std::vector<PendingSpec> spec_worklist_;
 
