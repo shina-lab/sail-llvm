@@ -365,7 +365,7 @@ private:
   // skipped token-by-token until its matching $endif. Stray $else /
   // $endif at top level are consumed as no-ops so files that close an
   // outer block at the top level keep parsing.
-  Decl *parse_ifdef_directive(SourceLoc start) {
+  Decl *parse_ifdef_directive() {
     if (consume(TokKind::HashIfdef)) {
       // Eat the symbol name (an Ident produced by the lexer after the
       // $ifdef token).
@@ -414,46 +414,45 @@ private:
   }
 
   Decl *parse_decl() {
-    SourceLoc start = peek().loc;
     switch (peek().kind) {
     case TokKind::Kw_default:
-      return parse_default(start);
+      return parse_default();
     case TokKind::Kw_function:
-      return parse_function(start);
+      return parse_function();
     case TokKind::Kw_val:
-      return parse_val(start);
+      return parse_val();
     case TokKind::Kw_let:
-      return parse_let_decl(start);
+      return parse_let_decl();
     case TokKind::Kw_type:
-      return parse_type_alias(start);
+      return parse_type_alias();
     case TokKind::Kw_enum:
-      return parse_enum(start);
+      return parse_enum();
     case TokKind::Kw_struct:
-      return parse_struct(start);
+      return parse_struct();
     case TokKind::Kw_union:
-      return parse_union(start);
+      return parse_union();
     case TokKind::Kw_register:
-      return parse_register(start);
+      return parse_register();
     case TokKind::Kw_overload:
-      return parse_overload(start);
+      return parse_overload();
     case TokKind::Kw_scattered:
-      return parse_scattered(start);
+      return parse_scattered();
     case TokKind::Kw_clause:
-      return parse_clause(start);
+      return parse_clause();
     case TokKind::Kw_mapping:
-      return parse_mapping(start);
+      return parse_mapping();
     case TokKind::Kw_bitfield:
-      return parse_bitfield(start);
+      return parse_bitfield();
     case TokKind::Kw_infix:
     case TokKind::Kw_infixl:
     case TokKind::Kw_infixr:
-      return parse_fixity(start);
+      return parse_fixity();
     case TokKind::Kw_constraint:
-      return parse_constraint_decl(start);
+      return parse_constraint_decl();
     case TokKind::HashInclude:
-      return parse_include(start);
+      return parse_include();
     case TokKind::HashOption:
-      return parse_option(start);
+      return parse_option();
     case TokKind::HashIfdef:
     case TokKind::HashEndif:
     case TokKind::HashElse:
@@ -463,7 +462,7 @@ private:
       // any $else branch is skipped through to its $endif. $endif
       // tokens at top level are no-ops. The directive itself emits
       // a no-op Pragma decl so callers see one Decl per directive.
-      return parse_ifdef_directive(start);
+      return parse_ifdef_directive();
     case TokKind::Kw_pure:
       // `pure val ...` style — skip pure and recurse.
       advance();
@@ -506,7 +505,7 @@ private:
     }
   }
 
-  Decl *parse_type_alias(SourceLoc start) {
+  Decl *parse_type_alias() {
     expect(TokKind::Kw_type);
     Symbol name = expect_decl_name("type");
     if (!name.valid())
@@ -521,7 +520,7 @@ private:
     return d;
   }
 
-  Decl *parse_enum(SourceLoc start) {
+  Decl *parse_enum() {
     expect(TokKind::Kw_enum);
     // `enum clause name = Variant` adds a single variant to a
     // pre-declared scattered enum. Same shape as union clause —
@@ -592,7 +591,7 @@ private:
     return d;
   }
 
-  Decl *parse_struct(SourceLoc start) {
+  Decl *parse_struct() {
     expect(TokKind::Kw_struct);
     Symbol name = expect_decl_name("struct");
     if (!name.valid())
@@ -630,7 +629,7 @@ private:
     return d;
   }
 
-  Decl *parse_union(SourceLoc start) {
+  Decl *parse_union() {
     expect(TokKind::Kw_union);
     // `union clause name = Variant : ty` appends a single variant
     // to a pre-declared scattered union. Parse it as a normal
@@ -685,7 +684,7 @@ private:
     return d;
   }
 
-  Decl *parse_register(SourceLoc start) {
+  Decl *parse_register() {
     expect(TokKind::Kw_register);
     Symbol name = expect_decl_name("register");
     if (!name.valid())
@@ -703,7 +702,7 @@ private:
     return d;
   }
 
-  Decl *parse_overload(SourceLoc start) {
+  Decl *parse_overload() {
     expect(TokKind::Kw_overload);
     if (at(TokKind::Kw_operator))
       advance();
@@ -783,7 +782,7 @@ private:
     }
   }
 
-  Decl *parse_scattered(SourceLoc start) {
+  Decl *parse_scattered() {
     expect(TokKind::Kw_scattered);
     // `scattered function name : T -> U` acts as a forward declaration
     // for later `function clause name(pat) = body` definitions. We
@@ -850,7 +849,7 @@ private:
     return d;
   }
 
-  Decl *parse_clause(SourceLoc start) {
+  Decl *parse_clause() {
     expect(TokKind::Kw_clause);
     // clause foo = ...  /  clause foo(pat) = ...
     if (at(TokKind::Ident))
@@ -926,7 +925,7 @@ private:
     }
   }
 
-  Decl *parse_mapping(SourceLoc start) {
+  Decl *parse_mapping() {
     expect(TokKind::Kw_mapping);
     Symbol name;
     if (at(TokKind::Ident)) {
@@ -1039,7 +1038,7 @@ private:
     return d;
   }
 
-  Decl *parse_bitfield(SourceLoc start) {
+  Decl *parse_bitfield() {
     expect(TokKind::Kw_bitfield);
     Symbol bf_name{0};
     if (at(TokKind::Ident)) {
@@ -1110,7 +1109,7 @@ private:
     return d;
   }
 
-  Decl *parse_fixity(SourceLoc start) {
+  Decl *parse_fixity() {
     advance(); // infix/infixl/infixr
     if (at(TokKind::IntLit))
       advance();
@@ -1123,7 +1122,7 @@ private:
     return d;
   }
 
-  Decl *parse_constraint_decl(SourceLoc start) {
+  Decl *parse_constraint_decl() {
     expect(TokKind::Kw_constraint);
     // constraint <constraint> ;  — skip until next top-level
     skip_to_next_decl();
@@ -1131,7 +1130,7 @@ private:
     return d;
   }
 
-  Decl *parse_include(SourceLoc start) {
+  Decl *parse_include() {
     expect(TokKind::HashInclude);
     if (at(TokKind::StringLit) || at(TokKind::Lt)) {
       // Skip the include target — Phase 2 handles project files separately.
@@ -1150,7 +1149,7 @@ private:
     return d;
   }
 
-  Decl *parse_option(SourceLoc start) {
+  Decl *parse_option() {
     expect(TokKind::HashOption);
     // Skip until newline-equivalent: Sail's $option is line-based; we
     // approximate by skipping until the next top-level start.
@@ -1159,7 +1158,7 @@ private:
     return d;
   }
 
-  Decl *parse_default(SourceLoc start) {
+  Decl *parse_default() {
     expect(TokKind::Kw_default);
     Decl *d = make_decl(DeclKind::Default);
     if (consume(TokKind::Kw_Order)) {
@@ -1177,7 +1176,7 @@ private:
     return d;
   }
 
-  Decl *parse_function(SourceLoc start) {
+  Decl *parse_function() {
     expect(TokKind::Kw_function);
     // `function clause name(pattern) = body` adds a pattern-matched
     // clause to the function `name`. Multiple clauses for the same
@@ -1353,7 +1352,7 @@ private:
     // continuations into pending_decls_ so the parse() loop drains
     // them as separate top-level decls.
     while (consume(TokKind::Kw_and)) {
-      Decl *cont = parse_function_continuation(start);
+      Decl *cont = parse_function_continuation();
       if (cont)
         pending_decls_.push_back(cont);
     }
@@ -1365,7 +1364,7 @@ private:
   // parse_function but skips the leading `function` keyword and
   // doesn't recurse into another `and` chain itself (the outer loop
   // in parse_function handles that).
-  Decl *parse_function_continuation(SourceLoc start) {
+  Decl *parse_function_continuation() {
     Symbol name;
     if (at(TokKind::Ident)) {
       name = peek().value;
@@ -1415,7 +1414,7 @@ private:
       drain_to_close(TokKind::RBrace);
   }
 
-  Decl *parse_val(SourceLoc start) {
+  Decl *parse_val() {
     expect(TokKind::Kw_val);
     // Forms accepted:
     //   val name : type-scheme
@@ -1489,7 +1488,7 @@ private:
     expect(TokKind::Dot);
   }
 
-  Decl *parse_let_decl(SourceLoc start) {
+  Decl *parse_let_decl() {
     expect(TokKind::Kw_let);
     // Top-level let with optional pattern or single name and optional type.
     // Forms:
