@@ -1146,6 +1146,7 @@ private:
     typevar_bindings_.clear();
     int_var_set_.clear();
     local_const_int_.clear();
+    local_let_rhs_.clear();
     value_ty_.clear();
     // Parse `$T<id>_<value>` suffixes from the mangled name and seed
     // typevar_bindings_ from them. The call site appends these for
@@ -1506,6 +1507,11 @@ private:
   // `let w = 8; to_bits(w, n)` folds the same way as a top-level let
   // constant or a literal `to_bits(8, n)`.
   std::unordered_map<u32, i64> local_const_int_;
+  // Local immutable let bindings' rhs Expr* — used by the slice
+  // handler to chase a let-bound Var (e.g. `let hi = pos + 7;
+  // b[hi..pos]`) back to its rhs so the dynamic-offset shape detector
+  // sees the underlying `pos + N` form.
+  std::unordered_map<u32, Expr *> local_let_rhs_;
 
   // Try to evaluate a numeric type expression to a constant int
   // given a set of typevar bindings. Returns true on success and
@@ -4674,6 +4680,10 @@ private:
             if (eval_const_int_expr(e->value, &lit))
               local_const_int_[pat->name.id] = lit;
           }
+          // Also remember the rhs Expr* so the slice handler can
+          // chase a let-bound Var back to its underlying expression
+          // (e.g. `let hi = pos + 7; b[hi..pos]`).
+          local_let_rhs_[pat->name.id] = e->value;
           // Mirror an apostrophe-spelled `let 'n = ...` binding under
           // the bare `n` name. Sail-x86 references the same value as
           // either `'os` or `os` interchangeably (e.g. inside the
@@ -5365,11 +5375,27 @@ private:
       // caller's expected width.
       if (!ok && vt.k == SKind::FBits && e->idx_lo && e->idx_hi) {
         // Try to detect `hi = lo + N` (or `N + lo`) and pull out N.
+        // Chase let-bound Vars back to their rhs first so the
+        // pattern detector sees the underlying arith — e.g. for
+        // `let hi = pos + 7; b[hi..pos]`, hi is a Var that resolves
+        // to `Call +(Var pos, IntLit 7)`.
         Expr *lo_e = e->idx_hi;
         Expr *hi_e = e->idx_lo;
+        auto chase_let = [&](Expr *x) {
+          while (x && x->kind == ExprKind::Var) {
+            auto it = local_let_rhs_.find(x->name.id);
+            if (it == local_let_rhs_.end())
+              break;
+            x = it->second;
+          }
+          return x;
+        };
+        Expr *hi_resolved = chase_let(hi_e);
+        Expr *lo_resolved = chase_let(lo_e);
         i64 width_minus_1 = -1;
-        if (hi_e && hi_e->kind == ExprKind::Call && hi_e->n_children == 2) {
-          std::string_view op = interner_.str(hi_e->name);
+        if (hi_resolved && hi_resolved->kind == ExprKind::Call &&
+            hi_resolved->n_children == 2) {
+          std::string_view op = interner_.str(hi_resolved->name);
           if (op == "+") {
             // Match (lo + N) or (N + lo).
             auto same_expr = [](Expr *a, Expr *b) {
@@ -5383,14 +5409,14 @@ private:
                 return a->int_val == b->int_val;
               return false;
             };
-            if (hi_e->children[1] &&
-                hi_e->children[1]->kind == ExprKind::IntLit &&
-                same_expr(hi_e->children[0], lo_e)) {
-              width_minus_1 = hi_e->children[1]->int_val;
-            } else if (hi_e->children[0] &&
-                       hi_e->children[0]->kind == ExprKind::IntLit &&
-                       same_expr(hi_e->children[1], lo_e)) {
-              width_minus_1 = hi_e->children[0]->int_val;
+            if (hi_resolved->children[1] &&
+                hi_resolved->children[1]->kind == ExprKind::IntLit &&
+                same_expr(hi_resolved->children[0], lo_resolved)) {
+              width_minus_1 = hi_resolved->children[1]->int_val;
+            } else if (hi_resolved->children[0] &&
+                       hi_resolved->children[0]->kind == ExprKind::IntLit &&
+                       same_expr(hi_resolved->children[1], lo_resolved)) {
+              width_minus_1 = hi_resolved->children[0]->int_val;
             }
           }
         }
