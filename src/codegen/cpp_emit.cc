@@ -126,13 +126,13 @@ bool cpp_type_for(const SType &t, const SModule *mod, const Interner *interner,
     else if (t.width <= 64)
       *out = "uint64_t";
     else
-      // Wider than a machine word. clang's `unsigned _BitInt(N)`
-      // lowers to LLVM `iN` directly, with the same size and
-      // alignment LLVM uses for the underlying iN type — so the
-      // C++ field's offset / size matches the .o's getelementptr
-      // layout byte-for-byte. The Iter 1 layout asserts catch
-      // any mismatch at compile time.
-      *out = std::string("unsigned _BitInt(") + std::to_string(t.width) + ")";
+      // Wider than a machine word. Use sail_bits_field<N> — a
+      // wrapper around `_BitInt(N)` that has the same size and
+      // alignment as the naked `_BitInt` but provides implicit
+      // conversion to/from `lbits` so hand-written extern code
+      // that passes register values to `bits_to_bytes` etc. works
+      // without modification.
+      *out = std::string("sail_bits_field<") + std::to_string(t.width) + ">";
     return true;
   case SKind::Tuple:
     // Named Sail record types carry their source name id on
@@ -225,6 +225,17 @@ std::string render_field_decl(const SType &t, std::string_view name,
       break;
     cur = &cur->elems[0];
   }
+  // OCaml Sail wraps vectors in a struct with a `.data` member:
+  // `struct { T data[N]; }`. Hand-written extern code accesses
+  // `m.zx87_ST.data[i]`. We match this convention when the
+  // element type is a wide bits field (sail_bits_field), so the
+  // `.data` member access compiles without modification. For
+  // vectors of narrow types (uint64_t, int64_t, etc.) we use
+  // plain arrays since OCaml Sail does the same.
+  bool wrap_in_data_struct = false;
+  if (!suffix.empty() && cur->k == SKind::FBits && cur->width > 64)
+    wrap_in_data_struct = true;
+
   std::string type_prefix;
   std::string s;
   if (cpp_type_for(*cur, mod, interner, &s)) {
@@ -256,14 +267,23 @@ std::string render_field_decl(const SType &t, std::string_view name,
     align_prefix =
         std::string("alignas(") + std::to_string(llvm_align) + ") ";
   }
-  std::string out = align_prefix + type_prefix;
-  out += ' ';
-  out += std::string(name);
-  out += suffix;
-  // Arrays can't be `= {}` zero-initialised at the field
-  // declaration level in pre-C++20 syntax, but they can in C++20+
-  // via `= {}`. Both produce a value-initialized aggregate.
-  out += " = {}";
+  std::string out;
+  if (wrap_in_data_struct) {
+    // Emit `struct { T data[N]; } name = {};` so hand-written
+    // code that does `m.zx87_ST.data[i]` compiles. The struct
+    // wrapper has the same size as the plain array.
+    out = align_prefix + "struct { " + type_prefix + " data" + suffix
+        + "; } " + std::string(name) + " = {}";
+  } else {
+    out = align_prefix + type_prefix;
+    out += ' ';
+    out += std::string(name);
+    out += suffix;
+    // Arrays can't be `= {}` zero-initialised at the field
+    // declaration level in pre-C++20 syntax, but they can in C++20+
+    // via `= {}`. Both produce a value-initialized aggregate.
+    out += " = {}";
+  }
   return out;
 }
 

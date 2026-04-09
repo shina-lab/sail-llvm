@@ -274,6 +274,95 @@ static inline void append(lbits *out, const lbits hi, const lbits lo) {
 
 #ifdef __cplusplus
 } // extern "C"
+
+// ----------------------------------------------------------------
+// sail_bits_field<N>: layout-compatible wrapper for _BitInt(N)
+// that provides an lbits-compatible interface for hand-written
+// extern code. sizeof == sizeof(_BitInt(N)); the .o's GEP
+// offsets stay correct. Hand-written code that does:
+//   bits_to_bytes(m.zx87_ST.data[i], buf, 10)
+//   bytes_to_bits(&m.zx87_ST.data[i], buf, 10, 80)
+//   RECREATE(lbits)(&m.zx87_ST.data[i])
+// compiles because of the implicit lbits conversion operator
+// and the template overloads below.
+// ----------------------------------------------------------------
+
+template <int N> struct sail_bits_field {
+  unsigned _BitInt(N) __value = {};
+
+  // lbits-compatible read-only members.
+  static constexpr uint64_t len = N;
+
+  // Implicit conversion to lbits (by-value pass to helpers).
+  operator lbits() const {
+    lbits r = {};
+    r.len = N;
+    std::memcpy(r.bits, &__value, sizeof(__value));
+    return r;
+  }
+
+  // Assignment from lbits (results of bytes_to_bits etc.).
+  sail_bits_field &operator=(const lbits &lb) {
+    std::memcpy(&__value, lb.bits, sizeof(__value));
+    return *this;
+  }
+};
+
+// Template overloads so bits_to_bytes / bytes_to_bits /
+// CREATE / KILL / RECREATE / COPY work on sail_bits_field<N>*
+// the same way they work on lbits*.
+
+// Self-contained template overloads of bits_to_bytes /
+// bytes_to_bits for sail_bits_field<N>. These use direct memcpy
+// instead of delegating to the lbits-typed originals (which live
+// in target-specific headers like x86-helpers.h, not in sail.h).
+// When both overloads are in scope (x86-helpers.h includes sail.h,
+// and the template is declared here), C++ overload resolution
+// picks the template for sail_bits_field<N> args and the original
+// for lbits args — no shadowing.
+
+template <int N>
+static inline void bits_to_bytes(sail_bits_field<N> val, uint8_t *out,
+                                 size_t nbytes) {
+  std::memcpy(out, &val.__value, nbytes);
+}
+
+template <int N>
+static inline void bytes_to_bits(sail_bits_field<N> *out,
+                                 const uint8_t *in, size_t nbytes,
+                                 size_t nbits) {
+  (void)nbytes;
+  (void)nbits;
+  out->__value = {};
+  std::memcpy(&out->__value, in, (nbits + 7) / 8);
+}
+
+template <int N>
+static inline void create_lbits(sail_bits_field<N> *p) {
+  p->__value = {};
+}
+template <int N>
+static inline void kill_lbits(sail_bits_field<N> *) {}
+template <int N>
+static inline void recreate_lbits(sail_bits_field<N> *p) {
+  p->__value = {};
+}
+template <int N>
+static inline void copy_lbits(sail_bits_field<N> *dst,
+                               const lbits &src) {
+  *dst = src;
+}
+template <int N>
+static inline void convert_lbits_of_fbits(sail_bits_field<N> *out,
+                                           fbits v, uint64_t width,
+                                           bool ord) {
+  lbits tmp = {};
+  convert_lbits_of_fbits(&tmp, v, width, ord);
+  *out = tmp;
+}
+
+#else
+// C mode — no templates.
 #endif
 
 #endif
