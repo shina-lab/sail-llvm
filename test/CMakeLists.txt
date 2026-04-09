@@ -192,6 +192,35 @@ add_test(NAME emit_cpp_wrapper_smoke
     -DRT_LIB=$<TARGET_FILE:sail_llvm_rt>
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_cpp_wrapper_smoke.cmake)
 
+# Class-API end-to-end tests. Reuse a small handful of the e2e
+# corpus to prove the wrapper triple round-trips real Sail
+# programs through the OCaml-Sail-compatible C++ class API: sailc
+# emits foo.h + foo_wrappers.cpp + foo.o; the runner compiles a
+# tiny C++ main that instantiates the generated class and calls
+# zmain(); the resulting binary's stdout is diffed against the
+# // EXPECT: block in the .sail source. Picks scalar-friendly
+# tests for now (the wrapper's type emitter handles scalars and
+# narrow bits in Phase 3 — aggregate types come later in Phase 5).
+function(add_class_api_test name)
+  add_test(NAME class_api_${name}
+    COMMAND ${CMAKE_COMMAND}
+      -DSAILC=$<TARGET_FILE:sailc>
+      -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/${name}.sail
+      -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/class_api/${name}
+      -DRT_INCLUDE=${CMAKE_CURRENT_SOURCE_DIR}/../runtime/sail_llvm_rt/include
+      -DRT_LIB=$<TARGET_FILE:sail_llvm_rt>
+      -DCLASS_NAME=Model_${name}
+      -DNAMESPACE=sail_test::${name}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_class_api_e2e.cmake)
+endfunction()
+
+add_class_api_test(hello)
+add_class_api_test(arith)
+add_class_api_test(bits)
+add_class_api_test(string_concat)
+add_class_api_test(ackermann)
+add_class_api_test(checksum)
+
 # Sail-x86 smoke tests. After Phase 1's state-pointer refactor the
 # harnesses (test/sail_x86/main*.c) reach into the per-instance
 # ModelState through `__sail_off_<regname>()` byte-offset accessors
