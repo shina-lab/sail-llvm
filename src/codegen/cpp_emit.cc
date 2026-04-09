@@ -242,16 +242,15 @@ void register_anon_tuples(const SType &t, const SModule &mod,
 // anonymous tuple types.
 void scan_anon_tuples(const SModule &mod, const Interner &interner,
                       AnonTupleRegistry &registry) {
-  for (const auto &fn : mod.functions) {
-    register_anon_tuples(fn.return_ty, mod, interner, registry);
-    for (const auto &p : fn.param_tys)
+  auto scan = [&](const SType &ret, const std::vector<SType> &params) {
+    register_anon_tuples(ret, mod, interner, registry);
+    for (const auto &p : params)
       register_anon_tuples(p, mod, interner, registry);
-  }
-  for (const auto &ue : mod.user_externs) {
-    register_anon_tuples(ue.ret, mod, interner, registry);
-    for (const auto &p : ue.params)
-      register_anon_tuples(p, mod, interner, registry);
-  }
+  };
+  for (const auto &fn : mod.functions)
+    scan(fn.return_ty, fn.param_tys);
+  for (const auto &ue : mod.user_externs)
+    scan(ue.ret, ue.params);
 }
 
 // Render a single ModelState field declaration as
@@ -553,7 +552,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "    uint8_t __payload[" << payload_sz << "];\n";
     if (has_variants) {
       const auto &vnames = nit->second;
-      for (size_t vi = 0; vi < vnames.size() && vi < variants.size(); vi++) {
+      for (size_t vi = 0, vcnt = std::min(vnames.size(), variants.size());
+           vi < vcnt; vi++) {
         const auto &ptys = variants[vi];
         if (ptys.empty())
           continue;
