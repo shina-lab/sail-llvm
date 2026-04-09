@@ -681,10 +681,8 @@ private:
       // sema annotation on the body).
       if (body->type) {
         const Type *eat = static_cast<const Type *>(body->type);
-        if (eat->kind == TypeKind::Tuple && eat->struct_name_id != 0) {
-          if (const StructInfo *si = struct_info(eat->struct_name_id))
-            return lower_struct_info_to_tuple(*si, eat->struct_name_id);
-        }
+        if (eat->kind == TypeKind::Tuple && eat->struct_name_id != 0)
+          return lower_type_into(out_, eat);
       }
       for (const auto &kv : prog_.structs) {
         const StructInfo &cand = kv.second;
