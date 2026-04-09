@@ -570,6 +570,81 @@ private:
     return true;
   }
 
+  // How many leading parameters of `name_id`'s declared signature are
+  // implicit (`implicit('n)`). Both representations have a vote — sema
+  // lowers Implicit to TypeKind::Unknown, so leading-Unknown counts; the
+  // original TypeNode also retains the explicit Implicit kind, so a
+  // leading run there counts too. Take the max of the two so neither
+  // representation can hide an implicit param.
+  u32 leading_implicit_count(u32 name_id) const {
+    u32 from_sema = 0;
+    if (const Type *fn = fn_global(name_id)) {
+      u32 src_n = sema_param_count(fn);
+      for (u32 k = 0; k < src_n; k++) {
+        const Type *t = sema_param_at(fn, k);
+        if (t && t->kind == TypeKind::Unknown)
+          from_sema++;
+        else
+          break;
+      }
+    }
+    u32 from_sig = 0;
+    if (const TypeNode *sig_tn = fn_sig_node(name_id)) {
+      for (u32 k = 0;; k++) {
+        const TypeNode *pk = sig_param_node(sig_tn, k);
+        if (!pk || pk->kind != TypeNodeKind::Implicit)
+          break;
+        from_sig++;
+      }
+    }
+    return std::max(from_sema, from_sig);
+  }
+
+  // Resolve a call to overload set `name_id` against the lowered SIR
+  // arg types. `extra_arity` is added to the call's effective arity for
+  // the per-alt arity check but not to matching — used by the assign-
+  // via-setter path, which tacks the rhs setter value onto the call as
+  // a trailing un-matched arg. If `require_unit_return` is true, only
+  // alts whose declared return type is Unit are considered (also the
+  // assign-via-setter path). Returns the chosen alternative's name id,
+  // or `name_id` itself if no alt matched.
+  u32 resolve_overload(u32 name_id, const std::vector<SType> &arg_tys,
+                       u32 extra_arity = 0,
+                       bool require_unit_return = false) {
+    auto *alts = overload_set(name_id);
+    if (!alts || alts->empty())
+      return name_id;
+    u32 want_arity = u32(arg_tys.size()) + extra_arity;
+    u32 pick = require_unit_return ? name_id : (*alts)[0];
+    for (u32 alt_id : *alts) {
+      const Type *fn = fn_global(alt_id);
+      if (!fn || fn->n_children == 0)
+        continue;
+      if (require_unit_return &&
+          (!fn->result || fn->result->kind != TypeKind::Unit))
+        continue;
+      u32 src_n = sema_param_count(fn);
+      u32 implicit_n = leading_implicit_count(alt_id);
+      bool elided = (src_n - implicit_n) == want_arity;
+      bool explicit_match = src_n == want_arity;
+      if (!elided && !explicit_match)
+        continue;
+      bool all_match = true;
+      for (u32 ai = 0; ai < arg_tys.size(); ai++) {
+        u32 pi = elided ? (implicit_n + ai) : ai;
+        if (!overload_arg_matches(arg_tys[ai], sema_param_at(fn, pi))) {
+          all_match = false;
+          break;
+        }
+      }
+      if (all_match) {
+        pick = alt_id;
+        break;
+      }
+    }
+    return pick;
+  }
+
   void build_specialization(FunDef *fd, const std::vector<SType> &params,
                             SType ret, const std::string &mangled) {
     SFunction f;
@@ -2996,39 +3071,8 @@ private:
           ValueId av = lower_expr(e->children[ci]);
           arg_tys.push_back(value_ty_for(av));
         }
-        u32 pick = (*alts)[0];
-        for (u32 alt_id : *alts) {
-          const Type *fn = fn_global(alt_id);
-          if (!fn || fn->n_children == 0)
-            continue;
-          u32 src_n = sema_param_count(fn);
-          // Implicit params lower to TypeKind::Unknown.
-          u32 implicit_n = 0;
-          for (u32 k = 0; k < src_n; k++) {
-            const Type *t = sema_param_at(fn, k);
-            if (t && t->kind == TypeKind::Unknown)
-              implicit_n++;
-            else
-              break;
-          }
-          bool elided = (src_n - implicit_n) == arg_tys.size();
-          bool explicit_match = src_n == arg_tys.size();
-          if (!elided && !explicit_match)
-            continue;
-          bool all_match = true;
-          for (u32 ai = 0; ai < arg_tys.size(); ai++) {
-            u32 pi = elided ? (implicit_n + ai) : ai;
-            if (!overload_arg_matches(arg_tys[ai], sema_param_at(fn, pi))) {
-              all_match = false;
-              break;
-            }
-          }
-          if (all_match) {
-            pick = alt_id;
-            break;
-          }
-        }
-        resolved_id = pick;
+        resolved_id =
+            resolve_overload(e->name.id, arg_tys, /*require_unit_return=*/false);
       }
       // User-defined function: specialize on the call-site arg types.
       // Lower the args, gather their concrete SIR types, look up or
@@ -4161,80 +4205,31 @@ private:
         //                 read_gpr_ref, write_gpr_ref}
         // returns the *getter* read_gpr_ref because both setters
         // and getters share the GPRRef first arg.
-        Symbol callee_name = lhs->name;
-        if (auto *alts = overload_set(lhs->name.id)) {
-          {
-            u32 want_arity = lhs->n_children + 1;
-            // Lower the lhs args once so we can read their SIR
-            // types for the param-match comparison. Value numbering
-            // keeps the lowering dup-free.
-            std::vector<SType> lhs_arg_tys;
-            lhs_arg_tys.reserve(lhs->n_children);
-            for (u32 ci = 0; ci < lhs->n_children; ci++) {
-              ValueId av = lower_expr(lhs->children[ci]);
-              lhs_arg_tys.push_back(value_ty_for(av));
-            }
-            for (u32 alt_id : *alts) {
-              const Type *fn = fn_global(alt_id);
-              if (!fn)
-                continue;
-              FunDef *alt_fd = user_function(alt_id);
-              u32 src_n = alt_fd ? alt_fd->n_params : fn->n_children;
-              u32 implicit_n = 0;
-              if (const TypeNode *sig_tn = fn_sig_node(alt_id)) {
-                for (u32 k = 0;; k++) {
-                  const TypeNode *pk = sig_param_node(sig_tn, k);
-                  if (!pk || pk->kind != TypeNodeKind::Implicit)
-                    break;
-                  implicit_n++;
-                }
-              }
-              // Two valid arity shapes:
-              //   * implicit elided: src_n - implicit_n == want_arity
-              //   * implicit explicit: src_n              == want_arity
-              // The latter shows up in sail-x86 as
-              //   v(os, dest) = result      (3 explicit args incl 'os)
-              // where the implicit('os) is being supplied as a regular
-              // first arg.
-              bool elided_match = (src_n - implicit_n) == want_arity;
-              bool explicit_match = src_n == want_arity;
-              if (!elided_match && !explicit_match)
-                continue;
-              if (!fn->result || fn->result->kind != TypeKind::Unit)
-                continue;
-              // Walk all lhs args and compare each against the
-              // corresponding source param (skipping leading
-              // implicit params in the elided shape). The match
-              // succeeds if every arg's SIR type structurally
-              // matches the param. Without this, an overload set
-              // like sail-x86's
-              //   overload v = {read_gpr, write_gpr,
-              //                 read_gpr_ref, write_gpr_ref,
-              //                 read_memref_val, write_memref_val,
-              //                 read_rm_val, write_rm_val}
-              // routes `v(os, dest) = result` (where dest is an RM
-              // Union) to write_gpr because both share an int
-              // first arg (the explicit os) and write_gpr appears
-              // first — but write_gpr expects an int gpr_idx as
-              // its second source param, while write_rm_val
-              // expects an RM Union. Comparing every arg picks
-              // write_rm_val correctly.
-              bool param_matches = true;
-              for (u32 ai = 0; ai < lhs_arg_tys.size(); ai++) {
-                u32 pi = elided_match ? (implicit_n + ai) : ai;
-                if (!overload_arg_matches(lhs_arg_tys[ai],
-                                          sema_param_at(fn, pi))) {
-                  param_matches = false;
-                  break;
-                }
-              }
-              if (!param_matches)
-                continue;
-              callee_name = Symbol{alt_id};
-              break;
-            }
-          }
+        // Lower the lhs args once so we can read their SIR types for
+        // the param-match comparison. Value numbering keeps the
+        // lowering dup-free. The trailing rhs (setter value) counts
+        // toward the arity check but isn't matched against the
+        // declared param type — it's a phantom slot at this stage.
+        // Without this, an overload set like sail-x86's
+        //   overload v = {read_gpr, write_gpr,
+        //                 read_gpr_ref, write_gpr_ref,
+        //                 read_memref_val, write_memref_val,
+        //                 read_rm_val, write_rm_val}
+        // routes `v(os, dest) = result` (where dest is an RM Union)
+        // to write_gpr because both share an int first arg (the
+        // explicit os) and write_gpr appears first — but write_gpr
+        // expects an int gpr_idx as its second source param, while
+        // write_rm_val expects an RM Union. Comparing every lhs arg
+        // picks write_rm_val correctly.
+        std::vector<SType> lhs_arg_tys;
+        lhs_arg_tys.reserve(lhs->n_children);
+        for (u32 ci = 0; ci < lhs->n_children; ci++) {
+          ValueId av = lower_expr(lhs->children[ci]);
+          lhs_arg_tys.push_back(value_ty_for(av));
         }
+        Symbol callee_name{
+            resolve_overload(lhs->name.id, lhs_arg_tys, /*extra_arity=*/1,
+                             /*require_unit_return=*/true)};
         // Synthesize a new Expr* for the setter call. The Expr
         // nodes leak (parser arena would be cleaner, but the SIR
         // builder doesn't own one) — fine, lowering is one-shot.
