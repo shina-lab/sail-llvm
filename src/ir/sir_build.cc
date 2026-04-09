@@ -769,6 +769,21 @@ private:
         if (w > 0 && w <= 4096)
           return st(SKind::FBits, u32(w));
       }
+      // get_slice_int(width, value, lsb) -> bits(width). First arg
+      // is the literal width.
+      if (n == "get_slice_int" && body->n_children == 3 && body->children[0] &&
+          body->children[0]->kind == ExprKind::IntLit) {
+        i64 w = body->children[0]->int_val;
+        if (w > 0 && w <= 4096)
+          return st(SKind::FBits, u32(w));
+      }
+      // to_bits(width, value) -> bits(width).
+      if ((n == "to_bits" || n == "bits_of_int") && body->n_children == 2 &&
+          body->children[0] && body->children[0]->kind == ExprKind::IntLit) {
+        i64 w = body->children[0]->int_val;
+        if (w > 0 && w <= 4096)
+          return st(SKind::FBits, u32(w));
+      }
       // List builtins. Cons and Nil are list constructors; the SIR
       // tracks every list as an opaque pointer regardless of its
       // element type.
