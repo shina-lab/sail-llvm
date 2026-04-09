@@ -2077,6 +2077,12 @@ private:
       check_bool_context(e->cond, ct, "if condition");
       Type *ta = check_expr(e->then_e);
       Type *tb = e->else_e ? check_expr(e->else_e) : nullptr;
+      // Warn when if-then has no else and the then-branch produces a
+      // non-unit value — the result is silently unit when the condition
+      // is false, which is almost always a bug.
+      if (!e->else_e && is_concrete(ta) && ta->kind != TypeKind::Unit)
+        diag_.warning(e->range.begin,
+                      "if-then without else; result is unit when false");
       // Pick the wider Bits arm so a polymorphic-width function whose
       // body is `if os == 8 then bits(8) else bits('n)` doesn't truncate
       // every wider call to 8 bits via the if's result slot. Without
