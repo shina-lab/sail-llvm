@@ -1192,6 +1192,33 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
     std::string param_list;
     render_param_list(fn->param_tys, /*state_qual=*/"", &param_list, &mod,
                        &interner, &anon_tuples_w);
+    // Match the header's unit default param: if val_cpp_sigs says
+    // the function has unit params that the SIR elided, add them
+    // to the definition too (without defaults — definitions can't
+    // repeat defaults).
+    auto vit = mod.val_cpp_sigs.find(fn->name.id);
+    if (vit == mod.val_cpp_sigs.end()) {
+      // Try base name (before $ specialization suffix).
+      std::string_view fn_name = interner.str(fn->name);
+      auto dollar = fn_name.find('$');
+      if (dollar != std::string_view::npos) {
+        // Linear search for matching base-name val
+        for (const auto &[vid, vsig] : mod.val_cpp_sigs) {
+          if (interner.str(Symbol{vid}) == fn_name.substr(0, dollar)) {
+            vit = mod.val_cpp_sigs.find(vid);
+            break;
+          }
+        }
+      }
+    }
+    if (vit != mod.val_cpp_sigs.end()) {
+      for (auto k : vit->second.params) {
+        if (k == SModule::SailCppKind::Unit) {
+          if (!param_list.empty()) param_list += ", ";
+          param_list += "unit";
+        }
+      }
+    }
 
     os << e.ret_cpp << " " << opts.class_name << "::" << e.method_id << "("
        << param_list << ") {\n";
