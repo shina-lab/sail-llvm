@@ -874,20 +874,12 @@ private:
       param_tys.push_back(sty_for(a));
     SType ret_ty = call.ty;
 
-    // Only override types from val_cpp_sigs for TRUE user externs
-    // (functions whose body is hand-written, not sailc-compiled).
-    // Sail-defined functions have correct SIR types from
-    // specialization; overriding them with the val types would
-    // break monomorphized call sites.
-    bool is_sail_defined = false;
-    for (const auto &fn : module_.functions) {
-      if (sailc_mangle(interner_.str(fn.name)) == callee) {
-        is_sail_defined = true;
-        break;
-      }
-    }
+    // Override types from val_cpp_sigs for user externs. We know
+    // this callee is a user extern (not sailc-compiled) because
+    // declare_functions() pre-populated fn_table_ with every Sail
+    // function, and we already checked fn_table_ above.
     auto sig_it = module_.val_cpp_sigs.find(call.callee.id);
-    if (sig_it != module_.val_cpp_sigs.end() && !is_sail_defined) {
+    if (sig_it != module_.val_cpp_sigs.end()) {
       // Walk the val's non-unit params and override the matching
       // call-site param types. Skip val params classified as Unit
       // (elided by sailc at call sites).
