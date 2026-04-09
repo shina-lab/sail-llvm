@@ -4053,13 +4053,17 @@ private:
           e->n_children <= 1) {
         bool all_one = (name == "ones" || name == "sail_ones");
         u32 w = 64;
-        if (e->n_children == 1 && e->children[0] &&
-            e->children[0]->kind == ExprKind::IntLit) {
-          w = u32(e->children[0]->int_val);
-        } else if (SType tt = sema_ty(e);
-                   tt.k == SKind::FBits && tt.width > 0) {
-          w = tt.width;
-        } else if (!expected_ty_stack_.empty() &&
+        if (e->n_children == 1 && e->children[0]) {
+          i64 cv = 0;
+          if (eval_const_int_expr(e->children[0], &cv) && cv > 0)
+            w = u32(cv);
+        }
+        if (w == 64) {
+          SType tt = sema_ty(e);
+          if (tt.k == SKind::FBits && tt.width > 0)
+            w = tt.width;
+        }
+        if (w == 64 && !expected_ty_stack_.empty() &&
                    expected_ty_stack_.back().k == SKind::FBits &&
                    expected_ty_stack_.back().width > 0) {
           w = expected_ty_stack_.back().width;
@@ -4114,19 +4118,10 @@ private:
         ValueId v = lower_expr(val_child);
         SType vt = value_ty_for(v);
         u32 target_w = 0;
-        if (width_child && width_child->kind == ExprKind::IntLit) {
-          target_w = u32(width_child->int_val);
-        } else if (width_child && width_child->kind == ExprKind::Var &&
-                   width_child->name.valid()) {
-          auto ci = local_const_int_.find(width_child->name.id);
-          if (ci != local_const_int_.end() && ci->second > 0)
-            target_w = u32(ci->second);
-          else {
-            auto si = int_var_set_.find(width_child->name.id);
-            if (si != int_var_set_.end() && si->second.size() == 1 &&
-                si->second[0] > 0)
-              target_w = u32(si->second[0]);
-          }
+        if (width_child) {
+          i64 cv = 0;
+          if (eval_const_int_expr(width_child, &cv) && cv > 0)
+            target_w = u32(cv);
         }
         if (target_w == 0) {
           SType tt = sema_ty(e);
@@ -4146,20 +4141,9 @@ private:
         ValueId v = lower_expr(e->children[0]);
         u32 target_w = 0;
         if (e->n_children >= 2) {
-          Expr *wc = e->children[1];
-          if (wc->kind == ExprKind::IntLit) {
-            target_w = u32(wc->int_val);
-          } else if (wc->kind == ExprKind::Var && wc->name.valid()) {
-            auto ci = local_const_int_.find(wc->name.id);
-            if (ci != local_const_int_.end() && ci->second > 0)
-              target_w = u32(ci->second);
-            else {
-              auto si = int_var_set_.find(wc->name.id);
-              if (si != int_var_set_.end() && si->second.size() == 1 &&
-                  si->second[0] > 0)
-                target_w = u32(si->second[0]);
-            }
-          }
+          i64 cv = 0;
+          if (eval_const_int_expr(e->children[1], &cv) && cv > 0)
+            target_w = u32(cv);
         }
         if (target_w > 0) {
           return emit_op(IKind::Trunc, st(SKind::FBits, target_w), {v});
