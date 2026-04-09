@@ -4946,8 +4946,7 @@ private:
           if (let_ty->name.valid()) {
             if (const StructInfo *si = struct_info(let_ty->name.id)) {
               annotated_ty = lower_struct_info_to_tuple(*si, let_ty->name.id);
-            } else if (prog_.unions.find(let_ty->name.id) !=
-                       prog_.unions.end()) {
+            } else if (prog_.unions.contains(let_ty->name.id)) {
               annotated_ty = out_->make_union_ty(let_ty->name.id);
             } else {
               // Type alias: chase prog_.type_aliases. Used by
@@ -5115,8 +5114,7 @@ private:
         auto mit = mutables_.find(lhs->name.id);
         if (mit != mutables_.end()) {
           emit_store(mit->second.slot, rhs, mit->second.ty);
-        } else if (prog_.registers.find(lhs->name.id) !=
-                   prog_.registers.end()) {
+        } else if (prog_.registers.contains(lhs->name.id)) {
           // Register write: emit RegStore instruction. Coerce the
           // value to the register's declared type. If the value is
           // Unit (couldn't infer a real type), substitute a zero of
