@@ -1,9 +1,42 @@
 #include "driver/diag.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <string>
+#include <unistd.h>
 
 namespace sail {
+
+// ANSI escape sequences for the diagnostic header / caret styling.
+// Empty when colors are disabled so the same printf paths produce
+// plain output. Colors are on iff stderr is a TTY and the NO_COLOR
+// env var (https://no-color.org) is unset; both checks happen once
+// at first use of print_all and the result is cached.
+namespace {
+struct ColorScheme {
+  const char *reset;
+  const char *bold;
+  const char *red;
+  const char *cyan;
+  const char *green;
+};
+
+const ColorScheme &color_scheme() {
+  static ColorScheme s = [] {
+    bool on = ::isatty(fileno(stderr)) && std::getenv("NO_COLOR") == nullptr;
+    if (!on)
+      return ColorScheme{"", "", "", "", ""};
+    return ColorScheme{
+        "\033[0m",   // reset
+        "\033[1m",   // bold
+        "\033[31m",  // red
+        "\033[36m",  // cyan
+        "\033[32m",  // green
+    };
+  }();
+  return s;
+}
+} // namespace
 
 // Print the source line containing `loc` followed by a caret line
 // pointing at the column. Skipped silently if anything looks off
@@ -29,38 +62,54 @@ static void print_source_snippet(const SourceManager &sm, SourceLoc loc,
   std::string line(text.data() + line_start, line_end - line_start);
   std::fprintf(stderr, "  %s\n", line.c_str());
   // Caret line: 2 spaces (the indent above) + (col - 1) spaces + ^.
+  // The caret itself is colored (green) when colors are on, so the
+  // user's eye lands on the column instead of scanning the digits.
+  const ColorScheme &c = color_scheme();
   std::string caret(2, ' ');
   if (col >= 1)
     caret.append(col - 1, ' ');
-  caret.push_back('^');
-  std::fprintf(stderr, "%s\n", caret.c_str());
+  std::fprintf(stderr, "%s%s^%s\n", caret.c_str(), c.green, c.reset);
+}
+
+// Print one Diagnostic line. Shared between the primary error and
+// each note — the only differences are the label, the color, and
+// (for the primary) the trailing source snippet handled by the
+// caller.
+static void print_header(const SourceManager &sm, SourceLoc loc,
+                         const char *label, const char *label_color,
+                         const std::string &message) {
+  const ColorScheme &c = color_scheme();
+  if (loc.valid()) {
+    u32 line = 0, col = 0;
+    sm.loc_to_line_col(loc, &line, &col);
+    std::fprintf(stderr, "%s%s:%u:%u:%s %s%s%s: %s%s%s\n",
+                 c.bold, sm.path(loc.file()).c_str(), line, col, c.reset,
+                 label_color, label, c.reset,
+                 c.bold, message.c_str(), c.reset);
+  } else {
+    std::fprintf(stderr, "%s%s%s: %s\n", label_color, label, c.reset,
+                 message.c_str());
+  }
 }
 
 void DiagEngine::print_all() const {
+  const ColorScheme &c = color_scheme();
   for (const auto &d : diags_) {
+    print_header(*sm_, d.loc, "error", c.red, d.message);
     if (d.loc.valid()) {
       u32 line = 0, col = 0;
       sm_->loc_to_line_col(d.loc, &line, &col);
-      std::fprintf(stderr, "%s:%u:%u: error: %s\n",
-                   sm_->path(d.loc.file()).c_str(), line, col,
-                   d.message.c_str());
       print_source_snippet(*sm_, d.loc, col);
-    } else {
-      std::fprintf(stderr, "error: %s\n", d.message.c_str());
     }
-    // Secondary spans. Print each with the same file:line:col + caret
-    // shape as the primary, just labeled `note:` instead of `error:`.
-    // Skipped (header-only) when the note has no valid loc.
+    // Secondary spans. Same shape as the primary, labeled `note:`
+    // and colored cyan instead of red. Skipped (header-only) when
+    // the note has no valid loc.
     for (const auto &n : d.notes) {
+      print_header(*sm_, n.loc, "note", c.cyan, n.message);
       if (n.loc.valid()) {
         u32 line = 0, col = 0;
         sm_->loc_to_line_col(n.loc, &line, &col);
-        std::fprintf(stderr, "%s:%u:%u: note: %s\n",
-                     sm_->path(n.loc.file()).c_str(), line, col,
-                     n.message.c_str());
         print_source_snippet(*sm_, n.loc, col);
-      } else {
-        std::fprintf(stderr, "note: %s\n", n.message.c_str());
       }
     }
   }
