@@ -220,7 +220,9 @@ struct SModule {
   // bits, out-pointer for wide/polymorphic returns).
   struct SailCppSig {
     SailCppKind ret = SailCppKind::Other;
+    u32 ret_name_id = 0; // For Union/Struct returns: the type name id
     std::vector<SailCppKind> params;
+    std::vector<u32> param_name_ids; // parallel; 0 for non-named types
   };
   std::unordered_map<u32, SailCppSig> val_cpp_sigs;
 

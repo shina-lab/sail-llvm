@@ -357,9 +357,22 @@ template <int N>
 static inline void convert_lbits_of_fbits(sail_bits_field<N> *out,
                                            fbits v, uint64_t width,
                                            bool ord) {
-  lbits tmp = {};
-  convert_lbits_of_fbits(&tmp, v, width, ord);
-  *out = tmp;
+  (void)width; (void)ord;
+  out->__value = static_cast<unsigned _BitInt(N)>(v);
+}
+template <int N>
+static inline void create_lbits_of_fbits(sail_bits_field<N> *p,
+                                          fbits v, uint64_t width,
+                                          bool ord) {
+  (void)width; (void)ord;
+  p->__value = static_cast<unsigned _BitInt(N)>(v);
+}
+template <int N>
+static inline void recreate_lbits_of_fbits(sail_bits_field<N> *p,
+                                            fbits v, uint64_t width,
+                                            bool ord) {
+  (void)width; (void)ord;
+  p->__value = static_cast<unsigned _BitInt(N)>(v);
 }
 
 #else

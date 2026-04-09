@@ -343,18 +343,27 @@ public:
         continue;
       SModule::SailCppSig sig;
       sig.ret = classify_sail_type(fnt->result);
+      sig.ret_name_id = (fnt->result && (fnt->result->kind == TypeKind::Union ||
+                          fnt->result->kind == TypeKind::Tuple))
+                             ? fnt->result->struct_name_id : 0;
       // Sail function types pack params as children of a single
       // Tuple wrapper (for multi-param functions) or as direct
       // children (for single-param). Unwrap accordingly.
+      auto add_param = [&](const Type *pt) {
+        sig.params.push_back(classify_sail_type(pt));
+        sig.param_name_ids.push_back(
+            pt && (pt->kind == TypeKind::Union || pt->kind == TypeKind::Tuple)
+                ? pt->struct_name_id : 0);
+      };
       if (fnt->n_children == 1 && fnt->children[0] &&
           fnt->children[0]->kind == TypeKind::Tuple &&
           fnt->children[0]->struct_name_id == 0) {
         const Type *tup = fnt->children[0];
         for (u32 i = 0; i < tup->n_children; i++)
-          sig.params.push_back(classify_sail_type(tup->children[i]));
+          add_param(tup->children[i]);
       } else {
         for (u32 i = 0; i < fnt->n_children; i++)
-          sig.params.push_back(classify_sail_type(fnt->children[i]));
+          add_param(fnt->children[i]);
       }
       out_->val_cpp_sigs[name_id] = std::move(sig);
     }

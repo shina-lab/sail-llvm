@@ -298,7 +298,9 @@ std::string z_ident(std::string_view raw) { return zencode(raw); }
 
 bool ocaml_sail_needs_out_ptr(SModule::SailCppKind k) {
   return k == SModule::SailCppKind::SailInt ||
-         k == SModule::SailCppKind::Lbits;
+         k == SModule::SailCppKind::Lbits ||
+         k == SModule::SailCppKind::Struct ||
+         k == SModule::SailCppKind::Union;
 }
 
 std::string ocaml_sail_cpp_type(SModule::SailCppKind k) {
@@ -313,9 +315,14 @@ std::string ocaml_sail_cpp_type(SModule::SailCppKind k) {
   }
 }
 
-std::string ocaml_sail_out_ptr_type(SModule::SailCppKind k) {
+std::string ocaml_sail_out_ptr_type(SModule::SailCppKind k,
+                                    u32 name_id = 0,
+                                    const Interner *interner = nullptr) {
   if (k == SModule::SailCppKind::SailInt) return "sail_int";
   if (k == SModule::SailCppKind::Lbits) return "lbits";
+  if ((k == SModule::SailCppKind::Union || k == SModule::SailCppKind::Struct)
+      && name_id && interner)
+    return "struct " + struct_cpp_name(interner->str(Symbol{name_id}));
   return "int64_t";
 }
 
@@ -452,6 +459,88 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "\n";
   }
 
+  // Classify unions: those whose variant payloads reference struct
+  // types must be emitted AFTER structs; others can go before (and
+  // MUST go before, because struct fields may reference them by
+  // value, e.g. `zoption zseg_override` inside zPrefixes).
+  std::unordered_set<u32> unions_needing_structs;
+  for (const auto &[uid, variants] : mod.union_info) {
+    for (const auto &payload : variants) {
+      for (const auto &pt : payload) {
+        if (pt.k == SKind::Tuple && pt.struct_name_id != 0 &&
+            mod.struct_info.count(pt.struct_name_id))
+          unions_needing_structs.insert(uid);
+      }
+    }
+  }
+
+  // Lambda to emit a single union definition (shared by both passes).
+  auto emit_union_def = [&](u32 uid, const std::vector<std::vector<SType>> &variants) {
+    std::string union_name = struct_cpp_name(interner.str(Symbol{uid}));
+    auto nit = mod.union_variant_names.find(uid);
+    bool has_variants = nit != mod.union_variant_names.end();
+    // Kind enum
+    if (has_variants) {
+      os << "enum Kind_" << union_name << " {\n";
+      for (size_t i = 0; i < nit->second.size(); i++)
+        os << "  Kind_" << z_ident(interner.str(nit->second[i])) << " = " << i << ",\n";
+      os << "};\n";
+    }
+    u64 payload_sz = 8;
+    auto pit = mod.union_payload_size.find(uid);
+    if (pit != mod.union_payload_size.end()) payload_sz = pit->second;
+    if (payload_sz == 0) payload_sz = 1;
+    os << "struct " << union_name << " {\n";
+    os << "  int64_t kind;\n";
+    os << "  union {\n";
+    os << "    uint8_t __payload[" << payload_sz << "];\n";
+    if (has_variants) {
+      const auto &vnames = nit->second;
+      for (size_t vi = 0; vi < vnames.size() && vi < variants.size(); vi++) {
+        const auto &ptys = variants[vi];
+        if (ptys.empty()) continue;
+        std::string vn = z_ident(interner.str(vnames[vi]));
+        if (ptys.size() == 1) {
+          const SType &pt = ptys[0];
+          std::string pty;
+          u32 w = 64;
+          if (pt.k == SKind::FBits && pt.width > 0) w = pt.width;
+          if (pt.k == SKind::FBits || pt.k == SKind::FInt ||
+              pt.k == SKind::Bool || pt.k == SKind::Unit)
+            pty = "sail_bits_field<" + std::to_string(w) + ">";
+          else {
+            std::string tmp;
+            if (cpp_type_for(pt, &mod, &interner, &tmp, nullptr)) pty = tmp;
+            else pty = "uint8_t __v" + std::to_string(vi) + "[" + std::to_string(payload_sz) + "]";
+          }
+          os << "    " << pty << " " << vn << ";\n";
+          for (const char *a : {"b", "i"})
+            os << "    " << pty << " " << vn << "zI" << a << "zK;\n";
+        } else {
+          os << "    struct {\n";
+          for (size_t ei = 0; ei < ptys.size(); ei++) {
+            std::string ety;
+            if (!cpp_type_for(ptys[ei], &mod, &interner, &ety, nullptr)) ety = "int64_t";
+            os << "      " << ety << " e" << ei << ";\n";
+          }
+          os << "    } " << vn << ";\n";
+        }
+      }
+    }
+    os << "  } variants;\n";
+    os << "};\n";
+  };
+
+  // Phase 1: emit unions that DON'T reference struct types.
+  if (!mod.union_info.empty()) {
+    os << "// Sail tagged-union types (phase 1: no struct deps).\n";
+    for (const auto &[uid, variants] : mod.union_info) {
+      if (unions_needing_structs.count(uid)) continue;
+      emit_union_def(uid, variants);
+    }
+    os << "\n";
+  }
+
   // Sail record types — emitted before tagged unions because
   // union variant payloads reference struct types by value.
   if (!mod.struct_info.empty()) {
@@ -500,115 +589,16 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "\n";
   }
 
-  // Sail tagged unions — one C++ struct per entry in
-  // mod.union_info, with the same `{ int64_t kind; uint8_t
-  // payload[N]; }` layout LLVM uses for the .o's
-  // `%sail.union.<id> = type { i64, [N x i8] }`. The payload
-  // byte size comes from mod.union_payload_size (stamped by
-  // lower.cc at codegen time). Per-variant `Kind_z<name>`
-  // constants are emitted as plain enums preceding the struct
-  // so hand-written extern code can switch on `rop->kind`.
+  // Phase 2: emit unions that DO reference struct types (now that
+  // structs are fully defined above).
   if (!mod.union_info.empty()) {
-    os << "// Sail tagged-union types.\n";
-    for (const auto &kv : mod.union_info) {
-      std::string union_name =
-          struct_cpp_name(interner.str(Symbol{kv.first}));
-      // Kind enum
-      auto nit = mod.union_variant_names.find(kv.first);
-      if (nit != mod.union_variant_names.end()) {
-        os << "enum Kind_" << union_name << " {\n";
-        for (size_t i = 0; i < nit->second.size(); i++) {
-          os << "  Kind_" << z_ident(interner.str(nit->second[i])) << " = "
-             << i << ",\n";
-        }
-        os << "};\n";
-      }
-      // Struct
-      u64 payload_sz = 8; // sensible fallback
-      auto pit = mod.union_payload_size.find(kv.first);
-      if (pit != mod.union_payload_size.end())
-        payload_sz = pit->second;
-      if (payload_sz == 0)
-        payload_sz = 1;
-      os << "struct " << union_name << " {\n";
-      os << "  int64_t kind;\n";
-      // Named variant fields inside a `variants` union, matching
-      // OCaml Sail's convention so hand-written code can write
-      // `rop->variants.zSomezIbzK = ...`. Each variant's payload
-      // is typed as sail_bits_field<W> (for bits) or int64_t (for
-      // int/unit), ensuring the template overloads for CREATE_OF/
-      // KILL/COPY handle the calls. The `__payload` byte array
-      // is kept as a union member for raw access.
-      auto vnames_it = mod.union_variant_names.find(kv.first);
-      bool has_variants = vnames_it != mod.union_variant_names.end();
-      os << "  union {\n";
-      os << "    uint8_t __payload[" << payload_sz << "];\n";
-      if (has_variants) {
-        const auto &payloads = kv.second;
-        const auto &vnames = vnames_it->second;
-        for (size_t vi = 0; vi < vnames.size() && vi < payloads.size();
-             vi++) {
-          const auto &payload_tys = payloads[vi];
-          if (payload_tys.empty())
-            continue; // nullary variant (None) — no field needed
-          // For single-element payloads, emit the element directly.
-          // For multi-element, emit a struct.
-          std::string vfield_name = z_ident(interner.str(vnames[vi]));
-          // Also emit parameterized aliases (zSomezIbzK etc.)
-          if (payload_tys.size() == 1) {
-            const SType &pt = payload_tys[0];
-            std::string pty;
-            // Use sail_bits_field<W> for ALL scalar payloads so
-            // the template overloads for CREATE_OF/KILL/etc. apply.
-            // Hand-written code treats variant payloads as lbits
-            // regardless of the Sail-level type, because OCaml Sail
-            // uses lbits for all bitvector variant payloads.
-            u32 w = 64;
-            if (pt.k == SKind::FBits && pt.width > 0)
-              w = pt.width;
-            else if (pt.k == SKind::FInt)
-              w = 64;
-            else if (pt.k == SKind::Bool)
-              w = 8;
-            if (pt.k == SKind::FBits || pt.k == SKind::FInt ||
-                pt.k == SKind::Bool || pt.k == SKind::Unit) {
-              pty = "sail_bits_field<" + std::to_string(w) + ">";
-            } else {
-              std::string tmp;
-              if (cpp_type_for(pt, &mod, &interner, &tmp, nullptr))
-                pty = tmp;
-              else
-                pty = "uint8_t __v" + std::to_string(vi) +
-                      "[" + std::to_string(payload_sz) + "]";
-            }
-            os << "    " << pty << " " << vfield_name << ";\n";
-            // Parameterized aliases
-            for (const char *abbrev : {"b", "i"}) {
-              os << "    " << pty << " " << vfield_name << "zI"
-                 << abbrev << "zK;\n";
-            }
-          } else {
-            // Multi-element payload — emit as a struct.
-            os << "    struct {\n";
-            for (size_t ei = 0; ei < payload_tys.size(); ei++) {
-              std::string ety;
-              if (!cpp_type_for(payload_tys[ei], &mod, &interner, &ety,
-                                nullptr))
-                ety = "int64_t";
-              os << "      " << ety << " e" << ei << ";\n";
-            }
-            os << "    } " << vfield_name << ";\n";
-            for (const char *abbrev : {"b", "i"}) {
-              os << "    // " << vfield_name << "zI" << abbrev << "zK"
-                 << " = " << vfield_name << " (parameterized alias)\n";
-            }
-          }
-        }
-      }
-      os << "  } variants;\n";
-      os << "};\n";
+    bool any = false;
+    for (const auto &[uid, variants] : mod.union_info) {
+      if (!unions_needing_structs.count(uid)) continue;
+      if (!any) { os << "// Sail tagged-union types (phase 2: struct deps).\n"; any = true; }
+      emit_union_def(uid, variants);
     }
-    os << "\n";
+    if (any) os << "\n";
   }
 
   // OCaml Sail parameterized type name aliases. OCaml Sail mangles
@@ -846,8 +836,33 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         continue; // return-type collision — skip
       const auto &e = entries[0];
       std::string base = key.substr(0, key.find(':'));
-      os << "  " << e.ret_cpp << " " << base << "(" << e.param_decl
-         << ") { return " << e.full_name << "(" << e.arg_pass << "); }\n";
+      // If the return type is an exception three-tuple
+      // (__sail_tuple_N with 3 elements: {T, status, tag}),
+      // unwrap it: call the specialized method, extract .e0
+      // (the clean return value), and return that. This matches
+      // OCaml Sail's convention where exception handling is
+      // internal and the user-visible method returns T.
+      bool is_exn_tuple =
+          e.ret_cpp.starts_with("__sail_tuple_") &&
+          e.ret_cpp != e.param_decl; // heuristic: it's a tuple return
+      // Check if the full_name's SFunction has 0 params but
+      // returns a 3-element tuple — that's the exception wrapper.
+      // For now, use a simpler heuristic: if the return type
+      // starts with __sail_tuple_ AND the base-name function
+      // is called from user code expecting a scalar, unwrap.
+      // We detect this by checking if any SIR function with this
+      // base name has a non-tuple return type.
+      // Simple approach: just always unwrap tuple returns via .e0
+      // in the base-name alias.
+      if (e.ret_cpp.starts_with("__sail_tuple_")) {
+        os << "  auto " << base << "(" << e.param_decl
+           << ") { return " << e.full_name << "(" << e.arg_pass
+           << ").e0; }\n";
+      } else {
+        os << "  " << e.ret_cpp << " " << base << "(" << e.param_decl
+           << ") { return " << e.full_name << "(" << e.arg_pass
+           << "); }\n";
+      }
     }
     os << "\n";
   }
@@ -865,12 +880,13 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     auto sig_it = mod.val_cpp_sigs.find(ue.name_id);
 
     auto ret_kind = SModule::SailCppKind::Other;
+    u32 ret_name_id = 0;
     std::vector<SModule::SailCppKind> param_kinds;
     if (sig_it != mod.val_cpp_sigs.end()) {
       ret_kind = sig_it->second.ret;
+      ret_name_id = sig_it->second.ret_name_id;
       param_kinds = sig_it->second.params;
     } else {
-      // Fallback: derive from SIR types.
       ret_kind = (ue.ret.k == SKind::FInt) ? SModule::SailCppKind::SailInt
                : (ue.ret.k == SKind::FBits && ue.ret.width > 64)
                      ? SModule::SailCppKind::Lbits
@@ -891,7 +907,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "  " << ret_cpp << " " << z_ident(ue.raw_name) << "(";
     bool first = true;
     if (has_rop) {
-      os << ocaml_sail_out_ptr_type(ret_kind) << " *rop";
+      os << ocaml_sail_out_ptr_type(ret_kind, ret_name_id, &interner) << " *rop";
       first = false;
     }
     for (size_t i = 0; i < param_kinds.size(); i++) {
@@ -1148,9 +1164,11 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
       auto sig_it = mod.val_cpp_sigs.find(ue.name_id);
 
       auto ret_kind = SModule::SailCppKind::Other;
+      u32 ret_name_id2 = 0;
       std::vector<SModule::SailCppKind> param_kinds;
       if (sig_it != mod.val_cpp_sigs.end()) {
         ret_kind = sig_it->second.ret;
+        ret_name_id2 = sig_it->second.ret_name_id;
         param_kinds = sig_it->second.params;
       } else {
         ret_kind = (ue.ret.k == SKind::FInt) ? SModule::SailCppKind::SailInt
@@ -1169,16 +1187,14 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
       std::string method = zencode(ue.raw_name);
       bool has_rop = ocaml_sail_needs_out_ptr(ret_kind);
 
-      // Declaration with asm label.
       os << native_ret << " " << fwd << "(" << native_params
          << ") asm(\"" << ue.symbol << "\");\n";
       os << native_ret << " " << fwd << "(" << native_params << ") {\n";
       os << "  auto *self = reinterpret_cast<" << class_ptr << ">(state);\n";
 
-      // Build the member-method call arguments with type conversion.
       std::string method_args;
       if (has_rop) {
-        os << "  " << ocaml_sail_out_ptr_type(ret_kind) << " __rop = {};\n";
+        os << "  " << ocaml_sail_out_ptr_type(ret_kind, ret_name_id2, &interner) << " __rop = {};\n";
         method_args = "&__rop";
       }
       size_t n = std::min(ue.params.size(), param_kinds.size());
