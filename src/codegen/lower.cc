@@ -849,11 +849,12 @@ private:
         block_terminated = false;
         continue;
       }
-      if (block_terminated) {
-        record_sty(ins.result, ins.ty);
-        continue;
-      }
+      // Always record the type — dead-code instructions still want
+      // their result-id sty visible to a later live use that
+      // dominates them.
       record_sty(ins.result, ins.ty);
+      if (block_terminated)
+        continue;
       // Anchor the IRBuilder's debug location to this SInstr's loc so
       // every llvm::Instruction created during emit_instr — including
       // helper-emitted casts / coerces — inherits the right !dbg.
