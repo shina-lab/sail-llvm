@@ -38,10 +38,57 @@ const ColorScheme &color_scheme() {
 }
 } // namespace
 
+// Estimate the length of the token starting at `off` in `text` so
+// the caret line can underline the whole token instead of pointing
+// at just its first column. This is a syntactic approximation —
+// we don't have access to the lexer's tokenization here, so we
+// classify by the first character and walk forward by the same
+// rule the lexer would use:
+//
+//   - Identifier-like: [A-Za-z_][A-Za-z0-9_']*
+//   - Numeric: [0-9][0-9A-Fa-fxXbBoO_.]*
+//   - Anything else: 1 char
+//
+// Underestimating is safe (the caret just gets shorter); over-
+// estimating across token boundaries is the failure mode to
+// avoid, so we err on the conservative side and stop at any
+// character that clearly can't be inside a single token.
+static u32 token_length_at(const std::string &text, size_t off) {
+  if (off >= text.size())
+    return 1;
+  unsigned char c = static_cast<unsigned char>(text[off]);
+  auto is_ident_start = [](unsigned char ch) {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
+  };
+  auto is_ident_cont = [](unsigned char ch) {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+           (ch >= '0' && ch <= '9') || ch == '_' || ch == '\'';
+  };
+  auto is_num_cont = [](unsigned char ch) {
+    return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') ||
+           (ch >= 'A' && ch <= 'F') || ch == 'x' || ch == 'X' || ch == 'b' ||
+           ch == 'B' || ch == 'o' || ch == 'O' || ch == '_' || ch == '.';
+  };
+  if (is_ident_start(c)) {
+    size_t end = off + 1;
+    while (end < text.size() && is_ident_cont((unsigned char)text[end]))
+      end++;
+    return u32(end - off);
+  }
+  if (c >= '0' && c <= '9') {
+    size_t end = off + 1;
+    while (end < text.size() && is_num_cont((unsigned char)text[end]))
+      end++;
+    return u32(end - off);
+  }
+  return 1;
+}
+
 // Print the source line containing `loc` followed by a caret line
-// pointing at the column. Skipped silently if anything looks off
-// (file id out of range, byte offset past end, missing newline at
-// EOF, etc.) so the caller still gets the message + location header.
+// underlining the token at `col`. Skipped silently if anything
+// looks off (file id out of range, byte offset past end, missing
+// newline at EOF, etc.) so the caller still gets the message +
+// location header.
 static void print_source_snippet(const SourceManager &sm, SourceLoc loc,
                                  u32 col) {
   if (!loc.valid())
@@ -61,14 +108,25 @@ static void print_source_snippet(const SourceManager &sm, SourceLoc loc,
     line_end++;
   std::string line(text.data() + line_start, line_end - line_start);
   std::fprintf(stderr, "  %s\n", line.c_str());
-  // Caret line: 2 spaces (the indent above) + (col - 1) spaces + ^.
-  // The caret itself is colored (green) when colors are on, so the
-  // user's eye lands on the column instead of scanning the digits.
+  // Caret line: 2 spaces (the indent above) + (col - 1) spaces +
+  // a run of `^` covering the whole token. The carets are colored
+  // (green) when colors are on, so the user's eye lands on the
+  // span instead of scanning the digits.
   const ColorScheme &c = color_scheme();
-  std::string caret(2, ' ');
+  std::string indent(2, ' ');
   if (col >= 1)
-    caret.append(col - 1, ' ');
-  std::fprintf(stderr, "%s%s^%s\n", caret.c_str(), c.green, c.reset);
+    indent.append(col - 1, ' ');
+  u32 len = token_length_at(text, size_t(off));
+  // Clamp to the remaining line so a botched length doesn't blow
+  // past the end of the rendered line.
+  size_t line_remaining = line_end - off;
+  if (len > line_remaining)
+    len = u32(line_remaining);
+  if (len < 1)
+    len = 1;
+  std::string carets(len, '^');
+  std::fprintf(stderr, "%s%s%s%s\n", indent.c_str(), c.green, carets.c_str(),
+               c.reset);
 }
 
 // Print one Diagnostic line. Shared between the primary error and
