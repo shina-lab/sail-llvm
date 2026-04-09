@@ -287,6 +287,7 @@ private:
     ~LocGuard() { b->cur_loc_ = saved; }
   };
 
+
   // Monomorphisation: name id -> FunDef* (for callee lookup).
   std::unordered_map<u32, FunDef *> funcs_by_name_;
   // Reverse of prog_.overloads: alt name id -> overload set name id.
@@ -1244,6 +1245,21 @@ private:
     SType ty;
   };
   std::unordered_map<u32, MutableSlot> mutables_;
+
+  // RAII snapshot of locals_ and mutables_. Restores both on
+  // destruction so a Block-scoped binding doesn't leak past the
+  // block's end on any exit path.
+  struct ScopeSnapshot {
+    Builder *b;
+    std::unordered_map<u32, ValueId> saved_locals;
+    std::unordered_map<u32, MutableSlot> saved_mutables;
+    explicit ScopeSnapshot(Builder *b_)
+        : b(b_), saved_locals(b_->locals_), saved_mutables(b_->mutables_) {}
+    ~ScopeSnapshot() {
+      b->locals_ = std::move(saved_locals);
+      b->mutables_ = std::move(saved_mutables);
+    }
+  };
 
   // Look up the SIR type of a previously-emitted ValueId. We walk the
   // current function's instruction list backward — fine because most
@@ -2829,26 +2845,18 @@ private:
         }
         return false;
       };
-      // Block scoping: snapshot locals_ / mutables_ on entry and
-      // restore on exit so any `let` or `var` introduced inside the
-      // block (including a binding inside a nested sub-block) doesn't
-      // shadow the outer environment past the block's end. Stores
-      // through outer-scope alloca pointers persist regardless,
-      // because the alloca pointer lives in the snapshot we restore.
-      auto saved_block_locals = locals_;
-      auto saved_block_mutables = mutables_;
+      // Block scoping: snapshot locals_ / mutables_ on entry so any
+      // `let`/`var` introduced inside the block doesn't leak past the
+      // block's end. Stores through outer-scope alloca pointers
+      // persist regardless, because the alloca pointer lives in the
+      // snapshot we restore.
+      ScopeSnapshot _ss(this);
       ValueId last = kInvalidValue;
       for (u32 i = 0; i < e->n_children; i++) {
-        if (try_replicate_let(i)) {
-          // The replica handled the rest of the block.
-          locals_ = saved_block_locals;
-          mutables_ = saved_block_mutables;
-          return replication_result;
-        }
+        if (try_replicate_let(i))
+          return replication_result; // _ss restores on return
         last = lower_expr(e->children[i]);
       }
-      locals_ = saved_block_locals;
-      mutables_ = saved_block_mutables;
       return last;
     }
     case ExprKind::Call: {
