@@ -867,6 +867,15 @@ private:
         *out = tv_it->second;
         return true;
       }
+      // Top-level `let WIDTH : int = 16` constants are stashed in
+      // sema's let_const_value map. The IR builder uses this for
+      // inlining other contexts; reuse it here so width-arg uses of
+      // a constant let fold like an IntLit.
+      auto cit = prog_.let_const_value.find(e->name.id);
+      if (cit != prog_.let_const_value.end()) {
+        *out = cit->second;
+        return true;
+      }
       return false;
     }
     if (e->kind == ExprKind::Call && e->n_children == 2) {
@@ -3555,16 +3564,30 @@ private:
         return lower_expr(e->children[0]);
       }
       // to_bits(N, v) — convert an int to a fixed-width bitvector.
-      // The first arg is the width (must be a compile-time literal),
-      // the second is the value.
-      if (name == "to_bits" && e->n_children == 2 && e->children[0] &&
-          e->children[0]->kind == ExprKind::IntLit) {
-        u32 w = u32(e->children[0]->int_val);
-        if (w == 0 || w > 64)
-          w = 64;
-        ValueId v = lower_expr(e->children[1]);
-        // coerce to FBits(w).
-        return coerce(v, st(SKind::FBits, w));
+      // The first arg is the width: an IntLit, a Var pointing at a
+      // top-level let constant, OR an expression the constant
+      // evaluator can fold (handles `let WIDTH = 16` and similar).
+      if (name == "to_bits" && e->n_children == 2 && e->children[0]) {
+        i64 w_val = -1;
+        if (e->children[0]->kind == ExprKind::IntLit) {
+          w_val = e->children[0]->int_val;
+        } else if (e->children[0]->kind == ExprKind::Var) {
+          auto it = prog_.let_const_value.find(e->children[0]->name.id);
+          if (it != prog_.let_const_value.end())
+            w_val = it->second;
+        } else {
+          i64 v = 0;
+          if (eval_const_int_expr(e->children[0], &v))
+            w_val = v;
+        }
+        if (w_val > 0) {
+          u32 w = u32(w_val);
+          if (w > 64)
+            w = 64;
+          ValueId v = lower_expr(e->children[1]);
+          // coerce to FBits(w).
+          return coerce(v, st(SKind::FBits, w));
+        }
       }
       // length(bv) for fixed-width bits is a compile-time constant.
       // For other (Vector / dynamic) inputs we still know it for the
