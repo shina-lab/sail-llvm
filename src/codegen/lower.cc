@@ -291,14 +291,19 @@ private:
   std::vector<llvm::Value *> value_map_;
   std::vector<SType> sty_;
 
-  // Resize both side tables to fit `v` and stash the (value, ty) pair.
-  void bind_value(ValueId v, llvm::Value *val, SType ty) {
-    if (v == kInvalidValue)
-      return;
+  // Grow value_map_ / sty_ so they cover ValueId `v`. Both side tables
+  // are kept the same length so a later index of either is in-bounds.
+  void ensure_value_id_capacity(ValueId v) {
     if (v >= value_map_.size()) {
       value_map_.resize(v + 1, nullptr);
       sty_.resize(v + 1);
     }
+  }
+  // Resize both side tables to fit `v` and stash the (value, ty) pair.
+  void bind_value(ValueId v, llvm::Value *val, SType ty) {
+    if (v == kInvalidValue)
+      return;
+    ensure_value_id_capacity(v);
     value_map_[v] = val;
     sty_[v] = ty;
   }
@@ -307,10 +312,7 @@ private:
   void record_sty(ValueId v, SType ty) {
     if (v == kInvalidValue)
       return;
-    if (v >= sty_.size()) {
-      sty_.resize(v + 1);
-      value_map_.resize(v + 1, nullptr);
-    }
+    ensure_value_id_capacity(v);
     sty_[v] = ty;
   }
 
