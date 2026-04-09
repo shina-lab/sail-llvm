@@ -349,9 +349,8 @@ public:
         continue;
       SModule::SailCppSig sig;
       sig.ret = classify_sail_type(fnt->result);
-      sig.ret_name_id = (fnt->result && (fnt->result->kind == TypeKind::Union ||
-                          fnt->result->kind == TypeKind::Tuple))
-                             ? fnt->result->struct_name_id : 0;
+      sig.ret_name_id = fnt->result ? fnt->result->struct_name_id : 0;
+      sig.ret_sir_type = lower_type_into(out_, fnt->result);
       // Sail function types pack params as children of a single
       // Tuple wrapper (for multi-param functions) or as direct
       // children (for single-param). Unwrap accordingly.

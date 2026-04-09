@@ -19,26 +19,42 @@ namespace {
 // from a field type. Wraps zencode() so callers stay concise.
 std::string struct_cpp_name(std::string_view raw) { return zencode(raw); }
 
+// OCaml Sail type abbreviation for one element: %bv<N> for bits,
+// %i for int, %bool for bool, %unit for unit, etc. Used to build
+// the OCaml-Sail-compatible tuple struct name.
+std::string ocaml_ctyp_abbrev(const SType &t) {
+  switch (t.k) {
+  case SKind::FBits:
+    return "%bv" + std::to_string(t.width == 0 ? 64 : t.width);
+  case SKind::FInt: return "%i";
+  case SKind::Bool: return "%bool";
+  case SKind::Unit: return "%unit";
+  case SKind::Str: return "%string";
+  default: return "%unknown";
+  }
+}
+
+// Build the OCaml Sail mangled name for an anonymous tuple:
+// zencode("tuple_(" + "%bv64, %bv1" + ")"). This matches the
+// naming convention OCaml Sail uses for tuple types in the C++
+// header, so hand-written code that references
+// `struct ztuple_z8z5bv64zCz0z5bv1z9` compiles.
+std::string ocaml_tuple_name(const SType &t) {
+  std::string raw = "tuple_(";
+  for (u32 i = 0; i < t.n_elems; i++) {
+    if (i) raw += ", ";
+    raw += ocaml_ctyp_abbrev(t.elems[i]);
+  }
+  raw += ")";
+  return zencode(raw);
+}
+
 // Build a stable string key for an anonymous tuple type (one with
-// struct_name_id == 0) based on its element SIR types. Two tuples
-// with the same element kinds/widths map to the same key, so we
-// can dedup them to a single emitted C++ struct. The key format is
-// `<kind>_<width>` per element, joined by `__`.
+// struct_name_id == 0) based on its element SIR types.
 std::string anon_tuple_key(const SType &t) {
   if (t.k != SKind::Tuple || t.struct_name_id != 0 || t.n_elems == 0)
     return {};
-  std::string key;
-  for (u32 i = 0; i < t.n_elems; i++) {
-    if (i)
-      key += "__";
-    const SType &e = t.elems[i];
-    key += std::to_string(int(e.k));
-    key += "_";
-    key += std::to_string(e.width);
-    if (e.struct_name_id)
-      key += "_s" + std::to_string(e.struct_name_id);
-  }
-  return key;
+  return ocaml_tuple_name(t);
 }
 
 // Anonymous tuple registry — maps tuple-key → C++ struct name.
@@ -50,7 +66,8 @@ struct AnonTupleRegistry {
   unsigned next_id = 0;
 
   // Register an anonymous tuple and return its C++ struct name.
-  // Idempotent: second call with the same key returns the same name.
+  // Uses the OCaml Sail mangled name so hand-written code that
+  // references `struct ztuple_z8z5bv64zCz0z5bv1z9` compiles.
   std::string ensure(const SType &t) {
     std::string k = anon_tuple_key(t);
     if (k.empty())
@@ -58,7 +75,8 @@ struct AnonTupleRegistry {
     auto it = key_to_name.find(k);
     if (it != key_to_name.end())
       return it->second;
-    std::string name = "__sail_tuple_" + std::to_string(next_id++);
+    // Use the OCaml Sail mangled name as the C++ struct name.
+    std::string name = k; // key IS the ocaml_tuple_name
     key_to_name[k] = name;
     ordered.push_back({name, t});
     return name;
@@ -232,9 +250,10 @@ std::string render_field_decl(const SType &t, std::string_view name,
   // `.data` member access compiles without modification. For
   // vectors of narrow types (uint64_t, int64_t, etc.) we use
   // plain arrays since OCaml Sail does the same.
-  bool wrap_in_data_struct = false;
-  if (!suffix.empty() && cur->k == SKind::FBits && cur->width > 64)
-    wrap_in_data_struct = true;
+  // OCaml Sail wraps ALL vectors in a struct with `.data[N]`.
+  // Hand-written code accesses `m.zGPR.data[i]` for narrow vectors
+  // too, not just wide-bits ones.
+  bool wrap_in_data_struct = !suffix.empty();
 
   std::string type_prefix;
   std::string s;
@@ -531,7 +550,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
           for (size_t ei = 0; ei < ptys.size(); ei++) {
             std::string ety;
             if (!cpp_type_for(ptys[ei], &mod, &interner, &ety, nullptr)) ety = "int64_t";
-            os << "      " << ety << " e" << ei << ";\n";
+            os << "      " << ety << " ztup" << ei << ";\n";
           }
           os << "    } " << vn << ";\n";
         }
@@ -655,7 +674,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       for (u32 i = 0; i < ty.n_elems; i++) {
         std::string ety;
         cpp_type_for(ty.elems[i], &mod, &interner, &ety, &anon_tuples);
-        os << "  " << ety << " e" << i << ";\n";
+        os << "  " << ety << " ztup" << i << ";\n";
       }
       os << "};\n";
     }
@@ -749,6 +768,17 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
      << " &) = delete;\n";
   os << "  " << opts.class_name << " &operator=(const " << opts.class_name
      << " &) = delete;\n";
+  os << "\n";
+  // OCaml Sail compatibility: exception-handling fields that the
+  // OCaml Sail backend emits on every Model class. sailc uses a
+  // different exception mechanism (return tuples + __exn_arg
+  // registers), but hand-written extern code that calls
+  // `current_exception->kind = ...` or `have_exception = true`
+  // needs these fields to exist. They're not wired to sailc's
+  // internal exception path — they're purely for source compat.
+  os << "  struct zexception *current_exception = nullptr;\n";
+  os << "  bool have_exception = false;\n";
+  os << "  sail_string *throw_location = nullptr;\n";
   os << "\n";
 
   // One method declaration per Sail function and per Sail extern.
@@ -864,10 +894,10 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       // base name has a non-tuple return type.
       // Simple approach: just always unwrap tuple returns via .e0
       // in the base-name alias.
-      if (e.ret_cpp.starts_with("__sail_tuple_")) {
+      if (e.ret_cpp.starts_with("ztuple_")) {
         os << "  auto " << base << "(" << e.param_decl
            << ") { return " << e.full_name << "(" << e.arg_pass
-           << ").e0; }\n";
+           << ").ztup0; }\n";
       } else {
         os << "  " << e.ret_cpp << " " << base << "(" << e.param_decl
            << ") { return " << e.full_name << "(" << e.arg_pass
@@ -884,52 +914,57 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   // so the hand-written extern code can define them without
   // modification. Only populated when --emit-cpp-wrapper mode
   // is active.
-  for (const auto &ue : mod.user_externs) {
-    // Look up the original Sail-level type classification. If not
-    // found, fall back to SIR-based heuristics.
-    auto sig_it = mod.val_cpp_sigs.find(ue.name_id);
-
-    auto ret_kind = SModule::SailCppKind::Other;
-    u32 ret_name_id = 0;
-    std::vector<SModule::SailCppKind> param_kinds;
-    if (sig_it != mod.val_cpp_sigs.end()) {
-      ret_kind = sig_it->second.ret;
-      ret_name_id = sig_it->second.ret_name_id;
-      param_kinds = sig_it->second.params;
+  // Also declare methods for val declarations that have Sail-level
+  // type sigs (in val_cpp_sigs) but weren't discovered by
+  // lazy_declare_callee — these are hand-written methods called
+  // by other hand-written methods, not by the .o. Without this,
+  // functions like `z__f32_compare` (called from hand-written
+  // x86-externals-common.cpp but never from Sail code) would be
+  // missing from the class.
+  std::unordered_set<u32> already_declared;
+  for (const auto &fn : mod.functions)
+    already_declared.insert(fn.name.id);
+  // Don't add user_externs to already_declared — let them be
+  // declared by the val_cpp_sigs loop (which uses Sail-level
+  // types, including enum returns) rather than the user_externs
+  // loop (which uses SIR types and loses enum identity).
+  for (const auto &[name_id, sig] : mod.val_cpp_sigs) {
+    if (already_declared.count(name_id))
+      continue;
+    bool has_rop = ocaml_sail_needs_out_ptr(sig.ret);
+    std::string ret_cpp;
+    if (has_rop) {
+      ret_cpp = "void";
+    } else if (sig.ret == SModule::SailCppKind::Other &&
+               sig.ret_sir_type.k == SKind::Tuple &&
+               sig.ret_sir_type.struct_name_id == 0 &&
+               sig.ret_sir_type.n_elems > 0) {
+      // Anonymous tuple return — use the OCaml Sail tuple name.
+      ret_cpp = "struct " + ocaml_tuple_name(sig.ret_sir_type);
     } else {
-      ret_kind = (ue.ret.k == SKind::FInt) ? SModule::SailCppKind::SailInt
-               : (ue.ret.k == SKind::FBits && ue.ret.width > 64)
-                     ? SModule::SailCppKind::Lbits
-                     : SModule::SailCppKind::Fbits;
-      for (const auto &p : ue.params) {
-        param_kinds.push_back(
-            (p.k == SKind::FInt) ? SModule::SailCppKind::SailInt
-          : (p.k == SKind::FBits && p.width > 64)
-                ? SModule::SailCppKind::Lbits
-                : SModule::SailCppKind::Fbits);
-      }
+      ret_cpp = ocaml_sail_cpp_type(sig.ret, sig.ret_name_id, &interner);
     }
-
-    bool has_rop = ocaml_sail_needs_out_ptr(ret_kind);
-    std::string ret_cpp =
-        has_rop ? "void" : ocaml_sail_cpp_type(ret_kind);
-
-    os << "  " << ret_cpp << " " << z_ident(ue.raw_name) << "(";
+    os << "  " << ret_cpp << " " << z_ident(interner.str(Symbol{name_id}))
+       << "(";
     bool first = true;
     if (has_rop) {
-      os << ocaml_sail_out_ptr_type(ret_kind, ret_name_id, &interner) << " *rop";
+      os << ocaml_sail_out_ptr_type(sig.ret, sig.ret_name_id, &interner) << " *rop";
       first = false;
     }
-    for (size_t i = 0; i < param_kinds.size(); i++) {
+    for (size_t i = 0; i < sig.params.size(); i++) {
       if (!first) os << ", ";
-      u32 pid = (sig_it != mod.val_cpp_sigs.end() &&
-                 i < sig_it->second.param_name_ids.size())
-                    ? sig_it->second.param_name_ids[i] : 0;
-      os << ocaml_sail_cpp_type(param_kinds[i], pid, &interner) << " arg" << i;
+      u32 pid = i < sig.param_name_ids.size() ? sig.param_name_ids[i] : 0;
+      os << ocaml_sail_cpp_type(sig.params[i], pid, &interner) << " arg" << i;
       first = false;
     }
     os << ");\n";
   }
+
+  // User extern method declarations are now all emitted by the
+  // val_cpp_sigs loop above (which uses Sail-level types, so enum
+  // returns and enum parameters resolve correctly). The
+  // user_externs-driven reverse trampolines live in
+  // emit_cpp_wrappers, not here.
 
   os << "};\n";
   os << "\n";

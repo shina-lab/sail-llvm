@@ -220,7 +220,8 @@ struct SModule {
   // bits, out-pointer for wide/polymorphic returns).
   struct SailCppSig {
     SailCppKind ret = SailCppKind::Other;
-    u32 ret_name_id = 0; // For Union/Struct returns: the type name id
+    u32 ret_name_id = 0; // For Union/Struct/Enum returns: the type name id
+    SType ret_sir_type; // SIR-lowered return type (for tuple name computation)
     std::vector<SailCppKind> params;
     std::vector<u32> param_name_ids; // parallel; 0 for non-named types
   };
