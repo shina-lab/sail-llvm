@@ -148,6 +148,13 @@ public:
     for (FunDef *fd : prog_.functions)
       funcs_by_name_[fd->name.id] = fd;
 
+    // Reverse map: alt name id -> the overload set id it belongs to.
+    // Lets `build_specialization` answer "am I inside an overload alt?"
+    // in O(1) instead of walking prog_.overloads every spec.
+    for (const auto &kv : prog_.overloads)
+      for (u32 alt : kv.second)
+        overload_set_of_alt_[alt] = kv.first;
+
     // Emit a global per register.
     for (const auto &kv : prog_.registers) {
       SModule::Register r;
@@ -282,6 +289,8 @@ private:
 
   // Monomorphisation: name id -> FunDef* (for callee lookup).
   std::unordered_map<u32, FunDef *> funcs_by_name_;
+  // Reverse of prog_.overloads: alt name id -> overload set name id.
+  std::unordered_map<u32, u32> overload_set_of_alt_;
   // The original (user-declared) return type of the function being
   // lowered. While inside a may-throw function this is the unwrapped
   // T, not the wrapped {T, payload, status} tuple — used by `throw`
@@ -799,17 +808,11 @@ private:
     // the set's name id so the binop dispatch keeps the built-in
     // lowering for the operator (otherwise the body would recurse
     // back through the overload).
-    cur_in_overload_id_ = 0;
-    for (const auto &kv : prog_.overloads) {
-      for (u32 alt : kv.second) {
-        if (alt == fd->name.id) {
-          cur_in_overload_id_ = kv.first;
-          break;
-        }
-      }
-      if (cur_in_overload_id_)
-        break;
-    }
+    if (auto it = overload_set_of_alt_.find(fd->name.id);
+        it != overload_set_of_alt_.end())
+      cur_in_overload_id_ = it->second;
+    else
+      cur_in_overload_id_ = 0;
     // Look up the val spec's TypeNode for this function. If present,
     // use its children for per-param type annotations — they preserve
     // `implicit('n)` info that the FunDef's source params lose when
