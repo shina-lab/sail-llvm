@@ -1055,6 +1055,14 @@ private:
       break;
     }
     case DeclKind::RegisterDef: {
+      // A second `register r : T` would silently overwrite the first
+      // entry in out_->registers and out_->globals, and append a stale
+      // initializer to register_init. Reject the duplicate up front.
+      if (d->name.valid() && out_->registers.contains(d->name.id)) {
+        diag_.error(d->loc, "redefinition of register '{}'",
+                    interner_.str(d->name));
+        break;
+      }
       Type *rt = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
       out_->globals[d->name.id] = rt;
       out_->registers[d->name.id] = rt;
