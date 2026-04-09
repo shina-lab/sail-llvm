@@ -15,11 +15,6 @@ namespace sail {
 
 namespace {
 
-// Render a Sail struct name through the OCaml-Sail z-encoding.
-// Used both when declaring the struct and when referring to it
-// from a field type. Wraps zencode() so callers stay concise.
-std::string struct_cpp_name(std::string_view raw) { return zencode(raw); }
-
 // OCaml Sail type abbreviation for one element: %bv<N> for bits,
 // %i for int, %bool for bool, %unit for unit, etc. Used to build
 // the OCaml-Sail-compatible tuple struct name.
@@ -170,7 +165,7 @@ bool cpp_type_for(const SType &t, const SModule *mod, const Interner *interner,
     if (t.struct_name_id != 0 && mod && interner) {
       auto it = mod->struct_info.find(t.struct_name_id);
       if (it != mod->struct_info.end()) {
-        *out = struct_cpp_name(interner->str(Symbol{t.struct_name_id}));
+        *out = zencode(interner->str(Symbol{t.struct_name_id}));
         return true;
       }
     }
@@ -191,7 +186,7 @@ bool cpp_type_for(const SType &t, const SModule *mod, const Interner *interner,
     if (t.struct_name_id != 0 && mod && interner) {
       auto it = mod->union_info.find(t.struct_name_id);
       if (it != mod->union_info.end()) {
-        *out = struct_cpp_name(interner->str(Symbol{t.struct_name_id}));
+        *out = zencode(interner->str(Symbol{t.struct_name_id}));
         return true;
       }
     }
@@ -344,10 +339,6 @@ std::string render_field_decl(const SType &t, std::string_view name,
   return out;
 }
 
-// Render a Sail name through OCaml-Sail zencode for use as the
-// user-visible C++ identifier (struct field, class method).
-std::string z_ident(std::string_view raw) { return zencode(raw); }
-
 // OCaml Sail C++ convention helpers. These use the SailCppKind
 // classification (derived from the original Sail type, NOT the
 // monomorphized SIR type) to determine the C++ type and calling
@@ -376,7 +367,7 @@ std::string ocaml_sail_cpp_type(SModule::SailCppKind k, u32 name_id = 0,
     return "sail_string";
   case SModule::SailCppKind::Enum:
     if (name_id && interner)
-      return "enum " + z_ident(interner->str(Symbol{name_id}));
+      return "enum " + zencode(interner->str(Symbol{name_id}));
     return "int64_t";
   default:
     return "int64_t";
@@ -395,17 +386,9 @@ std::string ocaml_sail_out_ptr_type(SModule::SailCppKind k, u32 name_id = 0,
     // that's what hand-written extern code spells in method sigs.
     // Default to the "b" (bitvector) suffix — the most common
     // union parameterization in the Sail model corpus.
-    return "struct " + struct_cpp_name(interner->str(Symbol{name_id})) +
-           "zIbzK";
+    return "struct " + zencode(interner->str(Symbol{name_id})) + "zIbzK";
   }
   return "int64_t";
-}
-
-// Comma-glue helper.
-void append_with_comma(std::string *dst, const std::string &item) {
-  if (!dst->empty())
-    *dst += ", ";
-  *dst += item;
 }
 
 // Build a parameter list for a function/method declaration. If
@@ -503,10 +486,10 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   if (!mod.enum_info.empty()) {
     os << "// Sail enum types.\n";
     for (const auto &kv : mod.enum_info) {
-      std::string enum_name = z_ident(interner.str(Symbol{kv.first}));
+      std::string enum_name = zencode(interner.str(Symbol{kv.first}));
       os << "enum " << enum_name << " {\n";
       for (const auto &v : kv.second) {
-        os << "  " << z_ident(interner.str(v.name)) << " = " << v.tag << ",\n";
+        os << "  " << zencode(interner.str(v.name)) << " = " << v.tag << ",\n";
       }
       os << "};\n";
     }
@@ -531,14 +514,14 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   // Lambda to emit a single union definition (shared by both passes).
   auto emit_union_def = [&](u32 uid,
                             const std::vector<std::vector<SType>> &variants) {
-    std::string union_name = struct_cpp_name(interner.str(Symbol{uid}));
+    std::string union_name = zencode(interner.str(Symbol{uid}));
     auto nit = mod.union_variant_names.find(uid);
     bool has_variants = nit != mod.union_variant_names.end();
     // Kind enum
     if (has_variants) {
       os << "enum Kind_" << union_name << " {\n";
       for (size_t i = 0; i < nit->second.size(); i++)
-        os << "  Kind_" << z_ident(interner.str(nit->second[i])) << " = " << i
+        os << "  Kind_" << zencode(interner.str(nit->second[i])) << " = " << i
            << ",\n";
       os << "};\n";
     }
@@ -559,7 +542,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         const auto &ptys = variants[vi];
         if (ptys.empty())
           continue;
-        std::string vn = z_ident(interner.str(vnames[vi]));
+        std::string vn = zencode(interner.str(vnames[vi]));
         if (ptys.size() == 1) {
           const SType &pt = ptys[0];
           std::string pty;
@@ -648,10 +631,10 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       auto it = mod.struct_info.find(id);
       if (it == mod.struct_info.end())
         continue;
-      os << "struct " << struct_cpp_name(interner.str(Symbol{id})) << " {\n";
+      os << "struct " << zencode(interner.str(Symbol{id})) << " {\n";
       for (const auto &f : it->second)
         os << "  "
-           << render_field_decl(f.type, z_ident(interner.str(f.name)), &mod,
+           << render_field_decl(f.type, zencode(interner.str(f.name)), &mod,
                                 &interner)
            << ";\n";
       if (it->second.empty())
@@ -694,7 +677,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "// We emit empty derived structs so `struct zoptionzIbzK`\n";
     os << "// is a valid type with the same layout as our `zoption`.\n";
     for (const auto &[uid, _variants] : mod.union_info) {
-      std::string base = struct_cpp_name(interner.str(Symbol{uid}));
+      std::string base = zencode(interner.str(Symbol{uid}));
       for (const char *abbrev : {"b", "i"}) {
         os << "struct " << base << "zI" << abbrev << "zK : " << base
            << " {};\n";
@@ -703,7 +686,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       if (nit != mod.union_variant_names.end()) {
         for (const char *abbrev : {"b", "i"}) {
           for (const auto &vname : nit->second) {
-            std::string venc = z_ident(interner.str(vname));
+            std::string venc = zencode(interner.str(vname));
             os << "constexpr auto Kind_" << venc << "zI" << abbrev
                << "zK = Kind_" << venc << ";\n";
           }
@@ -759,7 +742,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
                  ? mod.state_layout.field_aligns[ri]
                  : 0;
     os << "  "
-       << render_field_decl(r.ty, z_ident(interner.str(r.name)), &mod,
+       << render_field_decl(r.ty, zencode(interner.str(r.name)), &mod,
                             &interner, sz, al)
        << ";\n";
   }
@@ -793,9 +776,9 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
                                     mod.state_layout.field_offsets.size());
          i < n; i++) {
       os << "static_assert(offsetof(ModelState, "
-         << z_ident(interner.str(mod.registers[i].name))
+         << zencode(interner.str(mod.registers[i].name))
          << ") == " << mod.state_layout.field_offsets[i] << ", \"offset of "
-         << z_ident(interner.str(mod.registers[i].name)) << "\");\n";
+         << zencode(interner.str(mod.registers[i].name)) << "\");\n";
     }
     os << "\n";
   }
@@ -805,7 +788,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   // `static_cast<ModelState *>(this)` zero-cost in the wrapper.
   std::string bases = "public ModelState";
   if (!opts.derive_from.empty())
-    append_with_comma(&bases, opts.derive_from);
+    bases += ", " + opts.derive_from;
 
   os << "class " << opts.class_name << " : " << bases << " {\n";
   os << " public:\n";
@@ -885,7 +868,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         }
       }
     }
-    os << "  " << ret_cpp << " " << z_ident(name) << "(" << param_list
+    os << "  " << ret_cpp << " " << zencode(name) << "(" << param_list
        << ");\n";
   };
 
@@ -920,7 +903,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     // key = base_name + ":" + param_type_key
     std::unordered_map<std::string, std::vector<AliasEntry>> alias_groups;
     for (const auto &fn : mod.functions) {
-      std::string full_name = z_ident(interner.str(fn.name));
+      std::string full_name = zencode(interner.str(fn.name));
       auto pos = full_name.find(spec_sep);
       if (pos == std::string::npos)
         continue;
@@ -1036,7 +1019,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     } else {
       ret_cpp = ocaml_sail_cpp_type(sig.ret, sig.ret_name_id, &interner);
     }
-    os << "  " << ret_cpp << " " << z_ident(interner.str(Symbol{name_id}))
+    os << "  " << ret_cpp << " " << zencode(interner.str(Symbol{name_id}))
        << "(";
     bool first = true;
     if (has_rop) {
@@ -1098,8 +1081,7 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
   // without composing the asterisk at every call site.
   std::string state_qual = "::" + opts.ns + "::ModelState";
   std::string state_ptr = state_qual + " *";
-  std::string class_qual = "::" + opts.ns + "::" + opts.class_name;
-  std::string class_ptr = class_qual + " *";
+  std::string class_ptr = "::" + opts.ns + "::" + opts.class_name + " *";
 
   // ---- Forward declarations of the .o symbols ---------------------------
   //
@@ -1370,7 +1352,7 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
         } else if (pk == SModule::SailCppKind::Enum &&
                    sir_idx < ue.params.size()) {
           std::string enum_name =
-              pk_name ? ("enum " + z_ident(interner.str(Symbol{pk_name})))
+              pk_name ? ("enum " + zencode(interner.str(Symbol{pk_name})))
                       : "int64_t";
           method_args += "static_cast<" + enum_name + ">(arg" +
                          std::to_string(sir_idx++) + ")";
@@ -1410,7 +1392,6 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
     os << "} // extern \"C\"\n\n";
   }
 
-  (void)class_qual;
   return os.str();
 }
 

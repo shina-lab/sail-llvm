@@ -31,7 +31,6 @@
 #include <llvm/TargetParser/Triple.h>
 
 #include <algorithm>
-#include <cstdio>
 #include <format>
 #include <string>
 #include <unordered_map>
@@ -116,7 +115,7 @@ public:
     std::string err;
     llvm::raw_string_ostream os(err);
     if (llvm::verifyModule(*mod_, &os)) {
-      std::fprintf(stderr, "sail: verifyModule failed:\n%s\n", err.c_str());
+      llvm::errs() << "sail: verifyModule failed:\n" << err << "\n";
     }
 #endif
 
