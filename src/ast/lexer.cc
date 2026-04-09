@@ -650,7 +650,7 @@ private:
       return;
     default:
       diag_.error(SourceLoc::make(file_, tok_start_),
-                  std::string("unexpected character: ") + c);
+                  "unexpected character: {}", c);
       return;
     }
   }

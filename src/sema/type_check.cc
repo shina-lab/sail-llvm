@@ -915,9 +915,8 @@ private:
       // out_->functions because the latter mixes clauses and non-clauses.
       if (!fd->is_clause && fd->name.valid()) {
         if (!nonclause_funcs_.insert(fd->name.id).second) {
-          diag_.error(d->loc,
-                      std::string("redefinition of function '") +
-                          std::string(interner_.str(fd->name)) + "'");
+          diag_.error(d->loc, "redefinition of function '{}'",
+                      interner_.str(fd->name));
           break;
         }
       }
@@ -976,11 +975,8 @@ private:
         // other in field_index and break field-by-name lookups; the
         // user almost certainly meant to type two distinct names.
         if (f.name.valid() && info.field_index.contains(f.name.id)) {
-          diag_.error(d->loc,
-                      std::string("duplicate field '") +
-                          std::string(interner_.str(f.name)) +
-                          "' in struct '" +
-                          std::string(interner_.str(d->name)) + "'");
+          diag_.error(d->loc, "duplicate field '{}' in struct '{}'",
+                      interner_.str(f.name), interner_.str(d->name));
           continue;
         }
         info.field_names.push_back(f.name);
@@ -1007,11 +1003,8 @@ private:
       for (u32 i = 0; i < d->n_union_vars; i++) {
         Symbol vname = d->union_vars[i].name;
         if (vname.valid() && !local_names.insert(vname.id).second) {
-          diag_.error(d->loc,
-                      std::string("duplicate variant '") +
-                          std::string(interner_.str(vname)) +
-                          "' in union '" +
-                          std::string(interner_.str(d->name)) + "'");
+          diag_.error(d->loc, "duplicate variant '{}' in union '{}'",
+                      interner_.str(vname), interner_.str(d->name));
           continue;
         }
         UnionVariantInfo vi;
@@ -1050,10 +1043,8 @@ private:
       for (u32 i = 0; i < d->n_enum_vars; i++) {
         Symbol vn = d->enum_vars[i];
         if (vn.valid() && !local_names.insert(vn.id).second) {
-          diag_.error(d->loc,
-                      std::string("duplicate variant '") +
-                          std::string(interner_.str(vn)) + "' in enum '" +
-                          std::string(interner_.str(d->name)) + "'");
+          diag_.error(d->loc, "duplicate variant '{}' in enum '{}'",
+                      interner_.str(vn), interner_.str(d->name));
           continue;
         }
         i64 tag = i64(base + i);
@@ -1433,11 +1424,8 @@ private:
             if (f.name.valid() &&
                 !sit->second.field_index.contains(f.name.id)) {
               Symbol struct_sym{st_t->struct_name_id};
-              diag_.error(e->range.begin,
-                          std::string("no field '") +
-                              std::string(interner_.str(f.name)) +
-                              "' on struct '" +
-                              std::string(interner_.str(struct_sym)) + "'");
+              diag_.error(e->range.begin, "no field '{}' on struct '{}'",
+                          interner_.str(f.name), interner_.str(struct_sym));
             }
           }
         }
@@ -1477,11 +1465,8 @@ private:
       // and surprising the user with a downstream IR/codegen crash.
       if (!ft && struct_known_but_missing) {
         Symbol struct_sym{recv->struct_name_id};
-        diag_.error(e->range.begin,
-                    std::string("no field '") +
-                        std::string(interner_.str(e->name)) +
-                        "' on struct '" +
-                        std::string(interner_.str(struct_sym)) + "'");
+        diag_.error(e->range.begin, "no field '{}' on struct '{}'",
+                    interner_.str(e->name), interner_.str(struct_sym));
       }
       t = ft ? ft : unknown();
       break;

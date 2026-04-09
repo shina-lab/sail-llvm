@@ -107,8 +107,8 @@ private:
   bool expect(TokKind k) {
     if (consume(k))
       return true;
-    diag_.error(peek().loc, std::string("expected '") + tok_kind_str(k) +
-                                "', got '" + tok_kind_str(peek().kind) + "'");
+    diag_.error(peek().loc, "expected '{}', got '{}'", tok_kind_str(k),
+                tok_kind_str(peek().kind));
     return false;
   }
 
@@ -201,7 +201,7 @@ private:
   // Used by every parse_<decl> entry that requires a bare name token.
   Symbol expect_decl_name(const char *what) {
     if (!at(TokKind::Ident)) {
-      diag_.error(peek().loc, std::string("expected ") + what + " name");
+      diag_.error(peek().loc, "expected {} name", what);
       return Symbol{};
     }
     Symbol s = peek().value;
@@ -518,9 +518,8 @@ private:
     default:
       break;
     }
-    diag_.error(peek().loc,
-                std::string("expected top-level declaration, got ") +
-                    tok_kind_str(peek().kind));
+    diag_.error(peek().loc, "expected top-level declaration, got {}",
+                tok_kind_str(peek().kind));
     advance();
     return nullptr;
   }
@@ -1602,9 +1601,8 @@ private:
       expect(TokKind::RParen);
       return inner;
     }
-    diag_.error(peek().loc,
-                std::string("expected numeric type expression, got ") +
-                    tok_kind_str(peek().kind));
+    diag_.error(peek().loc, "expected numeric type expression, got {}",
+                tok_kind_str(peek().kind));
     e->kind = NExpKind::Const;
     return e;
   }
@@ -1815,8 +1813,8 @@ private:
       break;
     }
     default:
-      diag_.error(peek().loc, std::string("expected type, got ") +
-                                  tok_kind_str(peek().kind));
+      diag_.error(peek().loc, "expected type, got {}",
+                  tok_kind_str(peek().kind));
       advance();
       t->kind = TypeNodeKind::Unit;
       break;
@@ -2378,8 +2376,8 @@ private:
       e->range = range_from(start);
       return e;
     }
-    diag_.error(peek().loc, std::string("expected expression, got ") +
-                                tok_kind_str(peek().kind));
+    diag_.error(peek().loc, "expected expression, got {}",
+                tok_kind_str(peek().kind));
     advance();
     Expr *e = make_expr(ExprKind::UnitLit);
     e->range = range_from(start);
