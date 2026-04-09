@@ -3788,6 +3788,54 @@ private:
           }
         }
       }
+      // Wide-bits memory write splitting. The host's __write_mem
+      // helper takes data as i64, so a sail-level call with a
+      // bits('n) value where 'n > 64 (PUSHA word/dword form, MMX
+      // / segment loads, page table walks) would silently truncate
+      // to the low 8 bytes. Split into 8-byte chunks at increasing
+      // addresses, picking up the low 64 bits, then shifting right
+      // 64, etc. Same for __mem_write_crossing.
+      {
+        std::string_view nm(interner_.str(e->name));
+        if ((nm == "__write_mem" || nm == "__mem_write_crossing") &&
+            args.size() >= 3) {
+          SType vty = value_ty_for(args.back());
+          if (vty.k == SKind::FBits && vty.width > 64) {
+            ValueId addr = args[0];
+            ValueId val = args.back();
+            u32 total_w = vty.width;
+            u32 offset = 0;
+            while (offset < total_w) {
+              u32 chunk = std::min<u32>(64u, total_w - offset);
+              SType chunk_ty = st(SKind::FBits, chunk);
+              ValueId shifted = val;
+              if (offset > 0) {
+                ValueId shamt = emit_const_int(i64(offset), total_w);
+                shifted = emit_op(IKind::LShr, vty, {val, shamt});
+              }
+              ValueId chunk_v =
+                  (chunk == total_w)
+                      ? shifted
+                      : emit_op(IKind::Trunc, chunk_ty, {shifted});
+              ValueId chunk_i64 =
+                  (chunk == 64)
+                      ? chunk_v
+                      : emit_op(IKind::ZExt, st(SKind::FInt, 64), {chunk_v});
+              ValueId chunk_addr = addr;
+              if (offset > 0) {
+                ValueId off_const = emit_const_int(i64(offset / 8), 64);
+                chunk_addr =
+                    emit_op(IKind::Add, st(SKind::FInt, 64), {addr, off_const});
+              }
+              ValueId chunk_nbits = emit_const_int(i64(chunk), 64);
+              emit_call(callee, st(SKind::Unit),
+                        {chunk_addr, chunk_nbits, chunk_i64});
+              offset += chunk;
+            }
+            return kInvalidValue;
+          }
+        }
+      }
       return emit_call(callee, ret_ty, std::move(args));
     }
     case ExprKind::Let: {
