@@ -1099,6 +1099,11 @@ private:
       // annotations like `r : Reg` lower to a fixed-width FBits.
       // Also register Mk_<name> as a synthetic constructor and
       // remember the field bit ranges.
+      if (d->name.valid() && out_->bitfields.contains(d->name.id)) {
+        diag_.error(d->loc, "redefinition of bitfield '{}'",
+                    interner_.str(d->name));
+        break;
+      }
       type_names_.insert(d->name.id);
       ElaboratedProgram::BitfieldInfo bi;
       bi.width = d->bf_width;
