@@ -660,6 +660,15 @@ private:
         if (hi >= lo)
           return st(SKind::FBits, u32(hi - lo + 1));
       }
+      // Dynamic single-bit slice `b[i..i]`: when the same Var
+      // expression appears as both endpoints we know the slice is
+      // exactly one bit wide regardless of the runtime index value.
+      if (base.k == SKind::FBits && body->idx_lo && body->idx_hi &&
+          body->idx_lo->kind == ExprKind::Var &&
+          body->idx_hi->kind == ExprKind::Var &&
+          body->idx_lo->name == body->idx_hi->name) {
+        return st(SKind::FBits, 1);
+      }
       if (base.k == SKind::Vector && base.elems && base.n_elems > 0) {
         return base.elems[0];
       }
