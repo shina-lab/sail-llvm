@@ -531,14 +531,8 @@ private:
       if (body->type) {
         const Type *eat = static_cast<const Type *>(body->type);
         if (eat->kind == TypeKind::Tuple && eat->struct_name_id != 0) {
-          if (const StructInfo *si = struct_info(eat->struct_name_id)) {
-            std::vector<SType> elems;
-            for (const Type *ft : si->field_types)
-              elems.push_back(lower_type_into(out_, ft));
-            SType s = out_->make_tuple_ty(std::move(elems));
-            s.struct_name_id = eat->struct_name_id;
-            return s;
-          }
+          if (const StructInfo *si = struct_info(eat->struct_name_id))
+            return lower_struct_info_to_tuple(*si, eat->struct_name_id);
         }
       }
       for (const auto &kv : prog_.structs) {
@@ -553,14 +547,8 @@ private:
             break;
           }
         }
-        if (all_in) {
-          std::vector<SType> elems;
-          for (const Type *ft : cand.field_types)
-            elems.push_back(lower_type_into(out_, ft));
-          SType s = out_->make_tuple_ty(std::move(elems));
-          s.struct_name_id = kv.first;
-          return s;
-        }
+        if (all_in)
+          return lower_struct_info_to_tuple(cand, kv.first);
       }
       return st(SKind::Unit);
     }
@@ -1474,6 +1462,23 @@ private:
     if (it == prog_.structs.end())
       return nullptr;
     return &it->second;
+  }
+
+  // Build a struct'd Tuple SType from a StructInfo + its name id.
+  // Lowers each field type via lower_type_into and stamps the result
+  // with the originating struct name so call sites can recognise it
+  // as a named struct rather than an anonymous tuple. Used by every
+  // place that wants to materialise a struct's SType from its
+  // declaration metadata (StructLit body inference, let-annotation
+  // expected types).
+  SType lower_struct_info_to_tuple(const StructInfo &si, u32 name_id) {
+    std::vector<SType> elems;
+    elems.reserve(si.field_types.size());
+    for (const Type *ft : si.field_types)
+      elems.push_back(lower_type_into(out_, ft));
+    SType s = out_->make_tuple_ty(std::move(elems));
+    s.struct_name_id = name_id;
+    return s;
   }
 
   // Look up a bitfield field accessor by name; nullptr if the name
@@ -4202,12 +4207,7 @@ private:
           // struct/union name references.
           if (let_ty->name.valid()) {
             if (const StructInfo *si = struct_info(let_ty->name.id)) {
-              std::vector<SType> elems;
-              for (Type *ft : si->field_types)
-                elems.push_back(lower_type_into(out_, ft));
-              SType st_t = out_->make_tuple_ty(std::move(elems));
-              st_t.struct_name_id = let_ty->name.id;
-              annotated_ty = st_t;
+              annotated_ty = lower_struct_info_to_tuple(*si, let_ty->name.id);
             } else if (prog_.unions.find(let_ty->name.id) !=
                        prog_.unions.end()) {
               annotated_ty = out_->make_union_ty(let_ty->name.id);
