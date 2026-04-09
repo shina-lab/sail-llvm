@@ -123,6 +123,19 @@ llvm::CodeGenOptLevel codegen_opt_level(int o) {
   }
 }
 
+// Build a TargetMachine for the host target at `opt_level`. Used by both
+// the pre-split IR optimization pass and the per-partition codegen
+// workers, which all want the same CPU/features/relocation settings —
+// keeping the construction in one place keeps the two paths in sync.
+std::unique_ptr<llvm::TargetMachine>
+make_target_machine(const llvm::Target *target, const llvm::Triple &triple,
+                    int opt_level) {
+  llvm::TargetOptions topts;
+  return std::unique_ptr<llvm::TargetMachine>(target->createTargetMachine(
+      triple, /*CPU=*/"generic", /*Features=*/"", topts, llvm::Reloc::PIC_,
+      std::nullopt, codegen_opt_level(opt_level)));
+}
+
 llvm::OptimizationLevel ir_opt_level(int o) {
   switch (o) {
   case 0:
@@ -307,10 +320,7 @@ int run_driver(const DriverOptions &opts) {
   // already-optimized IR. We run this before --emit-ll so that
   // `sailc -O2 --emit-ll` shows the optimized IR.
   {
-    llvm::TargetOptions topts;
-    std::unique_ptr<llvm::TargetMachine> opt_tm(target->createTargetMachine(
-        triple, /*CPU=*/"generic", /*Features=*/"", topts, llvm::Reloc::PIC_,
-        std::nullopt, codegen_opt_level(opts.opt_level)));
+    auto opt_tm = make_target_machine(target, triple, opts.opt_level);
     run_ir_opts(*mod, opt_tm.get(), ir_opt_level(opts.opt_level));
   }
 
@@ -394,10 +404,7 @@ int run_driver(const DriverOptions &opts) {
     }
     std::unique_ptr<llvm::Module> part = std::move(*parsed);
 
-    llvm::TargetOptions topts;
-    std::unique_ptr<llvm::TargetMachine> tm(target->createTargetMachine(
-        triple, /*CPU=*/"generic", /*Features=*/"", topts, llvm::Reloc::PIC_,
-        std::nullopt, codegen_opt_level(opts.opt_level)));
+    auto tm = make_target_machine(target, triple, opts.opt_level);
     if (!tm) {
       record_failure("createTargetMachine failed");
       return;
