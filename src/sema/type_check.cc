@@ -1480,6 +1480,16 @@ private:
     }
   }
 
+  // Diagnose when `e` has a definite non-bool type. Shared by the if
+  // condition, while/repeat condition, and match arm guard sites,
+  // which all want the same "must be boolean" check shape. Skipped on
+  // Unknown so the permissive resolver still works in the corners it
+  // has to.
+  void check_bool_context(Expr *e, Type *t, const char *what) {
+    if (e && t && t->kind != TypeKind::Unknown && t->kind != TypeKind::Bool)
+      diag_.error(e->range.begin, "{} must be boolean", what);
+  }
+
   // Source-level arity range for `fd`, returned as [min, max]. Walks
   // the val spec TypeNode in fn_signature_node when present so the
   // count reflects what the user actually wrote, not the lowered Fn
@@ -1624,12 +1634,7 @@ private:
     }
     case ExprKind::If: {
       Type *ct = check_expr(e->cond);
-      // Same shape as the match-arm-guard check: an `if` condition
-      // must be a boolean. A definite non-bool is unambiguously a
-      // typo (typically a forgotten comparison or wrong operator).
-      if (ct && ct->kind != TypeKind::Unknown && ct->kind != TypeKind::Bool) {
-        diag_.error(e->cond->range.begin, "if condition must be boolean");
-      }
+      check_bool_context(e->cond, ct, "if condition");
       Type *ta = check_expr(e->then_e);
       Type *tb = e->else_e ? check_expr(e->else_e) : nullptr;
       // Pick the wider Bits arm so a polymorphic-width function whose
@@ -1725,18 +1730,9 @@ private:
         MatchArm *a = &e->arms[i];
         if (a->pat)
           bind_pattern(a->pat, scrut_t);
-        if (a->guard) {
-          Type *gt = check_expr(a->guard);
-          // Match arm guards (and `if` conditions, which use the same
-          // shape) must produce a boolean. If the guard's inferred
-          // type is a definite non-bool, the user almost certainly
-          // forgot a comparison or applied the wrong operator.
-          // Skipped on Unknown so the permissive resolver still works.
-          if (gt && gt->kind != TypeKind::Unknown && gt->kind != TypeKind::Bool) {
-            diag_.error(a->guard->range.begin,
-                        "match arm guard must be boolean");
-          }
-        }
+        if (a->guard)
+          check_bool_context(a->guard, check_expr(a->guard),
+                             "match arm guard");
         Type *arm_t = a->body ? check_expr(a->body) : nullptr;
         if (!arm_t || arm_t->kind == TypeKind::Unknown)
           continue;
@@ -1877,16 +1873,12 @@ private:
     case ExprKind::Repeat:
       if (e->cond) {
         Type *ct = check_expr(e->cond);
-        // While / Repeat conditions are booleans like an `if`. Foreach
-        // doesn't store its iteration bounds in `cond` (it uses
-        // iter_lo/iter_hi), so the same field carries different
-        // semantics; only flag the loop forms whose cond is actually
-        // a predicate.
-        if ((e->kind == ExprKind::While || e->kind == ExprKind::Repeat) &&
-            ct && ct->kind != TypeKind::Unknown && ct->kind != TypeKind::Bool) {
-          diag_.error(e->cond->range.begin,
-                      "loop condition must be boolean");
-        }
+        // While / Repeat conditions are booleans. Foreach doesn't
+        // store its iteration bounds in `cond` (it uses iter_lo /
+        // iter_hi), so the same field carries different semantics
+        // and only the predicate-cond loops get the bool check.
+        if (e->kind == ExprKind::While || e->kind == ExprKind::Repeat)
+          check_bool_context(e->cond, ct, "loop condition");
       }
       if (e->body)
         check_expr(e->body);
