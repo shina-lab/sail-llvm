@@ -428,8 +428,16 @@ private:
   llvm::StructType *variant_payload_type(const std::vector<SType> &fields) {
     std::vector<llvm::Type *> ll_fields;
     ll_fields.reserve(fields.size());
-    for (const SType &f : fields)
-      ll_fields.push_back(value_llvm_type(f));
+    for (const SType &f : fields) {
+      llvm::Type *ft = value_llvm_type(f);
+      // Widen sub-byte integer types to i8 so struct field layout
+      // matches the C++ ABI. Without this, i1/i4 fields pack
+      // tightly in LLVM but the C++ wrapper uses uint8_t/bool,
+      // causing offset mismatches (e.g. seg_db at wrong byte).
+      if (ft->isIntegerTy() && ft->getIntegerBitWidth() < 8)
+        ft = int_ty(8);
+      ll_fields.push_back(ft);
+    }
     return llvm::StructType::get(*ctx_, ll_fields);
   }
 
