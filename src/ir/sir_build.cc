@@ -3846,6 +3846,46 @@ private:
             return kInvalidValue;
           }
         }
+        // Mirror split for __read_mem when the result is wider than
+        // i64. Walk the address in 8-byte chunks, extend each chunk
+        // to the full result width, shift into place, and OR the
+        // partial reads together.
+        std::string_view nm2(interner_.str(e->name));
+        if ((nm2 == "__read_mem" || nm2 == "__mem_read_crossing") &&
+            ret_ty.k == SKind::FBits && ret_ty.width > 64 && args.size() >= 1) {
+          ValueId addr = args[0];
+          u32 total_w = ret_ty.width;
+          ValueId acc = kInvalidValue;
+          u32 offset = 0;
+          while (offset < total_w) {
+            u32 chunk = std::min<u32>(64u, total_w - offset);
+            ValueId chunk_addr = addr;
+            if (offset > 0) {
+              ValueId off_const = emit_const_int(i64(offset / 8), 64);
+              chunk_addr =
+                  emit_op(IKind::Add, st(SKind::FInt, 64), {addr, off_const});
+            }
+            ValueId chunk_nbits = emit_const_int(i64(chunk), 64);
+            std::vector<ValueId> chunk_args = {chunk_addr, chunk_nbits};
+            if (nm2 == "__mem_read_crossing" && args.size() >= 3)
+              chunk_args.push_back(args[2]);
+            ValueId raw = emit_call(callee, st(SKind::FInt, 64), chunk_args);
+            ValueId chunk_v = raw;
+            if (chunk < 64)
+              chunk_v = emit_op(IKind::Trunc, st(SKind::FBits, chunk), {raw});
+            ValueId widened = emit_op(IKind::ZExt, ret_ty, {chunk_v});
+            if (offset > 0) {
+              ValueId shamt = emit_const_int(i64(offset), total_w);
+              widened = emit_op(IKind::Shl, ret_ty, {widened, shamt});
+            }
+            if (acc == kInvalidValue)
+              acc = widened;
+            else
+              acc = emit_op(IKind::Or, ret_ty, {acc, widened});
+            offset += chunk;
+          }
+          return acc;
+        }
       }
       return emit_call(callee, ret_ty, std::move(args));
     }
