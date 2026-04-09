@@ -381,6 +381,12 @@ public:
     // the same name get combined into one whose body is a match over
     // a tuple of synthetic arguments, with one arm per clause.
     merge_clauses();
+    // Pass 1d: build the funcs_by_name lookup BEFORE pass 2 instead of
+    // after, so check_expr's Call case can recover the source-level
+    // FunDef for arity checks. Used to live in pass 4 because the SIR
+    // builder was the only consumer; lifting it earlier costs nothing.
+    for (FunDef *fd : out_->functions)
+      out_->funcs_by_name[fd->name.id] = fd;
     // Pass 2: check function bodies (permissively).
     for (const File &f : files) {
       for (u32 i = 0; i < f.n_decls; i++) {
@@ -397,11 +403,8 @@ public:
     // exception escape upward to their caller, and stash the result
     // on `out_->may_throw_funcs` for the SIR builder.
     compute_may_throw();
-    // Pass 4: build name lookup tables. After clause merging the
-    // `functions` list is final, so the SIR builder can read these
-    // back without re-deriving them.
-    for (FunDef *fd : out_->functions)
-      out_->funcs_by_name[fd->name.id] = fd;
+    // Pass 4: build the overload-of-alt reverse map. funcs_by_name
+    // moved up to pass 1d above.
     for (const auto &kv : out_->overloads)
       for (u32 alt : kv.second)
         out_->overload_set_of_alt[alt] = kv.first;
@@ -678,6 +681,11 @@ private:
   // Top-level let names. Separate from out_->globals because that map
   // is shared with functions, val specs, registers, and builtins.
   std::unordered_set<u32> top_lets_;
+  // Counter for the Call arity check: bumped while walking the LHS of
+  // an Assign so setter-shorthand calls (`f(args) = v` ⇒ `f(args, v)`)
+  // don't get flagged as one arg short. Use a counter rather than a
+  // bool so nested assigns DTRT.
+  u32 in_assign_lhs_ = 0;
 
   void declare(const char *name, Type *ty) {
     Symbol s = interner_.intern(name);
@@ -1362,6 +1370,47 @@ private:
     }
   }
 
+  // Source-level arity range for `fd`, returned as [min, max]. Walks
+  // the val spec TypeNode in fn_signature_node when present so the
+  // count reflects what the user actually wrote, not the lowered Fn
+  // type. The val-spec walk handles both shapes parse_type can
+  // produce: Fn{Tuple{T1,...,Tn}} (the typical `(A, B) -> C` form)
+  // and Fn{T1, T2, ...} (the flat form some dialects use).
+  //
+  // The min/max split exists because Sail accepts implicit('n) at
+  // either the call site or the type checker — the same `phys_write`
+  // gets called both as `phys_write(n, addr, data)` (passing the
+  // implicit explicitly) and as `phys_write(addr, data)` (letting
+  // inference solve it). So a function with K implicit params and N
+  // explicit params accepts anywhere from N to N+K positional args.
+  // The arity check only fires when the call's arg count falls
+  // outside [N, N+K] (after wrapping-tuple tolerance).
+  std::pair<u32, u32> source_level_arity(const FunDef *fd, u32 name_id) {
+    auto sit = out_->fn_signature_node.find(name_id);
+    if (sit != out_->fn_signature_node.end() && sit->second &&
+        sit->second->kind == TypeNodeKind::Fn) {
+      const TypeNode *sig = sit->second;
+      const TypeNode *const *params = sig->children;
+      u32 n = sig->n_children;
+      if (n == 1 && params[0] && params[0]->kind == TypeNodeKind::Tuple) {
+        n = params[0]->n_children;
+        params = params[0]->children;
+      }
+      u32 explicit_n = 0;
+      u32 implicit_n = 0;
+      for (u32 i = 0; i < n; i++) {
+        if (!params[i])
+          continue;
+        if (params[i]->kind == TypeNodeKind::Implicit)
+          implicit_n++;
+        else
+          explicit_n++;
+      }
+      return {explicit_n, explicit_n + implicit_n};
+    }
+    return {fd->n_params, fd->n_params};
+  }
+
   Type *check_expr(Expr *e) {
     if (!e)
       return unknown();
@@ -1406,6 +1455,48 @@ private:
         fnt = git->second;
       for (u32 i = 0; i < e->n_children; i++)
         check_expr(e->children[i]);
+      // Arity check against the source-level FunDef. Avoids the
+      // lowered Fn type's two pitfalls: struct params lower to
+      // Tuple{...} (looking like flat params), and val-spec
+      // implicit('n) params show up as extra Type slots that don't
+      // appear at call sites. Skipped entirely for callees that
+      // resolve only to a builtin / val spec / overload set — those
+      // need a different path.
+      if (e->name.valid() && in_assign_lhs_ == 0) {
+        auto fit = out_->funcs_by_name.find(e->name.id);
+        if (fit != out_->funcs_by_name.end()) {
+          const FunDef *fd = fit->second;
+          auto [arity_min, arity_max] = source_level_arity(fd, e->name.id);
+          u32 got = e->n_children;
+          // Skip when the minimum is <= 1 — the wrap/unwrap rules
+          // collapse single-arg cases ambiguously, and a 0-arg
+          // signature (`function f() = ...`) doesn't benefit from
+          // an arity check. Skip nullary calls too: `f()` parses as
+          // 0 children and is the universal "no args" form.
+          if (arity_min > 1 && got > 0 &&
+              (got < arity_min || got > arity_max)) {
+            // Surface-form tolerance: `f((a, b))` is accepted for
+            // a flat `function f(a, b)` signature.
+            bool wrapped_tuple_match =
+                got == 1 && e->children[0] &&
+                e->children[0]->kind == ExprKind::Tuple &&
+                e->children[0]->n_children >= arity_min &&
+                e->children[0]->n_children <= arity_max;
+            if (!wrapped_tuple_match) {
+              if (arity_min == arity_max) {
+                diag_.error(e->range.begin,
+                            "function '{}' expects {} argument(s), got {}",
+                            interner_.str(e->name), arity_min, got);
+              } else {
+                diag_.error(e->range.begin,
+                            "function '{}' expects {} to {} argument(s), "
+                            "got {}",
+                            interner_.str(e->name), arity_min, arity_max, got);
+              }
+            }
+          }
+        }
+      }
       if (fnt && fnt->kind == TypeKind::Fn)
         t = fnt->result;
       else
@@ -1463,8 +1554,15 @@ private:
       break;
     }
     case ExprKind::Assign:
-      if (e->body)
+      if (e->body) {
+        // Sail's setter shorthand `f(args) = v` desugars to `f(args, v)`
+        // — the LHS Call is missing one argument that the RHS supplies.
+        // Tell the Call case to skip its arity check while we walk the
+        // LHS so it doesn't flag the setter as one arg short.
+        in_assign_lhs_++;
         check_expr(e->body);
+        in_assign_lhs_--;
+      }
       check_expr(e->value);
       t = unit_t();
       break;
