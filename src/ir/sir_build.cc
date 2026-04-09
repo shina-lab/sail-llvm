@@ -457,8 +457,24 @@ private:
     case ExprKind::Block: {
       if (body->n_children == 0)
         return st(SKind::Unit);
-      return infer_body_return_type(body->children[body->n_children - 1],
-                                    params, fd, depth + 1);
+      // Walk every statement so any in-block `let x = rhs` gets its
+      // var bound in infer_local_binds_ before later statements try
+      // to resolve `Var x`. The block's value is the type of the
+      // final statement; intermediate types are computed only for
+      // their binding side effects.
+      auto saved = infer_local_binds_;
+      for (u32 i = 0; i + 1 < body->n_children; i++) {
+        Expr *stmt = body->children[i];
+        if (stmt && stmt->kind == ExprKind::Let && stmt->pat) {
+          SType rhs =
+              infer_body_return_type(stmt->value, params, fd, depth + 1);
+          bind_pattern_for_inference(stmt->pat, rhs);
+        }
+      }
+      SType r = infer_body_return_type(body->children[body->n_children - 1],
+                                       params, fd, depth + 1);
+      infer_local_binds_ = std::move(saved);
+      return r;
     }
     case ExprKind::Tuple: {
       // Recurse into each element so a synthesised match scrutinee
@@ -492,8 +508,20 @@ private:
         return t;
       return infer_body_return_type(body->else_e, params, fd, depth + 1);
     }
-    case ExprKind::Let:
-      return infer_body_return_type(body->body, params, fd, depth + 1);
+    case ExprKind::Let: {
+      // Track the let-bound name in infer_local_binds_ so the body
+      // can resolve a Var reference to its rhs type. Without this a
+      // clause body shaped `let lo = b[7..0]; let hi = b[15..8];
+      // hi @ lo` would have the @ handler bottom out at Unit because
+      // hi and lo aren't function params or constructor-pattern
+      // bindings.
+      SType rhs_ty = infer_body_return_type(body->value, params, fd, depth + 1);
+      auto saved = infer_local_binds_;
+      bind_pattern_for_inference(body->pat, rhs_ty);
+      SType r = infer_body_return_type(body->body, params, fd, depth + 1);
+      infer_local_binds_ = std::move(saved);
+      return r;
+    }
     case ExprKind::Match: {
       // Walk every match arm and return the *widest* non-Unit body
       // type. Used by read_gpr / write_gpr / etc whose body is a
