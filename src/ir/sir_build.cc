@@ -3112,21 +3112,15 @@ private:
           len = i64(vt.width);
         return emit_const_int(len, 64);
       }
-      if ((name == "unsigned" || name == "sail_unsigned") &&
+      if ((name == "unsigned" || name == "sail_unsigned" || name == "signed" ||
+           name == "sail_signed") &&
           e->n_children == 1) {
+        bool is_sign = (name == "signed" || name == "sail_signed");
         ValueId v = lower_expr(e->children[0]);
         SType vt = value_ty_for(v);
-        if (vt.k == SKind::FBits && vt.width < 64) {
-          return emit_op(IKind::ZExt, st(SKind::FInt, 64), {v});
-        }
-        return v;
-      }
-      if ((name == "signed" || name == "sail_signed") && e->n_children == 1) {
-        ValueId v = lower_expr(e->children[0]);
-        SType vt = value_ty_for(v);
-        if (vt.k == SKind::FBits && vt.width < 64) {
-          return emit_op(IKind::SExt, st(SKind::FInt, 64), {v});
-        }
+        if (vt.k == SKind::FBits && vt.width < 64)
+          return emit_op(is_sign ? IKind::SExt : IKind::ZExt,
+                         st(SKind::FInt, 64), {v});
         return v;
       }
       if ((name == "zero_extend" || name == "sail_zero_extend" ||
