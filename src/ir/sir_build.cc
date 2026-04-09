@@ -151,9 +151,19 @@ public:
     // Reverse map: alt name id -> the overload set id it belongs to.
     // Lets `build_specialization` answer "am I inside an overload alt?"
     // in O(1) instead of walking prog_.overloads every spec.
-    for (const auto &kv : prog_.overloads)
-      for (u32 alt : kv.second)
+    // Also flag overload sets that have at least one user-defined alt
+    // — operator-name dispatch only routes through the overload set
+    // when there's a real user function to call, otherwise it falls
+    // through to the built-in operator lowering.
+    for (const auto &kv : prog_.overloads) {
+      bool any_user = false;
+      for (u32 alt : kv.second) {
         overload_set_of_alt_[alt] = kv.first;
+        if (funcs_by_name_.count(alt))
+          any_user = true;
+      }
+      overload_has_user_alt_[kv.first] = any_user;
+    }
 
     // Emit a global per register.
     for (const auto &kv : prog_.registers) {
@@ -2913,23 +2923,15 @@ private:
         return emit_op(IKind::Or, st(SKind::FBits, wr), {shifted, zb_v});
       }
       // Built-in arithmetic / comparison operators.
-      // Operator overload dispatch: if the operator is shadowed by
-      // a user `overload` declaration AND at least one alternative
-      // is a user-defined function (not a val-only stub), AND we
-      // aren't currently inside one of the alternatives' bodies,
-      // route the call through the overload set. The
-      // overload_has_user_alt_ map is populated lazily.
+      // Operator overload dispatch: if the operator is shadowed by a
+      // user `overload` declaration with at least one user-defined
+      // alternative, and we aren't currently inside one of the
+      // alternatives' bodies, route the call through the overload
+      // set. The has-user-alt flag is precomputed in build().
       bool dispatch_via_overload = false;
       if (e->n_children == 2 && cur_in_overload_id_ != e->name.id) {
-        auto [it, inserted] =
-            overload_has_user_alt_.try_emplace(e->name.id, false);
-        if (inserted) {
-          if (auto *alts = overload_set(e->name.id))
-            it->second = std::any_of(alts->begin(), alts->end(), [&](u32 alt) {
-              return user_function(alt) != nullptr;
-            });
-        }
-        dispatch_via_overload = it->second;
+        auto it = overload_has_user_alt_.find(e->name.id);
+        dispatch_via_overload = it != overload_has_user_alt_.end() && it->second;
       }
       // Logical and / or (Sail's &&, ||): lower as bool binops.
       // We don't yet implement true short-circuit evaluation, but
