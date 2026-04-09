@@ -3094,9 +3094,23 @@ private:
         return emit_call("sail_list_length", st(SKind::FInt, 64), {l});
       }
       // Bitvector concat: a @ b. Result width = width(a) + width(b).
+      // Lower the children with the surrounding expected type
+      // hidden — concat's result width is `wa + wb`, so the
+      // outer context's expected type must NOT bleed into BitsLit
+      // children, which would otherwise widen `0b000` to e.g.
+      // `bits(16)` and turn `index @ 0b000` (bits(13) + bits(3) =
+      // bits(16)) into `bits(13) + bits(16) = bits(29)`. The
+      // 29-bit result then got truncated back to 16 bits by the
+      // let annotation, discarding the high bits and leaving
+      // just zeros — exactly sail-x86's `read_descriptor` bug
+      // where `selector[15..3] @ 0b000` always returned 0
+      // regardless of the selector.
       if (name == "@" && e->n_children == 2) {
+        auto saved_expected = std::move(expected_ty_stack_);
+        expected_ty_stack_.clear();
         ValueId a = lower_expr(e->children[0]);
         ValueId b = lower_expr(e->children[1]);
+        expected_ty_stack_ = std::move(saved_expected);
         SType ta = value_ty_for(a);
         SType tb = value_ty_for(b);
         u32 wa = ta.k == SKind::FBits ? ta.width : 64;
