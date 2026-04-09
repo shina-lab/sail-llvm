@@ -605,6 +605,25 @@ private:
           n == "string_of_bits" || n == "string_of_bool" || n == "BitStr" ||
           n == "bits_str")
         return st(SKind::Str);
+      // zero_extend / sign_extend: first arg is the explicit target
+      // width (a literal int). Inference returns FBits with that
+      // exact width so a clause body shaped `zero_extend(16, b)`
+      // (where b is a constructor-pattern binding) reports b16.
+      if ((n == "zero_extend" || n == "sign_extend") && body->n_children == 2 &&
+          body->children[0] && body->children[0]->kind == ExprKind::IntLit) {
+        i64 w = body->children[0]->int_val;
+        if (w > 0 && w <= 4096)
+          return st(SKind::FBits, u32(w));
+      }
+      // truncate / truncate_lsb: same shape, first arg is width.
+      if ((n == "truncate" || n == "truncate_lsb" || n == "sail_truncate" ||
+           n == "sail_truncate_lsb") &&
+          body->n_children == 2 && body->children[0] &&
+          body->children[0]->kind == ExprKind::IntLit) {
+        i64 w = body->children[0]->int_val;
+        if (w > 0 && w <= 4096)
+          return st(SKind::FBits, u32(w));
+      }
       // List builtins. Cons and Nil are list constructors; the SIR
       // tracks every list as an opaque pointer regardless of its
       // element type.
