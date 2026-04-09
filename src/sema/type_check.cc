@@ -256,6 +256,26 @@ public:
     return false;
   }
 
+  // Predicate for the pass-1a / pass-1b split: kinds whose registration
+  // has to land before any function signature is lowered, because
+  // signatures can reference them by name. Both the "register
+  // type-likes first" pass and the "register everything else" pass
+  // share this list, so keep them in sync via this single switch.
+  static bool is_type_decl(DeclKind k) {
+    switch (k) {
+    case DeclKind::StructDef:
+    case DeclKind::UnionDef:
+    case DeclKind::EnumDef:
+    case DeclKind::TypeAlias:
+    case DeclKind::Bitfield:
+    case DeclKind::Overload:
+    case DeclKind::RegisterDef:
+      return true;
+    default:
+      return false;
+    }
+  }
+
   void run(const std::vector<File> &files) {
     install_builtins();
     // Pass 1a-pre: insert empty placeholder entries for every type
@@ -296,12 +316,8 @@ public:
     for (const File &f : files) {
       for (u32 i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
-        if (d->kind == DeclKind::StructDef || d->kind == DeclKind::UnionDef ||
-            d->kind == DeclKind::EnumDef || d->kind == DeclKind::TypeAlias ||
-            d->kind == DeclKind::Bitfield || d->kind == DeclKind::Overload ||
-            d->kind == DeclKind::RegisterDef) {
+        if (is_type_decl(d->kind))
           register_decl(d);
-        }
       }
     }
     // Pass 1a-redo: re-run StructDef registration to fix up forward
@@ -326,12 +342,8 @@ public:
     for (const File &f : files) {
       for (u32 i = 0; i < f.n_decls; i++) {
         const Decl *d = f.decls[i];
-        if (d->kind != DeclKind::StructDef && d->kind != DeclKind::UnionDef &&
-            d->kind != DeclKind::EnumDef && d->kind != DeclKind::TypeAlias &&
-            d->kind != DeclKind::Bitfield && d->kind != DeclKind::Overload &&
-            d->kind != DeclKind::RegisterDef) {
+        if (!is_type_decl(d->kind))
           register_decl(d);
-        }
       }
     }
     // Pass 1c: merge `function clause` groups. Multiple FunDefs with
