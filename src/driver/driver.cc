@@ -494,6 +494,12 @@ int run_driver(const DriverOptions &opts) {
     cpp_opts.class_name = opts.cpp_class_name;
     cpp_opts.ns = opts.cpp_namespace;
     cpp_opts.derive_from = opts.cpp_derive_from;
+    // Extract the basename from hdr_dest for the wrappers' #include.
+    {
+      auto pos = hdr_dest.rfind('/');
+      cpp_opts.header_filename =
+          (pos != std::string::npos) ? hdr_dest.substr(pos + 1) : hdr_dest;
+    }
 
     if (!write_file(hdr_dest, emit_cpp_header(module, interner, cpp_opts))) {
       std::fprintf(stderr, "sailc: cannot write '%s'\n", hdr_dest.c_str());

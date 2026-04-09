@@ -31,6 +31,10 @@ namespace sail {
 struct CppEmitOptions {
   // The C++ class name. Defaults to "Model" to match OCaml Sail.
   std::string class_name = "Model";
+  // The header filename (just the basename, no path) that
+  // wrappers.cpp should #include. Set by the driver from the
+  // -o base name + ".h" suffix.
+  std::string header_filename;
   // The C++ namespace the class lives in.
   std::string ns = "model";
   // Optional list of user bases, in declaration order, exactly as a

@@ -882,18 +882,10 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       // (the clean return value), and return that. This matches
       // OCaml Sail's convention where exception handling is
       // internal and the user-visible method returns T.
-      bool is_exn_tuple =
-          e.ret_cpp.starts_with("__sail_tuple_") &&
-          e.ret_cpp != e.param_decl; // heuristic: it's a tuple return
-      // Check if the full_name's SFunction has 0 params but
-      // returns a 3-element tuple — that's the exception wrapper.
-      // For now, use a simpler heuristic: if the return type
-      // starts with __sail_tuple_ AND the base-name function
-      // is called from user code expecting a scalar, unwrap.
-      // We detect this by checking if any SIR function with this
-      // base name has a non-tuple return type.
-      // Simple approach: just always unwrap tuple returns via .e0
-      // in the base-name alias.
+      // If the return type is an exception three-tuple (ztuple_...),
+      // unwrap it: extract .ztup0 (the clean return value). This
+      // matches OCaml Sail's convention where exception handling
+      // is internal.
       if (e.ret_cpp.starts_with("ztuple_")) {
         os << "  auto " << base << "(" << e.param_decl
            << ") { return " << e.full_name << "(" << e.arg_pass
@@ -986,7 +978,10 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
   os << "// user-visible names. We bind the two via asm() labels on\n";
   os << "// the extern \"C\" forward declarations.\n";
   os << "\n";
-  os << "#include \"" << opts.class_name << ".h\"\n";
+  std::string hdr = opts.header_filename.empty()
+                        ? opts.class_name + ".h"
+                        : opts.header_filename;
+  os << "#include \"" << hdr << "\"\n";
   os << "\n";
   // Pull the wrapper namespace's types into scope so the extern "C"
   // forward declarations below (which live outside any namespace) can
