@@ -215,8 +215,28 @@ public:
       SType ret_override = st(SKind::Unit);
       auto git = prog_.globals.find(fd->name.id);
       const Type *fnt = (git != prog_.globals.end()) ? git->second : nullptr;
-      if (fnt && fnt->kind == TypeKind::Fn &&
-          (!fnt->result || fnt->result->kind == TypeKind::Unknown) &&
+      // Pre-infer when the global return type is Unknown OR when
+      // it's a Tuple whose elements are Unknown — sema's body
+      // inference for `function f(...) = (rd, imm)` (where rd / imm
+      // are constructor-pattern bindings) propagates a `Tuple{?, ?}`
+      // back into the global, which lowers to {Unit, Unit} and
+      // pins the spec at the wrong shape unless we re-infer here
+      // with the constructor-pattern binding walker.
+      auto needs_reinfer = [](const Type *r) {
+        if (!r)
+          return true;
+        if (r->kind == TypeKind::Unknown)
+          return true;
+        if (r->kind == TypeKind::Tuple) {
+          for (u32 i = 0; i < r->n_children; i++)
+            if (!r->children[i] || r->children[i]->kind == TypeKind::Unknown)
+              return true;
+        }
+        if (r->kind == TypeKind::Bits && r->width == 0)
+          return true;
+        return false;
+      };
+      if (fnt && fnt->kind == TypeKind::Fn && needs_reinfer(fnt->result) &&
           !fd->return_ty && fd->body) {
         std::vector<SType> param_tys;
         param_tys.reserve(fnt->n_children);
@@ -4235,15 +4255,30 @@ private:
               (fnt && fnt->result && fnt->result->kind != TypeKind::Unknown)
                   ? fnt->result
                   : nullptr;
-          bool decl_concrete = decl_rt && !(decl_rt->kind == TypeKind::Bits &&
-                                            decl_rt->width == 0);
+          // Reject Tuple decls whose elements are themselves Unknown
+          // (sema's body inference for `function f(...) = (rd, imm)`
+          // pumps a `tuple{?, ?}` back into the global, which lowers
+          // to {Unit, Unit} and breaks downstream tuple-field reads).
+          auto type_has_default = [](const Type *t) {
+            if (!t)
+              return true;
+            if (t->kind == TypeKind::Bits && t->width == 0)
+              return true;
+            if (t->kind == TypeKind::Tuple) {
+              for (u32 i = 0; i < t->n_children; i++)
+                if (!t->children[i] ||
+                    t->children[i]->kind == TypeKind::Unknown)
+                  return true;
+            }
+            return false;
+          };
+          bool decl_concrete = decl_rt && !type_has_default(decl_rt);
           // The sema-stored expression type is also concrete only if
-          // it isn't a polymorphic-width Bits.
+          // it isn't a polymorphic-width Bits or a Tuple of Unknowns.
           const Type *sema_t =
               e->type ? static_cast<const Type *>(e->type) : nullptr;
-          bool sema_concrete =
-              sema_t && sema_t->kind != TypeKind::Unknown &&
-              !(sema_t->kind == TypeKind::Bits && sema_t->width == 0);
+          bool sema_concrete = sema_t && sema_t->kind != TypeKind::Unknown &&
+                               !type_has_default(sema_t);
           if (decl_concrete) {
             ret_ty = lower_type_into(out_, decl_rt);
           } else if (sema_concrete) {

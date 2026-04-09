@@ -105,11 +105,27 @@ void SpecializationCache::enqueue_from_signature(FunDef *fd,
     ret = lower_type_into(out_module_, fnt->result);
   }
   // Caller-supplied return type wins when the signature's declared
-  // return collapsed to Unit (because the global Type was Unknown,
-  // typically a clause-merged function that inherited no annotation).
-  // Without this the spec would be cached at ret=Unit and every call
-  // site that hits the cache would discard the body's value.
-  if (ret.k == SKind::Unit && ret_override.k != SKind::Unit)
+  // return collapsed to Unit / a tuple-of-unit (because the global
+  // Type was Unknown or carried Tuple-of-Unknown elements, typically
+  // a clause-merged function that inherited no annotation). Without
+  // this the spec would be cached with the wrong shape and every
+  // call site that hits the cache would treat the body's value as
+  // unit-of-tuple.
+  auto ret_is_default = [](const SType &t) {
+    if (t.k == SKind::Unit)
+      return true;
+    if (t.k == SKind::Tuple) {
+      for (u32 i = 0; i < t.n_elems; i++) {
+        const SType &e = t.elems[i];
+        if (e.k == SKind::Unit)
+          return true;
+        if ((e.k == SKind::FBits || e.k == SKind::FInt) && e.width == 0)
+          return true;
+      }
+    }
+    return false;
+  };
+  if (ret_override.k != SKind::Unit && ret_is_default(ret))
     ret = ret_override;
   // Sail represents `(A, B) -> C` as `Fn{Tuple{A,B}}` — i.e. one tuple
   // parameter — but the function definition has two source params. Unwrap
