@@ -1386,6 +1386,7 @@ private:
     case ExprKind::Field: {
       Type *recv = e->value ? check_expr(e->value) : nullptr;
       Type *ft = nullptr;
+      bool struct_known_but_missing = false;
       if (recv && recv->kind == TypeKind::Tuple && recv->struct_name_id != 0) {
         auto sit = out_->structs.find(recv->struct_name_id);
         if (sit != out_->structs.end()) {
@@ -1393,6 +1394,8 @@ private:
           if (fi != sit->second.field_index.end() &&
               fi->second < recv->n_children) {
             ft = recv->children[fi->second];
+          } else {
+            struct_known_but_missing = true;
           }
         }
       }
@@ -1404,6 +1407,19 @@ private:
         auto bf = out_->bitfield_field.find(e->name.id);
         if (bf != out_->bitfield_field.end())
           ft = bits_t(bf->second.hi - bf->second.lo + 1);
+      }
+      // Receiver was definitively a known struct, the name didn't match
+      // any of its fields, AND the global bitfield-field fallback above
+      // didn't rescue it either. That's a typo'd field access — error
+      // out instead of silently giving the expression an Unknown type
+      // and surprising the user with a downstream IR/codegen crash.
+      if (!ft && struct_known_but_missing) {
+        Symbol struct_sym{recv->struct_name_id};
+        diag_.error(e->range.begin,
+                    std::string("no field '") +
+                        std::string(interner_.str(e->name)) +
+                        "' on struct '" +
+                        std::string(interner_.str(struct_sym)) + "'");
       }
       t = ft ? ft : unknown();
       break;
