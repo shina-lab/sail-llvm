@@ -5502,7 +5502,14 @@ private:
           for (u32 i = 0; i < ttv.n_elems; i++) {
             const SType &re = result_ty.elems[i];
             const SType &te = ttv.elems[i];
-            if (re.k == te.k && (re.k == SKind::FBits || re.k == SKind::FInt) &&
+            // Element-kind change (e.g. sema's `tuple{?, ?}` lowered
+            // to `Tuple{Unit, Unit}` but the then-arm produced
+            // `Tuple{Union, Union}`) — pick the actual lowered type.
+            if (re.k != te.k) {
+              any_widen = true;
+              break;
+            }
+            if ((re.k == SKind::FBits || re.k == SKind::FInt) &&
                 re.width != te.width) {
               any_widen = true;
               break;
