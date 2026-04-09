@@ -2158,8 +2158,12 @@ private:
       Type *base_t = nullptr;
       if (e->kind == ExprKind::StructUpdate)
         base_t = check_expr(e->value); // base
+      // Walk every field value and remember its inferred type so the
+      // post-resolution loop below can compare it to the struct's
+      // declared field type.
+      std::vector<Type *> field_value_types(e->n_fields, nullptr);
       for (u32 i = 0; i < e->n_fields; i++)
-        check_expr(e->fields[i].value);
+        field_value_types[i] = check_expr(e->fields[i].value);
       // StructUpdate: take the base's struct identity directly. For
       // a fresh StructLit identify the struct by its field-name set —
       // mirrors the SIR builder's StructLit lowering at sir_build.cc.
@@ -2194,14 +2198,17 @@ private:
           st_t->struct_name_id != 0) {
         auto sit = out_->structs.find(st_t->struct_name_id);
         if (sit != out_->structs.end()) {
+          const StructInfo &si = sit->second;
           for (u32 i = 0; i < e->n_fields; i++) {
             const StructFieldInit &f = e->fields[i];
-            if (f.name.valid() &&
-                !sit->second.field_index.contains(f.name.id)) {
+            if (!f.name.valid())
+              continue;
+            auto fi = si.field_index.find(f.name.id);
+            if (fi == si.field_index.end()) {
               Symbol struct_sym{st_t->struct_name_id};
               u32 hint = nearest_match(
-                  interner_.str(f.name), sit->second.field_names.begin(),
-                  sit->second.field_names.end(),
+                  interner_.str(f.name), si.field_names.begin(),
+                  si.field_names.end(),
                   [](Symbol s) { return s.id; }, interner_);
               auto b = diag_.error(e->range.begin,
                                    "no field '{}' on struct '{}'",
@@ -2210,6 +2217,25 @@ private:
               if (hint)
                 b.note(e->range.begin, "did you mean '{}'?",
                        interner_.str(Symbol{hint}));
+              continue;
+            }
+            // Field exists — check the assigned value's type against
+            // the field's declared type. Same Call-skipping shape as
+            // the let-annotation check: builtin/mapping intercepts
+            // mean sema's call result type can lie.
+            Type *field_ty = fi->second < si.field_types.size()
+                                 ? si.field_types[fi->second]
+                                 : nullptr;
+            Type *vt = field_value_types[i];
+            if (field_ty && field_ty->kind != TypeKind::Unknown && vt &&
+                vt->kind != TypeKind::Unknown && f.value &&
+                f.value->kind != ExprKind::Call &&
+                !types_compatible(field_ty, vt)) {
+              Symbol struct_sym{st_t->struct_name_id};
+              diag_.error(e->range.begin,
+                          "field '{}' on struct '{}' expects {}, got {}",
+                          interner_.str(f.name), interner_.str(struct_sym),
+                          type_kind_name(field_ty), type_kind_name(vt));
             }
           }
         }
