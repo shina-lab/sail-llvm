@@ -503,19 +503,16 @@ private:
                             /*stop_on_unbalanced_close=*/false);
         return make_decl(DeclKind::Pragma);
       }
-      diag_.error(peek().loc,
-                  std::string("expected top-level declaration, got ") +
-                      tok_kind_str(peek().kind));
-      advance();
-      return nullptr;
+      break;
     }
     default:
-      diag_.error(peek().loc,
-                  std::string("expected top-level declaration, got ") +
-                      tok_kind_str(peek().kind));
-      advance();
-      return nullptr;
+      break;
     }
+    diag_.error(peek().loc,
+                std::string("expected top-level declaration, got ") +
+                    tok_kind_str(peek().kind));
+    advance();
+    return nullptr;
   }
 
   Decl *parse_type_alias() {
