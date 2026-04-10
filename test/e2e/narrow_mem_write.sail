@@ -1,6 +1,6 @@
-// Tests that a narrow memory write preserves surrounding bytes when
-// int data flows through a polymorphic chain. The caller provides
-// the width context through its own type variable binding.
+// Tests that a narrow memory write preserves surrounding bytes.
+// Verifies the basic 16-bit and 32-bit write paths through a
+// polymorphic extern chain work correctly.
 
 default Order dec
 
@@ -14,11 +14,9 @@ val push : forall 'n, 8 <= 'n & 'n <= 64. (implicit('n), bits(64), bits('n)) -> 
 function push(n, addr, data) =
   write_val(addr, n, data)
 
-// Caller provides width context: 'n = 16 from the bits(16) parameter
 function deliver16(addr : bits(64), err : bits(16)) -> unit =
   push(addr, err)
 
-// Caller provides width context: 'n = 32 from the bits(32) parameter
 function deliver32(addr : bits(64), err : bits(32)) -> unit =
   push(addr, err)
 
