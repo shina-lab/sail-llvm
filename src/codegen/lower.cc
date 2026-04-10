@@ -1393,13 +1393,17 @@ private:
             want = int_ty(32);
           }
         }
-        // FBits->LBits conversion: when the callee expects an lbits
-        // parameter but we have a fixed-width bitvector, build an
-        // lbits struct on the stack and pass it by value.
+        // FBits/FInt->LBits conversion: when the callee expects an lbits
+        // parameter but we have a fixed-width bitvector or integer,
+        // build an lbits struct on the stack and pass it by value.
+        // FInt arises when the SIR specializer types a polymorphic
+        // bits('n) parameter as int (e.g. error codes passed through
+        // push_to_stack → write_mem → __write_mem).
         SType arg_sty = sty_for(i.args[k]);
         bool callee_wants_lbits = callee_sir_params && k < callee_sir_params->size() &&
                                   (*callee_sir_params)[k].k == SKind::LBits;
-        if (callee_wants_lbits && arg_sty.k == SKind::FBits) {
+        if (callee_wants_lbits &&
+            (arg_sty.k == SKind::FBits || arg_sty.k == SKind::FInt)) {
           llvm::Value *fbits_val = val_for(i.args[k], value_llvm_type(arg_sty));
           llvm::Value *lbits_ptr = fbits_to_lbits(b, fbits_val, arg_sty.width);
           // Pass lbits by pointer with byval attribute. Large structs
