@@ -20,6 +20,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "support/edit_distance.h"
@@ -64,6 +65,11 @@ private:
   Interner &interner_;
   DiagEngine &diag_;
   size_t pos_ = 0;
+  // Preprocessor symbol table for $define/$ifdef/$ifndef.
+  // Shared across all files in the same compilation unit via
+  // the static member. Seeded with _DEFAULT_ORDER_SET since
+  // `default Order dec` is always the first declaration.
+  static inline std::unordered_set<u32> pp_defines_;
   // Side channel for parsers that produce more than one Decl per call
   // (parse_mapping synthesises both a forward and a backwards FunDef).
   std::vector<Decl *> pending_decls_;
@@ -394,15 +400,55 @@ private:
   // $endif at top level are consumed as no-ops so files that close an
   // outer block at the top level keep parsing.
   Decl *parse_ifdef_directive() {
-    if (consume(TokKind::HashIfdef)) {
-      // Eat the symbol name (an Ident produced by the lexer after the
-      // $ifdef token).
-      if (at(TokKind::Ident))
+    // $define NAME — add to preprocessor symbol table.
+    if (consume(TokKind::HashDefine)) {
+      if (at(TokKind::Ident)) {
+        pp_defines_.insert(peek().value.id);
         advance();
-      // The if-branch is included as-is. parse_file's main loop will
-      // consume the body as ordinary decls until it hits $else or
-      // $endif, both of which are handled by the cases below.
+      }
       return make_decl(DeclKind::Pragma);
+    }
+    // $ifdef NAME / $ifndef NAME — conditional compilation.
+    bool is_ifndef = at(TokKind::HashIfndef);
+    if (consume(TokKind::HashIfdef) || consume(TokKind::HashIfndef)) {
+      bool is_defined = false;
+      if (at(TokKind::Ident)) {
+        is_defined = pp_defines_.contains(peek().value.id);
+        advance();
+      }
+      // For $ifdef: take if-branch when defined.
+      // For $ifndef: take if-branch when NOT defined.
+      bool take_if_branch = is_ifndef ? !is_defined : is_defined;
+      if (take_if_branch) {
+        // The if-branch is included as-is. parse_file's main loop will
+        // consume the body as ordinary decls until it hits $else or
+        // $endif.
+        return make_decl(DeclKind::Pragma);
+      } else {
+        // Skip the if-branch until $else or $endif.
+        int depth = 0;
+        while (!at(TokKind::Eof)) {
+          if (at(TokKind::HashIfdef) || at(TokKind::HashIfndef)) {
+            depth++;
+            advance();
+            continue;
+          }
+          if (at(TokKind::HashElse) && depth == 0) {
+            advance();
+            // Now parse the else-branch normally.
+            return make_decl(DeclKind::Pragma);
+          }
+          if (at(TokKind::HashEndif)) {
+            if (depth == 0) {
+              advance();
+              return make_decl(DeclKind::Pragma);
+            }
+            depth--;
+          }
+          advance();
+        }
+        return make_decl(DeclKind::Pragma);
+      }
     }
     if (consume(TokKind::HashElse)) {
       // We always took the if-branch, so the else-branch is dead.
@@ -411,7 +457,7 @@ private:
       // terminate us early.
       int depth = 0;
       while (!at(TokKind::Eof)) {
-        if (at(TokKind::HashIfdef)) {
+        if (at(TokKind::HashIfdef) || at(TokKind::HashIfndef)) {
           depth++;
           advance();
           continue;
@@ -492,15 +538,11 @@ private:
       return parse_include();
     case TokKind::HashOption:
       return parse_option();
+    case TokKind::HashDefine:
     case TokKind::HashIfdef:
+    case TokKind::HashIfndef:
     case TokKind::HashEndif:
     case TokKind::HashElse:
-      // Conditional compilation directives. We don't track a `-D`
-      // symbol table yet, so the simple semantics is: every $ifdef
-      // is treated as defined (the if-branch is parsed inline) and
-      // any $else branch is skipped through to its $endif. $endif
-      // tokens at top level are no-ops. The directive itself emits
-      // a no-op Pragma decl so callers see one Decl per directive.
       return parse_ifdef_directive();
     case TokKind::Kw_pure:
       // `pure val ...` style — skip pure and recurse.
@@ -950,6 +992,8 @@ private:
     case TokKind::HashInclude:
     case TokKind::HashOption:
     case TokKind::HashIfdef:
+    case TokKind::HashDefine:
+    case TokKind::HashIfndef:
     case TokKind::HashEndif:
     case TokKind::HashElse:
     case TokKind::Hash:
@@ -1512,6 +1556,8 @@ private:
       // to consume the keyword so the rest of the file parses cleanly.
       if (!consume(TokKind::Kw_dec) && !consume(TokKind::Kw_inc))
         diag_.error(peek().loc, "expected 'dec' or 'inc'");
+      // Set _DEFAULT_ORDER_SET for $ifndef guards in standard library.
+      pp_defines_.insert(interner_.intern("_DEFAULT_ORDER_SET").id);
     } else {
       // Skip unrecognised default for now.
       while (!at(TokKind::Eof) && !at(TokKind::Kw_function) &&

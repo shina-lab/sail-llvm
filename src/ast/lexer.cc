@@ -235,6 +235,10 @@ const char *tok_kind_str(TokKind k) {
     return "$else";
   case TokKind::HashOption:
     return "$option";
+  case TokKind::HashIfndef:
+    return "$ifndef";
+  case TokKind::HashDefine:
+    return "$define";
   case TokKind::Underscore:
     return "_";
   case TokKind::InfixOp:
@@ -264,6 +268,7 @@ struct KwEntry {
 // stays as a generic Hash token holding the directive name.
 const KwEntry kDirectives[] = {
     {"$include", TokKind::HashInclude}, {"$ifdef", TokKind::HashIfdef},
+    {"$ifndef", TokKind::HashIfndef},   {"$define", TokKind::HashDefine},
     {"$endif", TokKind::HashEndif},     {"$else", TokKind::HashElse},
     {"$option", TokKind::HashOption},
 };

@@ -127,7 +127,9 @@ enum class TokKind : u8 {
   HashIfdef,
   HashEndif,
   HashElse,
-  HashOption, // $option
+  HashOption,  // $option
+  HashIfndef,  // $ifndef
+  HashDefine,  // $define
   Underscore,
   // Generic infix-operator token (catch-all for user-defined operators)
   InfixOp,

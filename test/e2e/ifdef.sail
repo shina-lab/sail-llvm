@@ -6,6 +6,9 @@
 
 default Order dec
 
+$define WHATEVER
+$define OUTER
+
 $ifdef WHATEVER
 function included(x : int) -> int = x + 1
 $else
@@ -13,8 +16,7 @@ function included(x : int) -> int = x - 1000
 $endif
 
 // Nested $ifdef inside the else branch should not terminate the outer
-// skip early. We never see the inner else's body either way because
-// we always take the if-branch.
+// skip early.
 $ifdef OUTER
 function nested(x : int) -> int = x * 2
 $else
