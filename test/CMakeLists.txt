@@ -23,6 +23,7 @@ function(add_e2e_test name)
     ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
     -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DRT_INCLUDE=${CMAKE_SOURCE_DIR}/runtime/sail_llvm_rt/include
     -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/${name}.sail
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/e2e/${name})
   if(arg_EXTRA_C)

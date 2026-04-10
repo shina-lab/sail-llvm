@@ -451,7 +451,7 @@ int run_driver(const DriverOptions &opts) {
     return 0;
   };
 
-  if (opts.emit_obj) {
+  if (opts.emit_obj && !opts.emit_cpp_wrapper) {
     if (int rc = write_archive_to(out); rc != 0)
       return rc;
     return 0;

@@ -14,7 +14,7 @@ if(NOT rc EQUAL 0)
 endif()
 
 execute_process(
-  COMMAND clang -c ${EXTRA_C} -o ${OUT}.extra.o
+  COMMAND clang -c -I${RT_INCLUDE} ${EXTRA_C} -o ${OUT}.extra.o
   RESULT_VARIABLE rc
 )
 if(NOT rc EQUAL 0)

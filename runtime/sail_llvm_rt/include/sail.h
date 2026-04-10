@@ -272,24 +272,27 @@ static inline void slice(lbits *out, const lbits src, const sail_int start,
                          const sail_int len) {
   uint64_t s = (uint64_t)start[0];
   uint64_t l = (uint64_t)len[0];
-  if (l == 0 || src.len == 0) {
-    out->len = l;
-    out->bits[0] = 0;
-    return;
-  }
-  if (s >= src.len) {
-    out->len = l;
-    memset(out->bits, 0, sizeof out->bits);
-    return;
-  }
-  if (l > 64 || src.len > 64) {
-    __sail_runtime_abort("slice");
-  }
-  uint64_t v = src.bits[0] >> s;
-  v &= bitmask(l);
   out->len = l;
   memset(out->bits, 0, sizeof out->bits);
-  out->bits[0] = v;
+  if (l == 0 || src.len == 0 || s >= src.len)
+    return;
+  // Extract l bits starting at bit position s from src.bits[].
+  // src.bits[] is in little-endian 64-bit word order.
+  uint64_t out_words = (l + 63) / 64;
+  for (uint64_t i = 0; i < out_words; i++) {
+    uint64_t bit_pos = s + i * 64;
+    uint64_t word_idx = bit_pos / 64;
+    uint64_t bit_off = bit_pos % 64;
+    if (word_idx >= 16) break;
+    uint64_t v = src.bits[word_idx] >> bit_off;
+    if (bit_off != 0 && word_idx + 1 < 16)
+      v |= src.bits[word_idx + 1] << (64 - bit_off);
+    out->bits[i] = v;
+  }
+  // Mask off excess bits in the top word.
+  uint64_t top_bits = l % 64;
+  if (top_bits != 0 && out_words > 0)
+    out->bits[out_words - 1] &= bitmask(top_bits);
 }
 
 static inline void append(lbits *out, const lbits hi, const lbits lo) {
