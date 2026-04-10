@@ -912,14 +912,9 @@ private:
   // a hand-written C file rather than in the runtime extern table).
   // Every Sail-defined function is pre-declared by declare_functions,
   // so anything reaching this path is by elimination a user-provided
-  // extern.
-  //
-  // When module_.user_externs_take_state is true (--emit-cpp-wrapper
-  // mode), the user extern takes a state pointer like any Sail
-  // function — the wrapper's reverse trampolines will downcast it
-  // and call the user-defined member method. When false (standalone
-  // / --emit-obj), the extern stays stateless so it can be linked
-  // against a plain C implementation.
+  // extern. User externs always take a state pointer as their first
+  // argument, matching OCaml Sail's calling convention where externs
+  // are class methods.
   llvm::Function *lazy_declare_callee(const std::string &callee,
                                       const SInstr &call) {
     auto it = fn_table_.find(callee);
@@ -974,26 +969,23 @@ private:
       ret_ty = st(SKind::FBits, 128);
     }
 
-    bool with_state = module_.user_externs_take_state;
-    auto *fn = declare_fn(callee, param_tys, ret_ty, with_state,
+    auto *fn = declare_fn(callee, param_tys, ret_ty, /*with_state=*/true,
                           /*use_outptr=*/is_lbits_ret);
 
-    if (with_state) {
-      // Only record one entry per extern symbol.
-      bool found = false;
-      for (const auto &existing : module_.user_externs) {
-        if (existing.symbol == callee) { found = true; break; }
-      }
-      if (!found) {
-        SModule::UserExtern ue;
-        ue.symbol = callee;
-        ue.raw_name = std::string(interner_.str(call.callee));
-        ue.name_id = call.callee.id;
-        ue.params = param_tys;
-        ue.ret = ret_ty;
-        ue.lbits_ret = is_lbits_ret;
-        module_.user_externs.push_back(std::move(ue));
-      }
+    // Only record one entry per extern symbol.
+    bool found = false;
+    for (const auto &existing : module_.user_externs) {
+      if (existing.symbol == callee) { found = true; break; }
+    }
+    if (!found) {
+      SModule::UserExtern ue;
+      ue.symbol = callee;
+      ue.raw_name = std::string(interner_.str(call.callee));
+      ue.name_id = call.callee.id;
+      ue.params = param_tys;
+      ue.ret = ret_ty;
+      ue.lbits_ret = is_lbits_ret;
+      module_.user_externs.push_back(std::move(ue));
     }
     return fn;
   }

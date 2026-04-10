@@ -2,13 +2,14 @@
 //
 // sailc uses an out-pointer for externs with polymorphic bitvector
 // returns (classified as Lbits in OCaml Sail's type system).
-// Calling convention: void test_read80(void *out, int64_t arg)
-// The function writes the result to *out (128-bit buffer).
+// All user externs also receive a state pointer.
+// Calling convention: void test_read80(void *out, void *state, int64_t arg)
 
 #include <stdint.h>
 #include <string.h>
 
-void test_read80(void *out, int64_t arg) {
+void test_read80(void *out, void *state, int64_t arg) {
+    (void)state;
     // Write a known 80-bit value:
     // Low 64 bits = arg
     // High 16 bits = 0xABCD

@@ -245,14 +245,8 @@ struct SModule {
   // --emit-cpp-wrapper is active; the wrapper-emit pass then
   // provides reverse trampolines that downcast the state pointer
   // back to the class and call the user-defined member method.
-  // When false (the default, used for --emit-obj and standalone
-  // binaries), user externs stay stateless so they can be linked
-  // against plain C implementations.
-  bool user_externs_take_state = false;
-
   // User-provided extern declarations discovered during LLVM
-  // lowering (by lazy_declare_callee). Populated only when
-  // user_externs_take_state is true. Each entry records the
+  // lowering (by lazy_declare_callee). Each entry records the
   // sailc-mangled .o symbol name, the SIR parameter types (NOT
   // including the state pointer), and the return type. The
   // wrapper-emit pass reads this to emit class method
