@@ -9,7 +9,7 @@
 default Order dec
 
 function main() = {
-  var v : bits(32) = 0;
+  var v : bits(32) = 0x00000000;
   v[7..0]   = 0xab;
   v[15..8]  = 0xcd;
   v[31..16] = 0xdead;

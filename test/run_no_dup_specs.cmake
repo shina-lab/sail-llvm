@@ -26,14 +26,14 @@ endif()
 file(READ ${OUT} ll)
 
 # The mangled specs are what sail_main actually calls — they must exist.
-if(NOT ll MATCHES "define[^\n]* @\"crc32\\$i64_i64_i64_i64\"")
+if(NOT ll MATCHES "define[^\n]* @\"crc32\\$B32_B32_B32_B32\"")
   message(FATAL_ERROR
-    "expected `define ... @\"crc32\$i64_i64_i64_i64\"` in the IR\n"
-    "(the mangled spec for the four-int-arg call from sail_main)")
+    "expected `define ... @\"crc32\$B32_B32_B32_B32\"` in the IR\n"
+    "(the mangled spec for the four-bits(32)-arg call from sail_main)")
 endif()
-if(NOT ll MATCHES "define[^\n]* @\"crc_step\\$i64_i64\"")
+if(NOT ll MATCHES "define[^\n]* @\"crc_step\\$B32_B32\"")
   message(FATAL_ERROR
-    "expected `define ... @\"crc_step\$i64_i64\"` in the IR")
+    "expected `define ... @\"crc_step\$B32_B32\"` in the IR")
 endif()
 
 # The bare-name wrappers are the duplicate-spec leak. They must NOT

@@ -2121,10 +2121,6 @@ private:
         return true; // Bool / String / Unit / Int / Fn / Vector / List
       }
     }
-    // Cross-kind: int and bits are mutually coercible.
-    if ((a->kind == TypeKind::Int && b->kind == TypeKind::Bits) ||
-        (a->kind == TypeKind::Bits && b->kind == TypeKind::Int))
-      return true;
     return false;
   }
 
