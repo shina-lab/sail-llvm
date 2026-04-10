@@ -293,13 +293,31 @@ static inline void slice(lbits *out, const lbits src, const sail_int start,
 }
 
 static inline void append(lbits *out, const lbits hi, const lbits lo) {
-  if (hi.len + lo.len > 64) {
-    __sail_runtime_abort("append");
-  }
-  uint64_t v = (hi.bits[0] << lo.len) | (lo.bits[0] & bitmask(lo.len));
-  out->len = hi.len + lo.len;
+  uint64_t total = hi.len + lo.len;
+  out->len = total;
   memset(out->bits, 0, sizeof out->bits);
-  out->bits[0] = v;
+  // Copy lo into the low bits
+  uint64_t lo_words = (lo.len + 63) / 64;
+  for (uint64_t i = 0; i < lo_words && i < SAIL_LBITS_MAX_WORDS; i++)
+    out->bits[i] = lo.bits[i];
+  // Mask the topmost lo word
+  if (lo.len > 0 && lo.len % 64 != 0) {
+    uint64_t top_idx = (lo.len - 1) / 64;
+    out->bits[top_idx] &= bitmask(lo.len % 64);
+  }
+  // Shift hi left by lo.len bits and OR into out
+  uint64_t hi_words = (hi.len + 63) / 64;
+  uint64_t word_off = lo.len / 64;
+  uint64_t bit_off = lo.len % 64;
+  for (uint64_t i = 0; i < hi_words && word_off + i < SAIL_LBITS_MAX_WORDS; i++) {
+    if (bit_off == 0) {
+      out->bits[word_off + i] |= hi.bits[i];
+    } else {
+      out->bits[word_off + i] |= hi.bits[i] << bit_off;
+      if (word_off + i + 1 < SAIL_LBITS_MAX_WORDS)
+        out->bits[word_off + i + 1] |= hi.bits[i] >> (64 - bit_off);
+    }
+  }
 }
 
 #ifdef __cplusplus
