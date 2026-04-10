@@ -1026,10 +1026,100 @@ private:
 
   Decl *parse_clause() {
     expect(TokKind::Kw_clause);
-    // clause foo = ...  /  clause foo(pat) = ...
-    if (at(TokKind::Ident))
+    Symbol name;
+    if (at(TokKind::Ident)) {
+      name = peek().value;
       advance();
-    // Skip the body — parse until a top-level keyword starts.
+    }
+    // Check if this is a mapping clause (has `<->` or `=>`) or
+    // a function clause (has `(` or `=`).
+    // Lookahead to distinguish.
+    {
+      size_t save = pos_;
+      int depth = 0;
+      bool is_mapping = false;
+      while (!at(TokKind::Eof) && !at_top_level_decl_start()) {
+        if (at(TokKind::LParen) || at(TokKind::LBrace) ||
+            at(TokKind::LBracket))
+          depth++;
+        else if (at(TokKind::RParen) || at(TokKind::RBrace) ||
+                 at(TokKind::RBracket))
+          depth--;
+        if (depth == 0 && (at(TokKind::BiArrow) || at(TokKind::FatArrow))) {
+          is_mapping = true;
+          break;
+        }
+        if (depth == 0 && at(TokKind::Equal)) {
+          // Could be a function clause `clause f(pat) = body`.
+          break;
+        }
+        advance();
+      }
+      pos_ = save;
+      if (is_mapping) {
+        // Parse as a mapping clause: pat <-> expr
+        MatchArm a;
+        a.pat = parse_pattern();
+        if (consume(TokKind::Kw_if))
+          a.guard = parse_expr_or();
+        if (!consume(TokKind::BiArrow))
+          consume(TokKind::FatArrow);
+        a.body = parse_expr();
+        // Optional `when guard` clause.
+        if (consume_contextual_kw("when"))
+          a.guard = parse_expr_or();
+        // Build a single-clause match function for the forward direction.
+        Symbol arg_name = interner_.intern("__map_arg");
+        Param *p = arena_.make<Param>();
+        p->name = arg_name;
+        Param **ps = arena_.make<Param *>(p);
+        Expr *scrut = make_expr(ExprKind::Var);
+        scrut->name = arg_name;
+        Expr *m = make_expr(ExprKind::Match);
+        m->body = scrut;
+        m->n_arms = 1;
+        m->arms = arena_.make<MatchArm>(a);
+        FunDef *fd = arena_.make<FunDef>();
+        fd->name = name;
+        fd->n_params = 1;
+        fd->params = ps;
+        fd->body = m;
+        fd->param_pat = a.pat;
+        fd->is_clause = true;
+        Decl *d = make_decl(DeclKind::FunDef);
+        d->name = name;
+        d->fun = fd;
+        // Try backwards direction too.
+        Pattern *bp = expr_to_pattern(a.body);
+        Expr *be = pattern_to_expr(a.pat);
+        if (bp && be) {
+          Symbol bname = interner_.intern(
+              std::string(interner_.str(name)) + "_backwards");
+          MatchArm ba;
+          ba.pat = bp;
+          ba.body = be;
+          Expr *bscrut = make_expr(ExprKind::Var);
+          bscrut->name = arg_name;
+          Expr *bm = make_expr(ExprKind::Match);
+          bm->body = bscrut;
+          bm->n_arms = 1;
+          bm->arms = arena_.make<MatchArm>(ba);
+          FunDef *bfd = arena_.make<FunDef>();
+          bfd->name = bname;
+          bfd->n_params = 1;
+          bfd->params = ps;
+          bfd->body = bm;
+          bfd->param_pat = bp;
+          bfd->is_clause = true;
+          Decl *bd = make_decl(DeclKind::FunDef);
+          bd->name = bname;
+          bd->fun = bfd;
+          pending_decls_.push_back(bd);
+        }
+        return d;
+      }
+    }
+    // Function clause or other: skip the body.
     skip_balanced_until([&] { return at_top_level_decl_start(); },
                         /*stop_on_unbalanced_close=*/false);
     return make_decl(DeclKind::Clause);

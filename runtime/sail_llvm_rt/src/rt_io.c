@@ -252,3 +252,42 @@ long long sail_list_length(void *list) {
     n++;
   return n;
 }
+
+/* Bitvector update: replace bit at index `i` with `val` in a 64-bit
+ * bitvector. Returns the updated bitvector. */
+unsigned long long vector_update(unsigned long long bv, long long i,
+                                 unsigned long long val) {
+  unsigned long long mask = 1ULL << i;
+  if (val & 1)
+    return bv | mask;
+  else
+    return bv & ~mask;
+}
+
+/* Bitvector subrange update: replace bits [hi..lo] with `val`. */
+unsigned long long vector_update_subrange(unsigned long long bv, long long hi,
+                                          long long lo,
+                                          unsigned long long val) {
+  long long width = hi - lo + 1;
+  unsigned long long mask = (width >= 64) ? ~0ULL : ((1ULL << width) - 1);
+  bv &= ~(mask << lo);
+  bv |= (val & mask) << lo;
+  return bv;
+}
+
+/* Count leading zeros in a 64-bit value. */
+long long count_leading_zeros(unsigned long long val) {
+  if (val == 0) return 64;
+  return (long long)__builtin_clzll(val);
+}
+
+/* Count trailing zeros in a 64-bit value. */
+long long count_trailing_zeros(unsigned long long val) {
+  if (val == 0) return 64;
+  return (long long)__builtin_ctzll(val);
+}
+
+/* sizeof — returns the runtime value of a type-level integer constant.
+ * In the current permissive compilation mode this is always 0 since
+ * we don't track config-derived type variables at runtime yet. */
+long long __attribute__((weak)) sail_sizeof(long long n) { return n; }

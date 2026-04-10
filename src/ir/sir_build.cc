@@ -4196,6 +4196,49 @@ private:
         }
         resolved_id = resolve_overload(e->name.id, arg_tys,
                                        /*require_unit_return=*/false);
+        // If the overload resolved to a symbol with no function body
+        // (e.g. a builtin operator name), fall back to the inline
+        // arithmetic/comparison path so we emit sub/add/etc. instead
+        // of an extern call to $2D/$2B/etc.
+        if (!user_function(resolved_id)) {
+          if (auto arith_k = lookup_arith_op(name);
+              arith_k && e->n_children == 2) {
+            ValueId a = lower_expr(e->children[0]);
+            ValueId b = lower_expr(e->children[1]);
+            SType ta = value_ty_for(a);
+            SType tb = value_ty_for(b);
+            u32 wa = type_bit_width(ta);
+            u32 wb = type_bit_width(tb);
+            u32 w = std::max(wa, wb);
+            if (w == 0) w = 64;
+            bool is_shift = (name == "<<" || name == ">>" || name == ">>>");
+            SType rty;
+            if (is_shift)
+              rty = ta;
+            else if (ta.k == SKind::FBits || tb.k == SKind::FBits)
+              rty = st(SKind::FBits, w);
+            else
+              rty = st(SKind::FInt, w);
+            a = coerce(a, rty);
+            b = coerce(b, is_shift ? st(SKind::FInt, wb) : rty);
+            return emit_op(*arith_k, rty, {a, b});
+          }
+          if (auto cmp_k = lookup_cmp_op(name);
+              cmp_k && e->n_children == 2) {
+            ValueId a = lower_expr(e->children[0]);
+            ValueId b = lower_expr(e->children[1]);
+            SType ta = value_ty_for(a);
+            SType tb = value_ty_for(b);
+            u32 w = std::max(type_bit_width(ta), type_bit_width(tb));
+            if (w == 0) w = 64;
+            SType common = (ta.k == SKind::FBits || tb.k == SKind::FBits)
+                               ? st(SKind::FBits, w)
+                               : st(SKind::FInt, w);
+            a = coerce(a, common);
+            b = coerce(b, common);
+            return emit_op(*cmp_k, st(SKind::Bool), {a, b});
+          }
+        }
       }
       // User-defined function: specialize on the call-site arg types.
       // Lower the args, gather their concrete SIR types, look up or
