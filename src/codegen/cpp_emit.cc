@@ -1435,17 +1435,16 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
           os << "  memcpy(&__ret, __rop.bits, sizeof(__ret));\n";
           os << "  return __ret;\n";
         } else {
-          // Struct/Union: OCaml extern wrote lbits-sized data into
-          // __rop_buf. Copy the kind field and the raw payload bytes
-          // into a sailc-sized return value. The payload layouts
-          // differ (lbits vs sail_bits_field<N>), but for the common
-          // option<bits(N)> case the first 8 bytes of the lbits.bits
-          // array hold the value and the sailc variant is also the
-          // first 8 bytes of the union payload.
+          // Struct/Union: the OCaml extern writes the variant payload
+          // starting right after the kind field. Our sail.h provides
+          // template overloads of CREATE_OF(lbits,fbits) for
+          // sail_bits_field<N>* that write the value directly into
+          // the field (no lbits wrapper). Copy the payload from byte
+          // sizeof(kind) in the buffer to __ret.variants.
           os << "  " << native_ret << " __ret = {};\n";
           os << "  __ret.kind = __rop_buf.kind;\n";
           os << "  memcpy(&__ret.variants, "
-                "((char*)&__rop_buf) + sizeof(int64_t) + sizeof(uint64_t), "
+                "((char*)&__rop_buf) + sizeof(int64_t), "
                 "sizeof(__ret.variants));\n";
           os << "  return __ret;\n";
         }
