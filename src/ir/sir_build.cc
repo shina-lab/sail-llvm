@@ -5274,10 +5274,32 @@ private:
       // resolved every operator/builtin. Use lower_type_into so tuple
       // returns get a proper SType::Tuple instead of degrading to Unit.
       SType ret_ty = st(SKind::Unit);
-      if (const Type *fnt = fn_global(e->name.id))
+      if (const Type *fnt = fn_global(e->name.id)) {
         ret_ty = lower_type_into(out_, fnt->result);
-      else
+        // If the return type is polymorphic bits (width defaulted to
+        // 64), resolve the actual width. Try two sources:
+        // 1. TypeNode signature + typevar bindings (specialized calls)
+        // 2. Expected type from the caller's let annotation
+        if (ret_ty.k == SKind::FBits && fnt->result &&
+            fnt->result->kind == TypeKind::Bits && fnt->result->width == 0) {
+          // Source 1: typevar bindings (e.g., inside phys_read$R80)
+          if (const TypeNode *sig = fn_sig_node(e->name.id);
+              sig && sig->kind == TypeNodeKind::Fn && sig->result) {
+            SType resolved = sty_from_typenode_or_unit(sig->result);
+            if (resolved.k == SKind::FBits && resolved.width > 0)
+              ret_ty = resolved;
+          }
+          // Source 2: expected type (e.g., let d : bits(80) = foo(...))
+          if (ret_ty.k == SKind::FBits && ret_ty.width <= 64 &&
+              !expected_ty_stack_.empty()) {
+            const SType &expected = expected_ty_stack_.back();
+            if (expected.k == SKind::FBits && expected.width > ret_ty.width)
+              ret_ty = expected;
+          }
+        }
+      } else {
         ret_ty = sema_ty(e);
+      }
       // Last-ditch: look up the callee in the runtime extern table.
       // Compiler-builtin externs like `pow2` aren't in prog_.globals
       // (sema doesn't see them) and the call expression's e->type is

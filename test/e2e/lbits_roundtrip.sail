@@ -1,0 +1,33 @@
+// Tests round-tripping a polymorphic bitvector through an extern:
+// Sail creates a value, passes it to C, C modifies it, returns it,
+// Sail checks the result. This exercises both lbits parameter
+// passing and lbits return in the same call.
+
+default Order dec
+
+// Extern: takes bits('n), flips all bits, returns bits('n)
+val flip_bits : forall 'n, 'n > 0. (bits('n), int('n)) -> bits('n)
+
+function main() = {
+  // 64-bit round trip
+  let v1 : bits(64) = 0x00000000FFFFFFFF;
+  let r1 : bits(64) = flip_bits(v1, 64);
+  let lo1 : bits(32) = r1[31..0];
+  let hi1 : bits(32) = r1[63..32];
+  print_int(unsigned(lo1));  // flipped low 32: 0x00000000
+  print_int(unsigned(hi1));  // flipped high 32: 0xFFFFFFFF = 4294967295
+
+  // 80-bit round trip
+  let v2 : bits(80) = 0x0000_FFFFFFFFFFFFFFFF;
+  let r2 : bits(80) = flip_bits(v2, 80);
+  let lo2 : bits(64) = r2[63..0];
+  let hi2 : bits(16) = r2[79..64];
+  print_int(unsigned(lo2));  // flipped: 0x0000000000000000
+  print_int(unsigned(hi2))   // flipped: 0xFFFF = 65535
+}
+
+// EXPECT:
+// 0
+// 4294967295
+// 0
+// 65535
