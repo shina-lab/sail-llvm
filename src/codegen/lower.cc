@@ -408,9 +408,21 @@ private:
     }
     if (max_bytes == 0)
       max_bytes = 1; // empty union: still need a slot
+    // Use i64-word padding for the payload instead of [N x i8].
+    // An array payload ([8 x i8]) causes LLVM to classify the
+    // struct as MEMORY in the x86-64 ABI, forcing an sret return
+    // instead of register return. Since union payloads are
+    // accessed via pointer casts (GEP + bitcast), i64 padding
+    // works just as well and keeps small unions in registers.
+    u64 n_words = (max_bytes + 7) / 8;
+    llvm::Type *payload_ty;
+    if (n_words == 1)
+      payload_ty = int_ty(64);
+    else
+      payload_ty = llvm::ArrayType::get(int_ty(64), n_words);
     std::vector<llvm::Type *> fields = {
         int_ty(64),
-        llvm::ArrayType::get(int_ty(8), max_bytes),
+        payload_ty,
     };
     st_ty->setBody(fields);
     // Stash the payload byte size on the SModule so the wrapper-
