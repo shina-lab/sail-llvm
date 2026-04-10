@@ -395,26 +395,34 @@ template <int N>
 static inline void copy_lbits(sail_bits_field<N> *dst, const lbits &src) {
   *dst = src;
 }
+// Direct stores into sail_bits_field<N>. These are NOT overloads
+// of the lbits functions above — they have completely different
+// semantics (no len field, direct _BitInt store). Named explicitly
+// to avoid the accidental-overload confusion that previously caused
+// the reverse trampoline to read from the wrong buffer offset.
+template <int N>
+static inline void store_fbits_into(sail_bits_field<N> *out, fbits v) {
+  out->__value = static_cast<unsigned _BitInt(N)>(v);
+}
+
+// Backwards-compatibility shims: hand-written OCaml Sail externs
+// call CREATE_OF(lbits, fbits)(&field, val, width, ord) where
+// &field may be a sail_bits_field<N>*. These forward to the
+// correctly-named function above.
 template <int N>
 static inline void convert_lbits_of_fbits(sail_bits_field<N> *out, fbits v,
-                                          uint64_t width, bool ord) {
-  (void)width;
-  (void)ord;
-  out->__value = static_cast<unsigned _BitInt(N)>(v);
+                                          uint64_t, bool) {
+  store_fbits_into(out, v);
 }
 template <int N>
 static inline void create_lbits_of_fbits(sail_bits_field<N> *p, fbits v,
-                                         uint64_t width, bool ord) {
-  (void)width;
-  (void)ord;
-  p->__value = static_cast<unsigned _BitInt(N)>(v);
+                                         uint64_t, bool) {
+  store_fbits_into(p, v);
 }
 template <int N>
 static inline void recreate_lbits_of_fbits(sail_bits_field<N> *p, fbits v,
-                                           uint64_t width, bool ord) {
-  (void)width;
-  (void)ord;
-  p->__value = static_cast<unsigned _BitInt(N)>(v);
+                                           uint64_t, bool) {
+  store_fbits_into(p, v);
 }
 
 #else
