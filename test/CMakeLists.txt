@@ -155,13 +155,13 @@ add_test(NAME di_emit_obj
     -DSAILC=$<TARGET_FILE:sailc>
     -DRT=$<TARGET_FILE:sail_llvm_rt>
     -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/list.sail
-    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/di_emit_obj.a
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/di_emit_obj.o
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_di_emit_obj.cmake)
 
 # --emit-cpp-wrapper plumbing smoke test: invoke sailc on a tiny
 # Sail program with --emit-cpp-wrapper, then assert the three
-# expected sibling files exist (.h, _wrappers.cpp, .a), the .a
-# carries the configured class name and namespace, and the .a still
+# expected sibling files exist (.h, _wrappers.cpp, .o), the .h
+# carries the configured class name and namespace, and the .o still
 # defines the sail_main symbol with the state-pointer signature.
 # Catches regressions where the driver wrapper-output path drops a
 # file or the cpp_emit module changes the metadata layout.
@@ -190,7 +190,7 @@ add_test(NAME emit_cpp_wrapper_smoke
 # Class-API end-to-end tests. Reuse a small handful of the e2e
 # corpus to prove the wrapper triple round-trips real Sail
 # programs through the OCaml-Sail-compatible C++ class API: sailc
-# emits foo.h + foo_wrappers.cpp + foo.a; the runner compiles a
+# emits foo.h + foo_wrappers.cpp + foo.o; the runner compiles a
 # tiny C++ main that instantiates the generated class and calls
 # zmain(); the resulting binary's stdout is diffed against the
 # // EXPECT: block in the .sail source. Picks scalar-friendly

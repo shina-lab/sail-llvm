@@ -4,7 +4,7 @@
 # // EXPECT: block on stdout.
 
 execute_process(
-  COMMAND ${SAILC} --emit-obj -o ${OUT}.a ${SRC}
+  COMMAND ${SAILC} --emit-obj -o ${OUT}.o ${SRC}
   RESULT_VARIABLE rc
 )
 if(NOT rc EQUAL 0)
@@ -20,7 +20,7 @@ if(NOT rc EQUAL 0)
 endif()
 
 execute_process(
-  COMMAND clang -O0 -o ${OUT} ${OUT}.harness.o -Wl,--whole-archive ${OUT}.a -Wl,--no-whole-archive
+  COMMAND clang -O0 -o ${OUT} ${OUT}.o ${OUT}.harness.o
   RESULT_VARIABLE rc
 )
 if(NOT rc EQUAL 0)

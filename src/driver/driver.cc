@@ -5,13 +5,11 @@
 
 #include <llvm/Bitcode/BitcodeReader.h>
 #include <llvm/Bitcode/BitcodeWriter.h>
-#include <llvm/ADT/SmallVector.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/MC/TargetRegistry.h>
-#include <llvm/Object/ArchiveWriter.h>
 #include <llvm/Passes/OptimizationLevel.h>
 #include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/CodeGen.h>
@@ -95,6 +93,17 @@ int emit_dump(const std::string &text, const std::string &out_path) {
     return 0;
   }
   return write_file_or_err(out_path, text);
+}
+
+// Remove the intermediate per-partition object files emitted by parallel
+// codegen, unless --verbose was set (in which case we keep them around
+// so the user can inspect them).
+void cleanup_partition_objs(const std::vector<std::string> &obj_paths,
+                            bool verbose) {
+  if (verbose)
+    return;
+  for (const auto &p : obj_paths)
+    std::remove(p.c_str());
 }
 
 // If `diag` accumulated errors, print them and return true; the caller
@@ -370,8 +379,8 @@ int run_driver(const DriverOptions &opts) {
   emitted.mod.reset();
   emitted.ctx.reset();
 
-  // ---- Parallel codegen: each partition → an in-memory .o buffer ----
-  std::vector<llvm::SmallVector<char, 0>> obj_bufs(partition_bitcode.size());
+  // ---- Parallel codegen: each partition → its own .o file ----
+  std::vector<std::string> obj_paths(partition_bitcode.size());
   std::atomic<bool> any_failed{false};
   std::mutex err_mtx;
   std::string codegen_err;
@@ -410,7 +419,16 @@ int run_driver(const DriverOptions &opts) {
     part->setDataLayout(tm->createDataLayout());
     part->setTargetTriple(triple);
 
-    llvm::raw_svector_ostream os(obj_bufs[i]);
+    std::string obj_path = out + ".sail." + std::to_string(i) + ".o";
+    obj_paths[i] = obj_path;
+
+    std::error_code ec;
+    llvm::raw_fd_ostream os(obj_path, ec, llvm::sys::fs::OF_None);
+    if (ec) {
+      record_failure(ec.message());
+      return;
+    }
+
     llvm::legacy::PassManager pm;
     if (tm->addPassesToEmitFile(pm, os, /*DwoOut=*/nullptr,
                                 llvm::CodeGenFileType::ObjectFile)) {
@@ -418,6 +436,7 @@ int run_driver(const DriverOptions &opts) {
       return;
     }
     pm.run(*part);
+    os.flush();
   });
 
   if (any_failed) {
@@ -426,47 +445,50 @@ int run_driver(const DriverOptions &opts) {
     return 1;
   }
 
-  // Bundle the in-memory object buffers into an archive (.a) at `dest`.
-  auto write_archive_to = [&](const std::string &dest) -> int {
-    std::vector<llvm::NewArchiveMember> members;
-    for (size_t i = 0; i < obj_bufs.size(); i++) {
-      auto buf = llvm::MemoryBuffer::getMemBuffer(
-          llvm::StringRef(obj_bufs[i].data(), obj_bufs[i].size()),
-          "sail." + std::to_string(i) + ".o",
-          /*RequiresNullTerminator=*/false);
-      members.emplace_back();
-      members.back().Buf = std::move(buf);
-      members.back().MemberName =
-          members.back().Buf->getBufferIdentifier();
+  // Helper: collapse the per-partition .o files in `obj_paths` into a
+  // single relocatable object at `dest`. Used by both --emit-obj and
+  // --emit-cpp-wrapper. Sequential `ld -r` is cheap relative to
+  // codegen so the user still gets the wall-clock win from parallel
+  // MC emission while seeing exactly one .o on disk.
+  auto merge_partitions_to = [&](const std::string &dest) -> int {
+    if (obj_paths.size() == 1) {
+      std::remove(dest.c_str());
+      if (obj_paths[0] != dest &&
+          std::rename(obj_paths[0].c_str(), dest.c_str()) != 0) {
+        std::fprintf(stderr, "sailc: cannot move object file to '%s'\n",
+                     dest.c_str());
+        return 1;
+      }
+      return 0;
     }
-    if (auto err = llvm::writeArchive(
-            dest, members, llvm::SymtabWritingMode::NormalSymtab,
-            llvm::object::Archive::K_GNU, /*Deterministic=*/true,
-            /*Thin=*/false)) {
-      std::fprintf(stderr, "sailc: failed to write archive '%s': %s\n",
-                   dest.c_str(),
-                   llvm::toString(std::move(err)).c_str());
+    std::vector<std::string> ld_cmd{"ld", "-r", "-o", dest};
+    for (const auto &p : obj_paths)
+      ld_cmd.push_back(p);
+    int rc = run_command(ld_cmd, opts.verbose);
+    if (rc != 0) {
+      std::fprintf(stderr, "sailc: ld -r merge failed\n");
       return 1;
     }
+    cleanup_partition_objs(obj_paths, opts.verbose);
     return 0;
   };
 
   if (opts.emit_obj && !opts.emit_cpp_wrapper) {
-    if (int rc = write_archive_to(out); rc != 0)
+    if (int rc = merge_partitions_to(out); rc != 0)
       return rc;
     return 0;
   }
 
   if (opts.emit_cpp_wrapper) {
-    // Triple-output mode: <out>.a + <out>.h + <out>_wrappers.cpp.
-    // The .a is the archive --emit-obj produces; the .h and
-    // _wrappers.cpp are textual artifacts written from the SModule
-    // by the cpp_emit module.
-    std::string obj_dest = out + ".a";
+    // Triple-output mode: <out>.o + <out>.h + <out>_wrappers.cpp.
+    // The .o is the same merged object --emit-obj produces; the .h
+    // and _wrappers.cpp are textual artifacts written from the
+    // SModule by the cpp_emit module.
+    std::string obj_dest = out + ".o";
     std::string hdr_dest = out + ".h";
     std::string wrp_dest = out + "_wrappers.cpp";
 
-    if (int rc = write_archive_to(obj_dest); rc != 0)
+    if (int rc = merge_partitions_to(obj_dest); rc != 0)
       return rc;
 
     CppEmitOptions cpp_opts;
@@ -496,25 +518,19 @@ int run_driver(const DriverOptions &opts) {
     return 1;
   }
 
-  // ---- Link via a temporary archive ----
-  std::string tmp_archive = out + ".sail.a";
-  if (int rc = write_archive_to(tmp_archive); rc != 0)
-    return rc;
-
+  // ---- Link all partition object files together ----
   std::string opt_flag = "-O" + std::to_string(opts.opt_level);
-  std::vector<std::string> link_cmd{
-      "clang",  opt_flag,
-      "-o",     out,
-      "-Wl,--whole-archive", tmp_archive, "-Wl,--no-whole-archive",
-      opts.runtime_lib};
+  std::vector<std::string> link_cmd{"clang", opt_flag, "-o", out};
+  for (const auto &p : obj_paths)
+    link_cmd.push_back(p);
+  link_cmd.push_back(opts.runtime_lib);
   int rc = run_command(link_cmd, opts.verbose);
   if (rc != 0) {
     std::fprintf(stderr, "sailc: link failed\n");
     return 1;
   }
 
-  if (!opts.verbose)
-    std::remove(tmp_archive.c_str());
+  cleanup_partition_objs(obj_paths, opts.verbose);
   // Print any accumulated warnings even on successful compilation.
   diag.print_all();
   return 0;
