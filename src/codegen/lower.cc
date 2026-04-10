@@ -534,7 +534,16 @@ private:
     llvm::Type *i64 = int_ty(64);
     llvm::Value *vec_val = as_or_undef(val_for(vec_vid, vec_llvm), vec_llvm);
     llvm::Value *idx = coerce_to(b, val_for(idx_vid, i64), i64);
-    llvm::Value *slot = b.CreateAlloca(vec_llvm);
+    // Reuse a per-type spill slot to avoid accumulating large allocas
+    // (e.g. [32 x i512] = 2KB per ZMM register array access).
+    auto &slot_ref = vec_spill_slots_[vec_llvm];
+    if (!slot_ref) {
+      llvm::IRBuilder<> entry_b(
+          &b.GetInsertBlock()->getParent()->getEntryBlock(),
+          b.GetInsertBlock()->getParent()->getEntryBlock().begin());
+      slot_ref = entry_b.CreateAlloca(vec_llvm);
+    }
+    llvm::Value *slot = slot_ref;
     b.CreateStore(vec_val, slot);
     llvm::Value *zero = llvm::ConstantInt::get(i64, 0);
     llvm::Value *gep = b.CreateGEP(vec_llvm, slot, {zero, idx});
@@ -757,13 +766,38 @@ private:
   // Stores len = width and all 64-bit words of the value into the lbits
   // bits[] array.
   // Returns a pointer to the stack-allocated lbits.
+  // Per-function pool of reusable lbits scratch buffers for
+  // fbits_to_lbits. Each conversion fully overwrites the buffer
+  // before use, so buffers can be reused across non-overlapping
+  // lifetimes. A call with N lbits args needs N distinct buffers;
+  // the pool grows on demand but is reused across calls, avoiding
+  // hundreds of 136-byte allocas in large dispatch functions.
+  std::vector<llvm::AllocaInst *> lbits_scratch_pool_;
+  u32 lbits_scratch_next_ = 0;
+
+  // Per-function reusable sret buffer. Grown to the max size needed
+  // across all sret calls in the function. Since the sret buffer is
+  // written by the callee and consumed right after, a single buffer
+  // suffices for all sequential sret calls.
+  // Per-function reusable sret buffer.
+  llvm::AllocaInst *cur_sret_scratch_ = nullptr;
+  u64 cur_sret_scratch_size_ = 0;
+
+  // Per-function, per-type spill slots for vector element access.
+  // Avoids creating a new alloca for every VecAccess/VecUpdate on
+  // large arrays (e.g. [32 x i512] for the ZMM register file).
+  std::unordered_map<llvm::Type *, llvm::AllocaInst *> vec_spill_slots_;
+
   llvm::Value *fbits_to_lbits(llvm::IRBuilder<> &b, llvm::Value *val,
                               u32 width) {
     u32 w = width ? width : 64;
-    llvm::IRBuilder<> entry_b(
-        &b.GetInsertBlock()->getParent()->getEntryBlock(),
-        b.GetInsertBlock()->getParent()->getEntryBlock().begin());
-    llvm::AllocaInst *alloca = entry_b.CreateAlloca(lbits_llvm_type());
+    if (lbits_scratch_next_ >= lbits_scratch_pool_.size()) {
+      llvm::IRBuilder<> entry_b(
+          &b.GetInsertBlock()->getParent()->getEntryBlock(),
+          b.GetInsertBlock()->getParent()->getEntryBlock().begin());
+      lbits_scratch_pool_.push_back(entry_b.CreateAlloca(lbits_llvm_type()));
+    }
+    llvm::AllocaInst *alloca = lbits_scratch_pool_[lbits_scratch_next_++];
     // Zero-initialize the struct.
     b.CreateMemSet(alloca, b.getInt8(0),
                    b.getInt64(8 + 8 * 16), // sizeof(lbits)
@@ -1097,6 +1131,11 @@ private:
 
     value_map_.clear();
     sty_.clear();
+    lbits_scratch_pool_.clear();
+    lbits_scratch_next_ = 0;
+    cur_sret_scratch_ = nullptr;
+    cur_sret_scratch_size_ = 0;
+    vec_spill_slots_.clear();
     // Reserve roughly the function's value-id range so the per-instr
     // bind_value calls amortise to O(1).
     value_map_.reserve(fn.next_value);
@@ -1336,21 +1375,29 @@ private:
       unsigned param_offset =
           (callee_sret ? 1 : 0) + (prepend_state ? 1 : 0);
 
-      // For sret/outptr callees, allocate a local buffer for the return value.
-      // Place the alloca at the function entry block so LLVM can compute
-      // a fixed stack frame. Non-entry allocas become dynamic stack
-      // adjustments that can corrupt the frame pointer.
+      // For sret/outptr callees, provide a buffer for the return value.
+      // Reuse a per-function sret alloca to avoid accumulating hundreds
+      // of entry-block allocas in large dispatch functions. The sret
+      // buffer is written by the callee and consumed immediately after,
+      // so a single buffer (grown to the max size seen) suffices.
       llvm::AllocaInst *sret_alloca = nullptr;
       if (callee_sret) {
         auto frt = func_return_ty_.find(callee);
         llvm::Type *sret_ty =
             frt != func_return_ty_.end()
                 ? llvm_type(frt->second)
-                : llvm::StructType::get(*ctx_); // fallback
-        llvm::IRBuilder<> entry_b(
-            &b.GetInsertBlock()->getParent()->getEntryBlock(),
-            b.GetInsertBlock()->getParent()->getEntryBlock().begin());
-        sret_alloca = entry_b.CreateAlloca(sret_ty);
+                : llvm::StructType::get(*ctx_);
+        auto &dl = mod_->getDataLayout();
+        u64 needed = dl.getTypeAllocSize(sret_ty);
+        if (!cur_sret_scratch_ || cur_sret_scratch_size_ < needed) {
+          llvm::IRBuilder<> entry_b(
+              &b.GetInsertBlock()->getParent()->getEntryBlock(),
+              b.GetInsertBlock()->getParent()->getEntryBlock().begin());
+          cur_sret_scratch_ = entry_b.CreateAlloca(
+              llvm::ArrayType::get(b.getInt8Ty(), needed));
+          cur_sret_scratch_size_ = needed;
+        }
+        sret_alloca = cur_sret_scratch_;
       }
 
       std::vector<llvm::Value *> args;
@@ -1396,6 +1443,8 @@ private:
         }
       }
       llvm::Value *r = b.CreateCall(callee_fn, args);
+      // Reset lbits scratch pool — the buffers are dead after the call.
+      lbits_scratch_next_ = 0;
       if (callee_sret) {
         // Load the result from the sret buffer.
         auto frt = func_return_ty_.find(callee);
