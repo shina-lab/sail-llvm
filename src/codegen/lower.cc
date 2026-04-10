@@ -941,21 +941,53 @@ private:
         param_tys[ci] = val_ptys[vi];
         ci++;
       }
-      // Also override the return type.
       ret_ty = sig_it->second.ret_sir_type;
+    }
+
+    // For user externs that return polymorphic bitvectors (the OCaml
+    // method uses an lbits out-pointer), widen the return type to
+    // 128 bits so all call sites share one function signature with
+    // sret. This covers reads up to 80 bits (LGDT, x87).
+    {
+      std::string_view raw = interner_.str(call.callee);
+      // Check if this is a Lbits-return extern by looking at the
+      // val_cpp_sigs classification.
+      auto sig2 = module_.val_cpp_sigs.find(call.callee.id);
+      bool is_lbits_return = (sig2 != module_.val_cpp_sigs.end() &&
+                              sig2->second.ret == SModule::SailCppKind::Lbits);
+      // Fallback: check if the return type is FBits and the OCaml
+      // method has an out-pointer (i.e., it's a polymorphic read).
+      if (!is_lbits_return && ret_ty.k == SKind::FBits) {
+        // Heuristic: extern functions named __read_mem or
+        // __mem_read_crossing return polymorphic bitvectors.
+        if (raw == "__read_mem" || raw == "__mem_read_crossing")
+          is_lbits_return = true;
+      }
+      if (is_lbits_return && ret_ty.k == SKind::FBits &&
+          ret_ty.width <= 64) {
+        ret_ty = st(SKind::FBits, 128);
+      }
     }
 
     bool with_state = module_.user_externs_take_state;
     auto *fn = declare_fn(callee, param_tys, ret_ty, with_state);
 
     if (with_state) {
-      SModule::UserExtern ue;
-      ue.symbol = callee;
-      ue.raw_name = std::string(interner_.str(call.callee));
-      ue.name_id = call.callee.id;
-      ue.params = param_tys;
-      ue.ret = ret_ty;
-      module_.user_externs.push_back(std::move(ue));
+      // Record the user extern for trampoline generation.
+      // Only add if not already recorded (same symbol).
+      bool found = false;
+      for (const auto &existing : module_.user_externs) {
+        if (existing.symbol == callee) { found = true; break; }
+      }
+      if (!found) {
+        SModule::UserExtern ue;
+        ue.symbol = callee;
+        ue.raw_name = std::string(interner_.str(call.callee));
+        ue.name_id = call.callee.id;
+        ue.params = param_tys;
+        ue.ret = ret_ty;
+        module_.user_externs.push_back(std::move(ue));
+      }
     }
     return fn;
   }

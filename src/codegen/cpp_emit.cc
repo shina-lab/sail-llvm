@@ -1336,10 +1336,22 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
       std::string fwd = std::string("__sail_ue_") + zencode(ue.raw_name);
       std::string method = zencode(ue.raw_name);
       bool has_rop = ocaml_sail_needs_out_ptr(ret_kind);
+      bool ue_sret = ue.ret.k == SKind::FBits && ue.ret.width > 64;
 
-      os << native_ret << " " << fwd << "(" << native_params << ") asm(\""
-         << ue.symbol << "\");\n";
-      os << native_ret << " " << fwd << "(" << native_params << ") {\n";
+      if (ue_sret) {
+        // sret: void fn(ret_type *out, state, ...)
+        std::string sret_param = native_ret + " *__sret";
+        if (!native_params.empty())
+          sret_param += ", ";
+        os << "void " << fwd << "(" << sret_param << native_params
+           << ") asm(\"" << ue.symbol << "\");\n";
+        os << "void " << fwd << "(" << sret_param << native_params
+           << ") {\n";
+      } else {
+        os << native_ret << " " << fwd << "(" << native_params << ") asm(\""
+           << ue.symbol << "\");\n";
+        os << native_ret << " " << fwd << "(" << native_params << ") {\n";
+      }
       os << "  auto *self = reinterpret_cast<" << class_ptr << ">(state);\n";
 
       // Build method_args by walking val_cpp_sigs params and mapping
@@ -1438,11 +1450,14 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
         if (ret_kind == SModule::SailCppKind::SailInt) {
           os << "  return __rop[0];\n";
         } else if (ret_kind == SModule::SailCppKind::Lbits) {
-          // For wide returns (> 64 bit), memcpy from the lbits buffer
-          // into the native return type. For ≤ 64 bit, bits[0] suffices.
-          os << "  " << native_ret << " __ret = {};\n";
-          os << "  memcpy(&__ret, __rop.bits, sizeof(__ret));\n";
-          os << "  return __ret;\n";
+          if (ue_sret) {
+            // sret: write result through output pointer
+            os << "  memcpy(__sret, __rop.bits, sizeof(*__sret));\n";
+          } else {
+            os << "  " << native_ret << " __ret = {};\n";
+            os << "  memcpy(&__ret, __rop.bits, sizeof(__ret));\n";
+            os << "  return __ret;\n";
+          }
         } else {
           // Struct/Union: the OCaml extern writes the variant payload
           // starting right after the kind field. Our sail.h provides
