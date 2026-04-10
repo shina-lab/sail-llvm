@@ -76,8 +76,6 @@ int main(int argc, char **argv) {
       opts.opt_level = 2;
     } else if (a == "-O3") {
       opts.opt_level = 3;
-    } else if (a == "--sail-dir" && i + 1 < argc) {
-      opts.sail_dir = argv[++i];
     } else if (a == "-v" || a == "--verbose") {
       opts.verbose = true;
     } else if (a == "-Werror") {
