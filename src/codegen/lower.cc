@@ -264,6 +264,8 @@ private:
   // mangled-name → SType return type for callee return-type recovery
   // (matches the original code's func_return_ty_).
   std::unordered_map<std::string, SType> func_return_ty_;
+  // SIR parameter types for each declared function, keyed by name.
+  std::unordered_map<std::string, std::vector<SType>> func_param_ty_;
   // Set of mangled names that take a `ModelState*` as their first
   // parameter. Populated for every Sail function (declare_functions,
   // lazy_declare_callee). Externs declared via declare_externs are
@@ -277,12 +279,8 @@ private:
   // element structs. Using sret is target-independent and avoids
   // platform-specific ABI packing.
   std::unordered_set<std::string> sret_fns_;
-  // Functions that use a regular (non-sret) output pointer as first
-  // parameter for wide bitvector returns (lbits_ret externs). Unlike
-  // sret, LLVM treats this as an ordinary pointer argument — no
-  // special ABI attribute — which avoids stack-corruption mismatches
-  // between LLVM codegen and C++ trampolines.
-  std::unordered_set<std::string> outptr_fns_;
+  // Cached lbits LLVM struct type (lazily built by lbits_llvm_type).
+  llvm::StructType *lbits_ty_ = nullptr;
 
   // The %ModelState LLVM struct type, built once at the top of run()
   // from module_.registers. Sail registers are lowered to fields of
@@ -336,6 +334,16 @@ private:
 
   // Helpers ----------------------------------------------------------------
 
+  // The LLVM struct type matching the C `lbits` layout:
+  // { uint64_t len; uint64_t bits[16]; }
+  llvm::StructType *lbits_llvm_type() {
+    if (!lbits_ty_)
+      lbits_ty_ = llvm::StructType::create(
+          *ctx_, {int_ty(64), llvm::ArrayType::get(int_ty(64), 16)},
+          "sail.lbits");
+    return lbits_ty_;
+  }
+
   // Map an SType to an llvm::Type *. Pass `for_value=true` to substitute
   // Unit with i64 (since `void` is only legal as a return type).
   llvm::Type *llvm_type(SType t, bool for_value = false) {
@@ -352,6 +360,8 @@ private:
         w = 64;
       return llvm::IntegerType::get(*ctx_, w);
     }
+    case SKind::LBits:
+      return lbits_llvm_type();
     case SKind::Str:
       return ptr_ty();
     case SKind::Vector: {
@@ -713,6 +723,68 @@ private:
     return zero_or_undef(want);
   }
 
+  // Extract a fixed-width bitvector from an lbits struct stored at `ptr`.
+  // Loads bits[0] (and bits[1] if N > 64), combines, truncates to N bits.
+  llvm::Value *lbits_to_fbits(llvm::IRBuilder<> &b, llvm::Value *ptr,
+                              u32 width) {
+    u32 w = width ? width : 64;
+    // GEP into the bits array: ptr->bits[0]
+    llvm::Value *bits0_ptr =
+        b.CreateStructGEP(lbits_llvm_type(), ptr, 1);
+    llvm::Value *elem0_ptr = b.CreateConstInBoundsGEP2_32(
+        llvm::ArrayType::get(int_ty(64), 16), bits0_ptr, 0, 0);
+    llvm::Value *lo = b.CreateLoad(int_ty(64), elem0_ptr);
+    if (w <= 64) {
+      return b.CreateTrunc(lo, int_ty(w));
+    }
+    // For widths > 64, also load bits[1] and combine.
+    llvm::Value *elem1_ptr = b.CreateConstInBoundsGEP2_32(
+        llvm::ArrayType::get(int_ty(64), 16), bits0_ptr, 0, 1);
+    llvm::Value *hi = b.CreateLoad(int_ty(64), elem1_ptr);
+    llvm::Value *lo_wide = b.CreateZExt(lo, int_ty(w));
+    llvm::Value *hi_wide = b.CreateZExt(hi, int_ty(w));
+    llvm::Value *shifted = b.CreateShl(hi_wide, llvm::ConstantInt::get(int_ty(w), 64));
+    llvm::Value *combined = b.CreateOr(lo_wide, shifted);
+    return combined;
+  }
+
+  // Build an lbits struct on the stack from a fixed-width bitvector value.
+  // Stores len = width, value into bits[0] (and bits[1] if width > 64).
+  // Returns a pointer to the stack-allocated lbits.
+  llvm::Value *fbits_to_lbits(llvm::IRBuilder<> &b, llvm::Value *val,
+                              u32 width) {
+    u32 w = width ? width : 64;
+    llvm::IRBuilder<> entry_b(
+        &b.GetInsertBlock()->getParent()->getEntryBlock(),
+        b.GetInsertBlock()->getParent()->getEntryBlock().begin());
+    llvm::AllocaInst *alloca = entry_b.CreateAlloca(lbits_llvm_type());
+    // Zero-initialize the struct.
+    b.CreateMemSet(alloca, b.getInt8(0),
+                   b.getInt64(8 + 8 * 16), // sizeof(lbits)
+                   llvm::MaybeAlign());
+    // Store len.
+    llvm::Value *len_ptr = b.CreateStructGEP(lbits_llvm_type(), alloca, 0);
+    b.CreateStore(llvm::ConstantInt::get(int_ty(64), w), len_ptr);
+    // Store bits[0].
+    llvm::Value *bits_ptr = b.CreateStructGEP(lbits_llvm_type(), alloca, 1);
+    llvm::Value *elem0_ptr = b.CreateConstInBoundsGEP2_32(
+        llvm::ArrayType::get(int_ty(64), 16), bits_ptr, 0, 0);
+    if (w <= 64) {
+      llvm::Value *v64 = b.CreateZExt(val, int_ty(64));
+      b.CreateStore(v64, elem0_ptr);
+    } else {
+      llvm::Value *lo = b.CreateTrunc(val, int_ty(64));
+      b.CreateStore(lo, elem0_ptr);
+      llvm::Value *elem1_ptr = b.CreateConstInBoundsGEP2_32(
+          llvm::ArrayType::get(int_ty(64), 16), bits_ptr, 0, 1);
+      llvm::Value *hi = b.CreateLShr(val, llvm::ConstantInt::get(
+                                              int_ty(w), 64));
+      hi = b.CreateTrunc(hi, int_ty(64));
+      b.CreateStore(hi, elem1_ptr);
+    }
+    return alloca;
+  }
+
   // Setup phase ------------------------------------------------------------
 
   void collect_strings() {
@@ -842,27 +914,25 @@ private:
   bool needs_sret(SType ret_ty) {
     if (ret_ty.k == SKind::Tuple && ret_ty.n_elems > 2)
       return true;
+    if (ret_ty.k == SKind::LBits)
+      return true;
     return false;
   }
 
   llvm::Function *declare_fn(const std::string &name,
                              const std::vector<SType> &param_tys, SType ret_ty,
-                             bool with_state, bool use_outptr = false) {
+                             bool with_state) {
     auto it = fn_table_.find(name);
     if (it != fn_table_.end())
       return it->second;
 
     bool use_sret = needs_sret(ret_ty);
-    // An outptr function uses a regular pointer parameter (no sret
-    // attribute) for the return value. Both outptr and sret prepend a
-    // pointer and return void, but outptr avoids the sret ABI attribute.
-    bool has_out_param = use_sret || use_outptr;
 
     std::vector<llvm::Type *> params;
     params.reserve(param_tys.size() + (with_state ? 1 : 0) +
-                   (has_out_param ? 1 : 0));
+                   (use_sret ? 1 : 0));
     // output pointer comes first (before state)
-    if (has_out_param)
+    if (use_sret)
       params.push_back(llvm::PointerType::getUnqual(*ctx_));
     if (with_state)
       params.push_back(llvm::PointerType::getUnqual(*ctx_));
@@ -870,7 +940,7 @@ private:
       params.push_back(value_llvm_type(p));
 
     llvm::Type *ll_ret =
-        has_out_param ? llvm::Type::getVoidTy(*ctx_) : llvm_type(ret_ty);
+        use_sret ? llvm::Type::getVoidTy(*ctx_) : llvm_type(ret_ty);
     auto *fty = llvm::FunctionType::get(ll_ret, params, /*isVarArg=*/false);
     auto *fn = llvm::Function::Create(fty, llvm::GlobalValue::ExternalLinkage,
                                       name, mod_.get());
@@ -878,16 +948,13 @@ private:
       fn->addParamAttr(0, llvm::Attribute::get(
                               *ctx_, llvm::Attribute::StructRet,
                               llvm_type(ret_ty)));
-    // outptr functions do NOT get the sret attribute — the pointer is
-    // a regular parameter.
     fn_table_[name] = fn;
     func_return_ty_[name] = ret_ty;
+    func_param_ty_[name] = param_tys;
     if (with_state)
       takes_state_.insert(name);
     if (use_sret)
       sret_fns_.insert(name);
-    if (use_outptr)
-      outptr_fns_.insert(name);
     return fn;
   }
 
@@ -954,23 +1021,23 @@ private:
       }
       // Also override the return type.
       ret_ty = sig_it->second.ret_sir_type;
+      // When the val spec classifies the return as Lbits (polymorphic
+      // or wide bitvector), use LBits so the sret mechanism handles
+      // it naturally. The caller converts LBits→FBits at the call site.
+      if (sig_it->second.ret == SModule::SailCppKind::Lbits)
+        ret_ty = st(SKind::LBits);
+      // Similarly, override parameter types classified as Lbits.
+      ci = 0;
+      for (size_t vi = 0; vi < val_kinds.size() && ci < param_tys.size(); vi++) {
+        if (val_kinds[vi] == SModule::SailCppKind::Unit)
+          continue;
+        if (val_kinds[vi] == SModule::SailCppKind::Lbits)
+          param_tys[ci] = st(SKind::LBits);
+        ci++;
+      }
     }
 
-    // Check if this extern has a polymorphic bitvector return
-    // (Lbits in the OCaml Sail classification). If so, widen the
-    // return type to 128 bits and use an output pointer, matching
-    // the OCaml pattern where such externs use `lbits *rop`.
-    bool is_lbits_ret = false;
-    if (sig_it != module_.val_cpp_sigs.end() &&
-        sig_it->second.ret == SModule::SailCppKind::Lbits) {
-      is_lbits_ret = true;
-      // Use a fixed wide type so all call sites (with different
-      // concrete widths) share one function signature.
-      ret_ty = st(SKind::FBits, 128);
-    }
-
-    auto *fn = declare_fn(callee, param_tys, ret_ty, /*with_state=*/true,
-                          /*use_outptr=*/is_lbits_ret);
+    auto *fn = declare_fn(callee, param_tys, ret_ty, /*with_state=*/true);
 
     // Only record one entry per extern symbol.
     bool found = false;
@@ -984,7 +1051,6 @@ private:
       ue.name_id = call.callee.id;
       ue.params = param_tys;
       ue.ret = ret_ty;
-      ue.lbits_ret = is_lbits_ret;
       module_.user_externs.push_back(std::move(ue));
     }
     return fn;
@@ -1018,8 +1084,8 @@ private:
 
     // Bind parameters. The argument order is:
     //   [out_ptr], state_ptr, sir_param_0, sir_param_1, ...
-    // out_ptr is present for functions in sret_fns_ or outptr_fns_.
-    bool fn_is_sret = sret_fns_.contains(name) || outptr_fns_.contains(name);
+    // out_ptr is present for functions in sret_fns_.
+    bool fn_is_sret = sret_fns_.contains(name);
     cur_sret_ptr_ = nullptr;
     cur_state_arg_ = nullptr;
     {
@@ -1237,8 +1303,7 @@ private:
       // Stateless C externs (runtime helpers + user-provided extern
       // val implementations) get the SIR args verbatim.
       bool prepend_state = takes_state_.contains(callee);
-      bool callee_sret = sret_fns_.contains(callee) ||
-                         outptr_fns_.contains(callee);
+      bool callee_sret = sret_fns_.contains(callee);
       unsigned param_offset =
           (callee_sret ? 1 : 0) + (prepend_state ? 1 : 0);
 
@@ -1265,6 +1330,14 @@ private:
         args.push_back(sret_alloca);
       if (prepend_state)
         args.push_back(cur_state_arg_);
+      // Look up the callee's declared SIR param types for FBits->LBits
+      // conversion. The func_param_ty_ table has the authoritative types.
+      std::vector<SType> *callee_sir_params = nullptr;
+      {
+        auto fpt = func_param_ty_.find(callee);
+        if (fpt != func_param_ty_.end())
+          callee_sir_params = &fpt->second;
+      }
       for (size_t k = 0; k < i.args.size(); k++) {
         llvm::Type *want;
         size_t fty_idx = k + param_offset;
@@ -1276,19 +1349,43 @@ private:
             want = int_ty(32);
           }
         }
-        args.push_back(val_at(b, i.args[k], want));
+        // FBits->LBits conversion: when the callee expects an lbits
+        // parameter but we have a fixed-width bitvector, build an
+        // lbits struct on the stack and pass it by value.
+        SType arg_sty = sty_for(i.args[k]);
+        bool callee_wants_lbits = callee_sir_params && k < callee_sir_params->size() &&
+                                  (*callee_sir_params)[k].k == SKind::LBits;
+        if (callee_wants_lbits && arg_sty.k == SKind::FBits) {
+          llvm::Value *fbits_val = val_for(i.args[k], value_llvm_type(arg_sty));
+          llvm::Value *lbits_ptr = fbits_to_lbits(b, fbits_val, arg_sty.width);
+          args.push_back(b.CreateLoad(lbits_llvm_type(), lbits_ptr));
+        } else {
+          args.push_back(val_at(b, i.args[k], want));
+        }
       }
       llvm::Value *r = b.CreateCall(callee_fn, args);
       if (callee_sret) {
         // Load the result from the sret buffer.
         auto frt = func_return_ty_.find(callee);
-        llvm::Type *sret_ty =
-            frt != func_return_ty_.end()
-                ? llvm_type(frt->second)
-                : llvm::StructType::get(*ctx_);
-        value_map_[i.result] = b.CreateLoad(sret_ty, sret_alloca);
-        if (frt != func_return_ty_.end())
-          sty_[i.result] = frt->second;
+        SType callee_ret_sty = frt != func_return_ty_.end()
+                                   ? frt->second
+                                   : st(SKind::Unit);
+        llvm::Type *sret_ty = frt != func_return_ty_.end()
+                                  ? llvm_type(frt->second)
+                                  : llvm::StructType::get(*ctx_);
+        // LBits->FBits conversion: when the callee returns an lbits
+        // struct but the call site expects a fixed-width bitvector,
+        // extract the bits from the lbits struct.
+        if (callee_ret_sty.k == SKind::LBits &&
+            i.ty.k == SKind::FBits) {
+          value_map_[i.result] =
+              lbits_to_fbits(b, sret_alloca, i.ty.width);
+          sty_[i.result] = i.ty;
+        } else {
+          value_map_[i.result] = b.CreateLoad(sret_ty, sret_alloca);
+          if (frt != func_return_ty_.end())
+            sty_[i.result] = frt->second;
+        }
       } else if (!fty->getReturnType()->isVoidTy()) {
         value_map_[i.result] = r;
         auto frt = func_return_ty_.find(callee);

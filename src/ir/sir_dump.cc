@@ -123,6 +123,9 @@ void format_ty(std::string &out, const SType &t) {
   case SKind::FBits:
     out += std::format("b{}", t.width ? t.width : 64);
     break;
+  case SKind::LBits:
+    out += "lbits";
+    break;
   case SKind::Str:
     out += "str";
     break;

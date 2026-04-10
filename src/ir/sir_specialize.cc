@@ -170,6 +170,8 @@ void SpecializationCache::append_type_key(std::string &s,
     if (p.n_elems > 0 && p.elems)
       append_type_key(s, p.elems[0]);
     s += ">";
+  } else if (p.k == SKind::LBits) {
+    s += "LB";
   } else if (p.k == SKind::Union) {
     s += std::format("U{}", p.struct_name_id);
   }
@@ -203,6 +205,9 @@ void SpecializationCache::append_mangle(std::string &s, const SType &p) const {
     break;
   case SKind::FBits:
     s += std::format("B{}", p.width);
+    break;
+  case SKind::LBits:
+    s += "LB";
     break;
   case SKind::Str:
     s += "s";

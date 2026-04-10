@@ -22,6 +22,8 @@ std::string ocaml_ctyp_abbrev(const SType &t) {
   switch (t.k) {
   case SKind::FBits:
     return "%bv" + std::to_string(t.width == 0 ? 64 : t.width);
+  case SKind::LBits:
+    return "%bv";
   case SKind::FInt:
     return "%i";
   case SKind::Bool:
@@ -153,6 +155,9 @@ bool cpp_type_for(const SType &t, const SModule *mod, const Interner *interner,
       // that passes register values to `bits_to_bytes` etc. works
       // without modification.
       *out = std::string("sail_bits_field<") + std::to_string(t.width) + ">";
+    return true;
+  case SKind::LBits:
+    *out = "lbits";
     return true;
   case SKind::Tuple:
     // Named Sail record types carry their source name id on
@@ -1321,38 +1326,27 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
         ret_name_id2 = sig_it->second.ret_name_id;
         param_kinds = sig_it->second.params;
       } else {
-        ret_kind = (ue.ret.k == SKind::FInt) ? SModule::SailCppKind::SailInt
+        ret_kind = (ue.ret.k == SKind::FInt)  ? SModule::SailCppKind::SailInt
+                   : (ue.ret.k == SKind::LBits) ? SModule::SailCppKind::Lbits
                    : (ue.ret.k == SKind::FBits && ue.ret.width > 64)
                        ? SModule::SailCppKind::Lbits
                        : SModule::SailCppKind::Fbits;
         for (const auto &p : ue.params)
-          param_kinds.push_back((p.k == SKind::FInt)
-                                    ? SModule::SailCppKind::SailInt
-                                : (p.k == SKind::FBits && p.width > 64)
-                                    ? SModule::SailCppKind::Lbits
-                                    : SModule::SailCppKind::Fbits);
+          param_kinds.push_back(
+              (p.k == SKind::FInt)    ? SModule::SailCppKind::SailInt
+              : (p.k == SKind::LBits) ? SModule::SailCppKind::Lbits
+              : (p.k == SKind::FBits && p.width > 64)
+                  ? SModule::SailCppKind::Lbits
+                  : SModule::SailCppKind::Fbits);
       }
 
       std::string fwd = std::string("__sail_ue_") + zencode(ue.raw_name);
       std::string method = zencode(ue.raw_name);
       bool has_rop = ocaml_sail_needs_out_ptr(ret_kind);
 
-      // Externs with polymorphic bitvector returns (lbits_ret) use
-      // a regular out-pointer: void fn(ret_type *out, state, ...).
-      // No sret attribute — just a plain pointer parameter.
-      if (ue.lbits_ret) {
-        std::string out_param = native_ret + " *__out";
-        if (!native_params.empty())
-          out_param += ", ";
-        os << "void " << fwd << "(" << out_param << native_params
-           << ") asm(\"" << ue.symbol << "\");\n";
-        os << "void " << fwd << "(" << out_param << native_params
-           << ") {\n";
-      } else {
-        os << native_ret << " " << fwd << "(" << native_params << ") asm(\""
-           << ue.symbol << "\");\n";
-        os << native_ret << " " << fwd << "(" << native_params << ") {\n";
-      }
+      os << native_ret << " " << fwd << "(" << native_params << ") asm(\""
+         << ue.symbol << "\");\n";
+      os << native_ret << " " << fwd << "(" << native_params << ") {\n";
       os << "  auto *self = reinterpret_cast<" << class_ptr << ">(state);\n";
 
       // Build method_args by walking val_cpp_sigs params and mapping
@@ -1451,15 +1445,9 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
         if (ret_kind == SModule::SailCppKind::SailInt) {
           os << "  return __rop[0];\n";
         } else if (ret_kind == SModule::SailCppKind::Lbits) {
-          // For wide returns (> 64 bit), memcpy from the lbits buffer
-          if (ue.lbits_ret) {
-            // Write result through the regular output pointer.
-            os << "  memcpy(__out, __rop.bits, sizeof(*__out));\n";
-          } else {
-            os << "  " << native_ret << " __ret = {};\n";
-            os << "  memcpy(&__ret, __rop.bits, sizeof(__ret));\n";
-            os << "  return __ret;\n";
-          }
+          // The callee returns lbits via sret. Copy the rop into the
+          // sret buffer directly — both are lbits-typed.
+          os << "  return __rop;\n";
         } else {
           // Struct/Union: the OCaml extern writes the variant payload
           // starting right after the kind field. Our sail.h provides
