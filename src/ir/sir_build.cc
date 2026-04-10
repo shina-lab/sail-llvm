@@ -4737,6 +4737,27 @@ private:
             v = coerce(v, expected_param_tys[i]);
             vt = expected_param_tys[i];
           }
+          // Auto-unwrap newtype unions: if the argument is a single-
+          // variant union (newtype wrapper like physaddr/virtaddr) and
+          // the callee expects a non-union type, extract the inner
+          // value. This ensures specializations use the unwrapped type
+          // (e.g., bits(64) instead of union#physaddr).
+          // Auto-unwrap newtype unions: if the argument is a single-
+          // variant union (newtype wrapper like physaddr/virtaddr) and
+          // the callee expects a bits or int type, extract the inner
+          // value so the specialization uses the unwrapped type.
+          if (vt.k == SKind::Union && i < expected_param_tys.size() &&
+              (expected_param_tys[i].k == SKind::FBits ||
+               expected_param_tys[i].k == SKind::FInt)) {
+            auto uit = out_->union_info.find(vt.struct_name_id);
+            if (uit != out_->union_info.end() &&
+                uit->second.size() == 1 &&     // single variant
+                uit->second[0].size() == 1) {   // single field
+              SType inner_ty = uit->second[0][0];
+              v = emit_op(IKind::UnionGetField, inner_ty, {v});
+              vt = inner_ty;
+            }
+          }
           args.push_back(v);
           arg_tys.push_back(vt);
         }
