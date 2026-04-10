@@ -8,3 +8,6 @@ build-*/
 .cache/
 compile_commands.json
 Testing/
+out.c
+out.h
+sail_smt_cache
