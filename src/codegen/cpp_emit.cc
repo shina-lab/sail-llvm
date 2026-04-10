@@ -1152,7 +1152,8 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
     out_entry->ret_cpp = std::move(ret_cpp);
     out_entry->arity = params.size();
     out_entry->is_extern = is_extern;
-    out_entry->sret = ret.k == SKind::Tuple && ret.n_elems > 2;
+    out_entry->sret = (ret.k == SKind::Tuple && ret.n_elems > 2) ||
+                       (ret.k == SKind::FBits && ret.width > 64);
     return true;
   };
 
@@ -1336,10 +1337,10 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
       std::string fwd = std::string("__sail_ue_") + zencode(ue.raw_name);
       std::string method = zencode(ue.raw_name);
       bool has_rop = ocaml_sail_needs_out_ptr(ret_kind);
-      bool ue_sret = ue.ret.k == SKind::FBits && ue.ret.width > 64;
 
-      if (ue_sret) {
-        // sret: void fn(ret_type *out, state, ...)
+      // Externs with polymorphic bitvector returns (lbits_ret) use
+      // sret: void fn(ret_type *out, state, ...).
+      if (ue.lbits_ret) {
         std::string sret_param = native_ret + " *__sret";
         if (!native_params.empty())
           sret_param += ", ";
@@ -1450,8 +1451,9 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
         if (ret_kind == SModule::SailCppKind::SailInt) {
           os << "  return __rop[0];\n";
         } else if (ret_kind == SModule::SailCppKind::Lbits) {
-          if (ue_sret) {
-            // sret: write result through output pointer
+          // For wide returns (> 64 bit), memcpy from the lbits buffer
+          if (ue.lbits_ret) {
+            // sret: write result through output pointer.
             os << "  memcpy(__sret, __rop.bits, sizeof(*__sret));\n";
           } else {
             os << "  " << native_ret << " __ret = {};\n";

@@ -263,6 +263,8 @@ struct SModule {
     u32 name_id = 0;      // Symbol id for val_cpp_sigs lookup
     std::vector<SType> params;
     SType ret;
+    bool lbits_ret = false; // true if val spec classifies return as Lbits
+                            // (polymorphic bitvector); needs sret
   };
   std::vector<UserExtern> user_externs;
   // External callee declarations the runtime provides.
