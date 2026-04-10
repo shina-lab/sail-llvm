@@ -3406,10 +3406,28 @@ private:
       // against the i64-tag payload.
       if (auto *uvr = union_variant_for(p->name.id);
           uvr && is_int_like(scrut_ty.k)) {
+        // Look up the variant's declared field types from sema so the
+        // loaded values retain their original Sail types (e.g.
+        // bits(32) instead of int(64)). Without this, a bits(32)
+        // exception payload gets widened to int(64) and downstream
+        // implicit width parameters resolve to 64 instead of 32.
+        std::vector<SType> field_tys;
+        {
+          auto ui = prog_.unions.find(uvr->union_id);
+          if (ui != prog_.unions.end() &&
+              (u32)uvr->tag < ui->second.variants.size()) {
+            auto &pt = ui->second.variants[uvr->tag].payload_types;
+            for (auto *t : pt)
+              field_tys.push_back(lower_type_into(out_, t));
+          }
+        }
         for (u32 i = 0, n = std::min<u32>(p->n_children, exn_arg_ids_.size());
              i < n; i++) {
           ValueId v = emit_reg_load(exn_arg_ids_[i], st(SKind::FInt, 64));
-          bind_pattern_locals(p->children[i], v, st(SKind::FInt, 64));
+          SType fty = (i < field_tys.size()) ? field_tys[i]
+                                             : st(SKind::FInt, 64);
+          v = coerce(v, fty);
+          bind_pattern_locals(p->children[i], v, fty);
         }
         return;
       }
