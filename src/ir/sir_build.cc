@@ -5137,6 +5137,44 @@ private:
             ret_suffix += std::to_string(cv);
           }
         }
+        // Coerce FInt arguments to FBits where the val declaration
+        // expects bits('n). In Sail, int and bits are distinct types;
+        // passing int where bits('n) is expected requires a coercion
+        // (truncation to 'n bits). Without this, FInt flows through
+        // as-is, creating specializations where 'n defaults to 64
+        // regardless of the intended width.
+        {
+          const TypeNode *coerce_fn_tn = fn_sig_node(callee_fd->name.id);
+          if (coerce_fn_tn && coerce_fn_tn->kind == TypeNodeKind::Fn) {
+            u32 imp_off = e->n_children < sig_param_count(coerce_fn_tn)
+                              ? sig_leading_implicit_count(coerce_fn_tn)
+                              : 0;
+            for (u32 i = 0; i < arg_tys.size(); i++) {
+              if (arg_tys[i].k != SKind::FInt)
+                continue;
+              const TypeNode *pt = sig_param_node(coerce_fn_tn, i + imp_off);
+              if (!pt || pt->kind != TypeNodeKind::Bits)
+                continue;
+              // The parameter is bits('n) but the arg is int.
+              // Resolve 'n from typevar_bindings_ or the param's
+              // static width.
+              u32 w = 0;
+              if (pt->width_nexp && pt->width_nexp->kind == NExpKind::Var &&
+                  pt->width_nexp->name.valid()) {
+                auto it = typevar_bindings_.find(pt->width_nexp->name.id);
+                if (it != typevar_bindings_.end() && it->second > 0)
+                  w = u32(it->second);
+              }
+              if (w == 0 && pt->bits_width > 0)
+                w = u32(pt->bits_width);
+              if (w > 0 && w <= 4096) {
+                args[i] = emit_op(IKind::Trunc, st(SKind::FBits, w), {args[i]});
+                arg_tys[i] = st(SKind::FBits, w);
+              }
+            }
+          }
+        }
+
         // Compute the spec key, look up or queue the spec.
         std::string key = cache_->spec_key(callee_fd->name.id, arg_tys,
                                            std::string_view(ret_suffix));
