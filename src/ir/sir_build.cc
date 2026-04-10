@@ -3575,6 +3575,12 @@ private:
       if (auto *uvr = union_variant_for(e->name.id); uvr && uvr->arity == 0) {
         return emit_union_make(uvr->union_id, uvr->tag, {});
       }
+      // Sail bit literals: bitone = 1, bitzero = 0.
+      {
+        std::string_view nm = interner_.str(e->name);
+        if (nm == "bitone") return emit_const_int(1);
+        if (nm == "bitzero") return emit_const_int(0);
+      }
       // Type variable in expression position (`'n`, `'eb`, ...).
       // If the current spec bound this typevar to a width, return
       // that constant; otherwise fall back to zero.
@@ -3851,6 +3857,42 @@ private:
         ValueId shifted =
             emit_op(IKind::Shl, st(SKind::FBits, wr), {za_v, shamt});
         return emit_op(IKind::Or, st(SKind::FBits, wr), {shifted, zb_v});
+      }
+      // vector_update(vec, index, value) — update a single bit/element.
+      if (name == "vector_update" && e->n_children == 3) {
+        ValueId vec = lower_expr(e->children[0]);
+        ValueId idx = lower_expr(e->children[1]);
+        ValueId val = lower_expr(e->children[2]);
+        SType vty = value_ty_for(vec);
+        if (vty.k == SKind::FBits || vty.k == SKind::FInt) {
+          // Bitvector bit update: clear bit at idx, then set it.
+          // mask = 1 << idx
+          idx = coerce(idx, vty);
+          ValueId one = emit_const_int(1, vty.width);
+          ValueId mask = emit_op(IKind::Shl, vty, {one, idx});
+          // cleared = vec & ~mask
+          ValueId not_mask = emit_op(IKind::Xor, vty, {mask, emit_const_int(-1, vty.width)});
+          ValueId cleared = emit_op(IKind::And, vty, {vec, not_mask});
+          // bit = (val & 1) << idx
+          val = coerce(val, vty);
+          ValueId bit_val = emit_op(IKind::And, vty, {val, one});
+          ValueId shifted_bit = emit_op(IKind::Shl, vty, {bit_val, idx});
+          // result = cleared | shifted_bit
+          return emit_op(IKind::Or, vty, {cleared, shifted_bit});
+        }
+        return emit_op(IKind::VecUpdate, vty, {vec, idx, val});
+      }
+      // vector_update_subrange(vec, hi, lo, value) — update a bit range.
+      if (name == "vector_update_subrange" && e->n_children == 4) {
+        ValueId vec = lower_expr(e->children[0]);
+        ValueId hi = lower_expr(e->children[1]);
+        ValueId lo = lower_expr(e->children[2]);
+        ValueId val = lower_expr(e->children[3]);
+        SType vty = value_ty_for(vec);
+        // Desugar to: (vec & ~(mask << lo)) | ((val & mask) << lo)
+        // For simplicity, call the runtime helper.
+        return emit_call("vector_update_subrange", vty,
+                         {vec, hi, lo, val});
       }
       // __config("path.key") — runtime config lookup. For now, hardcode
       // common values for RV64. Returns an i64.
@@ -4768,7 +4810,15 @@ private:
           // - callee expects bits/int (type annotation uses bits('n))
           // - callee expects the same newtype (val spec uses physaddr)
           // In both cases, unwrapping ensures consistent specialization.
-          if (vt.k == SKind::Union &&
+          // Only auto-unwrap if the callee's expected param is NOT the
+          // same newtype union. When the callee declares the newtype as
+          // its parameter type, it expects the wrapper and will unwrap
+          // it in its body via pattern matching.
+          bool callee_expects_same_union =
+              i < expected_param_tys.size() &&
+              expected_param_tys[i].k == SKind::Union &&
+              expected_param_tys[i].struct_name_id == vt.struct_name_id;
+          if (vt.k == SKind::Union && !callee_expects_same_union &&
               out_->newtype_union_ids.contains(vt.struct_name_id)) {
             auto uit = out_->union_info.find(vt.struct_name_id);
             if (uit != out_->union_info.end() &&

@@ -1171,23 +1171,21 @@ private:
         // Optional `when guard` clause.
         if (consume_contextual_kw("when"))
           a.guard = parse_expr_or();
-        // Build a single-clause match function for the forward direction.
+        // Build a clause function for the forward direction.
+        // The param_pat is the LHS pattern (used by the clause merger
+        // for the outer match dispatch). The body is the RHS expression
+        // (directly returned when the pattern matches).
         Symbol arg_name = interner_.intern("__map_arg");
         Param *p = arena_.make<Param>();
         p->name = arg_name;
         Param **ps = arena_.make<Param *>(p);
-        Expr *scrut = make_expr(ExprKind::Var);
-        scrut->name = arg_name;
-        Expr *m = make_expr(ExprKind::Match);
-        m->body = scrut;
-        m->n_arms = 1;
-        m->arms = arena_.make<MatchArm>(a);
         FunDef *fd = arena_.make<FunDef>();
         fd->name = name;
         fd->n_params = 1;
         fd->params = ps;
-        fd->body = m;
+        fd->body = a.body; // directly the RHS expression
         fd->param_pat = a.pat;
+        fd->clause_guard = a.guard;
         fd->is_clause = true;
         Decl *d = make_decl(DeclKind::FunDef);
         d->name = name;
