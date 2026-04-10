@@ -1026,6 +1026,12 @@ private:
 
   Decl *parse_clause() {
     expect(TokKind::Kw_clause);
+    return parse_clause_body(/*is_mapping=*/false);
+  }
+
+  // Parse the body of a clause (after `clause` keyword has been consumed).
+  // Used by both `clause name = ...` and `mapping clause name = ...`.
+  Decl *parse_clause_body(bool is_mapping = false) {
     Symbol name;
     if (at(TokKind::Ident)) {
       name = peek().value;
@@ -1033,12 +1039,13 @@ private:
     }
     // Check if this is a mapping clause (has `<->` or `=>`) or
     // a function clause (has `(` or `=`).
-    // Lookahead to distinguish.
+    // Lookahead to distinguish. When is_mapping is true (from
+    // `mapping clause ...`), we already know it's a mapping.
     {
       size_t save = pos_;
       int depth = 0;
-      bool is_mapping = false;
-      while (!at(TokKind::Eof) && !at_top_level_decl_start()) {
+      bool is_mapping_clause = is_mapping;
+      while (!is_mapping_clause && !at(TokKind::Eof) && !at_top_level_decl_start()) {
         if (at(TokKind::LParen) || at(TokKind::LBrace) ||
             at(TokKind::LBracket))
           depth++;
@@ -1056,15 +1063,61 @@ private:
         advance();
       }
       pos_ = save;
-      if (is_mapping) {
-        // Parse as a mapping clause: pat <-> expr
+      if (is_mapping_clause) {
+        // Parse as a mapping clause: = pat <-> expr
+        // Lookahead for the <-> to find where the LHS ends and RHS begins.
+        consume(TokKind::Equal); // consume the `=` separator
+
+        // Find the <-> position to split LHS and RHS.
+        size_t lhs_start = pos_;
+        size_t biarrow_pos = pos_;
+        {
+          int depth = 0;
+          while (!at(TokKind::Eof) && !at_top_level_decl_start()) {
+            if (at(TokKind::LParen) || at(TokKind::LBrace) ||
+                at(TokKind::LBracket))
+              depth++;
+            else if (at(TokKind::RParen) || at(TokKind::RBrace) ||
+                     at(TokKind::RBracket))
+              depth--;
+            if (depth == 0 && at(TokKind::BiArrow)) {
+              biarrow_pos = pos_;
+              break;
+            }
+            advance();
+          }
+        }
+        if (biarrow_pos == lhs_start) {
+          // Couldn't find <->, skip the clause.
+          skip_balanced_until([&] { return at_top_level_decl_start(); },
+                              /*stop_on_unbalanced_close=*/false);
+          return make_decl(DeclKind::Clause);
+        }
+        // Parse LHS as pattern.
+        pos_ = lhs_start;
         MatchArm a;
         a.pat = parse_pattern();
         if (consume(TokKind::Kw_if))
           a.guard = parse_expr_or();
-        if (!consume(TokKind::BiArrow))
-          consume(TokKind::FatArrow);
-        a.body = parse_expr();
+        // Skip to and consume <->.
+        pos_ = biarrow_pos;
+        consume(TokKind::BiArrow);
+        // Parse RHS as expression. For some clauses (with `: type`
+        // annotations in concat patterns), parsing may fail. In that
+        // case, skip the entire clause.
+        {
+          size_t pre_expr = pos_;
+          a.body = parse_expr();
+          // If the parser stopped before the next clause/decl start
+          // and we're at an unexpected token, the parse failed.
+          // Restore and skip.
+          if (at(TokKind::At) || at(TokKind::Colon)) {
+            pos_ = pre_expr;
+            skip_balanced_until([&] { return at_top_level_decl_start(); },
+                                /*stop_on_unbalanced_close=*/false);
+            return make_decl(DeclKind::Clause);
+          }
+        }
         // Optional `when guard` clause.
         if (consume_contextual_kw("when"))
           a.guard = parse_expr_or();
@@ -1192,6 +1245,10 @@ private:
   Decl *parse_mapping() {
     SourceLoc start = peek().loc;
     expect(TokKind::Kw_mapping);
+    // `mapping clause name = pat <-> expr` — scattered mapping clause.
+    if (consume(TokKind::Kw_clause)) {
+      return parse_clause_body(/*is_mapping=*/true);
+    }
     Symbol name;
     if (at(TokKind::Ident)) {
       name = peek().value;
