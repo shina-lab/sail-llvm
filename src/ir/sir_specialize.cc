@@ -50,8 +50,6 @@ SType lower_type_into(SModule *out, const Type *t) {
     return st(SKind::Vector, u32(t->width));
   }
   case TypeKind::Union:
-    // Builder owns the variant-info registration; here we just stamp the
-    // union name id and let value_ty_for sites pick it up.
     return out->make_union_ty(t->struct_name_id);
   case TypeKind::List:
     // The element type isn't tracked in SIR — every list is an opaque

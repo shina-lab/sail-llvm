@@ -287,7 +287,13 @@ long long count_trailing_zeros(unsigned long long val) {
   return (long long)__builtin_ctzll(val);
 }
 
-/* sizeof — returns the runtime value of a type-level integer constant.
- * In the current permissive compilation mode this is always 0 since
- * we don't track config-derived type variables at runtime yet. */
+/* sizeof — returns the runtime value of a type-level integer constant. */
 long long __attribute__((weak)) sail_sizeof(long long n) { return n; }
+
+/* append — concatenate two bitvectors (for non-inlined cases). */
+unsigned long long __attribute__((weak)) append(unsigned long long hi,
+                                                unsigned long long lo,
+                                                long long hi_len,
+                                                long long lo_len) {
+  return (hi << lo_len) | lo;
+}

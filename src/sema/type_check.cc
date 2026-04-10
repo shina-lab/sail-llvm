@@ -72,7 +72,6 @@ Type *resolve_struct_or_union(u32 name_id, Arena &a,
   if (uit != prog->unions.end()) {
     Type *t = make_simple(a, TypeKind::Union);
     t->struct_name_id = name_id;
-    // no debug
     return t;
   }
   return nullptr;
@@ -182,13 +181,18 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     return make_simple(a, TypeKind::Unknown);
   }
   case TypeNodeKind::App: {
-    // Polymorphic type application like `option(int)`. We currently
-    // ignore the type arguments and resolve the constructor by name
-    // — `option(int)` and `option(qword)` both share the single
-    // monomorphic `option` UnionInfo registered in install_builtins.
-    // This loses information for aggregate-payload uses but is
-    // correct for every scalar use found in sail-x86.
+    // Polymorphic type application like `option(int)` or
+    // `MemoryOpResult(bits(64))`. First check if the name is a type
+    // alias (e.g. `type MemoryOpResult('a) = result('a, ExceptionType)`)
+    // and expand it. Then resolve as struct/union.
     if (prog && tn->name.valid()) {
+      auto ait = prog->type_aliases.find(tn->name.id);
+      if (ait != prog->type_aliases.end()) {
+        // Expand the type alias. The alias body might reference type
+        // parameters which we don't substitute, but the base name
+        // (e.g. `result`) will resolve correctly.
+        return lower_type_node(ait->second, a, prog);
+      }
       if (Type *t = resolve_struct_or_union(tn->name.id, a, prog)) {
         return t;
       }
@@ -1134,6 +1138,27 @@ private:
       out_->union_variant_ref[none_n.id] = {opt_name.id, 0, 0};
       out_->union_variant_ref[some_n.id] = {opt_name.id, 1, 1};
     }
+    // Inject the prelude `result` union:
+    //   union result ('a, 'b) = { Ok : 'a, Err : 'b }
+    // Used by sail-riscv's MemoryOpResult.
+    {
+      Symbol res_name = interner_.intern("result");
+      type_names_.insert(res_name.id);
+      UnionInfo info;
+      Symbol ok_n = interner_.intern("Ok");
+      Symbol err_n = interner_.intern("Err");
+      UnionVariantInfo ok_v;
+      ok_v.name = ok_n;
+      ok_v.payload_types.push_back(make_simple(arena_, TypeKind::Int));
+      info.variants.push_back(ok_v);
+      UnionVariantInfo err_v;
+      err_v.name = err_n;
+      err_v.payload_types.push_back(make_simple(arena_, TypeKind::Int));
+      info.variants.push_back(err_v);
+      out_->unions[res_name.id] = std::move(info);
+      out_->union_variant_ref[ok_n.id] = {res_name.id, 0, 1};
+      out_->union_variant_ref[err_n.id] = {res_name.id, 1, 1};
+    }
   }
 
   void register_decl(const Decl *d) {
@@ -1274,6 +1299,7 @@ private:
       UnionInfo &info = out_->unions[d->name.id];
       if (d->is_newtype)
         out_->newtype_unions.insert(d->name.id);
+      // union registered
       u32 base = u32(info.variants.size());
       // Track variant names introduced by THIS decl. Cross-decl
       // duplicates are legal (scattered/clause unions accumulate
