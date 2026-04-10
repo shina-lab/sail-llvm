@@ -65,6 +65,10 @@ struct ElaboratedProgram {
     u32 arity;
   };
   std::unordered_map<u32, UnionVariantRef> union_variant_ref;
+  // Set of union name ids that were created from `newtype` declarations.
+  // These are transparent single-variant wrappers that should be
+  // auto-unwrapped at call sites.
+  std::unordered_set<u32> newtype_unions;
   // Type aliases: alias name id -> the AST TypeNode it expands to. We
   // store the TypeNode rather than the lowered Type so the resolution
   // happens lazily through lower_type_node, which has access to the

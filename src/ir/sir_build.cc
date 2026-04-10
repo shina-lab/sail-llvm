@@ -187,6 +187,7 @@ public:
         name_slot.push_back(v.name);
       }
     }
+    out_->newtype_union_ids = prog_.newtype_unions;
 
     // Mirror the same eager pull for Sail enum types. Each entry
     // in `prog_.enums` becomes an `enum_info` slot keyed by the
@@ -4743,12 +4744,14 @@ private:
           // value. This ensures specializations use the unwrapped type
           // (e.g., bits(64) instead of union#physaddr).
           // Auto-unwrap newtype unions: if the argument is a single-
-          // variant union (newtype wrapper like physaddr/virtaddr) and
-          // the callee expects a bits or int type, extract the inner
-          // value so the specialization uses the unwrapped type.
-          if (vt.k == SKind::Union && i < expected_param_tys.size() &&
-              (expected_param_tys[i].k == SKind::FBits ||
-               expected_param_tys[i].k == SKind::FInt)) {
+          // variant union (newtype wrapper like physaddr/virtaddr),
+          // extract the inner value so the specialization uses the
+          // unwrapped type. This handles cases where:
+          // - callee expects bits/int (type annotation uses bits('n))
+          // - callee expects the same newtype (val spec uses physaddr)
+          // In both cases, unwrapping ensures consistent specialization.
+          if (vt.k == SKind::Union &&
+              out_->newtype_union_ids.contains(vt.struct_name_id)) {
             auto uit = out_->union_info.find(vt.struct_name_id);
             if (uit != out_->union_info.end() &&
                 uit->second.size() == 1 &&     // single variant

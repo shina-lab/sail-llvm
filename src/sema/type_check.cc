@@ -1271,6 +1271,8 @@ private:
       // forward-declaration forms we create a fresh one. operator[]
       // handles both — it default-constructs the slot if missing.
       UnionInfo &info = out_->unions[d->name.id];
+      if (d->is_newtype)
+        out_->newtype_unions.insert(d->name.id);
       u32 base = u32(info.variants.size());
       // Track variant names introduced by THIS decl. Cross-decl
       // duplicates are legal (scattered/clause unions accumulate

@@ -695,6 +695,7 @@ private:
     d->name = name;
     d->n_union_vars = 1;
     d->union_vars = var;
+    d->is_newtype = true;
     return d;
   }
 

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "support/intern.h"
@@ -313,6 +314,8 @@ struct SModule {
   // type, and consumed by codegen to compute the storage size and
   // bitcast targets for UnionMake / UnionGetField.
   std::unordered_map<u32, std::vector<std::vector<SType>>> union_info;
+  // Union IDs created from `newtype` (transparent single-variant wrappers).
+  std::unordered_set<u32> newtype_union_ids;
 
   // Per-struct field info for Sail record types. Keyed by struct
   // name id (matches SType::struct_name_id when k == Tuple and the
