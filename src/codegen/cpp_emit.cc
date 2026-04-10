@@ -1387,11 +1387,26 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
                    sir_idx < ue.params.size()) {
           std::string tmp = "__lb" + std::to_string(sir_idx);
           u32 w = ue.params[sir_idx].width;
-          if (w == 0)
-            w = 64;
-          os << "  lbits " << tmp << " = {}; " << tmp << ".len = " << w
-             << "; memcpy(" << tmp << ".bits, &arg" << sir_idx << ", sizeof(arg"
-             << sir_idx << "));\n";
+          // The lbits.len must reflect the actual bit width, not a
+          // default. For externs like __write_mem(addr, n, data) where
+          // n is the bit count of data, use n as the runtime len.
+          // Search backwards for a preceding FInt/.SailInt param to
+          // use as the runtime bit count.
+          std::string len_expr;
+          // Always check for a preceding int param that carries the
+          // bit count, even when w is fixed — the SIR may have
+          // defaulted a polymorphic width to 64.
+          for (size_t k = sir_idx; k > 0; k--) {
+            if (ue.params[k - 1].k == SKind::FInt) {
+              len_expr = "(uint64_t)arg" + std::to_string(k - 1);
+              break;
+            }
+          }
+          if (len_expr.empty())
+            len_expr = std::to_string(w ? w : 64);
+          os << "  lbits " << tmp << " = {}; " << tmp << ".len = "
+             << len_expr << "; memcpy(" << tmp << ".bits, &arg"
+             << sir_idx << ", sizeof(arg" << sir_idx << "));\n";
           method_args += tmp;
           sir_idx++;
         } else if (pk == SModule::SailCppKind::Enum &&
