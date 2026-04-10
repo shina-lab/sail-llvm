@@ -3848,24 +3848,41 @@ private:
         std::string_view path;
         if (arg && arg->kind == ExprKind::StringLit)
           path = interner_.str(arg->name);
-        // Hardcoded RV64 config values.
-        i64 val = 0; // default: 0 (disabled/null/false)
+        // Hardcoded RV64GCV config matching rv64d_v256_e64.json.
+        i64 val = 0;
         if (path == "base.xlen") val = 64;
         else if (path == "base.E_enabled") val = 0;
+        // Standard extensions
+        else if (path == "extensions.M.supported") val = 1;
+        else if (path == "extensions.A.supported") val = 1;
+        else if (path == "extensions.F.supported") val = 1;
+        else if (path == "extensions.D.supported") val = 1;
+        else if (path == "extensions.B.supported") val = 1;
+        else if (path == "extensions.C.supported") val = 1;
+        else if (path == "extensions.V.supported") val = 1;
+        else if (path == "extensions.S.supported") val = 1;
+        else if (path == "extensions.U.supported") val = 1;
+        else if (path == "extensions.H.supported") val = 0;
+        // Zfinx conflicts with F, must be disabled
+        else if (path == "extensions.Zfinx.supported") val = 0;
+        else if (path == "extensions.Zdinx.supported") val = 0;
+        else if (path == "extensions.Zhinx.supported") val = 0;
+        else if (path == "extensions.Zhinxmin.supported") val = 0;
+        // Vector config
+        else if (path == "vector.vlen_exp") val = 8; // VLEN=256
+        else if (path == "vector.elen_exp") val = 6; // ELEN=64
+        // PMP
+        else if (path == "memory.pmp.count") val = 16;
+        else if (path == "memory.pmp.usable_count") val = 16;
+        else if (path == "memory.pmp.grain") val = 0;
+        // Misc
+        else if (path.find("clock_frequency") != std::string_view::npos) val = 1000000;
+        else if (path.find("regions") != std::string_view::npos) val = 0;
+        else if (path.find("dtb_address") != std::string_view::npos) val = 0;
+        else if (path.find("misaligned") != std::string_view::npos) val = 0;
+        // Default for other extensions: enabled (most are safe)
         else if (path.find("supported") != std::string_view::npos) val = 1;
         else if (path.find(".count") != std::string_view::npos) val = 16;
-        else if (path.find("grain") != std::string_view::npos) val = 0;
-        else if (path.find("usable_count") != std::string_view::npos) val = 16;
-        else if (path.find("clock_frequency") != std::string_view::npos) val = 1000000;
-        // Memory regions — return 0 (null/empty list)
-        else if (path.find("regions") != std::string_view::npos) val = 0;
-        // Misaligned access config
-        else if (path.find("misaligned") != std::string_view::npos) val = 0;
-        else if (path.find("order_decreasing") != std::string_view::npos) val = 0;
-        else if (path.find("byte_by_byte") != std::string_view::npos) val = 0;
-        else if (path.find("allowed_within_exp") != std::string_view::npos) val = 0;
-        // DTB address
-        else if (path.find("dtb_address") != std::string_view::npos) val = 0;
         return emit_const_int(val, 64);
       }
       // sizeof(n) — returns the runtime value of a type-level constant.

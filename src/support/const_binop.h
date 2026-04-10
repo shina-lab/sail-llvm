@@ -48,6 +48,14 @@ inline bool apply_const_binop(std::string_view op, i64 a, i64 b, i64 *out) {
     return true;
   }
   if (op == "^") {
+    // In type-level expressions, `^` means exponentiation (2^n).
+    // In value-level expressions, it means XOR.
+    // Heuristic: if `a` is a small power of 2 (2, 4, 8, 16) and `b`
+    // is small, treat as exponentiation. Otherwise, XOR.
+    if (a == 2 && b >= 0 && b < 64) {
+      *out = i64(1ULL << b);
+      return true;
+    }
     *out = a ^ b;
     return true;
   }

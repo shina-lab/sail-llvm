@@ -272,12 +272,17 @@ public:
           std::string_view path = interner_.str(arg->name);
           if (path == "base.xlen") { *out_val = 64; return true; }
           if (path == "base.E_enabled") { *out_val = 0; return true; }
+          if (path == "extensions.Zfinx.supported") { *out_val = 0; return true; }
+          if (path == "extensions.Zdinx.supported") { *out_val = 0; return true; }
+          if (path == "extensions.Zhinx.supported") { *out_val = 0; return true; }
+          if (path == "extensions.Zhinxmin.supported") { *out_val = 0; return true; }
+          if (path == "extensions.H.supported") { *out_val = 0; return true; }
+          if (path == "vector.vlen_exp") { *out_val = 8; return true; }
+          if (path == "vector.elen_exp") { *out_val = 6; return true; }
           if (path.find("supported") != std::string_view::npos) { *out_val = 1; return true; }
           if (path.find(".count") != std::string_view::npos) { *out_val = 16; return true; }
           if (path.find("grain") != std::string_view::npos) { *out_val = 0; return true; }
-          if (path.find("usable_count") != std::string_view::npos) { *out_val = 16; return true; }
           if (path.find("clock_frequency") != std::string_view::npos) { *out_val = 1000000; return true; }
-          // Default: return 0
           *out_val = 0;
           return true;
         }
