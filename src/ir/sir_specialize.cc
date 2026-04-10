@@ -173,9 +173,6 @@ void SpecializationCache::append_type_key(std::string &s,
       append_type_key(s, p.elems[0]);
     s += ">";
   } else if (p.k == SKind::Union) {
-    // The union name id is the only structural disambiguator we need:
-    // variants and their payloads come from the SModule registry, and a
-    // single union name maps to exactly one layout.
     s += std::format("U{}", p.struct_name_id);
   }
 }

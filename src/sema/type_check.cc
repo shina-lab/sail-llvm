@@ -72,6 +72,7 @@ Type *resolve_struct_or_union(u32 name_id, Arena &a,
   if (uit != prog->unions.end()) {
     Type *t = make_simple(a, TypeKind::Union);
     t->struct_name_id = name_id;
+    // no debug
     return t;
   }
   return nullptr;
