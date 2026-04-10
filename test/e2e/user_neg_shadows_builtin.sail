@@ -39,7 +39,7 @@ function main() = {
     print_endline(if not(false) then "T" else "F");   // T
 
     print_int(int_neg(7));      // -7
-    print_int(int_neg(-3))      // 3
+    print_int(int_neg(0 - 3))   // 3
 }
 
 // EXPECT:

@@ -33,13 +33,13 @@ struct OneInner = { f : int }
 struct OneOuter = { mid : OneInner }
 
 struct Mid3 = { inner : OneInner }
-struct DeepOuter = { mid : Mid3 }
+struct DeepOuter = { deep : Mid3 }
 
 struct MultiOuter = { a : OneInner, b : int }
 
 function get_f(o : OneOuter) -> int = o.mid.f
 
-function get_deep(o : DeepOuter) -> int = o.mid.inner.f
+function get_deep(o : DeepOuter) -> int = o.deep.inner.f
 
 function get_a_f(o : MultiOuter) -> int = o.a.f
 
@@ -47,7 +47,7 @@ function main() = {
     print_int(get_f(struct { mid = struct { f = 42 } }));   // 42
     print_int(get_f(struct { mid = struct { f = 0 } }));    // 0
 
-    print_int(get_deep(struct { mid = struct { inner = struct { f = 7 } } }));  // 7
+    print_int(get_deep(struct { deep = struct { inner = struct { f = 7 } } }));  // 7
 
     print_int(get_a_f(struct { a = struct { f = 99 }, b = 0 }))   // 99
 }

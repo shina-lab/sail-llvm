@@ -2361,6 +2361,46 @@ private:
         t = error_t();
       } else if (fnt && fnt->kind == TypeKind::Fn) {
         t = fnt->result;
+        // Check argument types against declared parameter types.
+        // Sail has no implicit int↔bits coercion at call sites.
+        // Use the FunDef to determine the actual parameter count
+        // (the Fn type wraps multi-param in a Tuple, which is
+        // ambiguous with a single Tuple parameter).
+        if (e->name.valid()) {
+          auto fit = out_->funcs_by_name.find(e->name.id);
+          if (fit != out_->funcs_by_name.end()) {
+            const FunDef *fd = fit->second;
+            // Extract the parameter type array from the Fn type.
+            const Type *const *ptypes = fnt->children;
+            u32 n_ptypes = fnt->n_children;
+            // Unwrap only if the Fn type has a single anonymous
+            // Tuple AND the FunDef has multiple params (meaning
+            // the Tuple is a multi-param wrapper, not a real param).
+            if (n_ptypes == 1 && fnt->children[0] &&
+                fnt->children[0]->kind == TypeKind::Tuple &&
+                fnt->children[0]->struct_name_id == 0 &&
+                fd->n_params > 1) {
+              ptypes = fnt->children[0]->children;
+              n_ptypes = fnt->children[0]->n_children;
+            }
+            u32 offset = (n_ptypes > e->n_children)
+                             ? n_ptypes - e->n_children : 0;
+            for (u32 i = 0; i < e->n_children; i++) {
+              u32 pi = i + offset;
+              if (pi >= n_ptypes) break;
+              const Type *pt = ptypes[pi];
+              const Type *at = e->children[i]
+                  ? static_cast<const Type *>(e->children[i]->type)
+                  : nullptr;
+              if (pt && at && is_concrete(pt) && is_concrete(at) &&
+                  !types_compatible(pt, at)) {
+                diag_.error(e->children[i]->range.begin,
+                            "argument has type {} but parameter expects {}",
+                            type_name(at), type_name(pt));
+              }
+            }
+          }
+        }
       } else {
         t = unknown();
       }

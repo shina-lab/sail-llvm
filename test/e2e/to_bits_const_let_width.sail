@@ -19,11 +19,11 @@ function go(n : int) -> bits(16) = to_bits(WIDTH, n)
 function go32(n : int) -> bits(32) = to_bits(WIDTH * 2, n)
 
 function main() = {
-    print_bits(go(0xABCD));     // 0xABCD
+    print_bits(go(43981));      // 0xABCD
     print_bits(go(0));          // 0x0000
-    print_bits(go(0xFFFF));     // 0xFFFF
+    print_bits(go(65535));      // 0xFFFF
 
-    print_bits(go32(0x1234));   // 0x00001234
+    print_bits(go32(4660));     // 0x00001234
     print_bits(go32(0))         // 0x00000000
 }
 

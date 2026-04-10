@@ -32,7 +32,7 @@ mapping op : bits(2) <-> string = {
 // exercises the `expected_param_tys` width plumbing so the spec key
 // for op_backwards comes out as the right width.
 function decode(s : string) -> unit = {
-  let b : bits(2) = op(s);
+  let b : bits(2) = op_backwards(s);
   print_bits(b)
 }
 

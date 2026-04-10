@@ -31,10 +31,10 @@ function do_alu(op, a_in, b_in, os) = {
 }
 
 function main() = {
-  print_int(do_alu(Add(), 0x1234, 0x1200, 16));  // 0x2434 = 9268
-  print_int(do_alu(Sub(), 0x5678, 0x1200, 16));  // 0x4478 = 17528
-  print_int(do_alu(Add(), 0xff,   0x01,   8));   // 0x00 (wraps) = 0
-  print_int(do_alu(Add(), 0x100,  0x0fe,  16))   // 0x1fe = 510
+  print_int(do_alu(Add(), 4660,  4608, 16));  // 0x2434 = 9268
+  print_int(do_alu(Sub(), 22136, 4608, 16));  // 0x4478 = 17528
+  print_int(do_alu(Add(), 255,   1,    8));   // 0x00 (wraps) = 0
+  print_int(do_alu(Add(), 256,   254,  16))   // 0x1fe = 510
 }
 
 // EXPECT:

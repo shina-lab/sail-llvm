@@ -40,12 +40,12 @@ function lit_local(n : int) -> bits(8) = {
 }
 
 function main() = {
-    print_bits(plain(0x42));        // 0x42
-    print_bits(plain(0xFF));        // 0xFF
-    print_bits(doubled(0x1234));    // 0x1234
+    print_bits(plain(66));          // 0x42
+    print_bits(plain(255));         // 0xFF
+    print_bits(doubled(4660));      // 0x1234
     print_bits(doubled(0));         // 0x0000
-    print_bits(lit_local(0xAB));    // 0xAB
-    print_bits(lit_local(0x00))     // 0x00
+    print_bits(lit_local(171));     // 0xAB
+    print_bits(lit_local(0))        // 0x00
 }
 
 // EXPECT:
