@@ -104,6 +104,10 @@ public:
     add_extern("max", st(SKind::FInt, 64),
                {st(SKind::FInt, 64), st(SKind::FInt, 64)});
     add_extern("string_length", st(SKind::FInt, 64), {st(SKind::Str)});
+    // Config/sizeof/constraint builtins that must return actual values.
+    add_extern("__config", st(SKind::FInt, 64), {st(SKind::Str)});
+    add_extern("sizeof", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
+    add_extern("constraint", st(SKind::FInt, 32), {st(SKind::FInt, 64)});
     add_extern("string_startswith", st(SKind::FInt, 32),
                {st(SKind::Str), st(SKind::Str)});
     add_extern("string_drop", st(SKind::Str),
@@ -3835,6 +3839,44 @@ private:
         ValueId shifted =
             emit_op(IKind::Shl, st(SKind::FBits, wr), {za_v, shamt});
         return emit_op(IKind::Or, st(SKind::FBits, wr), {shifted, zb_v});
+      }
+      // __config("path.key") — runtime config lookup. For now, hardcode
+      // common values for RV64. Returns an i64.
+      if (name == "__config" && e->n_children == 1) {
+        // The argument is a string literal with the config path.
+        Expr *arg = e->children[0];
+        std::string_view path;
+        if (arg && arg->kind == ExprKind::StringLit)
+          path = interner_.str(arg->name);
+        // Hardcoded RV64 config values.
+        i64 val = 0; // default: 0 (disabled/null/false)
+        if (path == "base.xlen") val = 64;
+        else if (path == "base.E_enabled") val = 0;
+        else if (path.find("supported") != std::string_view::npos) val = 1;
+        else if (path.find(".count") != std::string_view::npos) val = 16;
+        else if (path.find("grain") != std::string_view::npos) val = 0;
+        else if (path.find("usable_count") != std::string_view::npos) val = 16;
+        else if (path.find("clock_frequency") != std::string_view::npos) val = 1000000;
+        // Memory regions — return 0 (null/empty list)
+        else if (path.find("regions") != std::string_view::npos) val = 0;
+        // Misaligned access config
+        else if (path.find("misaligned") != std::string_view::npos) val = 0;
+        else if (path.find("order_decreasing") != std::string_view::npos) val = 0;
+        else if (path.find("byte_by_byte") != std::string_view::npos) val = 0;
+        else if (path.find("allowed_within_exp") != std::string_view::npos) val = 0;
+        // DTB address
+        else if (path.find("dtb_address") != std::string_view::npos) val = 0;
+        return emit_const_int(val, 64);
+      }
+      // sizeof(n) — returns the runtime value of a type-level constant.
+      // Since we don't track type-level variables, just return the arg.
+      if (name == "sizeof" && e->n_children == 1) {
+        return lower_expr(e->children[0]);
+      }
+      // constraint(val) — test a type-level constraint. Returns the value.
+      if (name == "constraint" && e->n_children == 1) {
+        ValueId v = lower_expr(e->children[0]);
+        return coerce(v, st(SKind::FInt, 32));
       }
       // Built-in arithmetic / comparison operators.
       // Operator overload dispatch: if the operator is shadowed by a

@@ -261,6 +261,31 @@ public:
     }
     if (e->kind == ExprKind::Call) {
       std::string_view n = interner_.str(e->name);
+      // sizeof(type_name) — look up the type alias const value.
+      if (e->n_children == 1 && n == "sizeof") {
+        return eval_const_expr(e->children[0], out_val);
+      }
+      // __config("path") — hardcoded RV64 config values.
+      if (e->n_children == 1 && n == "__config") {
+        Expr *arg = e->children[0];
+        if (arg && arg->kind == ExprKind::StringLit) {
+          std::string_view path = interner_.str(arg->name);
+          if (path == "base.xlen") { *out_val = 64; return true; }
+          if (path == "base.E_enabled") { *out_val = 0; return true; }
+          if (path.find("supported") != std::string_view::npos) { *out_val = 1; return true; }
+          if (path.find(".count") != std::string_view::npos) { *out_val = 16; return true; }
+          if (path.find("grain") != std::string_view::npos) { *out_val = 0; return true; }
+          if (path.find("usable_count") != std::string_view::npos) { *out_val = 16; return true; }
+          if (path.find("clock_frequency") != std::string_view::npos) { *out_val = 1000000; return true; }
+          // Default: return 0
+          *out_val = 0;
+          return true;
+        }
+      }
+      // constraint(val)
+      if (e->n_children == 1 && n == "constraint") {
+        return eval_const_expr(e->children[0], out_val);
+      }
       if (e->n_children == 1 && (n == "neg" || n == "-")) {
         i64 a;
         if (!eval_const_expr(e->children[0], &a))
@@ -1201,6 +1226,15 @@ private:
       // Register the alias so lower_type_node can expand it.
       if (d->type)
         out_->type_aliases[d->name.id] = d->type;
+      // For config-derived type aliases (type X : Int = config ...),
+      // evaluate the expression and store as a compile-time constant
+      // so sizeof(X) and let X = sizeof(X) resolve correctly.
+      if (d->expr && d->name.valid()) {
+        i64 v;
+        if (eval_const_expr(d->expr, &v)) {
+          out_->let_const_value[d->name.id] = v;
+        }
+      }
       break;
     case DeclKind::StructDef: {
       type_names_.insert(d->name.id);
