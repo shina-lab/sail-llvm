@@ -974,16 +974,19 @@ private:
       UnionInfo info;
       Symbol some_n = interner_.intern("Some");
       Symbol none_n = interner_.intern("None");
+      // Order: None first, Some second — matches OCaml Sail's
+      // enum ordering so hand-written externs that use
+      // Kind_zNonezIbzK / Kind_zSomezIbzK see the same values.
+      UnionVariantInfo none_v;
+      none_v.name = none_n;
+      info.variants.push_back(none_v);
       UnionVariantInfo some_v;
       some_v.name = some_n;
       some_v.payload_types.push_back(make_simple(arena_, TypeKind::Int));
       info.variants.push_back(some_v);
-      UnionVariantInfo none_v;
-      none_v.name = none_n;
-      info.variants.push_back(none_v);
       out_->unions[opt_name.id] = std::move(info);
-      out_->union_variant_ref[some_n.id] = {opt_name.id, 0, 1};
-      out_->union_variant_ref[none_n.id] = {opt_name.id, 1, 0};
+      out_->union_variant_ref[none_n.id] = {opt_name.id, 0, 0};
+      out_->union_variant_ref[some_n.id] = {opt_name.id, 1, 1};
     }
   }
 
