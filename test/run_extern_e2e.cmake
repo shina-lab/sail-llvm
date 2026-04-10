@@ -6,7 +6,7 @@ include(${CMAKE_CURRENT_LIST_DIR}/extract_expect.cmake)
 extract_expect(${SRC} EXPECT)
 
 execute_process(
-  COMMAND ${SAILC} --emit-obj -o ${OUT}.o ${SRC}
+  COMMAND ${SAILC} --emit-obj -o ${OUT}.a ${SRC}
   RESULT_VARIABLE rc
 )
 if(NOT rc EQUAL 0)
@@ -22,7 +22,7 @@ if(NOT rc EQUAL 0)
 endif()
 
 execute_process(
-  COMMAND clang -O0 -o ${OUT} ${OUT}.o ${OUT}.extra.o ${RT}
+  COMMAND clang -O0 -o ${OUT} ${OUT}.extra.o -Wl,--whole-archive ${OUT}.a -Wl,--no-whole-archive ${RT}
   RESULT_VARIABLE rc
 )
 if(NOT rc EQUAL 0)

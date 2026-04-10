@@ -6,7 +6,7 @@
 # `// EXPECT:` block embedded in the .sail source — the same
 # convention run_e2e.cmake uses for the standalone-binary path. The
 # point is to prove the wrapper triple round-trips a real Sail
-# program end-to-end (header parses, wrappers.cpp links, .o
+# program end-to-end (header parses, wrappers.cpp links, .a
 # resolves, runtime entry hits zmain) for any e2e file the runner
 # is pointed at.
 #
@@ -54,7 +54,7 @@ execute_process(
                   -I${RT_INCLUDE}
                   ${OUTDIR}/test_main.cpp
                   ${_base}_wrappers.cpp
-                  ${_base}.o
+                  ${_base}.a
                   ${RT_LIB}
                   -o ${OUTDIR}/test_bin
   RESULT_VARIABLE rc

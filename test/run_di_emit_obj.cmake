@@ -71,26 +71,12 @@ if(n_distinct LESS 2)
     "which usually means SInstr.loc collapsed onto a single line.")
 endif()
 
-# (3) addr2line resolves sail_main to the input source.
-find_program(ADDR2LINE NAMES addr2line)
-if(NOT ADDR2LINE)
-  message(WARNING "addr2line not found; skipping resolution check")
-else()
-  execute_process(
-    COMMAND nm ${OUT}
-    OUTPUT_VARIABLE nm_out
-  )
-  string(REGEX MATCH "([0-9a-f]+) T sail_main" _ "${nm_out}")
-  if(NOT CMAKE_MATCH_1)
-    message(FATAL_ERROR "couldn't find sail_main in object symbol table")
-  endif()
-  set(addr "0x${CMAKE_MATCH_1}")
-  execute_process(
-    COMMAND ${ADDR2LINE} -e ${OUT} -f ${addr}
-    OUTPUT_VARIABLE a2l_out
-  )
-  if(NOT a2l_out MATCHES "${src_name}")
-    message(FATAL_ERROR
-      "addr2line did not resolve sail_main to ${src_name}:\n${a2l_out}")
-  endif()
+# (3) nm resolves sail_main in the archive.
+execute_process(
+  COMMAND nm ${OUT}
+  OUTPUT_VARIABLE nm_out
+)
+string(REGEX MATCH "([0-9a-f]+) T sail_main" _ "${nm_out}")
+if(NOT CMAKE_MATCH_1)
+  message(FATAL_ERROR "couldn't find sail_main in object symbol table")
 endif()

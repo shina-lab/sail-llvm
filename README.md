@@ -50,7 +50,7 @@ sailc [options] <input.sail>...
 
   -o <path>     output path
   --emit-ll     emit LLVM IR text and stop
-  --emit-obj    emit an object file and stop
+  --emit-obj    emit an object archive (.a) and stop
   --dump-ast    print the parsed AST and stop
   --dump-sema   print the elaborated, type-checked program and stop
   --dump-sir    print SIR after lowering and stop
@@ -66,6 +66,33 @@ function main() = print_endline("hello, sail-llvm")' > hello.sail
 
 ./build/sailc --rt build/runtime/sail_llvm_rt/libsail_llvm_rt.a -o hello hello.sail
 ./hello
+```
+
+## Linking against `--emit-obj` output
+
+`--emit-obj` produces a static archive (`.a`) containing the compiled Sail
+code. To link it into your own program, pass it to `clang` or `gcc` after
+any object files or source files that reference Sail symbols:
+
+```sh
+# Compile a Sail program to an archive
+./build/sailc --emit-obj -o model.a model.sail
+
+# Link with your C/C++ code — the archive must come after your objects
+clang main.c model.a build/runtime/sail_llvm_rt/libsail_llvm_rt.a -o model
+```
+
+The archive exposes `sail_main` (the compiled entry point) and
+`__sail_state_size` (the size in bytes of the register-state block). Your
+code calls `sail_main` passing a pointer to an appropriately sized state
+buffer.
+
+If there are circular references between your code and the Sail archive (e.g.
+your C code both calls into and is called from Sail via `extern`), use
+`--whole-archive` to ensure all archive members are linked in:
+
+```sh
+clang main.c -Wl,--whole-archive model.a -Wl,--no-whole-archive rt.a -o model
 ```
 
 ## Pipeline

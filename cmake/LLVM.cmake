@@ -21,7 +21,7 @@ set(SAIL_LLVM_FALLBACK_VERSION 22.1.3)
 set(_sail_llvm_components
   core support irreader bitwriter bitreader
   analysis transformutils
-  target mc mcparser
+  target mc mcparser object
   x86codegen x86asmparser x86desc x86disassembler x86info
   codegen asmprinter selectiondag
   passes
