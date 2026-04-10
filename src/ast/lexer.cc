@@ -270,7 +270,7 @@ const KwEntry kDirectives[] = {
     {"$include", TokKind::HashInclude}, {"$ifdef", TokKind::HashIfdef},
     {"$ifndef", TokKind::HashIfndef},   {"$define", TokKind::HashDefine},
     {"$endif", TokKind::HashEndif},     {"$else", TokKind::HashElse},
-    {"$option", TokKind::HashOption},
+    {"$option", TokKind::HashOption},   {"$target_set", TokKind::Hash},
 };
 
 // NOTE: type names (`bits`, `int`, `bool`, `string`, `unit`, `bit`, `nat`,
@@ -695,6 +695,10 @@ private:
       return;
     case '^':
       emit(TokKind::Caret);
+      return;
+    case '`':
+      // Backtick: used in some Sail dialects for quasiquotation.
+      // For now, skip it as an ignored character.
       return;
     default:
       diag_.error(SourceLoc::make(file_, tok_start_),

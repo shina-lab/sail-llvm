@@ -1,8 +1,8 @@
 default Order dec
 
-// A stray backtick — not part of Sail's grammar — should hit the lexer's
+// A stray backslash — not part of Sail's grammar — should hit the lexer's
 // "unexpected character" path in lexer.cc.
-function main() = `
+function main() = \
 
 // EXPECT-ERROR:
-// lexer_unexpected_character.sail:5:19: error: unexpected character: `
+// lexer_unexpected_character.sail:5:19: error: unexpected character: \

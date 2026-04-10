@@ -17,6 +17,7 @@
 // extension.
 
 #include "ast/parser.h"
+#include "ast/lexer.h"
 
 #include <cstdlib>
 #include <string>
@@ -32,9 +33,10 @@ namespace {
 class Parser {
 public:
   Parser(const std::vector<Token> &tokens, u32 file_id, Arena &arena,
-         Interner &interner, DiagEngine &diag)
+         Interner &interner, DiagEngine &diag,
+         SourceManager *sm = nullptr, const std::string &sail_dir = "")
       : toks_(tokens), file_id_(file_id), arena_(arena), interner_(interner),
-        diag_(diag) {}
+        diag_(diag), sm_(sm), sail_dir_(sail_dir) {}
 
   File parse() {
     std::vector<Decl *> decls;
@@ -65,11 +67,14 @@ private:
   Interner &interner_;
   DiagEngine &diag_;
   size_t pos_ = 0;
+  SourceManager *sm_ = nullptr;
+  std::string sail_dir_;
   // Preprocessor symbol table for $define/$ifdef/$ifndef.
   // Shared across all files in the same compilation unit via
-  // the static member. Seeded with _DEFAULT_ORDER_SET since
-  // `default Order dec` is always the first declaration.
+  // the static member.
   static inline std::unordered_set<u32> pp_defines_;
+  // Track included files to avoid duplicates.
+  static inline std::unordered_set<std::string> included_files_;
   // Side channel for parsers that produce more than one Decl per call
   // (parse_mapping synthesises both a forward and a backwards FunDef).
   std::vector<Decl *> pending_decls_;
@@ -1524,19 +1529,65 @@ private:
 
   Decl *parse_include() {
     expect(TokKind::HashInclude);
-    if (at(TokKind::StringLit) || at(TokKind::Lt)) {
-      // Skip the include target — Phase 2 handles project files separately.
-      if (at(TokKind::StringLit))
+    std::string include_path;
+    bool is_angle = false;
+    if (at(TokKind::StringLit)) {
+      include_path = std::string(interner_.str(peek().value));
+      advance();
+    } else if (at(TokKind::Lt)) {
+      is_angle = true;
+      advance();
+      std::string name;
+      while (!at(TokKind::Eof) && !at(TokKind::Gt)) {
+        if (at(TokKind::Ident))
+          name += std::string(interner_.str(peek().value));
+        else if (at(TokKind::Dot)) name += ".";
+        else if (at(TokKind::Slash)) name += "/";
+        else if (at(TokKind::Underscore)) name += "_";
+        else if (at(TokKind::Minus)) name += "-";
+        else name += tok_kind_str(peek().kind);
         advance();
-      else {
-        // <name>
-        advance();
-        while (!at(TokKind::Eof) && !at(TokKind::Gt))
-          advance();
-        if (at(TokKind::Gt))
-          advance();
       }
+      if (at(TokKind::Gt))
+        advance();
+      include_path = name;
     }
+
+    // Resolve the path.
+    std::string resolved;
+    if (is_angle && !sail_dir_.empty()) {
+      resolved = sail_dir_ + "/lib/" + include_path;
+    } else if (!include_path.empty()) {
+      // Relative to the current file's directory.
+      // For now, just use the path as-is.
+      resolved = include_path;
+    }
+
+    // Skip if already included or if path is empty.
+    if (resolved.empty() || !sm_ || included_files_.count(resolved))
+      return make_decl(DeclKind::Include);
+
+    // Read and parse the included file.
+    u32 inc_fid = sm_->load_file(resolved);
+    if (!inc_fid)
+      return make_decl(DeclKind::Include); // file not found, silently skip
+
+    included_files_.insert(resolved);
+
+    // Lex the included file.
+    auto inc_toks = lex_file(*sm_, inc_fid, interner_, diag_);
+
+    // Parse the included file recursively. This shares the same
+    // pp_defines_ and included_files_ (static members).
+    Parser inc_parser(inc_toks, inc_fid, arena_, interner_, diag_,
+                      sm_, sail_dir_);
+    File inc_file = inc_parser.parse();
+
+    // Merge the included declarations into pending_decls_ so the
+    // caller's parse loop emits them in order.
+    for (u32 i = 0; i < inc_file.n_decls; i++)
+      pending_decls_.push_back(inc_file.decls[i]);
+
     return make_decl(DeclKind::Include);
   }
 
@@ -3247,8 +3298,9 @@ private:
 } // namespace
 
 File parse_file(const std::vector<Token> &tokens, u32 file_id, Arena &arena,
-                Interner &interner, DiagEngine &diag) {
-  Parser p(tokens, file_id, arena, interner, diag);
+                Interner &interner, DiagEngine &diag,
+                SourceManager *sm, const std::string &sail_dir) {
+  Parser p(tokens, file_id, arena, interner, diag, sm, sail_dir);
   return p.parse();
 }
 

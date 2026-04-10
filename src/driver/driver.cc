@@ -299,35 +299,10 @@ int run_driver(const DriverOptions &opts) {
     }
   }
 
-  // Resolve $include <...> directives by scanning each source file.
-  // Included files are prepended to the file list so they're compiled
-  // before files that reference their definitions.
-  {
-    std::unordered_set<std::string> seen;
-    std::vector<std::string> expanded;
-    for (const auto &p : resolved_inputs) {
-      // Read the file to scan for includes.
-      std::ifstream f(p);
-      if (!f) {
-        expanded.push_back(p);
-        continue;
-      }
-      std::ostringstream ss;
-      ss << f.rdbuf();
-      auto includes = resolve_sail_includes(p, ss.str(), sail_dir, seen);
-      for (auto &inc : includes)
-        expanded.push_back(std::move(inc));
-      expanded.push_back(p);
-    }
-    // Deduplicate while preserving order.
-    std::unordered_set<std::string> dedup;
-    std::vector<std::string> unique;
-    for (auto &p : expanded) {
-      if (dedup.insert(p).second)
-        unique.push_back(std::move(p));
-    }
-    resolved_inputs = std::move(unique);
-  }
+  // Note: $include <...> is handled during parsing, not here.
+  // The parser reads and parses included files inline when it
+  // encounters $include directives, preserving the correct order
+  // relative to $define and other preprocessor state.
 
   // Load files.
   std::vector<u32> file_ids;
@@ -367,7 +342,7 @@ int run_driver(const DriverOptions &opts) {
     DiagEngine local(&sm);
     u32 fid = file_ids[i];
     files[i] = parse_file(token_streams[fid - 1], fid, *ast_arenas[i], interner,
-                          local);
+                          local, &sm, sail_dir);
     std::lock_guard<std::mutex> lk(diag_mtx);
     diag.absorb(local);
   });
