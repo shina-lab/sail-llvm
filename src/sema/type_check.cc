@@ -2245,7 +2245,9 @@ private:
       // Levenshtein match exists.
       if (!resolved && e->name.valid()) {
         // Tolerate unknown names: auto-declare with Unknown type.
-        out_->globals[e->name.id] = unknown();
+        // Only if not already declared (don't clobber val specs).
+        if (!out_->globals.contains(e->name.id))
+          out_->globals[e->name.id] = unknown();
         t = unknown();
       }
       break;
