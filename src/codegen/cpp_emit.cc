@@ -1152,8 +1152,7 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
     out_entry->ret_cpp = std::move(ret_cpp);
     out_entry->arity = params.size();
     out_entry->is_extern = is_extern;
-    out_entry->sret = (ret.k == SKind::Tuple && ret.n_elems > 2) ||
-                       (ret.k == SKind::FBits && ret.width > 64);
+    out_entry->sret = (ret.k == SKind::Tuple && ret.n_elems > 2);
     return true;
   };
 
@@ -1339,14 +1338,15 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
       bool has_rop = ocaml_sail_needs_out_ptr(ret_kind);
 
       // Externs with polymorphic bitvector returns (lbits_ret) use
-      // sret: void fn(ret_type *out, state, ...).
+      // a regular out-pointer: void fn(ret_type *out, state, ...).
+      // No sret attribute — just a plain pointer parameter.
       if (ue.lbits_ret) {
-        std::string sret_param = native_ret + " *__sret";
+        std::string out_param = native_ret + " *__out";
         if (!native_params.empty())
-          sret_param += ", ";
-        os << "void " << fwd << "(" << sret_param << native_params
+          out_param += ", ";
+        os << "void " << fwd << "(" << out_param << native_params
            << ") asm(\"" << ue.symbol << "\");\n";
-        os << "void " << fwd << "(" << sret_param << native_params
+        os << "void " << fwd << "(" << out_param << native_params
            << ") {\n";
       } else {
         os << native_ret << " " << fwd << "(" << native_params << ") asm(\""
@@ -1453,8 +1453,8 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
         } else if (ret_kind == SModule::SailCppKind::Lbits) {
           // For wide returns (> 64 bit), memcpy from the lbits buffer
           if (ue.lbits_ret) {
-            // sret: write result through output pointer.
-            os << "  memcpy(__sret, __rop.bits, sizeof(*__sret));\n";
+            // Write result through the regular output pointer.
+            os << "  memcpy(__out, __rop.bits, sizeof(*__out));\n";
           } else {
             os << "  " << native_ret << " __ret = {};\n";
             os << "  memcpy(&__ret, __rop.bits, sizeof(__ret));\n";

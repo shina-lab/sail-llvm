@@ -277,6 +277,12 @@ private:
   // element structs. Using sret is target-independent and avoids
   // platform-specific ABI packing.
   std::unordered_set<std::string> sret_fns_;
+  // Functions that use a regular (non-sret) output pointer as first
+  // parameter for wide bitvector returns (lbits_ret externs). Unlike
+  // sret, LLVM treats this as an ordinary pointer argument — no
+  // special ABI attribute — which avoids stack-corruption mismatches
+  // between LLVM codegen and C++ trampolines.
+  std::unordered_set<std::string> outptr_fns_;
 
   // The %ModelState LLVM struct type, built once at the top of run()
   // from module_.registers. Sail registers are lowered to fields of
@@ -836,27 +842,27 @@ private:
   bool needs_sret(SType ret_ty) {
     if (ret_ty.k == SKind::Tuple && ret_ty.n_elems > 2)
       return true;
-    // Wide bitvectors (> 64 bits) need sret to avoid ABI mismatches
-    // between LLVM's iN integer types and C++ struct returns.
-    if (ret_ty.k == SKind::FBits && ret_ty.width > 64)
-      return true;
     return false;
   }
 
   llvm::Function *declare_fn(const std::string &name,
                              const std::vector<SType> &param_tys, SType ret_ty,
-                             bool with_state) {
+                             bool with_state, bool use_outptr = false) {
     auto it = fn_table_.find(name);
     if (it != fn_table_.end())
       return it->second;
 
     bool use_sret = needs_sret(ret_ty);
+    // An outptr function uses a regular pointer parameter (no sret
+    // attribute) for the return value. Both outptr and sret prepend a
+    // pointer and return void, but outptr avoids the sret ABI attribute.
+    bool has_out_param = use_sret || use_outptr;
 
     std::vector<llvm::Type *> params;
     params.reserve(param_tys.size() + (with_state ? 1 : 0) +
-                   (use_sret ? 1 : 0));
-    // sret pointer comes first (before state)
-    if (use_sret)
+                   (has_out_param ? 1 : 0));
+    // output pointer comes first (before state)
+    if (has_out_param)
       params.push_back(llvm::PointerType::getUnqual(*ctx_));
     if (with_state)
       params.push_back(llvm::PointerType::getUnqual(*ctx_));
@@ -864,7 +870,7 @@ private:
       params.push_back(value_llvm_type(p));
 
     llvm::Type *ll_ret =
-        use_sret ? llvm::Type::getVoidTy(*ctx_) : llvm_type(ret_ty);
+        has_out_param ? llvm::Type::getVoidTy(*ctx_) : llvm_type(ret_ty);
     auto *fty = llvm::FunctionType::get(ll_ret, params, /*isVarArg=*/false);
     auto *fn = llvm::Function::Create(fty, llvm::GlobalValue::ExternalLinkage,
                                       name, mod_.get());
@@ -872,12 +878,16 @@ private:
       fn->addParamAttr(0, llvm::Attribute::get(
                               *ctx_, llvm::Attribute::StructRet,
                               llvm_type(ret_ty)));
+    // outptr functions do NOT get the sret attribute — the pointer is
+    // a regular parameter.
     fn_table_[name] = fn;
     func_return_ty_[name] = ret_ty;
     if (with_state)
       takes_state_.insert(name);
     if (use_sret)
       sret_fns_.insert(name);
+    if (use_outptr)
+      outptr_fns_.insert(name);
     return fn;
   }
 
@@ -953,8 +963,8 @@ private:
 
     // Check if this extern has a polymorphic bitvector return
     // (Lbits in the OCaml Sail classification). If so, widen the
-    // return type to 128 bits and use sret, matching the OCaml
-    // pattern where such externs use `lbits *rop` out-pointers.
+    // return type to 128 bits and use an output pointer, matching
+    // the OCaml pattern where such externs use `lbits *rop`.
     bool is_lbits_ret = false;
     if (sig_it != module_.val_cpp_sigs.end() &&
         sig_it->second.ret == SModule::SailCppKind::Lbits) {
@@ -965,7 +975,8 @@ private:
     }
 
     bool with_state = module_.user_externs_take_state;
-    auto *fn = declare_fn(callee, param_tys, ret_ty, with_state);
+    auto *fn = declare_fn(callee, param_tys, ret_ty, with_state,
+                          /*use_outptr=*/is_lbits_ret);
 
     if (with_state) {
       // Only record one entry per extern symbol.
@@ -1014,9 +1025,9 @@ private:
     llvm::IRBuilder<> b(entry);
 
     // Bind parameters. The argument order is:
-    //   [sret_ptr], state_ptr, sir_param_0, sir_param_1, ...
-    // sret_ptr is present only for functions in sret_fns_.
-    bool fn_is_sret = sret_fns_.contains(name);
+    //   [out_ptr], state_ptr, sir_param_0, sir_param_1, ...
+    // out_ptr is present for functions in sret_fns_ or outptr_fns_.
+    bool fn_is_sret = sret_fns_.contains(name) || outptr_fns_.contains(name);
     cur_sret_ptr_ = nullptr;
     cur_state_arg_ = nullptr;
     {
@@ -1234,7 +1245,8 @@ private:
       // Stateless C externs (runtime helpers + user-provided extern
       // val implementations) get the SIR args verbatim.
       bool prepend_state = takes_state_.contains(callee);
-      bool callee_sret = sret_fns_.contains(callee);
+      bool callee_sret = sret_fns_.contains(callee) ||
+                         outptr_fns_.contains(callee);
       unsigned param_offset =
           (callee_sret ? 1 : 0) + (prepend_state ? 1 : 0);
 
