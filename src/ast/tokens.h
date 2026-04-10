@@ -70,6 +70,10 @@ enum class TokKind : u8 {
   Kw_var,
   Kw_ref,
   Kw_and,
+  Kw_newtype,
+  Kw_config,
+  Implies,    // ==>
+  RotateL,    // <<<
 
   // Punctuation
   LParen,

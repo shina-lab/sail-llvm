@@ -122,6 +122,14 @@ const char *tok_kind_str(TokKind k) {
     return "ref";
   case TokKind::Kw_and:
     return "and";
+  case TokKind::Kw_newtype:
+    return "newtype";
+  case TokKind::Kw_config:
+    return "config";
+  case TokKind::Implies:
+    return "==>";
+  case TokKind::RotateL:
+    return "<<<";
 
   case TokKind::LParen:
     return "(";
@@ -315,6 +323,8 @@ const KwEntry kKeywords[] = {
     {"var", TokKind::Kw_var},
     {"ref", TokKind::Kw_ref},
     {"and", TokKind::Kw_and},
+    {"newtype", TokKind::Kw_newtype},
+    {"config", TokKind::Kw_config},
 };
 
 class Lexer {
@@ -527,6 +537,23 @@ private:
     // $-directives.
     if (c == '$') {
       cur_++;
+      // $[...] attribute annotations — skip the entire bracketed content.
+      if (cur_ < src_.size() && src_[cur_] == '[') {
+        cur_++; // skip [
+        int depth = 1;
+        while (cur_ < src_.size() && depth > 0) {
+          if (src_[cur_] == '[')
+            depth++;
+          else if (src_[cur_] == ']')
+            depth--;
+          if (depth > 0)
+            cur_++;
+        }
+        if (cur_ < src_.size())
+          cur_++; // skip closing ]
+        // Don't emit any token — attribute is silently skipped.
+        return;
+      }
       consume_while([](char d) { return is_alnum(d) || d == '_'; });
       std::string_view name = current_lexeme();
       for (const auto &dir : kDirectives) {
@@ -590,9 +617,12 @@ private:
         emit(TokKind::Minus);
       return;
     case '=':
-      if (match('='))
-        emit(TokKind::EqualEqual);
-      else if (match('>'))
+      if (match('=')) {
+        if (match('>'))
+          emit(TokKind::Implies); // ==>
+        else
+          emit(TokKind::EqualEqual);
+      } else if (match('>'))
         emit(TokKind::FatArrow);
       else
         emit(TokKind::Equal);
@@ -609,7 +639,10 @@ private:
         if (!try_signed_unsigned_suffix(TokKind::LeSigned, TokKind::LeUnsigned))
           emit(TokKind::Le);
       } else if (match('<')) {
-        emit(TokKind::ShiftL);
+        if (match('<'))
+          emit(TokKind::RotateL); // <<<
+        else
+          emit(TokKind::ShiftL);
       } else if (match('-') && match('>')) {
         emit(TokKind::BiArrow);
       } else if (!try_signed_unsigned_suffix(TokKind::LtSigned,

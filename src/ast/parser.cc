@@ -320,8 +320,11 @@ private:
     std::vector<T *> elems;
     if (!at(close)) {
       elems.push_back((this->*parse_elem)());
-      while (consume(TokKind::Comma))
+      while (consume(TokKind::Comma)) {
+        if (at(close))
+          break; // trailing comma
         elems.push_back((this->*parse_elem)());
+      }
     }
     expect(close);
     return elems;
@@ -459,6 +462,8 @@ private:
       return parse_let_decl();
     case TokKind::Kw_type:
       return parse_type_alias();
+    case TokKind::Kw_newtype:
+      return parse_newtype();
     case TokKind::Kw_enum:
       return parse_enum();
     case TokKind::Kw_struct:
@@ -509,6 +514,35 @@ private:
       advance();
       if (at(TokKind::Ident))
         advance();
+      return make_decl(DeclKind::Pragma);
+    }
+    case TokKind::Hash: {
+      // Generic $directive. Handle $iftarget: skip to matching $endif
+      // since we're not targeting any proof assistant.
+      std::string_view dir = interner_.str(peek().value);
+      if (dir == "$iftarget") {
+        advance();
+        // Skip target name.
+        if (at(TokKind::Ident))
+          advance();
+        // Skip everything until $endif.
+        int depth = 1;
+        while (!at(TokKind::Eof) && depth > 0) {
+          if (at(TokKind::HashIfdef) ||
+              (at(TokKind::Hash) &&
+               interner_.str(peek().value) == "$iftarget")) {
+            depth++;
+          } else if (at(TokKind::HashEndif)) {
+            depth--;
+          }
+          advance();
+        }
+        return make_decl(DeclKind::Pragma);
+      }
+      // Unknown $directive — skip to next top-level decl.
+      advance();
+      skip_balanced_until([&] { return at_top_level_decl_start(); },
+                          /*stop_on_unbalanced_close=*/false);
       return make_decl(DeclKind::Pragma);
     }
     case TokKind::Ident: {
@@ -567,11 +601,100 @@ private:
       return nullptr;
     // Optional type parameters: type T('n) or type T('n : Int) = ...
     skip_paren_group();
+    // Optional constraint after params: `type T('v), constraint('v) = ...`
+    // Skip everything between the closing paren and `=`, `:`, or `->`.
+    while (at(TokKind::Comma)) {
+      advance();
+      // Skip constraint application like `is_sv_mode('v)`.
+      if (at(TokKind::Ident))
+        advance();
+      skip_paren_group();
+    }
+    // Optional kind annotation: `type x : Int = ...` or `type f('v) -> Bool = ...`
+    bool has_int_kind = false;
+    if (consume(TokKind::Colon) || consume(TokKind::Arrow)) {
+      if (at(TokKind::Ident)) {
+        std::string_view kind = interner_.str(peek().value);
+        if (kind == "Int" || kind == "Bool")
+          has_int_kind = true;
+        advance();
+      }
+    }
     expect(TokKind::Equal);
+    // When the kind is Int or Bool, the RHS is a value expression
+    // (not a type). Parse it as an expression and store in `expr`.
+    if (has_int_kind || at(TokKind::Kw_config) || at(TokKind::Kw_if)) {
+      // RHS is either `config path.key`, `2 ^ vlen_exp`,
+      // `if cond then 5 else 6`, `'v in {32, 39, 48, 57}`, etc.
+      Expr *e = parse_expr();
+      // If we stopped at `in` or a comparison, the RHS is a constraint
+      // expression — skip the rest.
+      if (at(TokKind::Kw_in) || at(TokKind::Gt) || at(TokKind::Lt) ||
+          at(TokKind::Ge) || at(TokKind::Le) || at(TokKind::Amp) ||
+          at(TokKind::AmpAmp)) {
+        skip_balanced_until([&] { return at_top_level_decl_start(); },
+                            /*stop_on_unbalanced_close=*/false);
+        Decl *d = make_decl(DeclKind::TypeAlias);
+        d->name = name;
+        d->type = nullptr;
+        return d;
+      }
+      Decl *d = make_decl(DeclKind::TypeAlias);
+      d->name = name;
+      d->type = nullptr;
+      d->expr = e;
+      return d;
+    }
+    // The RHS might be:
+    //   - A proper type: `bits(32)`, `int`, `(a, b)`, etc.
+    //   - A constraint: `'q > 0 & 'q <= 8` (type constraint abbreviation)
+    //   - An existential: `{ 'q, constraint. int('q) }`
+    // We attempt to parse as a type; if that fails (constraint forms
+    // don't parse as types), skip to the next top-level decl.
     TypeNode *t = parse_type();
+    // If parse_type left us at a comparison/constraint operator, the
+    // RHS is a constraint expression — skip the rest.
+    if (at(TokKind::Gt) || at(TokKind::Lt) || at(TokKind::Ge) ||
+        at(TokKind::Le) || at(TokKind::Amp) || at(TokKind::AmpAmp) ||
+        at(TokKind::Kw_in)) {
+      skip_balanced_until([&] { return at_top_level_decl_start(); },
+                          /*stop_on_unbalanced_close=*/false);
+      Decl *d = make_decl(DeclKind::TypeAlias);
+      d->name = name;
+      d->type = nullptr;
+      return d;
+    }
     Decl *d = make_decl(DeclKind::TypeAlias);
     d->name = name;
     d->type = t;
+    return d;
+  }
+
+  // `newtype X = Ctor : T` — single-constructor wrapper type.
+  // Desugared into a union with one variant.
+  Decl *parse_newtype() {
+    expect(TokKind::Kw_newtype);
+    Symbol name = expect_decl_name("newtype");
+    if (!name.valid())
+      return nullptr;
+    expect(TokKind::Equal);
+    // Ctor : T
+    Symbol ctor_name;
+    if (at(TokKind::Ident)) {
+      ctor_name = peek().value;
+      advance();
+    }
+    expect(TokKind::Colon);
+    TypeNode *ty = parse_type();
+
+    // Build a single-variant union.
+    auto *var = arena_.make<UnionVariant>();
+    var->name = ctor_name;
+    var->ty = ty;
+    Decl *d = make_decl(DeclKind::UnionDef);
+    d->name = name;
+    d->n_union_vars = 1;
+    d->union_vars = var;
     return d;
   }
 
@@ -821,12 +944,14 @@ private:
     case TokKind::Kw_infixl:
     case TokKind::Kw_infixr:
     case TokKind::Kw_default:
+    case TokKind::Kw_newtype:
     case TokKind::Kw_end:
     case TokKind::HashInclude:
     case TokKind::HashOption:
     case TokKind::HashIfdef:
     case TokKind::HashEndif:
     case TokKind::HashElse:
+    case TokKind::Hash:
       return true;
     default:
       return false;
@@ -1011,30 +1136,58 @@ private:
     std::vector<MatchArm> back_arms;
     bool back_ok = true;
     while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
+      // `forwards` / `backwards` keywords restrict a clause to one
+      // direction only. We parse and categorize accordingly.
+      bool forwards_only = consume_contextual_kw("forwards");
+      bool backwards_only = !forwards_only && consume_contextual_kw("backwards");
       MatchArm a;
       a.pat = parse_pattern();
+      if (consume(TokKind::Kw_if))
+        a.guard = parse_expr_or();
       if (!consume(TokKind::BiArrow)) {
         // Bidirectional clauses also accept `=>` in some dialects.
         consume(TokKind::FatArrow);
       }
       a.body = parse_expr();
-      arms.push_back(a);
+      // Optional `when guard` clause.
+      if (consume_contextual_kw("when")) {
+        a.guard = parse_expr_or();
+      }
+      if (!backwards_only)
+        arms.push_back(a);
       // Try to flip the clause for the backwards function: the rhs
       // becomes the arm pattern and the lhs becomes the arm body.
       // Skipped if either side isn't a literal-shaped pattern/expr
       // (Var bindings, constructors, concat, ...). When any clause
       // can't flip, the backwards function isn't synthesised.
-      if (back_ok) {
-        Pattern *bp = expr_to_pattern(a.body);
-        Expr *be = pattern_to_expr(a.pat);
-        if (bp && be) {
-          MatchArm b;
-          b.pat = bp;
-          b.body = be;
-          back_arms.push_back(b);
+      if (back_ok && !forwards_only) {
+        if (backwards_only) {
+          // Backwards-only clause: pattern is on the left, body on the
+          // right, but for the backwards function the rhs (body) becomes
+          // the pattern and lhs (pat) becomes the body.
+          Pattern *bp = expr_to_pattern(a.body);
+          Expr *be = pattern_to_expr(a.pat);
+          if (bp && be) {
+            MatchArm b;
+            b.pat = bp;
+            b.body = be;
+            back_arms.push_back(b);
+          } else {
+            back_ok = false;
+            back_arms.clear();
+          }
         } else {
-          back_ok = false;
-          back_arms.clear();
+          Pattern *bp = expr_to_pattern(a.body);
+          Expr *be = pattern_to_expr(a.pat);
+          if (bp && be) {
+            MatchArm b;
+            b.pat = bp;
+            b.body = be;
+            back_arms.push_back(b);
+          } else {
+            back_ok = false;
+            back_arms.clear();
+          }
         }
       }
       if (!consume(TokKind::Comma))
@@ -1264,6 +1417,7 @@ private:
     std::vector<Param *> params;
     std::vector<Pattern *> clause_arg_pats;
     Pattern *param_pat = nullptr;
+    Expr *clause_guard = nullptr;
     if (consume(TokKind::LParen)) {
       // Real Sail accepts the implicit-clause form
       //   function f(0)         = body
@@ -1301,6 +1455,12 @@ private:
         if (!consume(TokKind::Comma))
           break;
       }
+      // Handle inline guard: `function clause f(pat if guard) = ...`
+      // The `if guard` appears after all parameters, before `)`.
+      if (consume(TokKind::Kw_if)) {
+        clause_guard = parse_expr_or();
+        is_clause = true;
+      }
       expect(TokKind::RParen);
       if (!is_clause) {
         for (Pattern *pat : clause_arg_pats) {
@@ -1316,19 +1476,44 @@ private:
       if (!is_clause)
         clause_arg_pats.clear();
     } else if (at(TokKind::Ident) || at(TokKind::Underscore)) {
-      // function f x = ...
-      Param *p = arena_.make<Param>();
-      p->loc = peek().loc;
-      if (at(TokKind::Ident))
-        p->name = peek().value;
-      advance();
-      params.push_back(p);
+      // For clauses like `function clause execute JALR(imm, rs1, rd)`,
+      // parse the whole thing as a pattern (JALR(imm, rs1, rd) is a
+      // constructor pattern used as the clause's match arm).
+      if (is_clause) {
+        Pattern *pat = parse_pattern();
+        clause_arg_pats.push_back(pat);
+        Param *p = arena_.make<Param>();
+        p->loc = peek().loc;
+        if (pat && pat->kind == PatKind::Var)
+          p->name = pat->name;
+        params.push_back(p);
+      } else {
+        // function f x = ...
+        Param *p = arena_.make<Param>();
+        p->loc = peek().loc;
+        if (at(TokKind::Ident))
+          p->name = peek().value;
+        advance();
+        params.push_back(p);
+      }
     }
 
-    // Optional return type
+    // Optional return type: `-> T` or `: FullType` (val-spec style).
+    // When the colon form is used (`: ParamTy -> RetTy`), we skip the
+    // parameter types and extract just the return type.
     TypeNode *ret_ty = nullptr;
     if (consume(TokKind::Arrow)) {
       ret_ty = parse_type();
+    } else if (at(TokKind::Colon)) {
+      // `: FullType` inline val-spec style.
+      // Skip the full type annotation — the parameter types are already
+      // known from the param list, and the return type can be inferred
+      // by sema from the val-spec.
+      advance(); // skip :
+      skip_balanced_until(
+          [&] { return at(TokKind::Equal) || at(TokKind::Kw_if) ||
+                       at_top_level_decl_start(); },
+          /*stop_on_unbalanced_close=*/false);
     }
 
     // Optional clause guard: `function f(pat) if guard = body`.
@@ -1340,7 +1525,6 @@ private:
     // without the explicit `clause` keyword.
     // Parse with the non-assignment entry point so the trailing
     // `= body` isn't mistaken for an assignment.
-    Expr *clause_guard = nullptr;
     if (consume(TokKind::Kw_if)) {
       clause_guard = parse_expr_or();
       if (!is_clause) {
@@ -1630,13 +1814,22 @@ private:
 
   NExp *parse_nexp_mul() {
     NExp *l = parse_nexp_atom();
-    while (at(TokKind::Star)) {
+    while (at(TokKind::Star) || at(TokKind::Caret)) {
+      bool is_exp = at(TokKind::Caret);
       advance();
       NExp *r = parse_nexp_atom();
       NExp *e = arena_.make<NExp>();
-      e->kind = NExpKind::Mul;
-      e->l = l;
-      e->r = r;
+      if (is_exp) {
+        // 2 ^ n → store as App("__nexp_exp", l, r)
+        e->kind = NExpKind::App;
+        e->name = interner_.intern("__nexp_exp");
+        e->l = l;
+        e->r = r;
+      } else {
+        e->kind = NExpKind::Mul;
+        e->l = l;
+        e->r = r;
+      }
       l = e;
     }
     return l;
@@ -1678,6 +1871,26 @@ private:
       NExp *inner = parse_nexp();
       expect(TokKind::RParen);
       return inner;
+    }
+    // `if cond then nexp else nexp` — type-level conditional.
+    // We can't resolve the condition at parse time, so store it as an
+    // App node and let sema deal with it.
+    if (at(TokKind::Kw_if)) {
+      advance();
+      // Skip the condition (an expression, not an nexp).
+      skip_balanced_until(
+          [&] { return at(TokKind::Kw_then); },
+          /*stop_on_unbalanced_close=*/true);
+      expect(TokKind::Kw_then);
+      NExp *then_branch = parse_nexp();
+      expect(TokKind::Kw_else);
+      NExp *else_branch = parse_nexp();
+      // Store as an App with a synthetic name and both branches.
+      e->kind = NExpKind::App;
+      e->name = interner_.intern("__nexp_if");
+      e->l = then_branch;
+      e->r = else_branch;
+      return e;
     }
     diag_.error(peek().loc, "expected numeric type expression, got {}",
                 tok_kind_str(peek().kind));
@@ -1740,6 +1953,10 @@ private:
       }
       if (n == "bool") {
         t->kind = TypeNodeKind::Bool;
+        // Optional constraint argument: bool('p)
+        if (consume(TokKind::LParen)) {
+          drain_to_close(TokKind::RParen);
+        }
         break;
       }
       if (n == "string") {
@@ -1972,6 +2189,7 @@ private:
     const char *name;
   };
   static constexpr InfixOp kInfixOps[] = {
+      {TokKind::Implies, 0, "==>"},
       {TokKind::PipePipe, 1, "||"},    {TokKind::AmpAmp, 2, "&&"},
       {TokKind::Pipe, 3, "|"},         {TokKind::Caret, 4, "^"},
       {TokKind::Amp, 5, "&"},          {TokKind::EqualEqual, 6, "=="},
@@ -1984,6 +2202,7 @@ private:
       {TokKind::GtUnsigned, 7, ">_u"}, {TokKind::GeUnsigned, 7, ">=_u"},
       {TokKind::At, 8, "@"},           {TokKind::ShiftL, 9, "<<"},
       {TokKind::ShiftR, 9, ">>"},      {TokKind::AShiftR, 9, ">>>"},
+      {TokKind::RotateL, 9, "<<<"},
       {TokKind::Plus, 10, "+"},        {TokKind::Minus, 10, "-"},
       {TokKind::Star, 11, "*"},        {TokKind::Slash, 11, "/"},
       {TokKind::Percent, 11, "%"},
@@ -2006,7 +2225,7 @@ private:
     return op ? op->name : "?";
   }
 
-  Expr *parse_expr_or() { return parse_expr_binop(1); }
+  Expr *parse_expr_or() { return parse_expr_binop(0); }
 
   Expr *parse_expr_binop(int min_prec) {
     Expr *lhs = parse_expr_unary();
@@ -2082,6 +2301,39 @@ private:
     return e;
   }
 
+  // Parse `config path.key.subkey` as a string-argument call to
+  // sail_config_get_int / sail_config_get_bool / etc.  For now we
+  // just build a Call to `__config("<path>")` and let sema resolve
+  // the right runtime function.
+  Expr *parse_config_expr() {
+    SourceLoc start = peek().loc;
+    expect(TokKind::Kw_config);
+    // Collect dotted path: `base.xlen`, `extensions.M.supported`, etc.
+    std::string path;
+    while (at(TokKind::Ident)) {
+      if (!path.empty())
+        path += '.';
+      path += interner_.str(peek().value);
+      advance();
+      if (!consume(TokKind::Dot))
+        break;
+    }
+    // Handle `config path : type` annotation — the colon is sometimes
+    // followed by a type annotation in expression context (e.g.
+    // `trunc(config memory.dtb_address : bits(64))`).
+    // We skip the type annotation for now.
+    if (consume(TokKind::Colon)) {
+      (void)parse_type();
+    }
+    // Build a call: __config("path.key")
+    Symbol config_fn = interner_.intern("__config");
+    Expr *arg = make_expr(ExprKind::StringLit);
+    arg->name = interner_.intern(path);
+    arg->range = range_from(start);
+    Expr *e = make_call(config_fn, {arg}, range_from(start));
+    return e;
+  }
+
   Expr *parse_expr_primary() {
     SourceLoc start = peek().loc;
     if (at(TokKind::IntLit)) {
@@ -2116,6 +2368,22 @@ private:
     // Ident path so it isn't swallowed as a Var lookup.
     if (consume_contextual_kw("internal_plet")) {
       return parse_let_in_body(start);
+    }
+    // `config path.key.subkey` — runtime configuration lookup.
+    if (at(TokKind::Kw_config)) {
+      return parse_config_expr();
+    }
+    // `constraint(expr)` — test a type-level constraint at runtime.
+    // Desugar to a call to __constraint(expr).
+    if (at(TokKind::Kw_constraint)) {
+      advance();
+      expect(TokKind::LParen);
+      // The argument is a type-level constraint expression. For now,
+      // parse it as a regular expression.
+      Expr *arg = parse_expr();
+      expect(TokKind::RParen);
+      Symbol fn = interner_.intern("constraint");
+      return make_call(fn, {arg}, range_from(start));
     }
     // Plain identifier or numeric type variable: both lower to a Var
     // lookup. ('n in expression position refers to the numeric value
@@ -2210,14 +2478,71 @@ private:
           acc = make_call(cons_sym, {elems[i - 1], acc}, range_from(start));
         return acc;
       }
-      // Vector literal [e, e, ...]
-      advance();
-      auto elems = parse_comma_list(TokKind::RBracket, &Parser::parse_expr);
-      Expr *e = make_expr(ExprKind::Vector);
-      e->n_children = u32(elems.size());
-      e->children = arena_.copy_vec(elems);
-      e->range = range_from(start);
-      return e;
+      // Vector literal [e, e, ...] or vector update [e with i = v].
+      // For [e with i = v], we need lookahead to detect the `with` keyword.
+      // Scan for `with` at depth 1 before any `,` or `]`.
+      {
+        advance(); // consume [
+        bool is_vec_update = false;
+        {
+          size_t probe = pos_;
+          int depth = 1;
+          while (pos_ < toks_.size() && depth > 0) {
+            if (at(TokKind::LBracket) || at(TokKind::LParen) ||
+                at(TokKind::LBrace))
+              depth++;
+            else if (at(TokKind::RBracket) || at(TokKind::RParen) ||
+                     at(TokKind::RBrace)) {
+              depth--;
+              if (depth == 0)
+                break;
+            }
+            if (depth == 1 && at(TokKind::Comma))
+              break;
+            if (depth == 1 && at_contextual_kw("with")) {
+              is_vec_update = true;
+              break;
+            }
+            advance();
+          }
+          pos_ = probe;
+        }
+        if (is_vec_update) {
+          // [vec_expr with index = value, ...]
+          Expr *vec_expr = parse_expr();
+          consume_contextual_kw("with");
+          // Parse one or more `index = value` pairs.
+          Expr *result = vec_expr;
+          do {
+            Expr *idx_hi = parse_expr_binop(4);
+            Expr *idx_lo = nullptr;
+            // Check for range: `hi .. lo = val`
+            if (at(TokKind::Dot) && peek(1).kind == TokKind::Dot) {
+              advance(); advance(); // skip ..
+              idx_lo = parse_expr_binop(4);
+            }
+            expect(TokKind::Equal);
+            Expr *val = parse_expr_binop(4);
+            if (idx_lo) {
+              // Subrange update: vector_update_subrange(v, hi, lo, val)
+              Symbol update_sym = interner_.intern("vector_update_subrange");
+              result = make_call(update_sym, {result, idx_hi, idx_lo, val}, range_from(start));
+            } else {
+              // Single index: vector_update(v, idx, val)
+              Symbol update_sym = interner_.intern("vector_update");
+              result = make_call(update_sym, {result, idx_hi, val}, range_from(start));
+            }
+          } while (consume(TokKind::Comma) && !at(TokKind::RBracket));
+          expect(TokKind::RBracket);
+          return result;
+        }
+        auto elems = parse_comma_list(TokKind::RBracket, &Parser::parse_expr);
+        Expr *e = make_expr(ExprKind::Vector);
+        e->n_children = u32(elems.size());
+        e->children = arena_.copy_vec(elems);
+        e->range = range_from(start);
+        return e;
+      }
     }
     if (at(TokKind::LBrace)) {
       // Could be a block or a struct-update expression `{ e with f = v }`.
@@ -2531,6 +2856,23 @@ private:
       cat->children = arena_.copy_vec(kids);
       cat->range = SourceRange{start, peek().loc};
       p = cat;
+    }
+    // String concat in patterns: `sep() ^ "mf8"` — used in mapping clauses.
+    // Desugar to a call to `string_append` pattern.
+    if (p && at(TokKind::Caret)) {
+      std::vector<Pattern *> kids;
+      kids.push_back(p);
+      while (consume(TokKind::Caret)) {
+        Pattern *c = parse_pattern_atom();
+        if (c)
+          kids.push_back(c);
+      }
+      // Fold right: a ^ b ^ c => string_append(a, string_append(b, c))
+      p = kids.back();
+      Symbol sa = interner_.intern("string_append");
+      for (int i = (int)kids.size() - 2; i >= 0; i--) {
+        p = make_ctor_pattern(sa, {kids[i], p}, {start, peek().loc});
+      }
     }
     // List cons pattern: `h :: t`. Desugars to a Constructor pattern
     // named "Cons" with two children, matching the call-position
