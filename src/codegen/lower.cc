@@ -724,7 +724,8 @@ private:
   }
 
   // Extract a fixed-width bitvector from an lbits struct stored at `ptr`.
-  // Loads bits[0] (and bits[1] if N > 64), combines, truncates to N bits.
+  // Loads all needed 64-bit words from the lbits bits[] array, combines
+  // them into a single iN value, and truncates to N bits.
   llvm::Value *lbits_to_fbits(llvm::IRBuilder<> &b, llvm::Value *ptr,
                               u32 width) {
     u32 w = width ? width : 64;
@@ -737,19 +738,24 @@ private:
     if (w <= 64) {
       return b.CreateTrunc(lo, int_ty(w));
     }
-    // For widths > 64, also load bits[1] and combine.
-    llvm::Value *elem1_ptr = b.CreateConstInBoundsGEP2_32(
-        llvm::ArrayType::get(int_ty(64), 16), bits0_ptr, 0, 1);
-    llvm::Value *hi = b.CreateLoad(int_ty(64), elem1_ptr);
-    llvm::Value *lo_wide = b.CreateZExt(lo, int_ty(w));
-    llvm::Value *hi_wide = b.CreateZExt(hi, int_ty(w));
-    llvm::Value *shifted = b.CreateShl(hi_wide, llvm::ConstantInt::get(int_ty(w), 64));
-    llvm::Value *combined = b.CreateOr(lo_wide, shifted);
-    return combined;
+    // For widths > 64, load all needed words and combine.
+    u32 n_words = (w + 63) / 64;
+    llvm::Value *result = b.CreateZExt(lo, int_ty(w));
+    for (u32 i = 1; i < n_words; i++) {
+      llvm::Value *elem_ptr = b.CreateConstInBoundsGEP2_32(
+          llvm::ArrayType::get(int_ty(64), 16), bits0_ptr, 0, i);
+      llvm::Value *word = b.CreateLoad(int_ty(64), elem_ptr);
+      llvm::Value *word_wide = b.CreateZExt(word, int_ty(w));
+      llvm::Value *shifted = b.CreateShl(word_wide,
+          llvm::ConstantInt::get(int_ty(w), 64 * i));
+      result = b.CreateOr(result, shifted);
+    }
+    return result;
   }
 
   // Build an lbits struct on the stack from a fixed-width bitvector value.
-  // Stores len = width, value into bits[0] (and bits[1] if width > 64).
+  // Stores len = width and all 64-bit words of the value into the lbits
+  // bits[] array.
   // Returns a pointer to the stack-allocated lbits.
   llvm::Value *fbits_to_lbits(llvm::IRBuilder<> &b, llvm::Value *val,
                               u32 width) {
@@ -773,14 +779,21 @@ private:
       llvm::Value *v64 = b.CreateZExt(val, int_ty(64));
       b.CreateStore(v64, elem0_ptr);
     } else {
-      llvm::Value *lo = b.CreateTrunc(val, int_ty(64));
-      b.CreateStore(lo, elem0_ptr);
-      llvm::Value *elem1_ptr = b.CreateConstInBoundsGEP2_32(
-          llvm::ArrayType::get(int_ty(64), 16), bits_ptr, 0, 1);
-      llvm::Value *hi = b.CreateLShr(val, llvm::ConstantInt::get(
-                                              int_ty(w), 64));
-      hi = b.CreateTrunc(hi, int_ty(64));
-      b.CreateStore(hi, elem1_ptr);
+      // Store all 64-bit words of the wide bitvector.
+      u32 n_words = (w + 63) / 64;
+      for (u32 i = 0; i < n_words; i++) {
+        llvm::Value *word_ptr = b.CreateConstInBoundsGEP2_32(
+            llvm::ArrayType::get(int_ty(64), 16), bits_ptr, 0, i);
+        llvm::Value *word;
+        if (i == 0) {
+          word = b.CreateTrunc(val, int_ty(64));
+        } else {
+          word = b.CreateLShr(val, llvm::ConstantInt::get(
+                                       int_ty(w), 64 * i));
+          word = b.CreateTrunc(word, int_ty(64));
+        }
+        b.CreateStore(word, word_ptr);
+      }
     }
     return alloca;
   }
