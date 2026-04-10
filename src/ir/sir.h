@@ -253,7 +253,7 @@ struct SModule {
   // wrapper-emit pass reads this to emit class method
   // declarations and reverse trampolines.
   struct UserExtern {
-    std::string symbol;   // sailc_mangle(name)
+    std::string symbol;   // zencode(name)
     std::string raw_name; // interned Sail source name
     u32 name_id = 0;      // Symbol id for val_cpp_sigs lookup
     std::vector<SType> params;

@@ -1,4 +1,4 @@
-// C implementation of: val count_ones : forall 'n. (bits('n), int('n)) -> int
+// C implementation of: val zcount_ones : forall 'n. (bits('n), int('n)) -> int
 //
 // Counts the number of set bits in the bitvector.
 // The bitvector is passed as lbits (variable-width).
@@ -10,7 +10,7 @@ struct lbits {
     uint64_t bits[16];
 };
 
-int64_t count_ones(void *state, struct lbits val, int64_t nbits) {
+int64_t zcount_ones(void *state, struct lbits val, int64_t nbits) {
     (void)state;
     (void)nbits;
     int64_t count = 0;

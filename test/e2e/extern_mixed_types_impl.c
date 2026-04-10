@@ -17,9 +17,9 @@ struct lbits {
 
 static uint8_t memory[65536];
 
-// mock_mem_read: (bits(64), int('n)) -> bits('n)
+// zmock_mem_read: (bits(64), int('n)) -> bits('n)
 // sret return (lbits), state, addr (uint64_t), nbits (int64_t)
-struct lbits mock_mem_read(void *state, uint64_t addr, int64_t nbits) {
+struct lbits zmock_mem_read(void *state, uint64_t addr, int64_t nbits) {
     (void)state;
     struct lbits result;
     memset(&result, 0, sizeof(result));
@@ -29,9 +29,9 @@ struct lbits mock_mem_read(void *state, uint64_t addr, int64_t nbits) {
     return result;
 }
 
-// mock_mem_write: (bits(64), int('n), bits('n)) -> unit
+// zmock_mem_write: (bits(64), int('n), bits('n)) -> unit
 // state, addr (uint64_t), nbits (int64_t), data (lbits byval)
-int64_t mock_mem_write(void *state, uint64_t addr, int64_t nbits,
+int64_t zmock_mem_write(void *state, uint64_t addr, int64_t nbits,
                        struct lbits data) {
     (void)state;
     int bytes = (int)(nbits / 8);
@@ -39,9 +39,9 @@ int64_t mock_mem_write(void *state, uint64_t addr, int64_t nbits,
     return 0; // UNIT
 }
 
-// narrow_op: bits(16) -> bits(8)
+// znarrow_op: bits(16) -> bits(8)
 // state, val (uint16_t) -> uint8_t
-uint8_t narrow_op(void *state, uint16_t val) {
+uint8_t znarrow_op(void *state, uint16_t val) {
     (void)state;
     return (uint8_t)(val & 0xFF);
 }

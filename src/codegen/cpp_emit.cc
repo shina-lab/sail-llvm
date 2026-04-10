@@ -396,19 +396,6 @@ std::string ocaml_sail_out_ptr_type(SModule::SailCppKind k, u32 name_id = 0,
   return "int64_t";
 }
 
-// OCaml Sail externs that return unions (e.g. option<bits(64)>) write
-// lbits-sized members into the out-pointer struct. Our sailc-generated
-// union variants use fixed-width sail_bits_field<N> which is much smaller
-// than lbits (8 bytes vs 136 bytes). The mismatch causes stack corruption.
-// This struct provides a safe intermediate buffer that has the sailc
-// kind field plus lbits-sized payload, enough for any OCaml extern to
-// write into without overflow.
-static constexpr size_t OCAML_UNION_BUF_SIZE = 256;
-struct OcamlUnionBuf {
-  int64_t kind;
-  uint8_t payload[OCAML_UNION_BUF_SIZE];
-};
-
 // Build a parameter list for a function/method declaration. If
 // `state_qual` is non-empty, prepend "<state_qual> *state" as the
 // first parameter (used for extern "C" forward decls and reverse
@@ -441,22 +428,6 @@ bool render_param_list(const std::vector<SType> &param_tys,
   return true;
 }
 
-// Build a comma-separated list of just the argument names (used to
-// forward arguments from the C++ method body into the extern "C"
-// callee). The first arg is "static_cast<ModelState *>(this)" if
-// `pass_this` is true.
-std::string render_arg_pass_list(size_t n_args, bool pass_this) {
-  std::string buf;
-  if (pass_this)
-    buf = "static_cast<::sail_wrapper_state *>(this)";
-  for (size_t i = 0; i < n_args; i++) {
-    if (!buf.empty())
-      buf += ", ";
-    buf += "arg";
-    buf += std::to_string(i);
-  }
-  return buf;
-}
 
 } // namespace
 
@@ -801,6 +772,55 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "\n";
   }
 
+  std::string state_qual = "::" + opts.ns + "::ModelState";
+  std::string state_ptr = state_qual + " *";
+  std::string class_ptr = "::" + opts.ns + "::" + opts.class_name + " *";
+
+  // ---- extern "C" forward declarations of .o symbols --------------------
+  //
+  // Each Sail-defined function is exposed by the .o as
+  //   <ret> zencode(name)(ModelState*, args...)
+  // Declare them here so the inline method bodies below can call them.
+  // The block lives outside the namespace (so the class method bodies
+  // can call `::zfoo(...)` to unambiguously reach the C function
+  // rather than recursing into the member), but a `using namespace`
+  // directive lets unqualified type names (enums, unions, structs)
+  // resolve correctly.
+  os << "} // namespace " << opts.ns << "\n\n";
+  os << "extern \"C\" {\n";
+  os << "using namespace " << opts.ns << ";\n";
+  for (const auto &fn : mod.functions) {
+    std::string ret_cpp;
+    if (!cpp_type_for(fn.return_ty, &mod, &interner, &ret_cpp, &anon_tuples))
+      continue;
+    bool params_ok = true;
+    for (const auto &p : fn.param_tys) {
+      std::string tmp;
+      if (!cpp_type_for(p, &mod, &interner, &tmp, &anon_tuples)) {
+        params_ok = false;
+        break;
+      }
+    }
+    if (!params_ok)
+      continue;
+    std::string param_list;
+    render_param_list(fn.param_tys, state_qual, &param_list, &mod, &interner,
+                      &anon_tuples);
+    bool sret = (fn.return_ty.k == SKind::Tuple && fn.return_ty.n_elems > 2);
+    if (sret) {
+      std::string sret_param = ret_cpp + " *__sret";
+      if (!param_list.empty())
+        sret_param += ", ";
+      os << "  void " << zencode(interner.str(fn.name)) << "(" << sret_param
+         << param_list << ");\n";
+    } else {
+      os << "  " << ret_cpp << " " << zencode(interner.str(fn.name)) << "("
+         << param_list << ");\n";
+    }
+  }
+  os << "}\n\n";
+  os << "namespace " << opts.ns << " {\n\n";
+
   // Class declaration. ModelState is the FIRST base unconditionally
   // so its fields land at offset 0 of the class — that's what makes
   // `static_cast<ModelState *>(this)` zero-cost in the wrapper.
@@ -834,19 +854,19 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         "}\n";
   os << "\n";
 
-  // One method declaration per Sail function and per Sail extern.
-  // Functions whose param/return types include shapes the Phase 3
-  // type mapper can't render yet are skipped with a TODO marker so
-  // the header still compiles end-to-end on the test corpus.
-  auto emit_method_decl = [&](std::string_view name, u32 name_id,
-                              const std::vector<SType> &params,
-                              const SType &ret) {
+  // One inline method definition per Sail function. The body is a
+  // one-line forward into the extern "C" symbol declared above,
+  // passing `static_cast<ModelState *>(this)` as the state pointer.
+  // Functions whose param/return types include shapes the type
+  // mapper can't render yet are skipped with a TODO marker.
+  auto emit_method_def = [&](std::string_view name, u32 name_id,
+                             const std::vector<SType> &params,
+                             const SType &ret) {
     std::string ret_cpp;
     if (!cpp_type_for(ret, &mod, &interner, &ret_cpp, &anon_tuples)) {
       os << "  // TODO: unsupported return type for `" << name << "`\n";
       return;
     }
-    // Check params with anon_tuples awareness.
     bool params_ok = true;
     for (const auto &p : params) {
       std::string tmp;
@@ -869,14 +889,11 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     if (vit != mod.val_cpp_sigs.end()) {
       size_t sir_params = params.size();
       const auto &val_kinds = vit->second.params;
-      // Count unit params in the val that aren't in the SIR.
       size_t val_non_unit = 0;
       for (auto k : val_kinds)
         if (k != SModule::SailCppKind::Unit)
           val_non_unit++;
       if (val_non_unit == sir_params) {
-        // The SIR has exactly the non-unit params. Append the
-        // elided unit params as defaults.
         for (auto k : val_kinds) {
           if (k == SModule::SailCppKind::Unit) {
             if (!param_list.empty())
@@ -886,13 +903,30 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         }
       }
     }
-    os << "  " << ret_cpp << " " << zencode(name) << "(" << param_list
-       << ");\n";
+    bool sret = (ret.k == SKind::Tuple && ret.n_elems > 2);
+    std::string zname = zencode(name);
+    std::string call_args;
+    if (sret)
+      call_args = "&__result, ";
+    call_args += "static_cast<" + state_ptr + ">(this)";
+    for (size_t i = 0; i < params.size(); i++) {
+      call_args += ", arg";
+      call_args += std::to_string(i);
+    }
+    os << "  " << ret_cpp << " " << zname << "(" << param_list << ") {\n";
+    if (sret) {
+      os << "    " << ret_cpp << " __result = {};\n";
+      os << "    ::" << zname << "(" << call_args << ");\n";
+      os << "    return __result;\n";
+    } else {
+      os << "    return ::" << zname << "(" << call_args << ");\n";
+    }
+    os << "  }\n";
   };
 
   // Sailc-implemented Sail functions become class methods.
   for (const auto &fn : mod.functions)
-    emit_method_decl(interner.str(fn.name), fn.name.id, fn.param_tys,
+    emit_method_def(interner.str(fn.name), fn.name.id, fn.param_tys,
                      fn.return_ty);
 
   // Base-name overloads for specialized methods. When sailc
@@ -1055,229 +1089,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << ");\n";
   }
 
-  // User extern method declarations are now all emitted by the
-  // val_cpp_sigs loop above (which uses Sail-level types, so enum
-  // returns and enum parameters resolve correctly). The
-  // user_externs-driven reverse trampolines live in
-  // emit_cpp_wrappers, not here.
-
   os << "};\n";
-  os << "\n";
-  os << "} // namespace " << opts.ns << "\n";
-  os << "\n";
-  os << "#endif\n";
-  return os.str();
-}
-
-std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
-                              const CppEmitOptions &opts) {
-  std::ostringstream os;
-  os << "// Generated by sailc --emit-cpp-wrapper. Do not edit.\n";
-  os << "//\n";
-  os << "// Class-method definitions and extern trampolines that\n";
-  os << "// bridge the C++ class API to the sailc-built .o. The .o\n";
-  os << "// uses sailc's internal mangler (sailc_mangle) for symbol\n";
-  os << "// names; the class methods use OCaml Sail's z-encoding for\n";
-  os << "// user-visible names. We bind the two via asm() labels on\n";
-  os << "// the extern \"C\" forward declarations.\n";
-  os << "\n";
-  std::string hdr = opts.header_filename.empty() ? opts.class_name + ".h"
-                                                 : opts.header_filename;
-  os << "#include \"" << hdr << "\"\n";
-  os << "\n";
-  // Pull the wrapper namespace's types into scope so the extern "C"
-  // forward declarations below (which live outside any namespace) can
-  // reference enums, structs, unions, and anonymous tuple types by
-  // their unqualified names.
-  os << "using namespace " << opts.ns << ";\n";
-  os << "\n";
-  // Padded buffer for OCaml Sail externs that return unions/structs
-  // via out-pointer. OCaml externs write lbits-sized members into
-  // the out-pointer, which is much larger than sailc's fixed-width
-  // variants. This buffer prevents stack corruption.
-  os << "struct OcamlUnionBuf { int64_t kind; uint8_t payload[256]; };\n\n";
-
-  // Fully-qualified types used in extern "C" signatures. Class is
-  // `<ns>::<ClassName>`; ModelState lives in the same namespace.
-  // The `*_ptr` forms include the trailing `*` so we can drop them
-  // straight into static_cast<>(this) and reinterpret_cast<>(state)
-  // without composing the asterisk at every call site.
-  std::string state_qual = "::" + opts.ns + "::ModelState";
-  std::string state_ptr = state_qual + " *";
-  std::string class_ptr = "::" + opts.ns + "::" + opts.class_name + " *";
-
-  // ---- Forward declarations of the .o symbols ---------------------------
-  //
-  // Each Sail-defined function is exposed by the .o as
-  //   <ret> sailc_mangle(name)(ModelState*, args...)
-  // We declare it with the C++ identifier `__sail_<zencoded_name>`
-  // so the body below can call it as a normal function, then attach
-  // the asm() label to bind that C++ identifier to the actual
-  // sailc-mangled symbol name (which can contain `$` and other
-  // characters that aren't valid C++ identifiers).
-  os << "extern \"C\" {\n";
-
-  // Track which Sail functions/externs we successfully wrap so we
-  // can emit matching method bodies in the next pass without
-  // re-checking type support.
-  struct WrapEntry {
-    std::string raw_name;   // Sail-source name (interned)
-    std::string symbol;     // sailc_mangle(raw_name)
-    std::string forward_id; // __sail_<zencoded>
-    std::string method_id;  // <zencoded>
-    std::string ret_cpp;    // C++ return type text
-    size_t arity = 0;
-    bool is_extern = false;
-    bool sret = false;      // uses output pointer for struct return
-  };
-  std::vector<WrapEntry> functions;
-  std::vector<WrapEntry> externs;
-
-  // Same anon_tuples registry as the header emitter — since both
-  // files see the same SModule functions, the deterministic
-  // sequential numbering will produce the same struct names.
-  AnonTupleRegistry anon_tuples_w;
-  scan_anon_tuples(mod, interner, anon_tuples_w);
-
-  auto try_make_entry = [&](std::string_view name,
-                            const std::vector<SType> &params, const SType &ret,
-                            bool is_extern, WrapEntry *out_entry) -> bool {
-    std::string ret_cpp;
-    if (!cpp_type_for(ret, &mod, &interner, &ret_cpp, &anon_tuples_w))
-      return false;
-    for (const auto &p : params) {
-      std::string ignored;
-      if (!cpp_type_for(p, &mod, &interner, &ignored, &anon_tuples_w))
-        return false;
-    }
-    out_entry->raw_name = std::string(name);
-    out_entry->symbol = sailc_mangle(name);
-    out_entry->forward_id = std::string("__sail_") + zencode(name);
-    out_entry->method_id = zencode(name);
-    out_entry->ret_cpp = std::move(ret_cpp);
-    out_entry->arity = params.size();
-    out_entry->is_extern = is_extern;
-    out_entry->sret = (ret.k == SKind::Tuple && ret.n_elems > 2);
-    return true;
-  };
-
-  auto emit_extern_forward = [&](const WrapEntry &e,
-                                 const std::vector<SType> &params) {
-    std::string param_list;
-    render_param_list(params, state_qual, &param_list, &mod, &interner,
-                      &anon_tuples_w);
-    if (e.sret) {
-      // sret: void fn(ret_type *out, state, params...) asm("symbol");
-      std::string sret_param = e.ret_cpp + " *__sret";
-      if (!param_list.empty())
-        sret_param += ", ";
-      os << "  void " << e.forward_id << "(" << sret_param << param_list
-         << ") asm(\"" << e.symbol << "\");\n";
-    } else {
-      os << "  " << e.ret_cpp << " " << e.forward_id << "(" << param_list
-         << ") asm(\"" << e.symbol << "\");\n";
-    }
-  };
-
-  for (const auto &fn : mod.functions) {
-    WrapEntry e;
-    if (!try_make_entry(interner.str(fn.name), fn.param_tys, fn.return_ty,
-                        /*is_extern=*/false, &e))
-      continue;
-    emit_extern_forward(e, fn.param_tys);
-    functions.push_back(std::move(e));
-  }
-  // module_.externs are stateless C runtime helpers
-  // (sail_print_endline, pow2, ...), not user-defined member
-  // methods, so they have no class API surface and no reverse
-  // trampoline. Phase 3.x will introduce a separate user-extern
-  // table populated by sir_build for hand-written extern member
-  // methods (the path that sail-x86's z__read_mem etc. take).
-  os << "}\n";
-  os << "\n";
-
-  // ---- Class method bodies ---------------------------------------------
-  //
-  // For each sailc-implemented Sail function, define the
-  // corresponding `Class::z<name>(args...)` method as a one-line
-  // forward into `__sail_z<name>` (the asm-labelled extern "C"
-  // declared above), passing `static_cast<ModelState *>(this)` as
-  // the state pointer. Externs are user-defined member methods —
-  // we don't emit bodies for them.
-  os << "namespace " << opts.ns << " {\n\n";
-  for (const auto &e : functions) {
-    // Build the C++ method signature again here so the definition
-    // matches the header declaration exactly. We re-walk param types
-    // because we don't carry them on WrapEntry — they live on the
-    // SModule. Look them up by name.
-    const SFunction *fn = nullptr;
-    for (const auto &candidate : mod.functions) {
-      if (interner.str(candidate.name) == e.raw_name) {
-        fn = &candidate;
-        break;
-      }
-    }
-    if (!fn)
-      continue;
-    std::string param_list;
-    render_param_list(fn->param_tys, /*state_qual=*/"", &param_list, &mod,
-                      &interner, &anon_tuples_w);
-    // Match the header's unit default param: if val_cpp_sigs says
-    // the function has unit params that the SIR elided, add them
-    // to the definition too (without defaults — definitions can't
-    // repeat defaults).
-    auto vit = mod.val_cpp_sigs.find(fn->name.id);
-    if (vit == mod.val_cpp_sigs.end()) {
-      // Try base name (before $ specialization suffix).
-      std::string_view fn_name = interner.str(fn->name);
-      auto dollar = fn_name.find('$');
-      if (dollar != std::string_view::npos) {
-        // Linear search for matching base-name val
-        for (const auto &[vid, vsig] : mod.val_cpp_sigs) {
-          if (interner.str(Symbol{vid}) == fn_name.substr(0, dollar)) {
-            vit = mod.val_cpp_sigs.find(vid);
-            break;
-          }
-        }
-      }
-    }
-    if (vit != mod.val_cpp_sigs.end()) {
-      for (auto k : vit->second.params) {
-        if (k == SModule::SailCppKind::Unit) {
-          if (!param_list.empty())
-            param_list += ", ";
-          param_list += "unit";
-        }
-      }
-    }
-
-    os << e.ret_cpp << " " << opts.class_name << "::" << e.method_id << "("
-       << param_list << ") {\n";
-    // Forward into the .o symbol. Pass
-    // `static_cast<ModelState *>(this)` (zero-cost because
-    // ModelState is the first base) followed by each named arg.
-    // OCaml Sail's `unit` is a typedef for int with value 0, so we
-    // always `return` from the forward — the void case doesn't
-    // arise (Sail unit returns flow through the typedef).
-    std::string call_args;
-    if (e.sret)
-      call_args = "&__result, ";
-    call_args += "static_cast<" + state_ptr + ">(this)";
-    for (size_t i = 0; i < e.arity; i++) {
-      call_args += ", arg";
-      call_args += std::to_string(i);
-    }
-    if (e.sret) {
-      os << "  " << e.ret_cpp << " __result = {};\n";
-      os << "  " << e.forward_id << "(" << call_args << ");\n";
-      os << "  return __result;\n";
-    } else {
-      os << "  return " << e.forward_id << "(" << call_args << ");\n";
-    }
-    os << "}\n";
-    os << "\n";
-  }
-  os << "} // namespace " << opts.ns << "\n";
   os << "\n";
 
   // ---- Reverse trampolines for user-provided externs ----------------
@@ -1286,36 +1098,25 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
   // with a state pointer prepended: `<ret> <sym>(state, args...)`.
   // The user defines them as member methods on the C++ class:
   // `<ret> Class::z<name>(args...)`. We bridge the two here:
-  // emit `extern "C" <ret> <forward>(state*, args...) { return
-  // reinterpret_cast<Class*>(state)->z<name>(args...); }` for
-  // each entry in mod.user_externs. The asm-label on the forward
-  // binds it to the sailc-mangled symbol name.
-  // ---- Reverse trampolines with type conversion ---------------------
-  //
-  // The .o calls user externs with sailc's native types. The user
-  // defines them as member methods with OCaml Sail's C++ types. The
-  // trampoline bridges:
-  //   - FInt(64) params: .o passes int64_t → trampoline passes &arg
-  //     (address of stack int64_t = valid sail_int)
-  //   - FBits(>64) params: .o passes _BitInt(N) → trampoline wraps
-  //     in lbits{ .len=N, .bits={...} }
-  //   - FInt/FBits(>64) returns: method writes to out-pointer →
-  //     trampoline extracts value and returns native type
-  //   - Everything else: passes through unchanged
+  // emit `extern "C" __attribute__((weak)) <ret> <sym>(...) { ... }`
+  // for each entry in mod.user_externs. Marked `weak` so the
+  // function is always emitted (not DCE'd like `inline` would be)
+  // but multiple TUs including this header don't cause duplicate
+  // definition errors.
   if (!mod.user_externs.empty()) {
-    os << "// Reverse trampolines: .o native types ↔ OCaml Sail C++ types.\n";
+    os << "struct OcamlUnionBuf { int64_t kind; uint8_t payload[256]; };\n\n";
+    os << "} // namespace " << opts.ns << "\n\n";
+    os << "// Reverse trampolines: .o native types <-> OCaml Sail C++ types.\n";
     os << "extern \"C\" {\n";
     for (const auto &ue : mod.user_externs) {
-      // Build the .o-side (native) signature.
       std::string native_ret;
-      if (!cpp_type_for(ue.ret, &mod, &interner, &native_ret, &anon_tuples_w))
+      if (!cpp_type_for(ue.ret, &mod, &interner, &native_ret, &anon_tuples))
         continue;
       std::string native_params;
       if (!render_param_list(ue.params, state_qual, &native_params, &mod,
-                             &interner, &anon_tuples_w))
+                             &interner, &anon_tuples))
         continue;
 
-      // Look up the Sail-level type classification.
       auto sig_it = mod.val_cpp_sigs.find(ue.name_id);
 
       auto ret_kind = SModule::SailCppKind::Other;
@@ -1340,31 +1141,21 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
                   : SModule::SailCppKind::Fbits);
       }
 
-      std::string fwd = std::string("__sail_ue_") + zencode(ue.raw_name);
+      std::string fwd = zencode(ue.raw_name);
       std::string method = zencode(ue.raw_name);
       bool has_rop = ocaml_sail_needs_out_ptr(ret_kind);
 
-      os << native_ret << " " << fwd << "(" << native_params << ") asm(\""
-         << ue.symbol << "\");\n";
-      os << native_ret << " " << fwd << "(" << native_params << ") {\n";
+      os << "__attribute__((weak)) " << native_ret << " " << fwd << "(" << native_params
+         << ") {\n";
       os << "  auto *self = reinterpret_cast<" << class_ptr << ">(state);\n";
 
-      // Build method_args by walking val_cpp_sigs params and mapping
-      // each to the corresponding SIR arg from the .o. sailc may
-      // elide `unit` params (they carry no info), so val_cpp_sigs
-      // can have MORE params than the .o provides. Enum params need
-      // a cast from int64_t.
       std::string method_args;
       if (has_rop) {
         std::string rop_type =
             ocaml_sail_out_ptr_type(ret_kind, ret_name_id2, &interner);
         if (ret_kind == SModule::SailCppKind::Union ||
             ret_kind == SModule::SailCppKind::Struct) {
-          // OCaml Sail externs write lbits-sized members into the
-          // out-pointer, but sailc's union variants use fixed-width
-          // fields (sail_bits_field<N>). Use a padded buffer to avoid
-          // stack corruption, then cast for the method call.
-          os << "  OcamlUnionBuf __rop_buf = {};\n";
+          os << "  " << "::" << opts.ns << "::OcamlUnionBuf __rop_buf = {};\n";
           os << "  auto *__rop = reinterpret_cast<" << rop_type
              << " *>(&__rop_buf);\n";
           method_args = "__rop";
@@ -1376,7 +1167,7 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
       std::vector<u32> sail_param_name_ids;
       if (sig_it != mod.val_cpp_sigs.end())
         sail_param_name_ids = sig_it->second.param_name_ids;
-      size_t sir_idx = 0; // index into the .o's SIR params
+      size_t sir_idx = 0;
       for (size_t si = 0; si < param_kinds.size(); si++) {
         if (!method_args.empty())
           method_args += ", ";
@@ -1384,18 +1175,12 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
         u32 pk_name =
             si < sail_param_name_ids.size() ? sail_param_name_ids[si] : 0;
         if (pk == SModule::SailCppKind::Unit) {
-          // Unit params are elided from the .o's signature —
-          // synthesize UNIT.
           method_args += "UNIT";
         } else if (pk == SModule::SailCppKind::SailInt &&
                    sir_idx < ue.params.size()) {
           method_args += "&arg" + std::to_string(sir_idx++);
         } else if (pk == SModule::SailCppKind::Lbits &&
                    sir_idx < ue.params.size()) {
-          // The LLVM side already converts FBits→lbits (via
-          // fbits_to_lbits) before calling the extern, so the
-          // wrapper receives a fully-formed lbits with correct
-          // .len and .bits. Just pass it through directly.
           method_args += "arg" + std::to_string(sir_idx);
           sir_idx++;
         } else if (pk == SModule::SailCppKind::Enum &&
@@ -1408,10 +1193,9 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
         } else if (sir_idx < ue.params.size()) {
           method_args += "arg" + std::to_string(sir_idx++);
         } else {
-          method_args += "UNIT"; // fallback for unmatched
+          method_args += "UNIT";
         }
       }
-      // Pass any remaining SIR args not covered by val_cpp_sigs.
       for (; sir_idx < ue.params.size(); sir_idx++) {
         if (!method_args.empty())
           method_args += ", ";
@@ -1427,16 +1211,8 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
         if (ret_kind == SModule::SailCppKind::SailInt) {
           os << "  return __rop[0];\n";
         } else if (ret_kind == SModule::SailCppKind::Lbits) {
-          // The callee returns lbits via sret. Copy the rop into the
-          // sret buffer directly — both are lbits-typed.
           os << "  return __rop;\n";
         } else {
-          // Struct/Union: the OCaml extern writes the variant payload
-          // starting right after the kind field. Our sail.h provides
-          // template overloads of CREATE_OF(lbits,fbits) for
-          // sail_bits_field<N>* that write the value directly into
-          // the field (no lbits wrapper). Copy the payload from byte
-          // sizeof(kind) in the buffer to __ret.variants.
           os << "  " << native_ret << " __ret = {};\n";
           os << "  __ret.kind = __rop_buf.kind;\n";
           os << "  memcpy(&__ret.variants, "
@@ -1450,8 +1226,12 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
       os << "}\n\n";
     }
     os << "} // extern \"C\"\n\n";
+    os << "namespace " << opts.ns << " {\n";
   }
 
+  os << "} // namespace " << opts.ns << "\n";
+  os << "\n";
+  os << "#endif\n";
   return os.str();
 }
 

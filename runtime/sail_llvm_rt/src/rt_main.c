@@ -8,7 +8,8 @@
  * default no-op definition lets us link programs that don't declare
  * any initialized registers. Takes the per-instance state pointer
  * because the strong (sailc-emitted) version writes through it. */
-__attribute__((weak)) void sail_register_init(void *state) { (void)state; }
+void zmain(void *state);
+__attribute__((weak)) void zsail_register_init(void *state) { (void)state; }
 
 /* Weak default for __sail_state_size(). The codegen layer always
  * emits a strong definition; this fallback exists only so the
@@ -24,8 +25,8 @@ int main(void) {
   void *state = calloc(1, (size_t)sz);
   if (!state)
     return 1;
-  sail_register_init(state);
-  sail_main(state);
+  zsail_register_init(state);
+  zmain(state);
   free(state);
   return 0;
 }

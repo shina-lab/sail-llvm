@@ -80,9 +80,9 @@ else()
     COMMAND nm ${OUT}
     OUTPUT_VARIABLE nm_out
   )
-  string(REGEX MATCH "([0-9a-f]+) T sail_main" _ "${nm_out}")
+  string(REGEX MATCH "([0-9a-f]+) T zmain" _ "${nm_out}")
   if(NOT CMAKE_MATCH_1)
-    message(FATAL_ERROR "couldn't find sail_main in object symbol table")
+    message(FATAL_ERROR "couldn't find zmain in object symbol table")
   endif()
   set(addr "0x${CMAKE_MATCH_1}")
   execute_process(
@@ -91,6 +91,6 @@ else()
   )
   if(NOT a2l_out MATCHES "${src_name}")
     message(FATAL_ERROR
-      "addr2line did not resolve sail_main to ${src_name}:\n${a2l_out}")
+      "addr2line did not resolve zmain to ${src_name}:\n${a2l_out}")
   endif()
 endif()

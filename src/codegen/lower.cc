@@ -41,7 +41,7 @@ namespace sail {
 
 namespace {
 
-using sail::sailc_mangle;
+using sail::zencode;
 
 class Lowerer {
 public:
@@ -887,7 +887,7 @@ private:
     emit_const_fn("__sail_state_size", size);
 
     // One offset accessor per Sail register, named
-    // `__sail_off_<sailc_mangle(register_name)>`. The hand-written
+    // `__sail_off_<zencode(register_name)>`. The hand-written
     // C harnesses (test/sail_x86/main.c, etc.) call these once at
     // startup to cache offsets and then read/write registers
     // through `*(T *)((char *)state + offset)`. This decouples the
@@ -901,7 +901,7 @@ private:
       unsigned idx = kv.second;
       uint64_t off = sl->getElementOffset(idx);
       std::string accessor = std::string("__sail_off_") +
-                             sailc_mangle(interner_.str(Symbol{reg_id}));
+                             zencode(interner_.str(Symbol{reg_id}));
       emit_const_fn(accessor, off);
     }
 
@@ -1013,7 +1013,7 @@ private:
 
   void declare_functions() {
     for (const auto &fn : module_.functions) {
-      declare_fn(sailc_mangle(interner_.str(fn.name)), fn.param_tys,
+      declare_fn(zencode(interner_.str(fn.name)), fn.param_tys,
                  fn.return_ty, /*with_state=*/true);
     }
   }
@@ -1103,7 +1103,7 @@ private:
   // Function emission ------------------------------------------------------
 
   void emit_function(const SFunction &fn) {
-    std::string name = sailc_mangle(interner_.str(fn.name));
+    std::string name = zencode(interner_.str(fn.name));
     llvm::Function *F = fn_table_[name];
     if (!F)
       return;
@@ -1340,7 +1340,13 @@ private:
       break;
     }
     case IKind::Call: {
-      std::string callee = sailc_mangle(interner_.str(i.callee));
+      // Runtime externs (sail_print_int, pow2, ...) are declared
+      // under their raw interned name by declare_externs(). Sail
+      // functions and user externs use z-encoded names. Check
+      // fn_table_ with the raw name first; if it hits, use that.
+      std::string raw = std::string(interner_.str(i.callee));
+      std::string callee =
+          fn_table_.contains(raw) ? raw : zencode(raw);
       llvm::Function *callee_fn = lazy_declare_callee(callee, i);
       llvm::FunctionType *fty = callee_fn->getFunctionType();
 

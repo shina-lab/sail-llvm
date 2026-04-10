@@ -480,13 +480,12 @@ int run_driver(const DriverOptions &opts) {
   }
 
   if (opts.emit_cpp_wrapper) {
-    // Triple-output mode: <out>.o + <out>.h + <out>_wrappers.cpp.
+    // Dual-output mode: <out>.o + <out>.h.
     // The .o is the same merged object --emit-obj produces; the .h
-    // and _wrappers.cpp are textual artifacts written from the
-    // SModule by the cpp_emit module.
+    // is a self-contained header with inline method definitions and
+    // reverse trampolines, written from the SModule by cpp_emit.
     std::string obj_dest = out + ".o";
     std::string hdr_dest = out + ".h";
-    std::string wrp_dest = out + "_wrappers.cpp";
 
     if (int rc = merge_partitions_to(obj_dest); rc != 0)
       return rc;
@@ -496,18 +495,9 @@ int run_driver(const DriverOptions &opts) {
     cpp_opts.ns = opts.cpp_namespace;
     cpp_opts.derive_from = opts.cpp_derive_from;
     cpp_opts.header_includes = opts.cpp_header_includes;
-    // Extract the basename from hdr_dest for the wrappers' #include.
-    {
-      auto pos = hdr_dest.rfind('/');
-      cpp_opts.header_filename =
-          (pos != std::string::npos) ? hdr_dest.substr(pos + 1) : hdr_dest;
-    }
 
     if (int rc = write_file_or_err(hdr_dest,
                                    emit_cpp_header(module, interner, cpp_opts)))
-      return rc;
-    if (int rc = write_file_or_err(
-            wrp_dest, emit_cpp_wrappers(module, interner, cpp_opts)))
       return rc;
     return 0;
   }

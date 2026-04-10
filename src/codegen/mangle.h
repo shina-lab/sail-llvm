@@ -1,49 +1,21 @@
 #ifndef SAIL_CODEGEN_MANGLE_H
 #define SAIL_CODEGEN_MANGLE_H
 
-// Two name manglers used by the codegen layer:
+// Name mangler used by the codegen layer:
 //
-//   sailc_mangle  — internal symbol name embedded in the .o object
-//                   file. Preserves alphanumerics and a few special
-//                   characters as-is, escapes the rest as `$XX` hex.
-//                   Sail's `main` function becomes `sail_main` so the
-//                   C runtime entry point can call it directly.
+//   zencode       — OCaml Sail's name mangling, taken verbatim from
+//                   sail2/src/lib/util.ml:561-578. Used for both .o
+//                   symbol names and the C++ class API, so the two
+//                   match without any bridging layer.
 //
-//   zencode       — OCaml Sail's user-visible name mangling, taken
-//                   verbatim from sail2/src/lib/util.ml:561-578. The
-//                   C++ wrapper emitter (cpp_emit.cc) uses this when
-//                   declaring methods on the generated `Model` class
-//                   so the wrapper's user-visible API matches the
-//                   OCaml Sail C++ backend's output for the same
-//                   Sail input.
-//
-// Both manglers are deterministic, side-effect-free, and only depend
-// on the input string, so they live in a header for the benefit of
-// the few translation units that need them.
+// The mangler is deterministic, side-effect-free, and only depends
+// on the input string, so it lives in a header for the benefit of
+// the few translation units that need it.
 
-#include <format>
 #include <string>
 #include <string_view>
 
 namespace sail {
-
-inline std::string sailc_mangle(std::string_view name) {
-  if (name == "main")
-    return "sail_main";
-  std::string out;
-  out.reserve(name.size());
-  for (char c : name) {
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-        (c >= '0' && c <= '9') || c == '_' || c == '$' || c == '.') {
-      out += c;
-    } else {
-      out += std::format("${:02X}", (unsigned char)c);
-    }
-  }
-  if (out.empty() || (out[0] >= '0' && out[0] <= '9'))
-    out = "_" + out;
-  return out;
-}
 
 // OCaml Sail's `zchar` (sail2/src/lib/util.ml:561). Maps a single
 // source character to its z-encoded form. ASCII alphanumerics, `_`,

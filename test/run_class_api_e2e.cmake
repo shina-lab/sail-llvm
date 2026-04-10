@@ -5,10 +5,8 @@
 # Runs the resulting binary and compares stdout against the
 # `// EXPECT:` block embedded in the .sail source — the same
 # convention run_e2e.cmake uses for the standalone-binary path. The
-# point is to prove the wrapper triple round-trips a real Sail
-# program end-to-end (header parses, wrappers.cpp links, .o
-# resolves, runtime entry hits zmain) for any e2e file the runner
-# is pointed at.
+# header contains inline method definitions so no separate
+# _wrappers.cpp is needed.
 #
 # Args (set with -D): SAILC, SRC, OUTDIR, RT_INCLUDE, RT_LIB,
 #                     CLASS_NAME, NAMESPACE.
@@ -53,7 +51,6 @@ execute_process(
                   -I${OUTDIR}
                   -I${RT_INCLUDE}
                   ${OUTDIR}/test_main.cpp
-                  ${_base}_wrappers.cpp
                   ${_base}.o
                   ${RT_LIB}
                   -o ${OUTDIR}/test_bin

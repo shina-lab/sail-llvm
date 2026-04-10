@@ -9,9 +9,9 @@
 #
 # This test compiles crc.sail with --emit-ll and asserts that:
 #   1. The mangled spec is present (the form actually called from
-#      sail_main).
-#   2. The bare-name wrapper is absent (no `define ... @crc32(` and
-#      no `define ... @crc_step(` at the top level).
+#      zmain). Symbol names are z-encoded.
+#   2. The bare-name wrapper is absent (no `define ... @zcrc32(` and
+#      no `define ... @zcrc_step(` at the top level).
 #
 # Args (set with -D): SAILC, RT, SRC, OUT
 
@@ -25,31 +25,31 @@ endif()
 
 file(READ ${OUT} ll)
 
-# The mangled specs are what sail_main actually calls — they must exist.
-if(NOT ll MATCHES "define[^\n]* @\"crc32\\$B32_B32_B32_B32\"")
+# The mangled specs are what zmain actually calls — they must exist.
+# z-encoded: crc32$B32_B32_B32_B32 → zcrc32z4B32_B32_B32_B32
+if(NOT ll MATCHES "define[^\n]* @zcrc32z4B32_B32_B32_B32")
   message(FATAL_ERROR
-    "expected `define ... @\"crc32\$B32_B32_B32_B32\"` in the IR\n"
-    "(the mangled spec for the four-bits(32)-arg call from sail_main)")
+    "expected `define ... @zcrc32z4B32_B32_B32_B32` in the IR\n"
+    "(the z-encoded spec for the four-bits(32)-arg call from zmain)")
 endif()
-if(NOT ll MATCHES "define[^\n]* @\"crc_step\\$B32_B32\"")
+if(NOT ll MATCHES "define[^\n]* @zcrc_stepz4B32_B32")
   message(FATAL_ERROR
-    "expected `define ... @\"crc_step\$B32_B32\"` in the IR")
+    "expected `define ... @zcrc_stepz4B32_B32` in the IR")
 endif()
 
 # The bare-name wrappers are the duplicate-spec leak. They must NOT
-# appear as definitions. We match `define ... @crc32(` (open paren rules
-# out the mangled `@"crc32$..."` form, which is always quoted because
-# of the `$`).
-if(ll MATCHES "define[^\n]* @crc32\\(")
+# appear as definitions. Match `define ... @zcrc32(` (open paren rules
+# out the mangled `@zcrc32z4...` form).
+if(ll MATCHES "define[^\n]* @zcrc32\\(")
   message(FATAL_ERROR
-    "found a bare `define ... @crc32(` in the IR — this is the\n"
+    "found a bare `define ... @zcrc32(` in the IR — this is the\n"
     "duplicate-spec regression: enqueue_from_signature is seeding the\n"
     "default spec under the bare function name instead of going through\n"
     "SpecializationCache::mangle, so the seed-spec and the call-site\n"
     "spec live under different full_keys and both get lowered.")
 endif()
-if(ll MATCHES "define[^\n]* @crc_step\\(")
+if(ll MATCHES "define[^\n]* @zcrc_step\\(")
   message(FATAL_ERROR
-    "found a bare `define ... @crc_step(` in the IR — duplicate-spec\n"
+    "found a bare `define ... @zcrc_step(` in the IR — duplicate-spec\n"
     "regression (see crc32 message above for details).")
 endif()

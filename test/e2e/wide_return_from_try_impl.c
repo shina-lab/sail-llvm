@@ -8,7 +8,7 @@ struct lbits {
 
 static uint8_t memory[65536];
 
-int64_t mem_store(void *state, uint64_t addr, int64_t nbits,
+int64_t zmem_store(void *state, uint64_t addr, int64_t nbits,
                   struct lbits data) {
     (void)state;
     int bytes = (int)(nbits / 8);
@@ -16,7 +16,7 @@ int64_t mem_store(void *state, uint64_t addr, int64_t nbits,
     return 0;
 }
 
-struct lbits mem_load(void *state, uint64_t addr, int64_t nbits) {
+struct lbits zmem_load(void *state, uint64_t addr, int64_t nbits) {
     (void)state;
     struct lbits result;
     memset(&result, 0, sizeof(result));

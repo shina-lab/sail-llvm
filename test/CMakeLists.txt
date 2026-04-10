@@ -148,7 +148,7 @@ add_test(NAME no_dup_specs
 # End-to-end debug-info test: compiles a sail file with --emit-obj,
 # runs llvm-dwarfdump --verify (catches malformed metadata), greps the
 # debug-line table for the input source name + multiple distinct lines,
-# and resolves sail_main back to the source via addr2line. The single
+# and resolves zmain back to the source via addr2line. The single
 # strongest signal that the whole DWARF pipeline is wired up correctly.
 add_test(NAME di_emit_obj
   COMMAND ${CMAKE_COMMAND}
@@ -159,14 +159,12 @@ add_test(NAME di_emit_obj
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_di_emit_obj.cmake)
 
 # --emit-cpp-wrapper plumbing smoke test: invoke sailc on a tiny
-# Sail program with --emit-cpp-wrapper, then assert the three
-# expected sibling files exist (.h, _wrappers.cpp, .o), the .h
-# carries the configured class name and namespace, and the .o still
-# defines the sail_main symbol with the state-pointer signature.
-# Catches regressions where the driver wrapper-output path drops a
-# file or the cpp_emit module changes the metadata layout.
+# Sail program with --emit-cpp-wrapper, then assert the two
+# expected sibling files exist (.h, .o), the .h carries the
+# configured class name and namespace, and the .o defines the
+# zmain symbol with the state-pointer signature.
 # Compile-only smoke test for the GMP-free sail.h shim. The wrapper
-# triple's header pulls sail.h in, so any drift in its surface (a
+# header pulls sail.h in, so any drift in its surface (a
 # missing macro, a renamed function, an accidental GMP dependency)
 # would otherwise surface as a downstream sail-x86 build break. We
 # preempt that by compiling a tiny C++ TU that exercises every
@@ -190,7 +188,7 @@ add_test(NAME emit_cpp_wrapper_smoke
 # Class-API end-to-end tests. Reuse a small handful of the e2e
 # corpus to prove the wrapper triple round-trips real Sail
 # programs through the OCaml-Sail-compatible C++ class API: sailc
-# emits foo.h + foo_wrappers.cpp + foo.o; the runner compiles a
+# emits foo.h + foo.o; the runner compiles a
 # tiny C++ main that instantiates the generated class and calls
 # zmain(); the resulting binary's stdout is diffed against the
 # // EXPECT: block in the .sail source. Picks scalar-friendly

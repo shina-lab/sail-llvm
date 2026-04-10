@@ -1,4 +1,4 @@
-// C implementation of: val flip_bits : forall 'n. (bits('n), int('n)) -> bits('n)
+// C implementation of: val zflip_bits : forall 'n. (bits('n), int('n)) -> bits('n)
 //
 // Flips all bits in the bitvector and returns the result.
 // Both parameter and return use lbits (variable-width).
@@ -11,7 +11,7 @@ struct lbits {
     uint64_t bits[16];
 };
 
-struct lbits flip_bits(void *state, struct lbits val, int64_t nbits) {
+struct lbits zflip_bits(void *state, struct lbits val, int64_t nbits) {
     (void)state;
     (void)nbits;
     struct lbits result;

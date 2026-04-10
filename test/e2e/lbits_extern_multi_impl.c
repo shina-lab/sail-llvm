@@ -1,4 +1,4 @@
-// C implementation of: val poly_read : forall 'n. (int, int('n)) -> bits('n)
+// C implementation of: val zpoly_read : forall 'n. (int, int('n)) -> bits('n)
 //
 // Returns an lbits whose low 64 bits are the first argument,
 // and whose high 64 bits are 0xFEEDFACE (for widths > 64).
@@ -11,7 +11,7 @@ struct lbits {
     uint64_t bits[16];
 };
 
-struct lbits poly_read(void *state, int64_t val, int64_t nbits) {
+struct lbits zpoly_read(void *state, int64_t val, int64_t nbits) {
     (void)state;
     struct lbits result;
     memset(&result, 0, sizeof(result));
