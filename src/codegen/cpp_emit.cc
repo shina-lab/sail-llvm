@@ -1076,12 +1076,6 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
   os << "// user-visible names. We bind the two via asm() labels on\n";
   os << "// the extern \"C\" forward declarations.\n";
   os << "\n";
-  // Suppress warning for extern "C" functions returning C++ types
-  // like sail_bits_field<N>. These types are POD with C-compatible
-  // layout, so the warning is harmless.
-  os << "#pragma clang diagnostic push\n";
-  os << "#pragma clang diagnostic ignored \"-Wreturn-type-c-linkage\"\n";
-  os << "\n";
   std::string hdr = opts.header_filename.empty() ? opts.class_name + ".h"
                                                  : opts.header_filename;
   os << "#include \"" << hdr << "\"\n";
@@ -1456,7 +1450,6 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
     os << "} // extern \"C\"\n\n";
   }
 
-  os << "#pragma clang diagnostic pop\n";
   return os.str();
 }
 
