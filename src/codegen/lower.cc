@@ -1242,7 +1242,10 @@ private:
       unsigned param_offset =
           (callee_sret ? 1 : 0) + (prepend_state ? 1 : 0);
 
-      // For sret callees, allocate a local buffer for the return struct.
+      // For sret/outptr callees, allocate a local buffer for the return value.
+      // Place the alloca at the function entry block so LLVM can compute
+      // a fixed stack frame. Non-entry allocas become dynamic stack
+      // adjustments that can corrupt the frame pointer.
       llvm::AllocaInst *sret_alloca = nullptr;
       if (callee_sret) {
         auto frt = func_return_ty_.find(callee);
@@ -1250,7 +1253,10 @@ private:
             frt != func_return_ty_.end()
                 ? llvm_type(frt->second)
                 : llvm::StructType::get(*ctx_); // fallback
-        sret_alloca = b.CreateAlloca(sret_ty);
+        llvm::IRBuilder<> entry_b(
+            &b.GetInsertBlock()->getParent()->getEntryBlock(),
+            b.GetInsertBlock()->getParent()->getEntryBlock().begin());
+        sret_alloca = entry_b.CreateAlloca(sret_ty);
       }
 
       std::vector<llvm::Value *> args;
