@@ -108,6 +108,17 @@ public:
     add_extern("__config", st(SKind::FInt, 64), {st(SKind::Str)});
     add_extern("sizeof", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
     add_extern("constraint", st(SKind::FInt, 32), {st(SKind::FInt, 64)});
+    // sail_mem_read/write — Sail's memory interface. These are
+    // instantiated via `instantiation sail_mem_read with ...` in the
+    // model. Register with a tuple return type so the caller's match
+    // on Ok/Err works. The actual implementation is in the harness.
+    // Return type: result((bits(64), bool), unit) → tuple of
+    // (Ok_tag, value, bool_tag) simplified as {i64, i64}.
+    {
+      SType ret = out_->make_tuple_ty({st(SKind::FInt, 64), st(SKind::FInt, 64)});
+      add_extern("sail_mem_read", ret, {st(SKind::FInt, 64)});
+      add_extern("sail_mem_write", ret, {st(SKind::FInt, 64)});
+    }
     add_extern("string_startswith", st(SKind::FInt, 32),
                {st(SKind::Str), st(SKind::Str)});
     add_extern("string_drop", st(SKind::Str),
