@@ -256,15 +256,23 @@ public:
       }
     }
 
-    // Emit a global per register.
-    for (const auto &kv : prog_.registers) {
-      SModule::Register r;
-      // We don't have the original Symbol — fish it out of locals_ via
-      // the interner reverse map. We just store the id-based key in r.name
-      // by creating a Symbol from the id.
-      r.name = Symbol{kv.first};
-      r.ty = lower_type_into(out_, kv.second);
-      out_->registers.push_back(r);
+    // Emit a global per register. Sort by name so the ModelState
+    // layout is deterministic across compilations (prog_.registers
+    // is an unordered_map whose iteration order varies).
+    {
+      std::vector<std::pair<u32, Type *>> sorted_regs(prog_.registers.begin(),
+                                                      prog_.registers.end());
+      std::sort(sorted_regs.begin(), sorted_regs.end(),
+                [&](const auto &a, const auto &b) {
+                  return interner_.str(Symbol{a.first}) <
+                         interner_.str(Symbol{b.first});
+                });
+      for (const auto &kv : sorted_regs) {
+        SModule::Register r;
+        r.name = Symbol{kv.first};
+        r.ty = lower_type_into(out_, kv.second);
+        out_->registers.push_back(r);
+      }
     }
 
     // Side-band globals carrying the per-throw constructor arguments.
