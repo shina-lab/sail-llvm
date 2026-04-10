@@ -391,6 +391,19 @@ std::string ocaml_sail_out_ptr_type(SModule::SailCppKind k, u32 name_id = 0,
   return "int64_t";
 }
 
+// OCaml Sail externs that return unions (e.g. option<bits(64)>) write
+// lbits-sized members into the out-pointer struct. Our sailc-generated
+// union variants use fixed-width sail_bits_field<N> which is much smaller
+// than lbits (8 bytes vs 136 bytes). The mismatch causes stack corruption.
+// This struct provides a safe intermediate buffer that has the sailc
+// kind field plus lbits-sized payload, enough for any OCaml extern to
+// write into without overflow.
+static constexpr size_t OCAML_UNION_BUF_SIZE = 256;
+struct OcamlUnionBuf {
+  int64_t kind;
+  uint8_t payload[OCAML_UNION_BUF_SIZE];
+};
+
 // Build a parameter list for a function/method declaration. If
 // `state_qual` is non-empty, prepend "<state_qual> *state" as the
 // first parameter (used for extern "C" forward decls and reverse
@@ -1079,6 +1092,11 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
   // their unqualified names.
   os << "using namespace " << opts.ns << ";\n";
   os << "\n";
+  // Padded buffer for OCaml Sail externs that return unions/structs
+  // via out-pointer. OCaml externs write lbits-sized members into
+  // the out-pointer, which is much larger than sailc's fixed-width
+  // variants. This buffer prevents stack corruption.
+  os << "struct OcamlUnionBuf { int64_t kind; uint8_t payload[256]; };\n\n";
 
   // Fully-qualified types used in extern "C" signatures. Class is
   // `<ns>::<ClassName>`; ModelState lives in the same namespace.
@@ -1337,9 +1355,22 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
       // a cast from int64_t.
       std::string method_args;
       if (has_rop) {
-        os << "  " << ocaml_sail_out_ptr_type(ret_kind, ret_name_id2, &interner)
-           << " __rop = {};\n";
-        method_args = "&__rop";
+        std::string rop_type =
+            ocaml_sail_out_ptr_type(ret_kind, ret_name_id2, &interner);
+        if (ret_kind == SModule::SailCppKind::Union ||
+            ret_kind == SModule::SailCppKind::Struct) {
+          // OCaml Sail externs write lbits-sized members into the
+          // out-pointer, but sailc's union variants use fixed-width
+          // fields (sail_bits_field<N>). Use a padded buffer to avoid
+          // stack corruption, then cast for the method call.
+          os << "  OcamlUnionBuf __rop_buf = {};\n";
+          os << "  auto *__rop = reinterpret_cast<" << rop_type
+             << " *>(&__rop_buf);\n";
+          method_args = "__rop";
+        } else {
+          os << "  " << rop_type << " __rop = {};\n";
+          method_args = "&__rop";
+        }
       }
       std::vector<u32> sail_param_name_ids;
       if (sig_it != mod.val_cpp_sigs.end())
@@ -1404,10 +1435,19 @@ std::string emit_cpp_wrappers(const SModule &mod, const Interner &interner,
           os << "  memcpy(&__ret, __rop.bits, sizeof(__ret));\n";
           os << "  return __ret;\n";
         } else {
-          // Struct/Union: the OCaml Sail out-pointer type (e.g.
-          // zoptionzIbzK) inherits from the sailc base type (e.g.
-          // zoption), so we can slice-return directly.
-          os << "  return __rop;\n";
+          // Struct/Union: OCaml extern wrote lbits-sized data into
+          // __rop_buf. Copy the kind field and the raw payload bytes
+          // into a sailc-sized return value. The payload layouts
+          // differ (lbits vs sail_bits_field<N>), but for the common
+          // option<bits(N)> case the first 8 bytes of the lbits.bits
+          // array hold the value and the sailc variant is also the
+          // first 8 bytes of the union payload.
+          os << "  " << native_ret << " __ret = {};\n";
+          os << "  __ret.kind = __rop_buf.kind;\n";
+          os << "  memcpy(&__ret.variants, "
+                "((char*)&__rop_buf) + sizeof(int64_t) + sizeof(uint64_t), "
+                "sizeof(__ret.variants));\n";
+          os << "  return __ret;\n";
         }
       } else if (native_ret == "unit") {
         os << "  return UNIT;\n";
