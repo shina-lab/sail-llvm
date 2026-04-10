@@ -17,13 +17,15 @@ function main() = {
   let c8 = count_ones(v8, 8);
   print_int(c8);   // 8 ones
 
-  // 128-bit value
-  let v128 : bits(128) = 0x0000000000000001_FFFFFFFFFFFFFFFF;
+  // 128-bit value built by concatenation
+  let hi64 : bits(64) = 0x00000000000000FF;
+  let lo64 : bits(64) = 0xFF00000000000000;
+  let v128 : bits(128) = hi64 @ lo64;
   let c128 = count_ones(v128, 128);
-  print_int(c128)  // 64 + 1 = 65 ones
+  print_int(c128)  // 8 + 8 = 16 ones
 }
 
 // EXPECT:
 // 32
 // 8
-// 65
+// 16

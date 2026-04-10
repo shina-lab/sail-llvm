@@ -936,8 +936,12 @@ private:
       params.push_back(llvm::PointerType::getUnqual(*ctx_));
     if (with_state)
       params.push_back(llvm::PointerType::getUnqual(*ctx_));
-    for (const SType &p : param_tys)
-      params.push_back(value_llvm_type(p));
+    for (const SType &p : param_tys) {
+      if (p.k == SKind::LBits)
+        params.push_back(llvm::PointerType::getUnqual(*ctx_));
+      else
+        params.push_back(value_llvm_type(p));
+    }
 
     llvm::Type *ll_ret =
         use_sret ? llvm::Type::getVoidTy(*ctx_) : llvm_type(ret_ty);
@@ -948,6 +952,18 @@ private:
       fn->addParamAttr(0, llvm::Attribute::get(
                               *ctx_, llvm::Attribute::StructRet,
                               llvm_type(ret_ty)));
+    // Add byval attribute for LBits parameters so the x86-64 ABI
+    // passes the 136-byte struct by hidden reference, matching clang's
+    // calling convention for large struct parameters.
+    {
+      unsigned pi = (use_sret ? 1 : 0) + (with_state ? 1 : 0);
+      for (const SType &p : param_tys) {
+        if (p.k == SKind::LBits)
+          fn->addParamAttr(pi, llvm::Attribute::getWithByValType(
+                                   *ctx_, lbits_llvm_type()));
+        pi++;
+      }
+    }
     fn_table_[name] = fn;
     func_return_ty_[name] = ret_ty;
     func_param_ty_[name] = param_tys;
@@ -1358,7 +1374,10 @@ private:
         if (callee_wants_lbits && arg_sty.k == SKind::FBits) {
           llvm::Value *fbits_val = val_for(i.args[k], value_llvm_type(arg_sty));
           llvm::Value *lbits_ptr = fbits_to_lbits(b, fbits_val, arg_sty.width);
-          args.push_back(b.CreateLoad(lbits_llvm_type(), lbits_ptr));
+          // Pass lbits by pointer with byval attribute. Large structs
+          // on x86-64 are passed by hidden reference; using byval
+          // makes this explicit and matches the C ABI.
+          args.push_back(lbits_ptr);
         } else {
           args.push_back(val_at(b, i.args[k], want));
         }
