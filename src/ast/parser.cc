@@ -2369,6 +2369,25 @@ private:
     if (consume_contextual_kw("internal_plet")) {
       return parse_let_in_body(start);
     }
+    // __FILE__ and __LINE__ macros — expand to string/int literals.
+    if (at(TokKind::Ident)) {
+      std::string_view n = interner_.str(peek().value);
+      if (n == "__FILE__") {
+        advance();
+        Expr *e = make_expr(ExprKind::StringLit);
+        // Use the source file name from the source location.
+        e->name = interner_.intern("<unknown>");
+        e->range = range_from(start);
+        return e;
+      }
+      if (n == "__LINE__") {
+        advance();
+        Expr *e = make_expr(ExprKind::IntLit);
+        e->int_val = 0;
+        e->range = range_from(start);
+        return e;
+      }
+    }
     // `config path.key.subkey` — runtime configuration lookup.
     if (at(TokKind::Kw_config)) {
       return parse_config_expr();

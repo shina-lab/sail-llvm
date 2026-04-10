@@ -10,10 +10,10 @@ function main() -> unit = {
     Green => 2
   };
   // Force an error so the test framework sees failure.
-  let y = unknown_name;
+  let y : int = "not an int";
   ()
 }
 
 // EXPECT-ERROR:
 // warning: non-exhaustive match; missing: Blue
-// error: unknown name 'unknown_name'
+// error: let annotation says int but value has type string

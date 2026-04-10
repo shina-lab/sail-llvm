@@ -4,10 +4,10 @@ default Order dec
 // Combined with an actual error so the compilation fails.
 function main() -> unit = {
   let x : int = if true then 42;
-  let y = unknown_name;
+  let y : int = "not an int";
   ()
 }
 
 // EXPECT-ERROR:
 // warning: if-then without else; result is unit when false
-// error: unknown name 'unknown_name'
+// error: let annotation says int but value has type string

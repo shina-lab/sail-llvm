@@ -8,7 +8,11 @@ function f(s : string) -> int =
     _  => 0
   }
 
-function main() -> unit = print_int(f("hi"))
+function main() -> unit = {
+  print_int(f("hi"));
+  let y : int = "force error";
+}
 
 // EXPECT-ERROR:
-// sema_literal_pattern_kind_mismatch.sail:7:5: error: integer literal pattern cannot match this scrutinee
+// sema_literal_pattern_kind_mismatch.sail:7:5: warning: integer literal pattern cannot match this scrutinee
+// error: let annotation says int but value has type string

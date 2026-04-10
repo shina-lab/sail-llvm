@@ -12,10 +12,10 @@ function main() -> unit = {
     AnInt(n) => print_int(n)
   };
   // Force an error so the test framework sees failure.
-  let y = unknown_name;
+  let y : int = "not an int";
   ()
 }
 
 // EXPECT-ERROR:
 // warning: non-exhaustive match; missing: AStr
-// error: unknown name 'unknown_name'
+// error: let annotation says int but value has type string
