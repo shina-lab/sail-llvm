@@ -2559,11 +2559,16 @@ private:
       Type *scrut_t = e->kind == ExprKind::Match ? body_t : nullptr;
       for (u32 i = 0; i < e->n_arms; i++) {
         MatchArm *a = &e->arms[i];
+        // Save locals so bindings from one arm don't leak to the
+        // next. Each arm has its own scope — a `let x = ...` in
+        // arm 0 must not shadow variables visible to arm 1.
+        auto saved_locals = locals_;
         if (a->pat)
           bind_pattern(a->pat, scrut_t);
         if (a->guard)
           check_bool_context(a->guard, check_expr(a->guard), "match arm guard");
         Type *arm_t = a->body ? check_expr(a->body) : nullptr;
+        locals_ = saved_locals;
         if (!arm_t || !is_concrete(arm_t))
           continue;
         if (!widest ||
