@@ -16,16 +16,15 @@ void print_usage() {
       "  -o <path>       output path\n"
       "  -O0/-O1/-O2/-O3 optimization level (default -O0)\n"
       "  --emit-ll       emit LLVM IR text and stop\n"
-      "  --emit-obj      emit object file and stop\n"
-      "  --emit-cpp-wrapper\n"
-      "                  emit OCaml-Sail-compatible C++ class wrapper\n"
-      "                  (writes <out>.h, <out>_wrappers.cpp, <out>.o)\n"
+      "  --cpp           emit .o + OCaml-Sail-compatible C++ header (.h)\n"
       "  --cpp-class-name <id>\n"
-      "                  C++ class name for --emit-cpp-wrapper (default 'Model')\n"
+      "                  C++ class name for --cpp (default 'Model')\n"
       "  --cpp-namespace <id>\n"
-      "                  C++ namespace name for --emit-cpp-wrapper (default 'model')\n"
+      "                  C++ namespace name for --cpp (default 'model')\n"
       "  --cpp-derive-from <list>\n"
       "                  comma-separated base classes, e.g. 'public Base, private B2'\n"
+      "  --c-header-include <file>\n"
+      "                  extra #include for the generated header\n"
       "  --dump-sir      print SIR text after build and stop\n"
       "  --dump-ast      print parsed AST and stop\n"
       "  --dump-sema     print elaborated sema program and stop\n"
@@ -44,17 +43,15 @@ int main(int argc, char **argv) {
       opts.output_path = argv[++i];
     } else if (a == "--emit-ll") {
       opts.emit_ll = true;
-    } else if (a == "--emit-obj") {
-      opts.emit_obj = true;
-    } else if (a == "--emit-cpp-wrapper") {
-      opts.emit_cpp_wrapper = true;
+    } else if (a == "--cpp") {
+      opts.emit_cpp = true;
     } else if (a == "--cpp-class-name" && i + 1 < argc) {
       opts.cpp_class_name = argv[++i];
     } else if (a == "--cpp-namespace" && i + 1 < argc) {
       opts.cpp_namespace = argv[++i];
     } else if (a == "--cpp-derive-from" && i + 1 < argc) {
       opts.cpp_derive_from = argv[++i];
-    } else if (a == "--cpp-header-include" && i + 1 < argc) {
+    } else if (a == "--c-header-include" && i + 1 < argc) {
       opts.cpp_header_includes.push_back(argv[++i]);
     } else if (a == "--check") {
       opts.check_only = true;

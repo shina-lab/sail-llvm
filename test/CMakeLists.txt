@@ -145,7 +145,7 @@ add_test(NAME no_dup_specs
     -DOUT=${CMAKE_CURRENT_BINARY_DIR}/no_dup_specs.ll
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_no_dup_specs.cmake)
 
-# End-to-end debug-info test: compiles a sail file with --emit-obj,
+# End-to-end debug-info test: compiles a sail file with --cpp,
 # runs llvm-dwarfdump --verify (catches malformed metadata), greps the
 # debug-line table for the input source name + multiple distinct lines,
 # and resolves zmain back to the source via addr2line. The single
@@ -153,13 +153,12 @@ add_test(NAME no_dup_specs
 add_test(NAME di_emit_obj
   COMMAND ${CMAKE_COMMAND}
     -DSAILC=$<TARGET_FILE:sailc>
-    -DRT=$<TARGET_FILE:sail_llvm_rt>
     -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/list.sail
-    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/di_emit_obj.o
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/di_emit_obj
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_di_emit_obj.cmake)
 
-# --emit-cpp-wrapper plumbing smoke test: invoke sailc on a tiny
-# Sail program with --emit-cpp-wrapper, then assert the two
+# --cpp plumbing smoke test: invoke sailc on a tiny
+# Sail program with --cpp, then assert the two
 # expected sibling files exist (.h, .o), the .h carries the
 # configured class name and namespace, and the .o defines the
 # zmain symbol with the state-pointer signature.

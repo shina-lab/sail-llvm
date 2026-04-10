@@ -347,8 +347,8 @@ int run_driver(const DriverOptions &opts) {
     return 0;
   }
 
-  // Decide partition count. Both --emit-obj and the link path use the
-  // same parallel codegen — for --emit-obj we merge the partitions back
+  // Decide partition count. Both --cpp and the link path use the
+  // same parallel codegen — for --cpp we merge the partitions back
   // into one relocatable object via `ld -r` after codegen finishes.
   unsigned partitions = std::max(1u, std::thread::hardware_concurrency());
 
@@ -446,7 +446,7 @@ int run_driver(const DriverOptions &opts) {
   }
 
   // Helper: collapse the per-partition .o files in `obj_paths` into a
-  // single relocatable object at `dest`. Used by both --emit-obj and
+  // single relocatable object at `dest`. Used by both --cpp and
   // --emit-cpp-wrapper. Sequential `ld -r` is cheap relative to
   // codegen so the user still gets the wall-clock win from parallel
   // MC emission while seeing exactly one .o on disk.
@@ -473,15 +473,9 @@ int run_driver(const DriverOptions &opts) {
     return 0;
   };
 
-  if (opts.emit_obj && !opts.emit_cpp_wrapper) {
-    if (int rc = merge_partitions_to(out); rc != 0)
-      return rc;
-    return 0;
-  }
-
-  if (opts.emit_cpp_wrapper) {
+  if (opts.emit_cpp) {
     // Dual-output mode: <out>.o + <out>.h.
-    // The .o is the same merged object --emit-obj produces; the .h
+    // The .o is the same merged object --cpp produces; the .h
     // is a self-contained header with inline method definitions and
     // reverse trampolines, written from the SModule by cpp_emit.
     std::string obj_dest = out + ".o";
@@ -504,7 +498,7 @@ int run_driver(const DriverOptions &opts) {
 
   if (opts.runtime_lib.empty()) {
     std::fprintf(stderr, "sailc: --rt is required to link a final binary "
-                         "(or pass --emit-obj)\n");
+                         "(or pass --cpp)\n");
     return 1;
   }
 

@@ -243,7 +243,7 @@ struct SModule {
   // parameter to every user-provided extern (the lazy-declared
   // callees from `val` declarations whose body lives outside
   // the project). Set by the driver before emit_llvm when
-  // --emit-cpp-wrapper is active; the wrapper-emit pass then
+  // --cpp is active; the wrapper-emit pass then
   // provides reverse trampolines that downcast the state pointer
   // back to the class and call the user-defined member method.
   // User-provided extern declarations discovered during LLVM

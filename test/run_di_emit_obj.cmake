@@ -1,22 +1,24 @@
-# End-to-end debug-info test for Step 4 of the debug info plan.
-# Compiles a sail file with --emit-obj, then asserts:
+# End-to-end debug-info test.
+# Compiles a sail file with --cpp, then asserts:
 #   1. llvm-dwarfdump --verify reports no errors (catches malformed
 #      DISubprogram / DILocation / scope mismatches).
 #   2. The debug-line table mentions the input source filename, and
 #      at least two distinct source lines appear (catches a regression
 #      that collapses every instruction's loc to the same line).
-#   3. addr2line resolves the address of sail_main back to the input
+#   3. addr2line resolves the address of zmain back to the input
 #      source file.
 #
-# Args (set with -D): SAILC, RT, SRC, OUT
+# Args (set with -D): SAILC, SRC, OUT (base name, produces OUT.o + OUT.h)
 
 execute_process(
-  COMMAND ${SAILC} --emit-obj --rt ${RT} -o ${OUT} ${SRC}
+  COMMAND ${SAILC} --cpp -o ${OUT} ${SRC}
   RESULT_VARIABLE rc
 )
 if(NOT rc EQUAL 0)
-  message(FATAL_ERROR "sailc --emit-obj failed (rc=${rc})")
+  message(FATAL_ERROR "sailc --cpp failed (rc=${rc})")
 endif()
+
+set(OBJ "${OUT}.o")
 
 find_program(LLVM_DWARFDUMP NAMES llvm-dwarfdump)
 if(NOT LLVM_DWARFDUMP)
@@ -25,7 +27,7 @@ endif()
 
 # (1) verify
 execute_process(
-  COMMAND ${LLVM_DWARFDUMP} --verify ${OUT}
+  COMMAND ${LLVM_DWARFDUMP} --verify ${OBJ}
   OUTPUT_VARIABLE verify_out
   ERROR_VARIABLE verify_out
   RESULT_VARIABLE rc
@@ -42,7 +44,7 @@ endif()
 # (2) line-table mentions our source and has multiple distinct lines.
 get_filename_component(src_name ${SRC} NAME)
 execute_process(
-  COMMAND ${LLVM_DWARFDUMP} --debug-line ${OUT}
+  COMMAND ${LLVM_DWARFDUMP} --debug-line ${OBJ}
   OUTPUT_VARIABLE line_out
   RESULT_VARIABLE rc
 )
@@ -71,13 +73,13 @@ if(n_distinct LESS 2)
     "which usually means SInstr.loc collapsed onto a single line.")
 endif()
 
-# (3) addr2line resolves sail_main to the input source.
+# (3) addr2line resolves zmain to the input source.
 find_program(ADDR2LINE NAMES addr2line)
 if(NOT ADDR2LINE)
   message(WARNING "addr2line not found; skipping resolution check")
 else()
   execute_process(
-    COMMAND nm ${OUT}
+    COMMAND nm ${OBJ}
     OUTPUT_VARIABLE nm_out
   )
   string(REGEX MATCH "([0-9a-f]+) T zmain" _ "${nm_out}")
@@ -86,7 +88,7 @@ else()
   endif()
   set(addr "0x${CMAKE_MATCH_1}")
   execute_process(
-    COMMAND ${ADDR2LINE} -e ${OUT} -f ${addr}
+    COMMAND ${ADDR2LINE} -e ${OBJ} -f ${addr}
     OUTPUT_VARIABLE a2l_out
   )
   if(NOT a2l_out MATCHES "${src_name}")

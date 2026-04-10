@@ -1,6 +1,6 @@
 # End-to-end class-API test runner.
 #
-# Drives sailc through --emit-cpp-wrapper, then compiles a tiny C++
+# Drives sailc through --cpp, then compiles a tiny C++
 # main that instantiates the generated class and calls `zmain()`.
 # Runs the resulting binary and compares stdout against the
 # `// EXPECT:` block embedded in the .sail source — the same
@@ -18,14 +18,14 @@ file(MAKE_DIRECTORY ${OUTDIR})
 set(_base ${OUTDIR}/${CLASS_NAME})
 
 execute_process(
-  COMMAND ${SAILC} --emit-cpp-wrapper
+  COMMAND ${SAILC} --cpp
                    --cpp-class-name ${CLASS_NAME}
                    --cpp-namespace ${NAMESPACE}
                    -o ${_base} ${SRC}
   RESULT_VARIABLE rc
 )
 if(NOT rc EQUAL 0)
-  message(FATAL_ERROR "sailc --emit-cpp-wrapper failed (rc=${rc})")
+  message(FATAL_ERROR "sailc --cpp failed (rc=${rc})")
 endif()
 
 # Tiny C++ main: instantiate the generated class and invoke its

@@ -10,16 +10,11 @@ struct DriverOptions {
   std::vector<std::string> input_files;
   std::string output_path; // empty = stdout
   bool emit_ll = false;    // stop after emitting .ll
-  bool emit_obj = false;   // stop after emitting .o
-  // Emit the OCaml-Sail-compatible C++ wrapper triple: <out>.h,
-  // <out>_wrappers.cpp, and <out>.o. The .o is the same single-file
-  // relocatable object --emit-obj produces; the .h declares the
-  // user-visible C++ class (name/namespace/bases come from the
-  // cpp_class_name / cpp_namespace / cpp_derive_from fields below);
-  // the wrappers.cpp glues class methods to the extern "C" symbols in
-  // the .o (and provides reverse trampolines for hand-written extern
-  // member methods to be called from generated code).
-  bool emit_cpp_wrapper = false;
+  // Emit <out>.o + <out>.h. The .o is a single relocatable object;
+  // the .h declares the OCaml-Sail-compatible C++ class with inline
+  // method definitions and reverse trampolines for hand-written
+  // extern member methods.
+  bool emit_cpp = false;
   // C++ class metadata, mirroring OCaml Sail's --cpp-class-name /
   // --cpp-namespace / --cpp-derive-from flags. Defaults match OCaml
   // Sail (sail2/src/sail_c_backend/sail_plugin_c.ml), so existing

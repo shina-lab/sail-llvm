@@ -6,11 +6,11 @@ include(${CMAKE_CURRENT_LIST_DIR}/extract_expect.cmake)
 extract_expect(${SRC} EXPECT)
 
 execute_process(
-  COMMAND ${SAILC} --emit-obj -o ${OUT}.o ${SRC}
+  COMMAND ${SAILC} --cpp -o ${OUT} ${SRC}
   RESULT_VARIABLE rc
 )
 if(NOT rc EQUAL 0)
-  message(FATAL_ERROR "sailc --emit-obj failed (rc=${rc})")
+  message(FATAL_ERROR "sailc --cpp failed (rc=${rc})")
 endif()
 
 execute_process(

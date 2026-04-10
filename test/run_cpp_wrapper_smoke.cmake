@@ -1,4 +1,4 @@
-# Smoke test for sailc --emit-cpp-wrapper.
+# Smoke test for sailc --cpp.
 #
 # Compiles a tiny .sail file with custom --cpp-class-name /
 # --cpp-namespace, then asserts the two sibling outputs exist
@@ -11,7 +11,7 @@ file(MAKE_DIRECTORY ${OUTDIR})
 set(_base ${OUTDIR}/MyModel)
 
 execute_process(
-  COMMAND ${SAILC} --emit-cpp-wrapper
+  COMMAND ${SAILC} --cpp
                    --cpp-class-name MyModel
                    --cpp-namespace my::ns
                    --cpp-derive-from "public Base"
@@ -19,7 +19,7 @@ execute_process(
   RESULT_VARIABLE rc
 )
 if(NOT rc EQUAL 0)
-  message(FATAL_ERROR "sailc --emit-cpp-wrapper failed (rc=${rc})")
+  message(FATAL_ERROR "sailc --cpp failed (rc=${rc})")
 endif()
 
 foreach(_f ${_base}.h ${_base}.o)
