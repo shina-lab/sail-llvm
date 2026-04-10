@@ -3927,6 +3927,13 @@ private:
         ValueId b = coerce(lower_expr(e->children[1]), st(SKind::Bool));
         return emit_bool_op((name == "&&") ? IKind::And : IKind::Or, a, b);
       }
+      // Logical implication: a ==> b is equivalent to !a || b.
+      if (name == "==>" && e->n_children == 2) {
+        ValueId a = coerce(lower_expr(e->children[0]), st(SKind::Bool));
+        ValueId b = coerce(lower_expr(e->children[1]), st(SKind::Bool));
+        ValueId not_a = emit_op(IKind::Not, st(SKind::Bool), {a});
+        return emit_bool_op(IKind::Or, not_a, b);
+      }
       if (auto arith_k = lookup_arith_op(name);
           arith_k && e->n_children == 2 && !dispatch_via_overload) {
         ValueId a = lower_expr(e->children[0]);
