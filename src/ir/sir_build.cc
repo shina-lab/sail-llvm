@@ -1926,18 +1926,31 @@ private:
   // inferred result tuple). Returns true when `expected` should be
   // replaced by `actual` — i.e. any element's kind differs or any
   // FBits/FInt element's width changed.
-  static bool tuple_needs_narrowing(const SType &expected,
-                                    const SType &actual) {
-    if (expected.k != SKind::Tuple || actual.k != SKind::Tuple ||
-        expected.n_elems != actual.n_elems)
-      return false;
-    for (u32 i = 0; i < expected.n_elems; i++) {
-      const SType &re = expected.elems[i];
-      const SType &te = actual.elems[i];
-      if (re.k != te.k)
-        return true;
-      if ((re.k == SKind::FBits || re.k == SKind::FInt) && re.width != te.width)
-        return true;
+  // Check if `actual` (from the lowered body) should override
+  // `expected` (from sema/prediction) as the convergence slot type.
+  // Returns true when the body produced a different-width scalar or
+  // tuple element, meaning the slot needs the actual type to avoid
+  // silent truncation or garbage.
+  static bool result_ty_needs_update(const SType &expected,
+                                     const SType &actual) {
+    // Scalar width mismatch (e.g. sema predicted FBits(64) but the
+    // body produced FBits(80) from a polymorphic extern).
+    if (expected.k == actual.k &&
+        (expected.k == SKind::FBits || expected.k == SKind::FInt) &&
+        expected.width != actual.width)
+      return true;
+    // Tuple element mismatch.
+    if (expected.k == SKind::Tuple && actual.k == SKind::Tuple &&
+        expected.n_elems == actual.n_elems) {
+      for (u32 i = 0; i < expected.n_elems; i++) {
+        const SType &re = expected.elems[i];
+        const SType &te = actual.elems[i];
+        if (re.k != te.k)
+          return true;
+        if ((re.k == SKind::FBits || re.k == SKind::FInt) &&
+            re.width != te.width)
+          return true;
+      }
     }
     return false;
   }
@@ -5975,7 +5988,7 @@ private:
       // narrowing.
       if (bv != kInvalidValue) {
         SType btv = value_ty_for(bv);
-        if (tuple_needs_narrowing(result_ty, btv))
+        if (result_ty_needs_update(result_ty, btv))
           result_ty = btv;
       }
       ValueId result_slot = kInvalidValue;
@@ -6373,7 +6386,7 @@ private:
       // declared `{i64, b8}` return type read back garbage.
       if (tv != kInvalidValue) {
         SType ttv = value_ty_for(tv);
-        if (tuple_needs_narrowing(result_ty, ttv))
+        if (result_ty_needs_update(result_ty, ttv))
           result_ty = ttv;
       }
       // If the then-arm yielded a narrow concrete bitvector but the
