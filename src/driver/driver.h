@@ -36,6 +36,7 @@ struct DriverOptions {
   bool dump_ast = false;   // print parsed AST and exit
   bool dump_sema = false;  // print elaborated sema program and exit
   std::string runtime_lib; // path to libsail_llvm_rt.a
+  std::string sail_dir;    // Sail library directory (for $include <...>)
   int opt_level = 0;       // -O0/-O1/-O2/-O3
   bool verbose = false;
   bool werror = false; // -Werror: treat warnings as errors

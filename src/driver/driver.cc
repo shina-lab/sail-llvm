@@ -33,7 +33,9 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <sstream>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include "ast/ast_dump.h"
@@ -175,6 +177,79 @@ void run_ir_opts(llvm::Module &mod, llvm::TargetMachine *tm,
 
 } // namespace
 
+// Resolve `$include <name>` directives in Sail source files by scanning
+// the file text for the directive and returning the resolved file paths.
+// Angle-bracket includes resolve relative to the Sail library directory
+// (`sail_dir/lib/`); quoted includes resolve relative to the including
+// file's directory.
+static std::vector<std::string>
+resolve_sail_includes(const std::string &file_path, const std::string &source,
+                      const std::string &sail_dir,
+                      std::unordered_set<std::string> &seen) {
+  std::vector<std::string> result;
+  if (!seen.insert(file_path).second)
+    return result; // avoid cycles
+
+  std::string_view src(source);
+  size_t pos = 0;
+  while ((pos = src.find("$include", pos)) != std::string_view::npos) {
+    pos += 8; // skip "$include"
+    // Skip whitespace.
+    while (pos < src.size() && (src[pos] == ' ' || src[pos] == '\t'))
+      pos++;
+    if (pos >= src.size())
+      break;
+
+    std::string included_path;
+    if (src[pos] == '<') {
+      // Angle-bracket: resolve from Sail library directory.
+      pos++;
+      size_t end = src.find('>', pos);
+      if (end == std::string_view::npos)
+        break;
+      std::string name(src.substr(pos, end - pos));
+      pos = end + 1;
+      if (!sail_dir.empty())
+        included_path = sail_dir + "/lib/" + name;
+    } else if (src[pos] == '"') {
+      // Quoted: resolve relative to the including file.
+      pos++;
+      size_t end = src.find('"', pos);
+      if (end == std::string_view::npos)
+        break;
+      std::string name(src.substr(pos, end - pos));
+      pos = end + 1;
+      // Find directory of the including file.
+      size_t slash = file_path.find_last_of('/');
+      std::string dir = (slash != std::string::npos)
+                            ? file_path.substr(0, slash)
+                            : ".";
+      included_path = dir + "/" + name;
+    } else {
+      continue;
+    }
+
+    if (included_path.empty())
+      continue;
+
+    // Read the included file and recursively resolve its includes.
+    std::ifstream f(included_path);
+    if (!f)
+      continue;
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    std::string inc_source = ss.str();
+
+    // Recursively resolve includes from the included file.
+    auto sub_includes = resolve_sail_includes(included_path, inc_source,
+                                              sail_dir, seen);
+    for (auto &p : sub_includes)
+      result.push_back(std::move(p));
+    result.push_back(included_path);
+  }
+  return result;
+}
+
 int run_driver(const DriverOptions &opts) {
   if (opts.input_files.empty()) {
     std::fprintf(stderr, "sailc: no input files\n");
@@ -200,6 +275,58 @@ int run_driver(const DriverOptions &opts) {
     } else {
       resolved_inputs.push_back(p);
     }
+  }
+
+  // Auto-detect Sail library directory if not specified.
+  std::string sail_dir = opts.sail_dir;
+  if (sail_dir.empty()) {
+    // Try common locations: SAIL_DIR env, or relative to `sail` binary.
+    if (const char *env = std::getenv("SAIL_DIR"))
+      sail_dir = env;
+    else {
+      // Try /home/*/sail/share/sail or /usr/share/sail.
+      for (const char *candidate : {
+               "/home/ruiu/sail/share/sail", // TODO: detect dynamically
+               "/usr/share/sail",
+               "/usr/local/share/sail",
+           }) {
+        std::ifstream probe(std::string(candidate) + "/lib");
+        if (probe.good()) {
+          sail_dir = candidate;
+          break;
+        }
+      }
+    }
+  }
+
+  // Resolve $include <...> directives by scanning each source file.
+  // Included files are prepended to the file list so they're compiled
+  // before files that reference their definitions.
+  {
+    std::unordered_set<std::string> seen;
+    std::vector<std::string> expanded;
+    for (const auto &p : resolved_inputs) {
+      // Read the file to scan for includes.
+      std::ifstream f(p);
+      if (!f) {
+        expanded.push_back(p);
+        continue;
+      }
+      std::ostringstream ss;
+      ss << f.rdbuf();
+      auto includes = resolve_sail_includes(p, ss.str(), sail_dir, seen);
+      for (auto &inc : includes)
+        expanded.push_back(std::move(inc));
+      expanded.push_back(p);
+    }
+    // Deduplicate while preserving order.
+    std::unordered_set<std::string> dedup;
+    std::vector<std::string> unique;
+    for (auto &p : expanded) {
+      if (dedup.insert(p).second)
+        unique.push_back(std::move(p));
+    }
+    resolved_inputs = std::move(unique);
   }
 
   // Load files.
