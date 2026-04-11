@@ -1306,6 +1306,19 @@ private:
     case IKind::Xor: {
       llvm::Type *ity = int_ty(type_width(i.ty));
       auto [a, c] = load_int_binop_args(b, i, ity);
+      // Sail's `int` is arbitrary precision. Multiplication of two
+      // i64 values can produce a 128-bit result (e.g. exec_mul's
+      // `unsigned(bits(64)) * unsigned(bits(64))`). Widen to i128
+      // so the high bits aren't lost. Downstream to_bits(128, ...)
+      // will see the full product through the wider-value check in
+      // the ZExt handler below.
+      if (i.k == IKind::Mul && ity->isIntegerTy(64)) {
+        llvm::Type *wide = int_ty(128);
+        a = b.CreateSExt(a, wide);
+        c = b.CreateSExt(c, wide);
+        value_map_[i.result] = b.CreateMul(a, c);
+        break;
+      }
       value_map_[i.result] = b.CreateBinOp(binop_for_kind(i.k), a, c);
       break;
     }
@@ -1495,6 +1508,17 @@ private:
       llvm::Type *dt = value_llvm_type(dst_ty);
       if (sw == 0 || dw == 0) {
         value_map_[i.result] = llvm::Constant::getNullValue(dt);
+        break;
+      }
+      // When the actual LLVM value is wider than the SIR type says
+      // (from a widened i128 Mul whose SIR type is still b64/i64),
+      // use the raw value to avoid truncating the high bits. This
+      // lets `to_bits(128, product)` see the full 128-bit product.
+      llvm::Value *raw = val_for(i.args[0], nullptr);
+      if (raw && raw->getType()->isIntegerTy() && dt->isIntegerTy() &&
+          raw->getType()->getIntegerBitWidth() > sw &&
+          dt->getIntegerBitWidth() >= raw->getType()->getIntegerBitWidth()) {
+        value_map_[i.result] = coerce_to(b, raw, dt);
         break;
       }
       llvm::Type *srct = value_llvm_type(src_ty);
