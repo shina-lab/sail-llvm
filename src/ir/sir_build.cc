@@ -165,7 +165,7 @@ public:
     add_extern("get_slice_int", st(SKind::FInt, 64),
                {st(SKind::FInt, 64), st(SKind::FInt, 64), st(SKind::FInt, 64)});
     add_extern("negate", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
-    add_extern("pow2", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
+    add_extern("pow2", st(SKind::FInt, 128), {st(SKind::FInt, 128)});
     add_extern("quot_round_zero", st(SKind::FInt, 64),
                {st(SKind::FInt, 64), st(SKind::FInt, 64)});
     add_extern("rem_round_zero", st(SKind::FInt, 64),
@@ -4266,7 +4266,12 @@ private:
         bool is_sign = (name == "signed" || name == "sail_signed");
         ValueId v = lower_expr(e->children[0]);
         SType vt = value_ty_for(v);
-        if (vt.k == SKind::FBits && vt.width < 64)
+        // Always emit an explicit extension from bits → int so the
+        // lowerer can widen to i128 for arithmetic. For 64-bit
+        // unsigned, this is critical: the ZExt to FInt(64) produces
+        // an i128 value in the lowerer (via the wider-value check),
+        // ensuring values >= 2^63 stay positive.
+        if (vt.k == SKind::FBits)
           return emit_op(is_sign ? IKind::SExt : IKind::ZExt,
                          st(SKind::FInt, 64), {v});
         return v;

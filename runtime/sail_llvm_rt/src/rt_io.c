@@ -157,16 +157,9 @@ long long sail_ones(int width) {
  * builder leaves the call as an extern (no inline lowering yet
  * for these specific shapes). All take i64 args and return i64. */
 long long negate(long long n) { return -n; }
-long long pow2(long long n) {
-  if (n < 0) return 0;
-  // 2^n for n >= 63 overflows signed 64-bit. Return the largest
-  // positive value so comparisons like `quotient >= pow2(64)` in
-  // Sail's exec_div correctly evaluate to false (no 64-bit quotient
-  // can reach LLONG_MAX). Sail's arbitrary-precision `int` handles
-  // these values natively; our 64-bit runtime approximates by
-  // saturating at the representable maximum.
-  if (n >= 63) return __LONG_LONG_MAX__;
-  return 1LL << n;
+__int128 pow2(__int128 n) {
+  if (n < 0 || n >= 127) return 0;
+  return (__int128)1 << (int)n;
 }
 long long quot_round_zero(long long a, long long b) {
   if (b == 0) return 0;

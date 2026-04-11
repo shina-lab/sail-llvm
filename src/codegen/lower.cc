@@ -497,6 +497,16 @@ private:
     }
   }
 
+  // Check if an LLVM value is wider than 64 bits (from unsigned()
+  // widening or a previous i128 operation). Used to decide whether
+  // arithmetic should use i128 to preserve precision.
+  bool is_wide_int(ValueId vid) {
+    if (vid >= value_map_.size()) return false;
+    llvm::Value *v = value_map_[vid];
+    return v && v->getType()->isIntegerTy() &&
+           v->getType()->getIntegerBitWidth() > 64;
+  }
+
   // Build a constant-zero/undef placeholder of the given LLVM type.
   llvm::Value *zero_or_undef(llvm::Type *t) {
     return llvm::Constant::getNullValue(t);
@@ -1305,20 +1315,14 @@ private:
     case IKind::Or:
     case IKind::Xor: {
       llvm::Type *ity = int_ty(type_width(i.ty));
+      // Sail's `int` is arbitrary precision. When an operand is
+      // already wider than i64 (from unsigned() or a previous i128
+      // operation), widen the arithmetic to i128 so precision isn't
+      // lost. Otherwise keep i64 for normal integer operations.
+      if (ity->isIntegerTy(64) &&
+          (is_wide_int(i.args[0]) || is_wide_int(i.args[1])))
+        ity = int_ty(128);
       auto [a, c] = load_int_binop_args(b, i, ity);
-      // Sail's `int` is arbitrary precision. Multiplication of two
-      // i64 values can produce a 128-bit result (e.g. exec_mul's
-      // `unsigned(bits(64)) * unsigned(bits(64))`). Widen to i128
-      // so the high bits aren't lost. Downstream to_bits(128, ...)
-      // will see the full product through the wider-value check in
-      // the ZExt handler below.
-      if (i.k == IKind::Mul && ity->isIntegerTy(64)) {
-        llvm::Type *wide = int_ty(128);
-        a = b.CreateSExt(a, wide);
-        c = b.CreateSExt(c, wide);
-        value_map_[i.result] = b.CreateMul(a, c);
-        break;
-      }
       value_map_[i.result] = b.CreateBinOp(binop_for_kind(i.k), a, c);
       break;
     }
@@ -1335,12 +1339,16 @@ private:
       u32 wa = type_width(sty_for(i.args[0]));
       u32 wb = type_width(sty_for(i.args[1]));
       llvm::Type *ity = int_ty(std::max(wa, wb));
+      if (ity->isIntegerTy(64) &&
+          (is_wide_int(i.args[0]) || is_wide_int(i.args[1])))
+        ity = int_ty(128);
       auto [a, c] = load_int_binop_args(b, i, ity);
       value_map_[i.result] = b.CreateICmp(predicate_for_kind(i.k), a, c);
       break;
     }
     case IKind::Neg: {
-      llvm::Type *ity = value_llvm_type(sty_for(i.args[0]));
+      llvm::Type *ity = is_wide_int(i.args[0]) ? int_ty(128)
+                             : value_llvm_type(sty_for(i.args[0]));
       value_map_[i.result] = b.CreateNeg(val_at(b, i.args[0], ity));
       break;
     }
@@ -1523,6 +1531,15 @@ private:
       }
       llvm::Type *srct = value_llvm_type(src_ty);
       llvm::Value *v = val_at(b, i.args[0], srct);
+      // unsigned(bits(64)) → ZExt from FBits(64) to FInt(64).
+      // Widen to i128 so the value is always positive. This is the
+      // entry point for i128 propagation: downstream arithmetic
+      // sees `is_wide_int()` == true and uses i128 operations.
+      if (sw == dw && sw == 64 && i.k == IKind::ZExt &&
+          src_ty.k == SKind::FBits && dst_ty.k == SKind::FInt) {
+        value_map_[i.result] = b.CreateZExt(v, int_ty(128));
+        break;
+      }
       if (sw == dw)
         value_map_[i.result] = v;
       else if (sw > dw)

@@ -18,7 +18,7 @@ int sail_string_eq(const char *a, const char *b);
 long long sail_zeros(int width);
 long long sail_ones(int width);
 long long negate(long long n);
-long long pow2(long long n);
+__int128 pow2(__int128 n);
 long long quot_round_zero(long long a, long long b);
 long long rem_round_zero(long long a, long long b);
 long long get_slice_int(long long len, long long n, long long start);
