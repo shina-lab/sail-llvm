@@ -4289,9 +4289,12 @@ private:
         }
         if (target_w == 0)
           target_w = 64;
-        if (vt.k == SKind::FBits && target_w > vt.width) {
-          return emit_op(is_sign ? IKind::SExt : IKind::ZExt,
-                         st(SKind::FBits, target_w), {v});
+        if (vt.k == SKind::FBits) {
+          if (target_w > vt.width)
+            return emit_op(is_sign ? IKind::SExt : IKind::ZExt,
+                           st(SKind::FBits, target_w), {v});
+          if (target_w < vt.width)
+            return emit_op(IKind::Trunc, st(SKind::FBits, target_w), {v});
         }
         return v;
       }
