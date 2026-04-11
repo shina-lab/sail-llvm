@@ -1318,9 +1318,11 @@ private:
       // Sail's `int` is arbitrary precision. When an operand is
       // already wider than i64 (from unsigned() or a previous i128
       // operation), widen the arithmetic to i128 so precision isn't
-      // lost. Otherwise keep i64 for normal integer operations.
+      // lost. Multiplication is always widened since the product of
+      // two i64 values can exceed i64 range.
       if (ity->isIntegerTy(64) &&
-          (is_wide_int(i.args[0]) || is_wide_int(i.args[1])))
+          (i.k == IKind::Mul ||
+           is_wide_int(i.args[0]) || is_wide_int(i.args[1])))
         ity = int_ty(128);
       auto [a, c] = load_int_binop_args(b, i, ity);
       value_map_[i.result] = b.CreateBinOp(binop_for_kind(i.k), a, c);
