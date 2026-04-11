@@ -4180,7 +4180,8 @@ private:
       // The first arg is the width: an IntLit, a Var pointing at a
       // top-level let constant, OR an expression the constant
       // evaluator can fold (handles `let WIDTH = 16` and similar).
-      if (name == "to_bits" && e->n_children == 2 && e->children[0]) {
+      if ((name == "to_bits" || name == "to_bits_truncate") &&
+          e->n_children == 2 && e->children[0]) {
         i64 w_val = -1;
         // eval_const_int_expr already handles literals, Vars pointing
         // at top-level let constants, local-let folded constants, and
@@ -4190,10 +4191,10 @@ private:
           w_val = v;
         if (w_val > 0) {
           u32 w = u32(w_val);
-          if (w > 64)
-            w = 64;
           ValueId v = lower_expr(e->children[1]);
-          // coerce to FBits(w).
+          // coerce to FBits(w). The widened i128 Mul value (if any)
+          // flows through the ZExt handler's wider-value check in
+          // the lowerer, preserving the full product for w > 64.
           return coerce(v, st(SKind::FBits, w));
         }
       }
