@@ -4181,17 +4181,26 @@ private:
       // top-level let constant, OR an expression the constant
       // evaluator can fold (handles `let WIDTH = 16` and similar).
       if ((name == "to_bits" || name == "to_bits_truncate") &&
-          e->n_children == 2 && e->children[0]) {
+          e->n_children >= 1) {
         i64 w_val = -1;
-        // eval_const_int_expr already handles literals, Vars pointing
-        // at top-level let constants, local-let folded constants, and
-        // simple arith on those.
-        i64 v = 0;
-        if (eval_const_int_expr(e->children[0], &v))
-          w_val = v;
-        if (w_val > 0) {
+        Expr *val_child = nullptr;
+        if (e->n_children == 2 && e->children[0]) {
+          // Explicit width: to_bits(width, value)
+          i64 v = 0;
+          if (eval_const_int_expr(e->children[0], &v))
+            w_val = v;
+          val_child = e->children[1];
+        } else if (e->n_children == 1) {
+          // Implicit width: to_bits_truncate(value) — width from
+          // sema's type annotation on the call expression.
+          val_child = e->children[0];
+          SType tt = sema_ty(e);
+          if (tt.k == SKind::FBits && tt.width > 0)
+            w_val = tt.width;
+        }
+        if (w_val > 0 && val_child) {
           u32 w = u32(w_val);
-          ValueId v = lower_expr(e->children[1]);
+          ValueId v = lower_expr(val_child);
           // coerce to FBits(w). The widened i128 Mul value (if any)
           // flows through the ZExt handler's wider-value check in
           // the lowerer, preserving the full product for w > 64.
