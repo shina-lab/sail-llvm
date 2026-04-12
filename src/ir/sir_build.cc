@@ -4191,12 +4191,24 @@ private:
             w_val = v;
           val_child = e->children[1];
         } else if (e->n_children == 1) {
-          // Implicit width: to_bits_truncate(value) — width from
-          // sema's type annotation on the call expression.
+          // Implicit width: to_bits_truncate(value) — width comes from
+          // the assignment target (expected type), falling back to sema's
+          // type annotation. The expected type is more reliable when type
+          // variables are involved (e.g. bits('os * 2) in a bounded-set
+          // specialization): sema_ty returns the original unresolved
+          // annotation, which lower_type_into defaults to FBits(64),
+          // while the expected type reflects the specialized width.
           val_child = e->children[0];
-          SType tt = sema_ty(e);
-          if (tt.k == SKind::FBits && tt.width > 0)
-            w_val = tt.width;
+          if (!expected_ty_stack_.empty()) {
+            const SType &exp = expected_ty_stack_.back();
+            if (exp.k == SKind::FBits && exp.width > 0)
+              w_val = exp.width;
+          }
+          if (w_val <= 0) {
+            SType tt = sema_ty(e);
+            if (tt.k == SKind::FBits && tt.width > 0)
+              w_val = tt.width;
+          }
         }
         if (w_val > 0 && val_child) {
           u32 w = u32(w_val);

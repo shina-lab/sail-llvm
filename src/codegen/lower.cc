@@ -1524,12 +1524,17 @@ private:
       // (from a widened i128 Mul whose SIR type is still b64/i64),
       // use the raw value to avoid truncating the high bits. This
       // lets `to_bits(128, product)` see the full 128-bit product.
-      llvm::Value *raw = val_for(i.args[0], nullptr);
-      if (raw && raw->getType()->isIntegerTy() && dt->isIntegerTy() &&
-          raw->getType()->getIntegerBitWidth() > sw &&
-          dt->getIntegerBitWidth() >= raw->getType()->getIntegerBitWidth()) {
-        value_map_[i.result] = coerce_to(b, raw, dt);
-        break;
+      // Skip for SExt: coerce_to uses ZExt, which is wrong for
+      // sign extension (e.g. sign_extend(bits(1)) stored as i8
+      // must sext from 1 bit, not zext from 8 bits).
+      if (i.k != IKind::SExt) {
+        llvm::Value *raw = val_for(i.args[0], nullptr);
+        if (raw && raw->getType()->isIntegerTy() && dt->isIntegerTy() &&
+            raw->getType()->getIntegerBitWidth() > sw &&
+            dt->getIntegerBitWidth() >= raw->getType()->getIntegerBitWidth()) {
+          value_map_[i.result] = coerce_to(b, raw, dt);
+          break;
+        }
       }
       llvm::Type *srct = value_llvm_type(src_ty);
       llvm::Value *v = val_at(b, i.args[0], srct);
