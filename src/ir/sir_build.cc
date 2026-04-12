@@ -4288,14 +4288,16 @@ private:
         bool is_sign = (name == "signed" || name == "sail_signed");
         ValueId v = lower_expr(e->children[0]);
         SType vt = value_ty_for(v);
-        // Always emit an explicit extension from bits → int so the
-        // lowerer can widen to i128 for arithmetic. For 64-bit
-        // unsigned, this is critical: the ZExt to FInt(64) produces
-        // an i128 value in the lowerer (via the wider-value check),
-        // ensuring values >= 2^63 stay positive.
-        if (vt.k == SKind::FBits)
+        // Convert bits(N) → int. The FInt width must be large enough
+        // to represent all possible values:
+        //   unsigned(bits(N)): range [0, 2^N-1], needs N+1 bits
+        //   signed(bits(N)):   range [-2^(N-1), 2^(N-1)-1], needs N bits
+        if (vt.k == SKind::FBits) {
+          u32 needed = is_sign ? vt.width : vt.width + 1;
+          u32 int_w = needed <= 64 ? 64 : 128;
           return emit_op(is_sign ? IKind::SExt : IKind::ZExt,
-                         st(SKind::FInt, 64), {v});
+                         st(SKind::FInt, int_w), {v});
+        }
         return v;
       }
       if ((name == "zero_extend" || name == "sail_zero_extend" ||
