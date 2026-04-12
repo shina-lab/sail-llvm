@@ -2651,9 +2651,9 @@ private:
       u32 w = tw ? tw : 64;
       return emit_const_int(0, w);
     }
-    if (tw == 0 || sw == tw)
+    if (tw == 0 || (sw == tw && src.k == target.k))
       return v;
-    return emit_op(tw > sw ? IKind::ZExt : IKind::Trunc, target, {v});
+    return emit_op(tw >= sw ? IKind::ZExt : IKind::Trunc, target, {v});
   }
 
   // Emit an entry-block alloca for a value of type `ty`. Returns the
