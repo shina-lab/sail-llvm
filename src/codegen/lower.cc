@@ -701,10 +701,36 @@ private:
   // Load both args of a binary integer SInstr, coerced to a shared
   // IntegerType `ity`. Shared by the binop and icmp dispatch arms in
   // emit_instr — every arithmetic / comparison opcode needs the same
-  // (val_for + coerce_to) pair on its two operands.
+  // pair on its two operands.
+  //
+  // For FInt operands (Sail mathematical integers), widening uses SExt
+  // to preserve the value in two's complement. For FBits operands
+  // (bitvectors), widening uses ZExt to preserve the bit pattern.
   std::pair<llvm::Value *, llvm::Value *>
   load_int_binop_args(llvm::IRBuilder<> &b, const SInstr &i, llvm::Type *ity) {
-    return {val_at(b, i.args[0], ity), val_at(b, i.args[1], ity)};
+    auto load_arg = [&](ValueId vid) -> llvm::Value * {
+      llvm::Value *v = val_for(vid, ity);
+      if (!v)
+        return zero_or_undef(ity);
+      llvm::Type *have = v->getType();
+      if (have == ity)
+        return v;
+      if (have->isIntegerTy() && ity->isIntegerTy()) {
+        unsigned hw = have->getIntegerBitWidth();
+        unsigned ww = ity->getIntegerBitWidth();
+        if (hw == ww)
+          return b.CreateBitCast(v, ity);
+        if (hw > ww)
+          return b.CreateTrunc(v, ity);
+        // Widening: SExt for int (value preservation), ZExt for bits.
+        SType st = sty_for(vid);
+        if (st.k == SKind::FInt)
+          return b.CreateSExt(v, ity);
+        return b.CreateZExt(v, ity);
+      }
+      return coerce_to(b, v, ity);
+    };
+    return {load_arg(i.args[0]), load_arg(i.args[1])};
   }
 
   // Coerce v to type want by inserting zext/trunc/bitcast/null as needed.

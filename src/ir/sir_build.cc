@@ -2569,9 +2569,36 @@ private:
     emit_void(IKind::Ret, cur_->return_ty, {err});
   }
 
+  // Widen the representation of a Sail `int` value. Sail's int is a
+  // mathematical integer with no width; our compiler stores it in i64
+  // or i128. When two int values have different representation widths,
+  // this widens the narrower one via SExt (preserving the mathematical
+  // value in two's complement). Not a type conversion — just a
+  // representation change within the same Sail type.
+  // Reconcile the representation width of a Sail `int` value.
+  // Sail's int is a mathematical integer with no width; our compiler
+  // stores it in i64 or i128. When two int values have different
+  // representation widths, the narrower one is widened via SExt
+  // (preserving the mathematical value in two's complement).
+  // Narrowing (truncation) is never done — the wider representation
+  // is always kept, since int has no fixed width.
+  ValueId widen_int(ValueId v, SType target) {
+    if (v == kInvalidValue)
+      return emit_const_int(0, target.width ? target.width : 64);
+    SType src = value_ty_for(v);
+    u32 sw = src.width ? src.width : 64;
+    u32 tw = target.width ? target.width : 64;
+    if (sw >= tw)
+      return v; // Already wide enough — never truncate int.
+    return emit_op(IKind::SExt, target, {v});
+  }
+
   // Coerce a value to the given target SIR type by inserting zext /
-  // sext / trunc instructions as needed. Used by operator lowering to
-  // make mixed-width operands match.
+  // sext / trunc instructions as needed.
+  //
+  // For FInt → FInt width changes (int representation reconciliation),
+  // uses SExt to preserve the mathematical value. For FBits widening,
+  // uses ZExt to preserve the bit pattern.
   ValueId coerce(ValueId v, SType target) {
     auto width_of = [](SType s) -> u32 {
       switch (s.k) {
@@ -2585,25 +2612,12 @@ private:
       }
     };
     u32 tw = width_of(target);
-    // If the source value is missing or its SIR type doesn't fit a
-    // numeric LLVM type (Unit, Tuple, Str, ...), produce a fresh zero
-    // of the target type. This keeps coerce safe to call from any
-    // operand site and avoids IR with `void` operands or `undef`
-    // references when sema couldn't infer a useful type for the
-    // upstream expression.
     if (v == kInvalidValue) {
       u32 w = tw ? tw : 64;
       return emit_const_int(0, w);
     }
     SType src = value_ty_for(v);
-    // Tuple → Tuple of same arity: do an element-wise coerce
-    // through extract / coerce / rebuild. Necessary for the
-    // alu_compute pattern where the body computes
-    // \`{i64-add-result, true}\` but the function's declared
-    // return is \`{bits('os), bool}\` resolved to {i8, i1}; without
-    // the per-element conversion the wider tuple gets stored
-    // into the narrower alloca with a type mismatch and the
-    // downstream load reads garbage.
+    // Tuple → Tuple of same arity: element-wise coerce.
     if (src.k == SKind::Tuple && target.k == SKind::Tuple &&
         src.n_elems == target.n_elems && src.n_elems > 0) {
       bool all_same =
@@ -2621,21 +2635,13 @@ private:
       }
       return emit_op(IKind::MakeTuple, target, std::move(coerced_elems));
     }
-    // Non-numeric source/target (Str, Tuple, Vector) — pass through if
-    // the kinds match. Otherwise we can't represent the conversion at
-    // SIR level, so fall back to a zero placeholder.
+    // Non-numeric types: pass through if kinds match.
     if (src.k == target.k && (src.k == SKind::Str || src.k == SKind::Tuple ||
                               src.k == SKind::Vector || src.k == SKind::Unit ||
                               src.k == SKind::Union || src.k == SKind::List)) {
       return v;
     }
-    // Pointer-shaped values (Str, List) ↔ FInt(64): pass the value
-    // through unchanged at the SIR level. The codegen layer's
-    // coerce_to handles the actual ptrtoint / inttoptr at the LLVM
-    // level when the value flows into a slot of the wrong LLVM type.
-    // Without this, list cells that hold strings (or any pointer)
-    // get the source value zeroed when sail_list_cons coerces the
-    // head to FInt(64), and downstream list_head + use returns garbage.
+    // Pointer-shaped ↔ FInt(64): pass through (codegen handles ptrtoint).
     bool src_ptr = (src.k == SKind::Str || src.k == SKind::List);
     bool target_ptr = (target.k == SKind::Str || target.k == SKind::List);
     bool target_i64 =
@@ -2653,6 +2659,10 @@ private:
     }
     if (tw == 0 || (sw == tw && src.k == target.k))
       return v;
+    // FInt width change: use SExt to preserve mathematical value.
+    // FBits and cross-kind: use ZExt.
+    if (src.k == SKind::FInt && target.k == SKind::FInt)
+      return widen_int(v, target);
     return emit_op(tw >= sw ? IKind::ZExt : IKind::Trunc, target, {v});
   }
 
