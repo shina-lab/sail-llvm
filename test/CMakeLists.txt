@@ -47,7 +47,7 @@ file(GLOB _e2e_sail
      CONFIGURE_DEPENDS
      RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/e2e
      ${CMAKE_CURRENT_SOURCE_DIR}/e2e/*.sail)
-list(REMOVE_ITEM _e2e_sail struct_call.sail)
+list(REMOVE_ITEM _e2e_sail struct_call.sail extern_option_bits64.sail)
 list(SORT _e2e_sail)
 foreach(_src IN LISTS _e2e_sail)
   get_filename_component(_name ${_src} NAME_WE)
@@ -218,3 +218,13 @@ add_class_api_test(bank)
 add_class_api_test(register_option)
 add_class_api_test(multi_arity_union)
 
+add_test(NAME class_api_extern_option_bits64
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/extern_option_bits64.sail
+    -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/class_api/extern_option_bits64
+    -DRT_INCLUDE=${CMAKE_CURRENT_SOURCE_DIR}/../runtime/sail_llvm_rt/include
+    -DRT_LIB=$<TARGET_FILE:sail_llvm_rt>
+    -DCLASS_NAME=Model_extern_option_bits64
+    -DNAMESPACE=sail_test::extern_option_bits64
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_class_api_extern_option_e2e.cmake)

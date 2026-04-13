@@ -1228,7 +1228,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
           os << "  " << native_ret << " __ret = {};\n";
           os << "  __ret.kind = __rop_buf.kind;\n";
           os << "  memcpy(&__ret.variants, "
-                "((char*)&__rop_buf) + sizeof(int64_t), "
+                "((char*)&__rop_buf) + offsetof(" << native_ret << ", variants), "
                 "sizeof(__ret.variants));\n";
           if (use_sret)
             os << "  *__sret = __ret;\n";
