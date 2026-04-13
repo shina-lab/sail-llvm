@@ -806,7 +806,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     std::string param_list;
     render_param_list(fn.param_tys, state_qual, &param_list, &mod, &interner,
                       &anon_tuples);
-    bool sret = (fn.return_ty.k == SKind::Tuple && fn.return_ty.n_elems > 2);
+    bool sret = (fn.return_ty.k == SKind::Tuple && fn.return_ty.n_elems > 2) ||
+                 fn.return_ty.k == SKind::Union;
     if (sret) {
       std::string sret_param = ret_cpp + " *__sret";
       if (!param_list.empty())
@@ -903,7 +904,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         }
       }
     }
-    bool sret = (ret.k == SKind::Tuple && ret.n_elems > 2);
+    bool sret = (ret.k == SKind::Tuple && ret.n_elems > 2) ||
+                 ret.k == SKind::Union;
     std::string zname = zencode(name);
     std::string call_args;
     if (sret)
@@ -1145,8 +1147,18 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       std::string method = zencode(ue.raw_name);
       bool has_rop = ocaml_sail_needs_out_ptr(ret_kind);
 
-      os << "__attribute__((weak)) " << native_ret << " " << fwd << "(" << native_params
-         << ") {\n";
+      // Union returns are > 16 bytes ({i64, i128}), so LLVM uses
+      // sret (hidden first pointer). Emit the trampoline with
+      // matching sret signature so the calling conventions agree.
+      bool use_sret = (ue.ret.k == SKind::Union) ||
+                      (ue.ret.k == SKind::Tuple && ue.ret.n_elems > 2);
+      if (use_sret) {
+        os << "__attribute__((weak)) void " << fwd << "("
+           << native_ret << " *__sret, " << native_params << ") {\n";
+      } else {
+        os << "__attribute__((weak)) " << native_ret << " " << fwd << "("
+           << native_params << ") {\n";
+      }
       os << "  auto *self = reinterpret_cast<" << class_ptr << ">(state);\n";
 
       std::string method_args;
@@ -1218,7 +1230,10 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
           os << "  memcpy(&__ret.variants, "
                 "((char*)&__rop_buf) + sizeof(int64_t), "
                 "sizeof(__ret.variants));\n";
-          os << "  return __ret;\n";
+          if (use_sret)
+            os << "  *__sret = __ret;\n";
+          else
+            os << "  return __ret;\n";
         }
       } else if (native_ret == "unit") {
         os << "  return UNIT;\n";

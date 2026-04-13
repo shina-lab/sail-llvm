@@ -970,6 +970,11 @@ private:
       return true;
     if (ret_ty.k == SKind::LBits)
       return true;
+    // Union storage is {i64 tag, i128 payload} = 24 bytes, which
+    // exceeds the 16-byte register-return limit on x86-64. Without
+    // sret the caller and callee disagree on the return convention.
+    if (ret_ty.k == SKind::Union)
+      return true;
     return false;
   }
 
