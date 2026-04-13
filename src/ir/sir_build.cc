@@ -1398,8 +1398,15 @@ private:
                          (aty.k == SKind::FBits || aty.k == SKind::FInt);
     if (!both_int_like && pty.k != aty.k)
       return false;
+    // Internal integer widths are a compiler artifact, not a source-
+    // level overload distinction. Sail integer-ish params like
+    // `range(0, 15)` can lower to i128 while helpers like `unsigned`
+    // still produce i64; rejecting that width mismatch sends x86's
+    // `v(os, reg)` through the wrong overload alternative and turns
+    // setter-style assignments into getter-shaped calls.
+    bool both_fint = pty.k == SKind::FInt && aty.k == SKind::FInt;
     bool src_bits_polymorphic = pt->kind == TypeKind::Bits && pt->width == 0;
-    if (!src_bits_polymorphic && both_int_like && pty.width != 0 &&
+    if (!both_fint && !src_bits_polymorphic && both_int_like && pty.width != 0 &&
         aty.width != 0 && pty.width != aty.width) {
       return false;
     }
@@ -5001,7 +5008,6 @@ private:
           }
           const_args.push_back({ci, cv});
         }
-
         // If the callee's val spec has a polymorphic-width return
         // (bits with a non-trivial width_nexp), evaluate the
         // width_nexp using bindings derived from constant-int call
@@ -5898,7 +5904,17 @@ private:
           ValueId av = lower_expr(lhs->children[ci]);
           lhs_arg_tys.push_back(value_ty_for(av));
         }
-        Symbol callee_name{resolve_overload(lhs->name.id, lhs_arg_tys,
+        // Some typed LHS calls already carry a resolved getter alt
+        // symbol (e.g. `read_gpr`) instead of the overload-set name
+        // (`v`). Setter selection only works from the overload root,
+        // so map getter/setter alts back to their set before picking
+        // the unit-returning setter alternative.
+        u32 setter_root_id = lhs->name.id;
+        if (auto it = prog_.overload_set_of_alt.find(setter_root_id);
+            it != prog_.overload_set_of_alt.end()) {
+          setter_root_id = it->second;
+        }
+        Symbol callee_name{resolve_overload(setter_root_id, lhs_arg_tys,
                                             /*extra_arity=*/1,
                                             /*require_unit_return=*/true)};
         // Synthesize a new Expr* for the setter call. The Expr
