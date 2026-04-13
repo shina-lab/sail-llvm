@@ -1807,6 +1807,11 @@ private:
           auto it = int_var_set_.find(nm);
           if (it != int_var_set_.end() && it->second.size() > 1)
             it->second = {val};
+          // Also bind the typevar form ('x) so bits('x) type
+          // annotations resolve to the concrete width.
+          typevar_bindings_[nm] = val;
+          std::string tv = "'" + std::string(interner_.str(Symbol{nm}));
+          typevar_bindings_[interner_.intern(tv).id] = val;
         }
       }
     }
@@ -3708,6 +3713,7 @@ private:
             locals_[binding_name_id] = const_v;
             int_var_set_[binding_name_id] = {vals[k]};
             local_const_int_[binding_name_id] = vals[k];
+            typevar_bindings_[binding_name_id] = vals[k];
             // Also bind the bare-name alias for an apostrophe-spelled
             // pattern (`let 'os = ...` is referenced as both `os` and
             // `'os`).
@@ -3715,12 +3721,26 @@ private:
               locals_[alias_name_id] = const_v;
               int_var_set_[alias_name_id] = {vals[k]};
               local_const_int_[alias_name_id] = vals[k];
+              typevar_bindings_[alias_name_id] = vals[k];
+            }
+            // Bind the typevar form ('x) so that bits('x) type
+            // annotations in the body resolve to the concrete width.
+            {
+              std::string tv = "'" + std::string(interner_.str(Symbol{binding_name_id}));
+              u32 tv_id = interner_.intern(tv).id;
+              typevar_bindings_[tv_id] = vals[k];
             }
           } else {
             // Replica is keyed on an existing in-set var: narrow
             // its set to the chosen value for this branch.
             int_var_set_[dispatch_var_id] = {vals[k]};
             locals_[dispatch_var_id] = const_v;
+            typevar_bindings_[dispatch_var_id] = vals[k];
+            {
+              std::string tv = "'" + std::string(interner_.str(Symbol{dispatch_var_id}));
+              u32 tv_id = interner_.intern(tv).id;
+              typevar_bindings_[tv_id] = vals[k];
+            }
           }
           // Lower the rest of the block. The replicated block's
           // *last* child is the value position — capture its result
