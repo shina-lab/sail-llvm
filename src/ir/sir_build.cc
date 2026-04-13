@@ -4936,7 +4936,7 @@ private:
           u32 implicit_off =
               e->n_children < source_n ? sig_leading_implicit_count(fn_tn) : 0;
           // First pass: collect typevar bindings from constant-int
-          // args matched against IntLit/Atom/Range/Implicit source
+          // args matched against IntLit/Atom/Range/Implicit/int('n) source
           // params. An arg qualifies if it is an IntLit, or a Var
           // whose value is known at compile time (local_const_int_ /
           // single-value int_var_set_).
@@ -4949,13 +4949,20 @@ private:
             i64 arg_val;
             if (!eval_const_int_expr(arg_e, &arg_val))
               continue;
-            if ((pt->kind == TypeNodeKind::IntLit ||
-                 pt->kind == TypeNodeKind::Atom ||
-                 pt->kind == TypeNodeKind::Range ||
-                 pt->kind == TypeNodeKind::Implicit) &&
-                pt->width_nexp && pt->width_nexp->kind == NExpKind::Var &&
-                pt->width_nexp->name.valid()) {
-              tv[pt->width_nexp->name.id] = arg_val;
+            const NExp *param_nexp = nullptr;
+            if (pt->kind == TypeNodeKind::IntLit ||
+                pt->kind == TypeNodeKind::Atom ||
+                pt->kind == TypeNodeKind::Range ||
+                pt->kind == TypeNodeKind::Implicit) {
+              param_nexp = pt->width_nexp;
+            } else if (pt->kind == TypeNodeKind::App && pt->name.valid() &&
+                       interner_.str(pt->name) == "int" &&
+                       pt->n_children > 0 && pt->children[0]) {
+              param_nexp = pt->children[0]->width_nexp;
+            }
+            if (param_nexp && param_nexp->kind == NExpKind::Var &&
+                param_nexp->name.valid()) {
+              tv[param_nexp->name.id] = arg_val;
             }
           }
           // If the call passes the implicit explicitly (more args
@@ -5142,12 +5149,21 @@ private:
               // paired with a numeric-typevar param shape —
               // `int('n)` / `atom('n)` / `range('n)` / `implicit('n)`.
               if (arg_e &&
-                  (pt->kind == TypeNodeKind::IntLit ||
-                   pt->kind == TypeNodeKind::Atom ||
-                   pt->kind == TypeNodeKind::Range ||
-                   pt->kind == TypeNodeKind::Implicit) &&
-                  pt->width_nexp && pt->width_nexp->kind == NExpKind::Var &&
-                  pt->width_nexp->name.valid()) {
+                  ((pt->kind == TypeNodeKind::IntLit ||
+                    pt->kind == TypeNodeKind::Atom ||
+                    pt->kind == TypeNodeKind::Range ||
+                    pt->kind == TypeNodeKind::Implicit) ||
+                   (pt->kind == TypeNodeKind::App && pt->name.valid() &&
+                    interner_.str(pt->name) == "int" && pt->n_children > 0 &&
+                    pt->children[0]))) {
+                const NExp *param_nexp = nullptr;
+                if (pt->kind == TypeNodeKind::App)
+                  param_nexp = pt->children[0]->width_nexp;
+                else
+                  param_nexp = pt->width_nexp;
+                if (!(param_nexp && param_nexp->kind == NExpKind::Var &&
+                      param_nexp->name.valid()))
+                  continue;
                 i64 const_val = 0;
                 bool is_const = false;
                 if (arg_e->kind == ExprKind::IntLit) {
@@ -5172,7 +5188,7 @@ private:
                   }
                 }
                 if (is_const) {
-                  typevar_bindings_[pt->width_nexp->name.id] = const_val;
+                  typevar_bindings_[param_nexp->name.id] = const_val;
                   any_bound = true;
                 }
               }
