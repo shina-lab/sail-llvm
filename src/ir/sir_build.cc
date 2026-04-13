@@ -4564,6 +4564,7 @@ private:
         std::vector<SType> arg_tys;
         arg_tys.reserve(e->n_children);
         for (u32 ci = 0; ci < e->n_children; ci++) {
+          ExpectedTyGuard _e(this, st(SKind::Unit));
           ValueId av = lower_expr(e->children[ci]);
           arg_tys.push_back(value_ty_for(av));
         }
@@ -5211,6 +5212,16 @@ private:
                         si->second.size() == 1) {
                       const_val = si->second[0];
                       is_const = true;
+                    }
+                  }
+                  if (!is_const) {
+                    std::string_view raw = interner_.str(arg_e->name);
+                    if (!raw.empty() && raw[0] == '\'') {
+                      auto it = saved.find(arg_e->name.id);
+                      if (it != saved.end()) {
+                        const_val = it->second;
+                        is_const = true;
+                      }
                     }
                   }
                 }
