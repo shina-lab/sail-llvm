@@ -4790,14 +4790,19 @@ private:
           u32 source_n = sig_param_count(fn_tn);
           u32 implicit_off =
               e->n_children < source_n ? sig_leading_implicit_count(fn_tn) : 0;
-          // First pass: collect typevar bindings from literal-int
+          // First pass: collect typevar bindings from constant-int
           // args matched against IntLit/Atom/Range/Implicit source
-          // params.
+          // params. An arg qualifies if it is an IntLit, or a Var
+          // whose value is known at compile time (local_const_int_ /
+          // single-value int_var_set_).
           std::unordered_map<u32, i64> tv;
           for (u32 i = 0; i < e->n_children; i++) {
             const TypeNode *pt = sig_pi(i + implicit_off);
             Expr *arg_e = e->children[i];
-            if (!pt || !arg_e || arg_e->kind != ExprKind::IntLit)
+            if (!pt || !arg_e)
+              continue;
+            i64 arg_val;
+            if (!eval_const_int_expr(arg_e, &arg_val))
               continue;
             if ((pt->kind == TypeNodeKind::IntLit ||
                  pt->kind == TypeNodeKind::Atom ||
@@ -4805,7 +4810,7 @@ private:
                  pt->kind == TypeNodeKind::Implicit) &&
                 pt->width_nexp && pt->width_nexp->kind == NExpKind::Var &&
                 pt->width_nexp->name.valid()) {
-              tv[pt->width_nexp->name.id] = arg_e->int_val;
+              tv[pt->width_nexp->name.id] = arg_val;
             }
           }
           // If the call passes the implicit explicitly (more args
