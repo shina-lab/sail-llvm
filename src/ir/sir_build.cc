@@ -585,6 +585,40 @@ private:
     if (tn->kind == TypeNodeKind::Int || tn->kind == TypeNodeKind::Atom ||
         tn->kind == TypeNodeKind::Range || tn->kind == TypeNodeKind::IntLit)
       return st(SKind::FInt, kSailIntWidth);
+    if (tn->kind == TypeNodeKind::Named && tn->name.valid()) {
+      if (const StructInfo *si = struct_info(tn->name.id))
+        return lower_struct_info_to_tuple(*si, tn->name.id);
+      if (prog_.unions.contains(tn->name.id))
+        return out_->make_union_ty(tn->name.id);
+      auto ait = prog_.type_aliases.find(tn->name.id);
+      if (ait != prog_.type_aliases.end() && ait->second)
+        return sty_from_typenode_or_unit(ait->second);
+    }
+    if (tn->kind == TypeNodeKind::App && tn->name.valid()) {
+      if (const StructInfo *si = struct_info(tn->name.id)) {
+        std::vector<SType> elems;
+        elems.reserve(si->field_types.size());
+        i64 app_width = 0;
+        if (tn->n_children > 0 && tn->children[0] &&
+            tn->children[0]->width_nexp) {
+          (void)eval_nexp(tn->children[0]->width_nexp, &app_width);
+        }
+        for (const Type *ft : si->field_types) {
+          SType et = lower_type_into(out_, ft);
+          if (app_width > 0 && et.k == SKind::FBits && et.width == 64)
+            et.width = u32(app_width);
+          elems.push_back(et);
+        }
+        SType tt = out_->make_tuple_ty(elems);
+        tt.struct_name_id = tn->name.id;
+        return tt;
+      }
+      if (prog_.unions.contains(tn->name.id))
+        return out_->make_union_ty(tn->name.id);
+      auto ait = prog_.type_aliases.find(tn->name.id);
+      if (ait != prog_.type_aliases.end() && ait->second)
+        return sty_from_typenode_or_unit(ait->second);
+    }
     return st(SKind::Unit);
   }
 
@@ -1083,6 +1117,15 @@ private:
   bool linearize(Expr *e, LinearInt *out) {
     if (!e)
       return false;
+    // First collapse any fully constant subexpression. This keeps
+    // forms like `'vl / 'n` usable inside larger linear expressions
+    // such as `(lo + ('vl / 'n) - 1) - lo`, which is the shape used
+    // by runtime-width slice assignments in writemask loops.
+    i64 folded = 0;
+    if (eval_const_int_expr(e, &folded)) {
+      out->constant = folded;
+      return true;
+    }
     if (e->kind == ExprKind::IntLit) {
       out->constant = e->int_val;
       return true;
@@ -2125,6 +2168,37 @@ private:
       for (u32 i = 0, n = std::min(tn->n_children, sty.n_elems); i < n; i++) {
         bind_typevars(tn->children[i], sty.elems[i]);
       }
+    }
+    if ((tn->kind == TypeNodeKind::Named || tn->kind == TypeNodeKind::App) &&
+        sty.k == SKind::Tuple && sty.struct_name_id != 0 &&
+        tn->name.valid() && tn->name.id == sty.struct_name_id) {
+      auto bind_app_child = [&](const TypeNode *arg) {
+        if (!arg)
+          return;
+        u32 tv_id = 0;
+        if (arg->kind == TypeNodeKind::Var && arg->name.valid()) {
+          tv_id = arg->name.id;
+        } else if ((arg->kind == TypeNodeKind::Implicit ||
+                    arg->kind == TypeNodeKind::IntLit ||
+                    arg->kind == TypeNodeKind::Atom ||
+                    arg->kind == TypeNodeKind::Range) &&
+                   arg->width_nexp && arg->width_nexp->kind == NExpKind::Var &&
+                   arg->width_nexp->name.valid()) {
+          tv_id = arg->width_nexp->name.id;
+        }
+        if (tv_id == 0 || typevar_bindings_.contains(tv_id))
+          return;
+        for (u32 i = 0; i < sty.n_elems; i++) {
+          const SType &field = sty.elems[i];
+          if ((field.k == SKind::FBits || field.k == SKind::Vector) &&
+              field.width > 0) {
+            typevar_bindings_[tv_id] = i64(field.width);
+            break;
+          }
+        }
+      };
+      for (u32 i = 0; i < tn->n_children; i++)
+        bind_app_child(tn->children[i]);
     }
     if (tn->kind == TypeNodeKind::Vector && sty.k == SKind::Vector) {
       // The vector's length nexp could itself be a typevar.
@@ -4385,6 +4459,13 @@ private:
             target_w = u32(cv);
         }
         if (target_w == 0) {
+          if (!expected_ty_stack_.empty()) {
+            const SType &exp = expected_ty_stack_.back();
+            if (exp.k == SKind::FBits && exp.width > 0)
+              target_w = exp.width;
+          }
+        }
+        if (target_w == 0) {
           SType tt = sema_ty(e);
           if (tt.k == SKind::FBits)
             target_w = tt.width;
@@ -5506,41 +5587,12 @@ private:
         case TypeNodeKind::Bool:
           annotated_ty = st(SKind::Bool);
           break;
-        case TypeNodeKind::Named: {
-          // Struct / union annotation. Pulling the lowered SIR type
-          // lets a StructLit on the rhs see the right expected type
-          // and pick the right field set, instead of inheriting the
-          // outer expression's expected type and silently filling
-          // the wrong fields. Done inline (no general helper needed)
-          // because the only forms we care about here are direct
-          // struct/union name references.
-          if (let_ty->name.valid()) {
-            if (const StructInfo *si = struct_info(let_ty->name.id)) {
-              annotated_ty = lower_struct_info_to_tuple(*si, let_ty->name.id);
-            } else if (prog_.unions.contains(let_ty->name.id)) {
-              annotated_ty = out_->make_union_ty(let_ty->name.id);
-            } else {
-              // Type alias: chase prog_.type_aliases. Used by
-              // sail-x86's `type qword = bits(64)` etc. so a let
-              // annotation `let x : qword = ...` correctly pushes
-              // bits(64) as the expected type and the rhs's
-              // implicit-width call (e.g. `to_bits_truncate(p)`)
-              // gets bound to 64.
-              auto ait = prog_.type_aliases.find(let_ty->name.id);
-              if (ait != prog_.type_aliases.end() && ait->second) {
-                const TypeNode *t = ait->second;
-                if (t->kind == TypeNodeKind::Bits) {
-                  u32 w = t->bits_width;
-                  if (w == 0 && t->width_nexp) {
-                    int64_t v = 0;
-                    if (eval_nexp(t->width_nexp, &v) && v > 0 && v <= 4096)
-                      w = u32(v);
-                  }
-                  annotated_ty = st(SKind::FBits, u32(w ? w : 64));
-                }
-              }
-            }
-          }
+        case TypeNodeKind::Named:
+        case TypeNodeKind::App: {
+          // Struct / union / alias annotation. Push the lowered SIR
+          // type so rhs literals see the applied width, e.g. `let wm :
+          // Mask(4) = struct {...}`.
+          annotated_ty = sty_from_typenode_or_unit(let_ty);
           break;
         }
         default:
@@ -5680,6 +5732,8 @@ private:
     case ExprKind::Assign: {
       // LHS is e->body (set by parser); RHS is e->value.
       Expr *lhs = e->body;
+      SType lhs_expected = refine_with_expected(sema_ty(lhs));
+      ExpectedTyGuard _e(this, lhs_expected);
       ValueId rhs = lower_expr(e->value);
       if (lhs && lhs->kind == ExprKind::Var) {
         auto mit = mutables_.find(lhs->name.id);

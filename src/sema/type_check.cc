@@ -77,6 +77,24 @@ Type *resolve_struct_or_union(u32 name_id, Arena &a,
   return nullptr;
 }
 
+Type *clone_type_with_bits_width(Type *src, Arena &a, i64 bits_width) {
+  if (!src)
+    return make_simple(a, TypeKind::Unknown);
+  Type *t = a.make<Type>(*src);
+  if (src->kind == TypeKind::Bits && src->width == 0 && bits_width > 0) {
+    t->width = bits_width;
+  }
+  if (src->n_children != 0 && src->children) {
+    Type **kids = a.make_array<Type *>(src->n_children);
+    for (u32 i = 0; i < src->n_children; i++)
+      kids[i] = clone_type_with_bits_width(src->children[i], a, bits_width);
+    t->children = kids;
+  }
+  if (src->result)
+    t->result = clone_type_with_bits_width(src->result, a, bits_width);
+  return t;
+}
+
 Type *lower_type_node(const TypeNode *tn, Arena &a,
                       const ElaboratedProgram *prog = nullptr);
 
@@ -192,6 +210,26 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
         // parameters which we don't substitute, but the base name
         // (e.g. `result`) will resolve correctly.
         return lower_type_node(ait->second, a, prog);
+      }
+      auto sit = prog->structs.find(tn->name.id);
+      if (sit != prog->structs.end()) {
+        i64 app_width = 0;
+        if (tn->n_children > 0 && tn->children[0]) {
+          const TypeNode *arg = tn->children[0];
+          if (arg->kind == TypeNodeKind::IntLit && arg->width_nexp &&
+              arg->width_nexp->kind == NExpKind::Const) {
+            app_width = arg->width_nexp->int_val;
+          }
+        }
+        Type *t = make_simple(a, TypeKind::Tuple);
+        t->n_children = u32(sit->second.field_types.size());
+        Type **kids = a.make_array<Type *>(t->n_children);
+        for (u32 i = 0; i < t->n_children; i++)
+          kids[i] = clone_type_with_bits_width(sit->second.field_types[i], a,
+                                               app_width);
+        t->children = kids;
+        t->struct_name_id = tn->name.id;
+        return t;
       }
       if (Type *t = resolve_struct_or_union(tn->name.id, a, prog)) {
         return t;
