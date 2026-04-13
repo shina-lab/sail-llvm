@@ -1816,7 +1816,8 @@ private:
             pt->kind == TypeNodeKind::Atom ||
             pt->kind == TypeNodeKind::Range) {
           param_nexp = pt->width_nexp;
-        } else if (pt->kind == TypeNodeKind::App &&
+        } else if (pt->kind == TypeNodeKind::App && pt->name.valid() &&
+                   interner_.str(pt->name) == "int" &&
                    pt->n_children > 0 && pt->children[0]) {
           param_nexp = pt->children[0]->width_nexp;
         }
@@ -5075,7 +5076,8 @@ private:
           if (arg_e->kind == ExprKind::IntLit) {
             cv = arg_e->int_val;
           } else if (arg_e->kind == ExprKind::Var &&
-                     arg_e->name.valid()) {
+                     arg_e->name.valid() && ci < arg_tys.size() &&
+                     arg_tys[ci].k == SKind::FInt) {
             auto li = local_const_int_.find(arg_e->name.id);
             if (li != local_const_int_.end())
               cv = li->second;
