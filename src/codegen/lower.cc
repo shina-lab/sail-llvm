@@ -961,12 +961,17 @@ private:
   // pow2, ...) are not. Lazy callees default to state-taking — they
   // are by definition Sail callees that just weren't pre-declared,
   // since every C extern goes through declare_externs.
-  // A struct return needs sret when it has more than 2 elements,
-  // because LLVM's first-class aggregate return convention disagrees
-  // with the C calling convention for >2-element structs on most
-  // targets.
-  bool needs_sret(SType ret_ty) {
+  // C / C++ ABI crossings need sret for the aggregate shapes whose
+  // OCaml-Sail wrapper surface is out-pointer based. Sail-defined
+  // functions can keep LLVM's native aggregate returns because both
+  // caller and callee are generated in the same module.
+  bool needs_sret(SType ret_ty, bool c_abi_boundary) {
     if (ret_ty.k == SKind::Tuple && ret_ty.n_elems > 2)
+      return true;
+    if (c_abi_boundary && ret_ty.k == SKind::Tuple &&
+        ret_ty.struct_name_id != 0)
+      return true;
+    if (c_abi_boundary && ret_ty.k == SKind::Union)
       return true;
     if (ret_ty.k == SKind::LBits)
       return true;
@@ -980,12 +985,12 @@ private:
 
   llvm::Function *declare_fn(const std::string &name,
                              const std::vector<SType> &param_tys, SType ret_ty,
-                             bool with_state) {
+                             bool with_state, bool c_abi_boundary = false) {
     auto it = fn_table_.find(name);
     if (it != fn_table_.end())
       return it->second;
 
-    bool use_sret = needs_sret(ret_ty);
+    bool use_sret = needs_sret(ret_ty, c_abi_boundary);
 
     std::vector<llvm::Type *> params;
     params.reserve(param_tys.size() + (with_state ? 1 : 0) +
@@ -1039,13 +1044,14 @@ private:
     // without us needing a separate "seen" set here.
     for (const auto &e : module_.externs)
       declare_fn(std::string(interner_.str(e.name)), e.params, e.ret,
-                 /*with_state=*/false);
+                 /*with_state=*/false, /*c_abi_boundary=*/true);
   }
 
   void declare_functions() {
     for (const auto &fn : module_.functions) {
       declare_fn(zencode(interner_.str(fn.name)), fn.param_tys,
-                 fn.return_ty, /*with_state=*/true);
+                 fn.return_ty, /*with_state=*/true,
+                 /*c_abi_boundary=*/false);
     }
   }
 
@@ -1112,7 +1118,8 @@ private:
       }
     }
 
-    auto *fn = declare_fn(callee, param_tys, ret_ty, /*with_state=*/true);
+    auto *fn = declare_fn(callee, param_tys, ret_ty, /*with_state=*/true,
+                          /*c_abi_boundary=*/true);
 
     // Only record one entry per extern symbol.
     bool found = false;
