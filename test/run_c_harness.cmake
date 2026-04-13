@@ -12,7 +12,17 @@ if(NOT rc EQUAL 0)
 endif()
 
 execute_process(
-  COMMAND clang -O0 -c ${EXTRA_C} -o ${OUT}.harness.o
+  COMMAND ${CMAKE_COMMAND} -E env EXTRA_C=${EXTRA_C}
+          RT_INCLUDE=${RT_INCLUDE} OUT=${OUT}
+          bash -lc "
+            case \"${EXTRA_C}\" in
+              *.cc|*.cpp|*.cxx)
+                exec clang++ -std=c++23 -O0 -I${RT_INCLUDE} -I$(dirname ${OUT}) -c ${EXTRA_C} -o ${OUT}.harness.o
+                ;;
+              *)
+                exec clang -O0 -c ${EXTRA_C} -o ${OUT}.harness.o
+                ;;
+            esac"
   RESULT_VARIABLE rc
 )
 if(NOT rc EQUAL 0)
@@ -20,7 +30,17 @@ if(NOT rc EQUAL 0)
 endif()
 
 execute_process(
-  COMMAND clang -O0 -o ${OUT} ${OUT}.o ${OUT}.harness.o
+  COMMAND ${CMAKE_COMMAND} -E env EXTRA_C=${EXTRA_C}
+          RT=${RT} OUT=${OUT}
+          bash -lc "
+            case \"${EXTRA_C}\" in
+              *.cc|*.cpp|*.cxx)
+                exec clang++ -std=c++23 -O0 -o ${OUT} ${OUT}.o ${OUT}.harness.o ${RT}
+                ;;
+              *)
+                exec clang -O0 -o ${OUT} ${OUT}.o ${OUT}.harness.o
+                ;;
+            esac"
   RESULT_VARIABLE rc
 )
 if(NOT rc EQUAL 0)

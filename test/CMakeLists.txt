@@ -47,7 +47,7 @@ file(GLOB _e2e_sail
      CONFIGURE_DEPENDS
      RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/e2e
      ${CMAKE_CURRENT_SOURCE_DIR}/e2e/*.sail)
-list(REMOVE_ITEM _e2e_sail struct_call.sail extern_option_bits64.sail)
+list(REMOVE_ITEM _e2e_sail struct_call.sail extern_option_bits64.sail may_throw_alias.sail)
 list(SORT _e2e_sail)
 foreach(_src IN LISTS _e2e_sail)
   get_filename_component(_name ${_src} NAME_WE)
@@ -88,6 +88,7 @@ endforeach()
 # bespoke run_c_harness.cmake runner because it links a C harness instead
 # of comparing stdout against an // EXPECT: block.
 add_e2e_test(struct_call EXTRA_C struct_call.c RUNNER run_c_harness.cmake)
+add_e2e_test(may_throw_alias EXTRA_C may_throw_alias.cpp RUNNER run_c_harness.cmake)
 
 # SIR source-location plumbing test: invokes sailc --dump-sir -v on a
 # small sail file and asserts the output contains source-loc annotations

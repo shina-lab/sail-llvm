@@ -88,6 +88,7 @@ public:
         cache_(std::make_unique<SpecializationCache>(prog, interner, out)) {}
 
   void build() {
+    out_->may_throw_funcs = prog_.may_throw_funcs;
     // Externs the runtime always provides.
     // Runtime builtins. Every name here goes into fn_table_ via
     // declare_externs, preventing lazy_declare_callee from treating
