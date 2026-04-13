@@ -1986,6 +1986,33 @@ private:
     return ty;
   }
 
+  // Assignment RHSes usually want the LHS type as their expected type,
+  // but slice assignments need the slice width rather than the full base
+  // bitvector width. Without that, `r[(lo + 7)..lo] = f(...)` lowers `f`
+  // under `bits(256)` instead of `bits(8)`, which corrupts polymorphic
+  // specialization.
+  SType assign_rhs_expected(Expr *lhs) {
+    if (!lhs)
+      return st(SKind::Unit);
+    if (lhs->kind == ExprKind::Index && lhs->value && lhs->idx_lo) {
+      SType base_ty = sema_ty(lhs->value);
+      if (base_ty.k != SKind::FBits)
+        return refine_with_expected(sema_ty(lhs));
+      i64 hi = 0, lo = 0;
+      if (parse_slice_bounds(lhs->idx_lo, lhs->idx_hi, &hi, &lo) && hi >= lo)
+        return st(SKind::FBits, u32(hi - lo + 1));
+      if (lhs->idx_hi) {
+        i64 width_minus_1 = 0;
+        if (eval_const_diff(lhs->idx_lo, lhs->idx_hi, &width_minus_1) &&
+            width_minus_1 >= 0)
+          return st(SKind::FBits, u32(width_minus_1 + 1));
+      } else {
+        return st(SKind::FBits, 1);
+      }
+    }
+    return refine_with_expected(sema_ty(lhs));
+  }
+
   // Check whether `actual` (the type produced by a branch arm) has
   // more concrete element kinds or widths than `expected` (the sema-
   // inferred result tuple). Returns true when `expected` should be
@@ -5750,7 +5777,7 @@ private:
     case ExprKind::Assign: {
       // LHS is e->body (set by parser); RHS is e->value.
       Expr *lhs = e->body;
-      SType lhs_expected = refine_with_expected(sema_ty(lhs));
+      SType lhs_expected = assign_rhs_expected(lhs);
       ExpectedTyGuard _e(this, lhs_expected);
       ValueId rhs = lower_expr(e->value);
       if (lhs && lhs->kind == ExprKind::Var) {
