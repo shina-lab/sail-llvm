@@ -2016,10 +2016,29 @@ private:
       if (!n->name.valid())
         return false;
       auto it = typevar_bindings_.find(n->name.id);
-      if (it == typevar_bindings_.end())
-        return false;
-      *out = it->second;
-      return true;
+      if (it != typevar_bindings_.end()) {
+        *out = it->second;
+        return true;
+      }
+      // Also check local_const_int_ and int_var_set_ for the bare
+      // name (strip leading '). This handles the case where 'os is
+      // used in a type annotation but the binding is under `os`
+      // (e.g. function parameter from a case-split).
+      std::string_view raw = interner_.str(n->name);
+      if (!raw.empty() && raw[0] == '\'') {
+        Symbol bare = interner_.intern(std::string(raw.substr(1)));
+        auto ci = local_const_int_.find(bare.id);
+        if (ci != local_const_int_.end()) {
+          *out = ci->second;
+          return true;
+        }
+        auto si = int_var_set_.find(bare.id);
+        if (si != int_var_set_.end() && si->second.size() == 1) {
+          *out = si->second[0];
+          return true;
+        }
+      }
+      return false;
     }
     case NExpKind::Add:
     case NExpKind::Sub:
