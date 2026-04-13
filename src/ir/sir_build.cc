@@ -5836,6 +5836,51 @@ private:
         store_var_sink(sink, merged, base_ty);
         return kInvalidValue;
       }
+      // Bitvector slice assignment with a runtime offset but a
+      // compile-time-constant WIDTH: v[(lo + k)..lo] = rhs.
+      // Mirrors the dynamic read-side lowering above by recognizing
+      // slices whose hi-lo difference folds to a literal and
+      // synthesizing:
+      //   mask = (((1 << width) - 1) << lo)
+      //   v = (v & ~mask) | (zext(rhs) << lo)
+      //
+      // This is the shape sail-x86 uses in helpers like
+      // avx_unpcklpd, where `foreach` computes `let lo = i * 128`
+      // and updates `r[(lo + 127)..lo]`.
+      if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
+          lhs->value->kind == ExprKind::Var && lhs->idx_lo &&
+          lhs->idx_hi && lhs->idx_lo->kind != ExprKind::IntLit) {
+        VarSink sink = load_var_sink(lhs->value->name.id);
+        if (!sink.ok)
+          return kInvalidValue;
+        if (sink.ty.k != SKind::FBits)
+          return kInvalidValue;
+        i64 width_minus_1 = 0;
+        if (!eval_const_diff(lhs->idx_lo, lhs->idx_hi, &width_minus_1) ||
+            width_minus_1 < 0 || width_minus_1 >= i64(sink.ty.width))
+          return kInvalidValue;
+        u32 slice_w = u32(width_minus_1) + 1;
+        SType slice_ty = st(SKind::FBits, slice_w);
+        SType base_ty = sink.ty;
+        ValueId base_val = sink.value;
+        ValueId off = lower_expr(lhs->idx_hi);
+        off = coerce(off, base_ty);
+        ValueId rhs_bits = coerce(rhs, slice_ty);
+        ValueId rhs_ext =
+            (base_ty.width > slice_w) ? emit_op(IKind::ZExt, base_ty, {rhs_bits})
+                                      : rhs_bits;
+        ValueId ones = emit_const_bits(-1, slice_w);
+        ValueId ones_ext =
+            (base_ty.width > slice_w) ? emit_op(IKind::ZExt, base_ty, {ones})
+                                      : ones;
+        ValueId mask = emit_op(IKind::Shl, base_ty, {ones_ext, off});
+        ValueId not_mask = emit_op(IKind::Not, base_ty, {mask});
+        ValueId cleared = emit_op(IKind::And, base_ty, {base_val, not_mask});
+        ValueId shifted = emit_op(IKind::Shl, base_ty, {rhs_ext, off});
+        ValueId merged = emit_op(IKind::Or, base_ty, {cleared, shifted});
+        store_var_sink(sink, merged, base_ty);
+        return kInvalidValue;
+      }
       // Bitvector single-bit assignment with runtime index:
       // v[n] = bit where n is a runtime variable.
       // Generates: v = (v & ~(1 << n)) | (zext(bit) << n)
