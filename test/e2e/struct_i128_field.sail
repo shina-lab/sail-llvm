@@ -1,54 +1,89 @@
-// Test: read seg_db from Cache[CS] and use it to determine opsize.
-// This is the exact pattern from the x86 model's opsize function.
+// Test: may-throw load_seg reads GDT, parses descriptor, stores in
+// vector. Then get_cs_db reads back the seg_db field.
+// Both load_seg and read_phys can throw.
 
 default Order dec
 
-struct Entry = {
-  base  : bits(64),
-  limit : bits(32),
-  typ   : bits(4),
-  s     : bits(1),
-  dpl   : int,
-  present : bits(1),
-  db    : bits(1),
-  l     : bits(1),
-  g     : bits(1),
+struct SegDesc = {
+  seg_base    : bits(64),
+  seg_limit   : bits(32),
+  seg_type    : bits(4),
+  seg_s       : bits(1),
+  seg_dpl     : int,
+  seg_present : bits(1),
+  seg_db      : bits(1),
+  seg_l       : bits(1),
+  seg_g       : bits(1),
 }
 
-register Cache : vector(6, Entry)
+register Cache : vector(6, SegDesc)
+register SegReg : vector(6, bits(16))
 
-// Mimic CS = segment index 1, SS = segment index 2
-function get_cs_db() -> bits(1) = Cache[1].db
-
-struct Prefixes = {
-  has_opsize : bool
+union exception = {
+  Fault : int
 }
 
-val opsize : Prefixes -> {16, 32, 64}
-function opsize(pfx) =
+function read_phys(addr : bits(64)) -> bits(32) = {
+  // Simulate: throw on invalid address
+  if unsigned(addr) > 1000 then throw(Fault(0));
+  match unsigned(addr) {
+    8  => 0x0000FFFF,
+    12 => 0x00CF9A00,
+    16 => 0x00000000,
+    20 => 0x00209800,
+    _  => 0x00000000
+  }
+}
+
+function parse_descriptor(lo : bits(32), hi : bits(32)) -> SegDesc =
+  struct {
+    seg_base    = zero_extend(hi[31..24] @ hi[7..0] @ lo[31..16]),
+    seg_limit   = if hi[23] == 0b1 then zero_extend(hi[19..16] @ lo[15..0]) @ 0xFFF
+                  else zero_extend(hi[19..16] @ lo[15..0]),
+    seg_type    = hi[11..8],
+    seg_s       = hi[12],
+    seg_dpl     = unsigned(hi[14..13]),
+    seg_present = hi[15],
+    seg_db      = hi[22],
+    seg_l       = hi[21],
+    seg_g       = hi[23],
+  }
+
+function load_segment_register(idx : int, selector : bits(16)) -> unit = {
+  // Write selector
+  SegReg[idx] = selector;
+  // Read GDT entry
+  let offset = unsigned(selector[15..3]) * 8;
+  let addr : bits(64) = to_bits(64, offset);
+  let lo = read_phys(addr);
+  let hi = read_phys(addr + 4);
+  // Parse and store descriptor
+  Cache[idx] = parse_descriptor(lo, hi);
+}
+
+function get_cs_db() -> bits(1) = Cache[1].seg_db
+
+function opsize(has_prefix : bool) -> {16, 32, 64} =
   if get_cs_db() == 0b1 then {
-    if pfx.has_opsize then 16 else 32
+    if has_prefix then 16 else 32
   } else {
-    if pfx.has_opsize then 32 else 16
+    if has_prefix then 32 else 16
   }
 
 function main() -> unit = {
-  // Set CS cache entry (index 1) with db=1
-  Cache[1] = struct {
-    base = 0x0000000000000000,
-    limit = 0x000FFFFF,
-    typ = 0xA,
-    s = 0b1,
-    dpl = 0,
-    present = 0b1,
-    db = 0b1,
-    l = 0b0,
-    g = 0b1
-  };
-  let pfx = struct { has_opsize = false };
-  let os = opsize(pfx);
-  print_int(os);
+  try {
+    // Load 32-bit CS
+    load_segment_register(1, 0x0008);
+    print_endline(dec_str(opsize(false)));
+
+    // Load 64-bit CS
+    load_segment_register(1, 0x0010);
+    print_endline(dec_str(opsize(false)));
+  } catch {
+    Fault(_) => print_endline("fault")
+  }
 }
 
 // EXPECT:
 // 32
+// 16
