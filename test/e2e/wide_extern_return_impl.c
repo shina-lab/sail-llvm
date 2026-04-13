@@ -13,7 +13,7 @@ struct lbits {
     uint64_t bits[16];
 };
 
-struct lbits ztest_read80(void *state, int64_t arg) {
+struct lbits ztest_read80(void *state, __int128 arg) {
     (void)state;
     // Return a known 80-bit value:
     // Low 64 bits = arg

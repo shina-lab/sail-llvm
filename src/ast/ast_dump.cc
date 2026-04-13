@@ -296,7 +296,7 @@ struct Dumper {
       }
       break;
     case PatKind::IntLit:
-      out += std::format(" {}", p->int_val);
+      out += std::format(" {}", (long long)p->int_val);
       break;
     case PatKind::BoolLit:
       out += p->bool_val ? " true" : " false";
@@ -339,7 +339,7 @@ struct Dumper {
     out += expr_kind_str(e->kind);
     switch (e->kind) {
     case ExprKind::IntLit:
-      out += std::format(" {}", e->int_val);
+      out += std::format(" {}", (long long)e->int_val);
       break;
     case ExprKind::BoolLit:
       out += e->bool_val ? " true" : " false";

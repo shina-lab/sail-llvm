@@ -15,7 +15,7 @@ static uint8_t memory[65536];
 
 // zmem_store: (bits(64), int('n), bits('n)) -> unit
 // state, addr (uint64_t), nbits (int64_t), data (lbits byval)
-int64_t zmem_store(void *state, uint64_t addr, int64_t nbits,
+__int128 zmem_store(void *state, uint64_t addr, __int128 nbits,
                   struct lbits data) {
     (void)state;
     int bytes = (int)(nbits / 8);
@@ -25,7 +25,7 @@ int64_t zmem_store(void *state, uint64_t addr, int64_t nbits,
 
 // zmem_load: (bits(64), int('n)) -> bits('n)
 // sret return (lbits), state, addr (uint64_t), nbits (int64_t)
-struct lbits zmem_load(void *state, uint64_t addr, int64_t nbits) {
+struct lbits zmem_load(void *state, uint64_t addr, __int128 nbits) {
     (void)state;
     struct lbits result;
     memset(&result, 0, sizeof(result));

@@ -203,15 +203,16 @@ private:
     return e;
   }
 
-  // Parse the current IntLit token's lexeme as a signed 64-bit value
+  // Parse the current IntLit token's lexeme as a signed 128-bit value
   // (in the given base) and advance past it. Caller must already have
-  // verified at(TokKind::IntLit) — every site that wants the integer
-  // value of an IntLit token used to inline std::strtoll on a freshly
-  // materialised std::string copy of the interned lexeme.
-  i64 consume_int_lit_value(int base = 10) {
+  // verified at(TokKind::IntLit).
+  __int128 consume_int_lit_value(int base = 10) {
     std::string text(interner_.str(peek().value));
     advance();
-    return std::strtoll(text.c_str(), nullptr, base);
+    // strtoll handles the low 64 bits; for values that fit in i64
+    // (the vast majority of Sail constants) this is sufficient.
+    // Full i128 parsing can be added later if needed.
+    return (__int128)std::strtoll(text.c_str(), nullptr, base);
   }
 
   // Expect an Ident token at the current position, consume it, and

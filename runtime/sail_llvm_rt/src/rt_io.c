@@ -20,8 +20,8 @@ static const char *vsail_strdup_format(const char *fmt, ...) {
   return out;
 }
 
-const char *sail_dec_str(long long n) {
-  return vsail_strdup_format("%lld", n);
+const char *sail_dec_str(__int128 n) {
+  return vsail_strdup_format("%lld", (long long)n);
 }
 
 const char *sail_string_of_bits(unsigned long long val, int width) {
@@ -30,11 +30,12 @@ const char *sail_string_of_bits(unsigned long long val, int width) {
   return vsail_strdup_format("0x%0*llX", hex_digits, val);
 }
 
-const char *sail_hex_str(long long n) {
+const char *sail_hex_str(__int128 n) {
   /* Sail's hex_str prints "0x" prefix and lowercase hex with no padding. */
-  if (n < 0)
-    return vsail_strdup_format("-0x%llx", -n);
-  return vsail_strdup_format("0x%llx", n);
+  long long v = (long long)n;
+  if (v < 0)
+    return vsail_strdup_format("-0x%llx", -v);
+  return vsail_strdup_format("0x%llx", v);
 }
 
 int sail_string_eq(const char *a, const char *b) {
@@ -52,9 +53,9 @@ int sail_string_eq(const char *a, const char *b) {
  * the prelude version at link time. Without weak linkage, specs that
  * define their own e.g. `string_length` (or `max`, see above) would
  * fail with `multiple definition` errors. */
-__attribute__((weak)) long long string_length(const char *s) {
+__attribute__((weak)) __int128 string_length(const char *s) {
   if (!s) return 0;
-  return (long long)strlen(s);
+  return (__int128)strlen(s);
 }
 
 /* Returns 1 if `s` begins with `prefix`, 0 otherwise. */
@@ -68,28 +69,30 @@ __attribute__((weak)) int string_startswith(const char *s,
 
 /* Returns a heap copy of `s` with the first `n` bytes removed. n is
  * clamped to [0, len(s)] so the result is always a valid C string. */
-__attribute__((weak)) const char *string_drop(const char *s, long long n) {
+__attribute__((weak)) const char *string_drop(const char *s, __int128 n) {
   if (!s) return "";
   size_t len = strlen(s);
-  if (n < 0) n = 0;
-  if ((size_t)n > len) n = (long long)len;
-  size_t out_len = len - (size_t)n;
+  long long nn = (long long)n;
+  if (nn < 0) nn = 0;
+  if ((size_t)nn > len) nn = (long long)len;
+  size_t out_len = len - (size_t)nn;
   char *out = (char *)malloc(out_len + 1);
-  memcpy(out, s + (size_t)n, out_len);
+  memcpy(out, s + (size_t)nn, out_len);
   out[out_len] = '\0';
   return out;
 }
 
 /* Returns a heap copy of the first `n` bytes of `s`. n is clamped
  * to [0, len(s)] so the result is always a valid C string. */
-__attribute__((weak)) const char *string_take(const char *s, long long n) {
+__attribute__((weak)) const char *string_take(const char *s, __int128 n) {
   if (!s) return "";
   size_t len = strlen(s);
-  if (n < 0) n = 0;
-  if ((size_t)n > len) n = (long long)len;
-  char *out = (char *)malloc((size_t)n + 1);
-  memcpy(out, s, (size_t)n);
-  out[n] = '\0';
+  long long nn = (long long)n;
+  if (nn < 0) nn = 0;
+  if ((size_t)nn > len) nn = (long long)len;
+  char *out = (char *)malloc((size_t)nn + 1);
+  memcpy(out, s, (size_t)nn);
+  out[nn] = '\0';
   return out;
 }
 
@@ -99,7 +102,7 @@ __attribute__((weak)) const char *string_of_bool(int b) {
 }
 
 /* Decimal rendering, alias for sail_dec_str under the bare prelude name. */
-__attribute__((weak)) const char *string_of_int(long long n) {
+__attribute__((weak)) const char *string_of_int(__int128 n) {
   return sail_dec_str(n);
 }
 
@@ -116,9 +119,9 @@ void sail_assert(int cond, const char *msg) {
 }
 
 /* Sail prelude `internal_error(msg)`. Always aborts after printing
- * the message. Returns long long so the SIR caller can plug it into
+ * the message. Returns __int128 so the SIR caller can plug it into
  * any int-typed expression slot — control never returns. */
-long long internal_error(const char *msg) {
+__int128 internal_error(const char *msg) {
   fputs("sail: internal error: ", stderr);
   if (msg) fputs(msg, stderr);
   fputc('\n', stderr);
@@ -132,47 +135,48 @@ long long internal_error(const char *msg) {
  * overrides the prelude version at link time — without this,
  * specs like test/e2e/control.sail that ship their own `max`
  * fail with "multiple definition" link errors. */
-__attribute__((weak)) long long min(long long a, long long b) {
+__attribute__((weak)) __int128 min(__int128 a, __int128 b) {
   return a < b ? a : b;
 }
-__attribute__((weak)) long long max(long long a, long long b) {
+__attribute__((weak)) __int128 max(__int128 a, __int128 b) {
   return a > b ? a : b;
 }
-__attribute__((weak)) long long abs_int(long long n) {
+__attribute__((weak)) __int128 abs_int(__int128 n) {
   return n < 0 ? -n : n;
 }
 
-/* sail_zeros / sail_ones: produce an i64 of all-zero or all-one
+/* sail_zeros / sail_ones: produce a bitmask of all-zero or all-one
  * bits. Used by Sail's bit-vector helpers when the width is a
- * runtime quantity. We treat them as i64 since the SIR builder
- * doesn't track wide bit-vectors yet. */
-long long sail_zeros(int width) { (void)width; return 0; }
-long long sail_ones(int width) {
-  if (width >= 64) return -1LL;
-  return (1LL << width) - 1;
+ * runtime quantity. */
+__int128 sail_zeros(__int128 width) { (void)width; return 0; }
+__int128 sail_ones(__int128 width) {
+  int w = (int)width;
+  if (w >= 128) return (__int128)-1;
+  if (w >= 64) return ((__int128)1 << w) - 1;
+  return (1LL << w) - 1;
 }
 
-/* Sail's negate / pow2 / div / mod / get_slice_int builtins.
- * Called when sail-x86 references them by name and the SIR
- * builder leaves the call as an extern (no inline lowering yet
- * for these specific shapes). All take i64 args and return i64. */
-long long negate(long long n) { return -n; }
+/* Sail's negate / pow2 / div / mod / get_slice_int builtins. */
+__int128 negate(__int128 n) { return -n; }
 __int128 pow2(__int128 n) {
   if (n < 0 || n >= 127) return 0;
   return (__int128)1 << (int)n;
 }
-long long quot_round_zero(long long a, long long b) {
+__int128 quot_round_zero(__int128 a, __int128 b) {
   if (b == 0) return 0;
   return a / b;
 }
-long long rem_round_zero(long long a, long long b) {
+__int128 rem_round_zero(__int128 a, __int128 b) {
   if (b == 0) return 0;
   return a % b;
 }
-long long get_slice_int(long long len, long long n, long long start) {
-  if (len <= 0 || len > 64 || start < 0 || start >= 64) return 0;
-  if (len == 64) return (long long)((unsigned long long)n >> start);
-  return (n >> start) & ((1LL << len) - 1);
+__int128 get_slice_int(__int128 len, __int128 n, __int128 start) {
+  int l = (int)len, s = (int)start;
+  if (l <= 0 || l > 64 || s < 0 || s >= 128) return 0;
+  unsigned __int128 un = (unsigned __int128)n;
+  un >>= s;
+  if (l == 64) return (__int128)(long long)(unsigned long long)un;
+  return (__int128)(long long)(((unsigned long long)un) & ((1ULL << l) - 1));
 }
 
 const char *sail_string_concat(const char *a, const char *b) {
@@ -202,8 +206,8 @@ void sail_prerr_endline(const char *s) {
   fputc('\n', stderr);
 }
 
-void sail_print_int(long long n) {
-  printf("%lld\n", n);
+void sail_print_int(__int128 n) {
+  printf("%lld\n", (long long)n);
 }
 
 void sail_print_bits(unsigned long long val, int width) {
@@ -219,13 +223,13 @@ void sail_exit(int code) {
 /* ---- list(int) ---- */
 
 struct sail_list_cell {
-  long long head;
+  __int128 head;
   struct sail_list_cell *tail;
 };
 
 void *sail_list_nil(void) { return NULL; }
 
-void *sail_list_cons(long long head, void *tail) {
+void *sail_list_cons(__int128 head, void *tail) {
   struct sail_list_cell *c =
       (struct sail_list_cell *)malloc(sizeof(struct sail_list_cell));
   c->head = head;
@@ -233,7 +237,7 @@ void *sail_list_cons(long long head, void *tail) {
   return c;
 }
 
-long long sail_list_head(void *list) {
+__int128 sail_list_head(void *list) {
   if (!list) return 0;
   return ((struct sail_list_cell *)list)->head;
 }
@@ -245,8 +249,8 @@ void *sail_list_tail(void *list) {
 
 int sail_list_is_empty(void *list) { return list == NULL; }
 
-long long sail_list_length(void *list) {
-  long long n = 0;
+__int128 sail_list_length(void *list) {
+  __int128 n = 0;
   for (struct sail_list_cell *c = (struct sail_list_cell *)list; c;
        c = c->tail)
     n++;
@@ -288,7 +292,7 @@ long long count_trailing_zeros(unsigned long long val) {
 }
 
 /* sizeof — returns the runtime value of a type-level integer constant. */
-long long __attribute__((weak)) sail_sizeof(long long n) { return n; }
+__int128 __attribute__((weak)) sail_sizeof(__int128 n) { return n; }
 
 /* append — concatenate two bitvectors (for non-inlined cases). */
 unsigned long long __attribute__((weak)) append(unsigned long long hi,

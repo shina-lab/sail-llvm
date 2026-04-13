@@ -29,7 +29,7 @@ SType lower_type_into(SModule *out, const Type *t) {
   case TypeKind::Bool:
     return st(SKind::Bool);
   case TypeKind::Int:
-    return st(SKind::FInt, 64);
+    return st(SKind::FInt, kSailIntWidth);
   case TypeKind::String:
     return st(SKind::Str);
   case TypeKind::Bits:

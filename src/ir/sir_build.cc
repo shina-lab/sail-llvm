@@ -97,41 +97,41 @@ public:
     add_extern("sail_exit", st(SKind::Unit), {});
     add_extern("sail_assert", st(SKind::Unit),
                {st(SKind::FInt, 32), st(SKind::Str)});
-    add_extern("internal_error", st(SKind::FInt, 64), {st(SKind::Str)});
-    add_extern("abs_int", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
-    add_extern("min", st(SKind::FInt, 64),
-               {st(SKind::FInt, 64), st(SKind::FInt, 64)});
-    add_extern("max", st(SKind::FInt, 64),
-               {st(SKind::FInt, 64), st(SKind::FInt, 64)});
-    add_extern("string_length", st(SKind::FInt, 64), {st(SKind::Str)});
+    add_extern("internal_error", st(SKind::FInt, kSailIntWidth), {st(SKind::Str)});
+    add_extern("abs_int", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
+    add_extern("min", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("max", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("string_length", st(SKind::FInt, kSailIntWidth), {st(SKind::Str)});
     // Config/sizeof/constraint builtins that must return actual values.
-    add_extern("__config", st(SKind::FInt, 64), {st(SKind::Str)});
-    add_extern("sizeof", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
-    add_extern("constraint", st(SKind::FInt, 32), {st(SKind::FInt, 64)});
+    add_extern("__config", st(SKind::FInt, kSailIntWidth), {st(SKind::Str)});
+    add_extern("sizeof", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
+    add_extern("constraint", st(SKind::FInt, 32), {st(SKind::FInt, kSailIntWidth)});
     // sail_mem_read/write — Sail's memory interface. These are
     // instantiated via `instantiation sail_mem_read with ...` in the
     // model. Register with a tuple return type so the caller's match
     // on Ok/Err works. The actual implementation is in the harness.
     // Return type: result((bits(64), bool), unit) → tuple of
-    // (Ok_tag, value, bool_tag) simplified as {i64, i64}.
+    // (Ok_tag, value, bool_tag) simplified as {i128, i128}.
     {
-      SType ret = out_->make_tuple_ty({st(SKind::FInt, 64), st(SKind::FInt, 64)});
-      add_extern("sail_mem_read", ret, {st(SKind::FInt, 64)});
-      add_extern("sail_mem_write", ret, {st(SKind::FInt, 64)});
+      SType ret = out_->make_tuple_ty({st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+      add_extern("sail_mem_read", ret, {st(SKind::FInt, kSailIntWidth)});
+      add_extern("sail_mem_write", ret, {st(SKind::FInt, kSailIntWidth)});
     }
     add_extern("string_startswith", st(SKind::FInt, 32),
                {st(SKind::Str), st(SKind::Str)});
     add_extern("string_drop", st(SKind::Str),
-               {st(SKind::Str), st(SKind::FInt, 64)});
+               {st(SKind::Str), st(SKind::FInt, kSailIntWidth)});
     add_extern("string_take", st(SKind::Str),
-               {st(SKind::Str), st(SKind::FInt, 64)});
+               {st(SKind::Str), st(SKind::FInt, kSailIntWidth)});
     add_extern("string_of_bool", st(SKind::Str), {st(SKind::FInt, 32)});
-    add_extern("string_of_int", st(SKind::Str), {st(SKind::FInt, 64)});
+    add_extern("string_of_int", st(SKind::Str), {st(SKind::FInt, kSailIntWidth)});
     add_extern("sail_print_endline", st(SKind::Unit), {st(SKind::Str)});
     add_extern("sail_prerr_endline", st(SKind::Unit), {st(SKind::Str)});
     add_extern("sail_print", st(SKind::Unit), {st(SKind::Str)});
     add_extern("sail_prerr", st(SKind::Unit), {st(SKind::Str)});
-    add_extern("sail_print_int", st(SKind::Unit), {st(SKind::FInt, 64)});
+    add_extern("sail_print_int", st(SKind::Unit), {st(SKind::FInt, kSailIntWidth)});
     add_extern("sail_print_bits", st(SKind::Unit),
                {st(SKind::FInt, 64), st(SKind::FInt, 32)});
     // (No exception runtime: throws and catches are pure SIR control
@@ -139,8 +139,8 @@ public:
     // the status field. See compute_may_throw / enqueue_spec.)
     add_extern("sail_string_concat", st(SKind::Str),
                {st(SKind::Str), st(SKind::Str)});
-    add_extern("sail_dec_str", st(SKind::Str), {st(SKind::FInt, 64)});
-    add_extern("sail_hex_str", st(SKind::Str), {st(SKind::FInt, 64)});
+    add_extern("sail_dec_str", st(SKind::Str), {st(SKind::FInt, kSailIntWidth)});
+    add_extern("sail_hex_str", st(SKind::Str), {st(SKind::FInt, kSailIntWidth)});
     add_extern("sail_string_eq", st(SKind::FInt, 32),
                {st(SKind::Str), st(SKind::Str)});
     add_extern("sail_string_of_bits", st(SKind::Str),
@@ -149,11 +149,11 @@ public:
     // Lists are represented as opaque pointers (SKind::List).
     add_extern("sail_list_nil", st(SKind::List), {});
     add_extern("sail_list_cons", st(SKind::List),
-               {st(SKind::FInt, 64), st(SKind::List)});
-    add_extern("sail_list_head", st(SKind::FInt, 64), {st(SKind::List)});
+               {st(SKind::FInt, kSailIntWidth), st(SKind::List)});
+    add_extern("sail_list_head", st(SKind::FInt, kSailIntWidth), {st(SKind::List)});
     add_extern("sail_list_tail", st(SKind::List), {st(SKind::List)});
     add_extern("sail_list_is_empty", st(SKind::Bool), {st(SKind::List)});
-    add_extern("sail_list_length", st(SKind::FInt, 64), {st(SKind::List)});
+    add_extern("sail_list_length", st(SKind::FInt, kSailIntWidth), {st(SKind::List)});
 
     // Numeric helpers provided by the runtime. They have plain int
     // ABIs but Sail's val specs declare them with polymorphic
@@ -162,16 +162,16 @@ public:
     // body inference can't see through the polymorphism don't
     // default the call's return type to Unit and end up emitting
     // `call void` for what should be a value-returning helper.
-    add_extern("get_slice_int", st(SKind::FInt, 64),
-               {st(SKind::FInt, 64), st(SKind::FInt, 64), st(SKind::FInt, 64)});
-    add_extern("negate", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
-    add_extern("pow2", st(SKind::FInt, 128), {st(SKind::FInt, 128)});
-    add_extern("quot_round_zero", st(SKind::FInt, 64),
-               {st(SKind::FInt, 64), st(SKind::FInt, 64)});
-    add_extern("rem_round_zero", st(SKind::FInt, 64),
-               {st(SKind::FInt, 64), st(SKind::FInt, 64)});
-    add_extern("sail_zeros", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
-    add_extern("sail_ones", st(SKind::FInt, 64), {st(SKind::FInt, 64)});
+    add_extern("get_slice_int", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("negate", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
+    add_extern("pow2", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
+    add_extern("quot_round_zero", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("rem_round_zero", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("sail_zeros", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
+    add_extern("sail_ones", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
 
     // Pre-populate the per-variant payload registry for every declared
     // union. Done here so that any downstream lowering (parameter
@@ -447,7 +447,7 @@ public:
         continue;
       SType rty = lower_type_into(out_, rty_it->second);
       if (rty.k == SKind::Unit)
-        rty = st(SKind::FInt, 64);
+        rty = st(SKind::FInt, kSailIntWidth);
       ValueId v;
       {
         ExpectedTyGuard _e(this, rty);
@@ -583,7 +583,7 @@ private:
       return st(SKind::Bool);
     if (tn->kind == TypeNodeKind::Int || tn->kind == TypeNodeKind::Atom ||
         tn->kind == TypeNodeKind::Range || tn->kind == TypeNodeKind::IntLit)
-      return st(SKind::FInt, 64);
+      return st(SKind::FInt, kSailIntWidth);
     return st(SKind::Unit);
   }
 
@@ -647,7 +647,7 @@ private:
       return st(SKind::Unit);
     switch (body->kind) {
     case ExprKind::IntLit:
-      return st(SKind::FInt, 64);
+      return st(SKind::FInt, kSailIntWidth);
     case ExprKind::BoolLit:
       return st(SKind::Bool);
     case ExprKind::StringLit:
@@ -735,7 +735,7 @@ private:
       SType ety =
           infer_body_return_type(body->children[0], params, fd, depth + 1);
       if (ety.k == SKind::Unit)
-        ety = st(SKind::FInt, 64);
+        ety = st(SKind::FInt, kSailIntWidth);
       return out_->make_vector_ty(ety, body->n_children);
     }
     case ExprKind::If: {
@@ -903,7 +903,7 @@ private:
       // body shaped `unsigned(b)` (where b is a constructor-pattern
       // binding rather than a function param) infers to Unit.
       if (is_bits_to_int_cast(n))
-        return st(SKind::FInt, 64);
+        return st(SKind::FInt, kSailIntWidth);
       // Builtins that return a string. Same shape — they're prelude
       // overloads or runtime extern wrappers, so fn_global() comes
       // back nullptr and the walker can't recover the type from
@@ -954,16 +954,16 @@ private:
       if (n == "Cons" || n == "Nil" || n == "nil")
         return st(SKind::List);
       if (n == "head" || n == "list_head")
-        return st(SKind::FInt, 64);
+        return st(SKind::FInt, kSailIntWidth);
       if (n == "tail" || n == "list_tail")
         return st(SKind::List);
       if (n == "is_empty" || n == "list_is_empty")
         return st(SKind::Bool);
       if (n == "list_length" || n == "length_list")
-        return st(SKind::FInt, 64);
+        return st(SKind::FInt, kSailIntWidth);
       // Builtin string predicates / lengths.
       if (n == "string_length")
-        return st(SKind::FInt, 64);
+        return st(SKind::FInt, kSailIntWidth);
       if (n == "string_startswith")
         return st(SKind::Bool);
       // Bitvector concat `@`: result is FBits whose width is the sum
@@ -1602,11 +1602,11 @@ private:
           if (i >= implicit_n && (i - implicit_n) < params.size())
             pty = params[i - implicit_n];
           else
-            pty = st(SKind::FInt, 64);
+            pty = st(SKind::FInt, kSailIntWidth);
         } else if (i < params.size()) {
           pty = params[i];
         } else {
-          pty = st(SKind::FInt, 64);
+          pty = st(SKind::FInt, kSailIntWidth);
         }
         bind_typevars(tn, pty);
       }
@@ -1648,7 +1648,7 @@ private:
         params[0].struct_name_id == 0 && fd->n_params == params[0].n_elems) {
       const SType &outer = params[0];
       for (u32 i = 0; i < fd->n_params; i++) {
-        SType ety = (i < outer.n_elems) ? outer.elems[i] : st(SKind::FInt, 64);
+        SType ety = (i < outer.n_elems) ? outer.elems[i] : st(SKind::FInt, kSailIntWidth);
         ValueId v = emit_tuple_field(param_vals[0], i, ety);
         if (fd->params[i]->name.valid())
           locals_[fd->params[i]->name.id] = v;
@@ -2374,7 +2374,7 @@ private:
     SType at = value_ty_for(arg);
     u32 width = (at.k == SKind::FBits && at.width) ? at.width : 64;
     ValueId zarg = (at.k == SKind::FBits && width < 64)
-                       ? emit_op(IKind::ZExt, st(SKind::FInt, 64), {arg})
+                       ? emit_op(IKind::ZExt, st(SKind::FInt, kSailIntWidth), {arg})
                        : arg;
     return {zarg, emit_const_int(i64(width), 32)};
   }
@@ -2454,7 +2454,7 @@ private:
     emit_op(k, ty, std::move(args));
   }
 
-  ValueId emit_const_int(i64 v, u32 width = 64) {
+  ValueId emit_const_int(__int128 v, u32 width = kSailIntWidth) {
     SInstr i;
     i.k = IKind::ConstInt;
     i.ty = st(SKind::FInt, width);
@@ -2465,7 +2465,7 @@ private:
   // Same as emit_const_int but produces an FBits-typed constant of the
   // given width — used by literal lowering paths that pin a numeric
   // literal to a bitvector type instead of a default i64.
-  ValueId emit_const_bits(i64 v, u32 width) {
+  ValueId emit_const_bits(__int128 v, u32 width) {
     SInstr i;
     i.k = IKind::ConstInt;
     i.ty = st(SKind::FBits, width);
@@ -2514,7 +2514,7 @@ private:
       for (u32 i = 0; i < ty.n_elems; i++) {
         SType et = ty.elems[i];
         if (et.k == SKind::Unit)
-          et = st(SKind::FInt, 64);
+          et = st(SKind::FInt, kSailIntWidth);
         args.push_back(emit_zero_of(et));
       }
       return emit_op(IKind::MakeTuple, ty, std::move(args));
@@ -2584,12 +2584,14 @@ private:
   // is always kept, since int has no fixed width.
   ValueId widen_int(ValueId v, SType target) {
     if (v == kInvalidValue)
-      return emit_const_int(0, target.width ? target.width : 64);
+      return emit_const_int(0, target.width ? target.width : kSailIntWidth);
     SType src = value_ty_for(v);
-    u32 sw = src.width ? src.width : 64;
-    u32 tw = target.width ? target.width : 64;
-    if (sw >= tw)
-      return v; // Already wide enough — never truncate int.
+    u32 sw = src.width ? src.width : kSailIntWidth;
+    u32 tw = target.width ? target.width : kSailIntWidth;
+    if (sw == tw)
+      return v;
+    if (sw > tw)
+      return emit_op(IKind::Trunc, target, {v});
     return emit_op(IKind::SExt, target, {v});
   }
 
@@ -2641,14 +2643,12 @@ private:
                               src.k == SKind::Union || src.k == SKind::List)) {
       return v;
     }
-    // Pointer-shaped ↔ FInt(64): pass through (codegen handles ptrtoint).
+    // Pointer-shaped ↔ FInt: pass through (codegen handles ptrtoint).
     bool src_ptr = (src.k == SKind::Str || src.k == SKind::List);
     bool target_ptr = (target.k == SKind::Str || target.k == SKind::List);
-    bool target_i64 =
-        (target.k == SKind::FInt && (target.width == 64 || target.width == 0));
-    bool src_i64 =
-        (src.k == SKind::FInt && (src.width == 64 || src.width == 0));
-    if ((src_ptr && target_i64) || (src_i64 && target_ptr) ||
+    bool target_int = (target.k == SKind::FInt);
+    bool src_int = (src.k == SKind::FInt);
+    if ((src_ptr && target_int) || (src_int && target_ptr) ||
         (src_ptr && target_ptr)) {
       return v;
     }
@@ -2678,7 +2678,7 @@ private:
     // historically returned FInt 64 here as a "pointer placeholder",
     // so preserve that contract for the int-like-kind tests scattered
     // around the lowering.
-    record_value_ty(i.result, st(SKind::FInt, 64));
+    record_value_ty(i.result, st(SKind::FInt, kSailIntWidth));
     // Entry-block allocas are emitted before any source-driven
     // instruction, so cur_loc_ is usually invalid here. Fall back to
     // the function-scope loc so codegen can attach a !dbg under the
@@ -2701,7 +2701,7 @@ private:
     elem_tys->reserve(si.field_names.size());
     for (u32 i = 0; i < si.field_names.size(); i++) {
       SType ety =
-          (i < struct_ty.n_elems) ? struct_ty.elems[i] : st(SKind::FInt, 64);
+          (i < struct_ty.n_elems) ? struct_ty.elems[i] : st(SKind::FInt, kSailIntWidth);
       (*vals)[i] = emit_tuple_field(v, i, ety);
       elem_tys->push_back(ety);
     }
@@ -2795,9 +2795,9 @@ private:
   ValueId emit_vec_update(ValueId vec_val, SType vec_ty, Expr *idx_e,
                           ValueId rhs) {
     ValueId idx = lower_expr(idx_e);
-    idx = coerce(idx, st(SKind::FInt, 64));
+    idx = coerce(idx, st(SKind::FInt, kSailIntWidth));
     SType elem_ty = (vec_ty.elems && vec_ty.n_elems > 0) ? vec_ty.elems[0]
-                                                         : st(SKind::FInt, 64);
+                                                         : st(SKind::FInt, kSailIntWidth);
     ValueId new_elem = coerce(rhs, elem_ty);
     return emit_op(IKind::VecUpdate, vec_ty, {vec_val, idx, new_elem});
   }
@@ -2987,7 +2987,7 @@ private:
     auto it = prog_.globals.find(bs.id);
     if (it == prog_.globals.end() || !it->second ||
         it->second->kind != TypeKind::Fn)
-      return st(SKind::FInt, 64);
+      return st(SKind::FInt, kSailIntWidth);
     return lower_type_into(out_, it->second->result);
   }
 
@@ -3046,9 +3046,9 @@ private:
     }
     for (u32 i = 0; i < n_children; i++) {
       SType ety = (payload && i < payload->size()) ? (*payload)[i]
-                                                   : st(SKind::FInt, 64);
+                                                   : st(SKind::FInt, kSailIntWidth);
       if (ety.k == SKind::Unit)
-        ety = st(SKind::FInt, 64);
+        ety = st(SKind::FInt, kSailIntWidth);
       ValueId child = emit_union_get_field(scrut, uvr.tag, i, ety);
       visit(children[i], child, ety);
     }
@@ -3076,7 +3076,7 @@ private:
         continue;
       u32 idx = fi->second;
       SType ety =
-          (idx < scrut_ty.n_elems) ? scrut_ty.elems[idx] : st(SKind::FInt, 64);
+          (idx < scrut_ty.n_elems) ? scrut_ty.elems[idx] : st(SKind::FInt, kSailIntWidth);
       ValueId child = emit_tuple_field(scrut, idx, ety);
       visit(p->fields[i].pat, child, ety);
     }
@@ -3155,7 +3155,7 @@ private:
           uvr && uvr->arity == 0 && scrut_ty.k == SKind::Union) {
         // Nullary union variant: just compare the tag.
         ValueId tag = emit_op(IKind::UnionTag, st(SKind::FInt, 64), {scrut});
-        ValueId k = emit_const_int(uvr->tag);
+        ValueId k = emit_const_int(uvr->tag, 64);
         return emit_bool_op(IKind::ICmpEq, tag, k);
       }
       return emit_const_int(1, 1);
@@ -3205,9 +3205,9 @@ private:
           ValueId empty =
               emit_call("sail_list_is_empty", st(SKind::Bool), {scrut});
           ValueId notempty = emit_op(IKind::Not, st(SKind::Bool), {empty});
-          ValueId h = emit_call("sail_list_head", st(SKind::FInt, 64), {scrut});
+          ValueId h = emit_call("sail_list_head", st(SKind::FInt, kSailIntWidth), {scrut});
           ValueId t_ = emit_call("sail_list_tail", st(SKind::List), {scrut});
-          ValueId hc = test_pattern(p->children[0], h, st(SKind::FInt, 64));
+          ValueId hc = test_pattern(p->children[0], h, st(SKind::FInt, kSailIntWidth));
           ValueId tc = test_pattern(p->children[1], t_, st(SKind::List));
           ValueId acc = emit_bool_op(IKind::And, notempty, hc);
           return emit_bool_op(IKind::And, acc, tc);
@@ -3243,7 +3243,7 @@ private:
       if (auto *uvr = union_variant_for(p->name.id);
           uvr && scrut_ty.k == SKind::Union) {
         ValueId tag = emit_op(IKind::UnionTag, st(SKind::FInt, 64), {scrut});
-        ValueId k = emit_const_int(uvr->tag);
+        ValueId k = emit_const_int(uvr->tag, 64);
         ValueId tag_match = emit_bool_op(IKind::ICmpEq, tag, k);
         // No sub-patterns: the tag check is the whole answer.
         if (p->n_children == 0)
@@ -3382,7 +3382,7 @@ private:
         // pattern to a fresh zero so the body can lower.
         for (u32 i = 0; i < p->n_children; i++) {
           ValueId zero = emit_const_int(0);
-          bind_pattern_locals(p->children[i], zero, st(SKind::FInt, 64));
+          bind_pattern_locals(p->children[i], zero, st(SKind::FInt, kSailIntWidth));
         }
       }
     }
@@ -3393,9 +3393,9 @@ private:
       if (scrut_ty.k == SKind::List) {
         std::string_view nm = interner_.str(p->name);
         if (nm == "Cons" && p->n_children == 2) {
-          ValueId h = emit_call("sail_list_head", st(SKind::FInt, 64), {scrut});
+          ValueId h = emit_call("sail_list_head", st(SKind::FInt, kSailIntWidth), {scrut});
           ValueId t_ = emit_call("sail_list_tail", st(SKind::List), {scrut});
-          bind_pattern_locals(p->children[0], h, st(SKind::FInt, 64));
+          bind_pattern_locals(p->children[0], h, st(SKind::FInt, kSailIntWidth));
           bind_pattern_locals(p->children[1], t_, st(SKind::List));
           return;
         }
@@ -3463,7 +3463,7 @@ private:
         // Bind each sub-pattern to a fresh zero so the body can lower.
         for (u32 i = 0; i < p->n_children; i++) {
           ValueId zero = emit_const_int(0);
-          bind_pattern_locals(p->children[i], zero, st(SKind::FInt, 64));
+          bind_pattern_locals(p->children[i], zero, st(SKind::FInt, kSailIntWidth));
         }
       }
     }
@@ -3600,7 +3600,7 @@ private:
         // emitter's matching fallback for global declarations.
         SType rty = register_ty(e->name.id);
         if (rty.k == SKind::Unit)
-          rty = st(SKind::FInt, 64);
+          rty = st(SKind::FInt, kSailIntWidth);
         return emit_reg_load(e->name.id, rty);
       }
       // Top-level let constant: inline the value. If the constant
@@ -3791,7 +3791,7 @@ private:
           const TypeNode *rt = sig_tn->result;
           if (rt->kind == TypeNodeKind::Set && rt->set_vals && rt->n_set > 0) {
             ValueId xv = lower_expr(let_e->value);
-            xv = coerce(xv, st(SKind::FInt, 64));
+            xv = coerce(xv, st(SKind::FInt, kSailIntWidth));
             std::vector<i64> vals(rt->set_vals, rt->set_vals + rt->n_set);
             // If the let pattern uses an apostrophe-spelled name
             // (`let 'os = ...`), also bind the bare alias `os` so
@@ -3817,7 +3817,7 @@ private:
             continue;
           // Use the runtime value of the var as the dispatch key.
           ValueId xv = lower_expr(a);
-          xv = coerce(xv, st(SKind::FInt, 64));
+          xv = coerce(xv, st(SKind::FInt, kSailIntWidth));
           std::vector<i64> vals = vit->second;
           replication_result =
               run_replication(i, a->name.id, xv, vals, a->name.id,
@@ -3852,12 +3852,12 @@ private:
       if (name == "Cons" && e->n_children == 2) {
         ValueId h = lower_expr(e->children[0]);
         ValueId t_ = lower_expr(e->children[1]);
-        h = coerce(h, st(SKind::FInt, 64));
+        h = coerce(h, st(SKind::FInt, kSailIntWidth));
         return emit_call("sail_list_cons", st(SKind::List), {h, t_});
       }
       if ((name == "head" || name == "list_head") && e->n_children == 1) {
         ValueId l = lower_expr(e->children[0]);
-        return emit_call("sail_list_head", st(SKind::FInt, 64), {l});
+        return emit_call("sail_list_head", st(SKind::FInt, kSailIntWidth), {l});
       }
       if ((name == "tail" || name == "list_tail") && e->n_children == 1) {
         ValueId l = lower_expr(e->children[0]);
@@ -3873,7 +3873,7 @@ private:
         // Disambiguate from `length` of a bitvector — only route to
         // sail_list_length when the arg actually has list type.
         ValueId l = lower_expr(e->children[0]);
-        return emit_call("sail_list_length", st(SKind::FInt, 64), {l});
+        return emit_call("sail_list_length", st(SKind::FInt, kSailIntWidth), {l});
       }
       // Bitvector concat: a @ b. Result width = width(a) + width(b).
       // Lower the children with the surrounding expected type
@@ -4128,7 +4128,7 @@ private:
       if (name == "neg" && e->n_children == 1 &&
           (!user_function(e->name.id) || sema_arg_is_numeric(e->children[0]))) {
         ValueId x = lower_expr(e->children[0]);
-        return emit_op(IKind::Neg, st(SKind::FInt, 64), {x});
+        return emit_op(IKind::Neg, st(SKind::FInt, kSailIntWidth), {x});
       }
       if ((name == "not" || name == "not_bool") && e->n_children == 1 &&
           (!user_function(e->name.id) || sema_arg_is_numeric(e->children[0]))) {
@@ -4655,7 +4655,7 @@ private:
               vals = std::move(call_set_vals);
               xv = lower_expr(call_set_expr);
             }
-            xv = coerce(xv, st(SKind::FInt, 64));
+            xv = coerce(xv, st(SKind::FInt, kSailIntWidth));
 
             Expr **mut_children = const_cast<Expr **>(e->children);
             Expr *saved = mut_children[i];
@@ -4849,7 +4849,7 @@ private:
             // Substitute a placeholder i64 zero to keep the LLVM
             // call's argument type valid.
             v = emit_const_int(0);
-            vt = st(SKind::FInt, 64);
+            vt = st(SKind::FInt, kSailIntWidth);
           }
           // If the callee declares this param as a struct (Tuple
           // with struct_name_id) but the arg lowering produced a
@@ -5330,11 +5330,11 @@ private:
         return emit_call("sail_string_of_bits", st(SKind::Str), {zarg, wval});
       } else if (name == "dec_str" && e->n_children == 1) {
         ValueId arg = lower_expr(e->children[0]);
-        arg = coerce(arg, st(SKind::FInt, 64));
+        arg = coerce(arg, st(SKind::FInt, kSailIntWidth));
         return emit_call("sail_dec_str", st(SKind::Str), {arg});
       } else if (name == "hex_str" && e->n_children == 1) {
         ValueId arg = lower_expr(e->children[0]);
-        arg = coerce(arg, st(SKind::FInt, 64));
+        arg = coerce(arg, st(SKind::FInt, kSailIntWidth));
         return emit_call("sail_hex_str", st(SKind::Str), {arg});
       } else if ((name == "concat_str" || name == "string_append") &&
                  e->n_children == 2) {
@@ -5434,7 +5434,7 @@ private:
           break;
         }
         case TypeNodeKind::Int:
-          annotated_ty = st(SKind::FInt, 64);
+          annotated_ty = st(SKind::FInt, kSailIntWidth);
           break;
         case TypeNodeKind::Bool:
           annotated_ty = st(SKind::Bool);
@@ -5626,7 +5626,7 @@ private:
           // `store void` which is illegal.
           SType rty = register_ty(lhs->name.id);
           if (rty.k == SKind::Unit)
-            rty = st(SKind::FInt, 64);
+            rty = st(SKind::FInt, kSailIntWidth);
           ValueId rhs2 = rhs;
           SType src_ty = value_ty_for(rhs);
           if (src_ty.k == SKind::Unit) {
@@ -5875,7 +5875,7 @@ private:
     case ExprKind::Vector: {
       // [e1, e2, ...] vector literal — produces a fixed-size vector.
       std::vector<ValueId> vals;
-      SType ety = st(SKind::FInt, 64);
+      SType ety = st(SKind::FInt, kSailIntWidth);
       for (u32 i = 0; i < e->n_children; i++) {
         ValueId v = lower_expr(e->children[i]);
         vals.push_back(v);
@@ -5953,7 +5953,7 @@ private:
       for (size_t i = 0; i < si->field_types.size(); i++) {
         SType etyp = lower_type_into(out_, si->field_types[i]);
         if (etyp.k == SKind::Unit)
-          etyp = st(SKind::FInt, 64);
+          etyp = st(SKind::FInt, kSailIntWidth);
         elem_tys.push_back(etyp);
         if (vals[i] == kInvalidValue) {
           u32 w = etyp.width ? etyp.width : 64;
@@ -6145,7 +6145,7 @@ private:
         return emit_const_int(0);
       }
       u32 idx = fit->second;
-      SType ety = (idx < vt.n_elems) ? vt.elems[idx] : st(SKind::FInt, 64);
+      SType ety = (idx < vt.n_elems) ? vt.elems[idx] : st(SKind::FInt, kSailIntWidth);
       return emit_tuple_field(v, idx, ety);
     }
     case ExprKind::Index: {
@@ -6172,7 +6172,7 @@ private:
         // emitter looks it up via value_ty_[args[0]].
         ValueId idx = lower_expr(e->idx_lo);
         SType ety =
-            (vt.n_elems > 0 && vt.elems) ? vt.elems[0] : st(SKind::FInt, 64);
+            (vt.n_elems > 0 && vt.elems) ? vt.elems[0] : st(SKind::FInt, kSailIntWidth);
         return emit_op(IKind::VecAccess, ety, {v, idx});
       }
       // Dynamic single-bit access bv[i] on FBits: lower as
@@ -6359,7 +6359,7 @@ private:
       //   store i', slot
       //   br cond
       // exit:
-      SType ity = st(SKind::FInt, 64);
+      SType ity = st(SKind::FInt, kSailIntWidth);
       ValueId slot = emit_alloca(ity);
       ValueId lo = e->iter_lo ? lower_expr(e->iter_lo) : emit_const_int(0);
       ValueId hi = e->iter_hi ? lower_expr(e->iter_hi) : emit_const_int(0);
@@ -6512,7 +6512,7 @@ private:
       // already elaborated e->type from the TypeNode.
       SType target = sema_ty(e);
       if (target.k == SKind::Unit)
-        target = st(SKind::FInt, 64);
+        target = st(SKind::FInt, kSailIntWidth);
       ValueId v;
       {
         ExpectedTyGuard _e(this, target);

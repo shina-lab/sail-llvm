@@ -16,8 +16,8 @@ static uint64_t bitmask(uint64_t n) {
 
 // zextern_slice(data, data_width, start, result_width) -> bits('m)
 // Returns data[start+result_width-1 .. start]
-struct lbits zextern_slice(void *state, struct lbits data, int64_t data_width,
-                          int64_t start, int64_t result_width) {
+struct lbits zextern_slice(void *state, struct lbits data, __int128 data_width,
+                          __int128 start, __int128 result_width) {
     (void)state;
     (void)data_width;
     struct lbits result;

@@ -424,18 +424,18 @@ private:
     }
     if (max_bytes == 0)
       max_bytes = 1; // empty union: still need a slot
-    // Use i64-word padding for the payload instead of [N x i8].
+    // Use i128-word padding for the payload instead of [N x i8].
     // An array payload ([8 x i8]) causes LLVM to classify the
     // struct as MEMORY in the x86-64 ABI, forcing an sret return
     // instead of register return. Since union payloads are
-    // accessed via pointer casts (GEP + bitcast), i64 padding
-    // works just as well and keeps small unions in registers.
-    u64 n_words = (max_bytes + 7) / 8;
+    // accessed via pointer casts (GEP + bitcast), i128 padding
+    // ensures 16-byte alignment for i128 fields.
+    u64 n_words = (max_bytes + 15) / 16;
     llvm::Type *payload_ty;
     if (n_words == 1)
-      payload_ty = int_ty(64);
+      payload_ty = int_ty(128);
     else
-      payload_ty = llvm::ArrayType::get(int_ty(64), n_words);
+      payload_ty = llvm::ArrayType::get(int_ty(128), n_words);
     std::vector<llvm::Type *> fields = {
         int_ty(64),
         payload_ty,
@@ -495,16 +495,6 @@ private:
     default:
       return 0;
     }
-  }
-
-  // Check if an LLVM value is wider than 64 bits (from unsigned()
-  // widening or a previous i128 operation). Used to decide whether
-  // arithmetic should use i128 to preserve precision.
-  bool is_wide_int(ValueId vid) {
-    if (vid >= value_map_.size()) return false;
-    llvm::Value *v = value_map_[vid];
-    return v && v->getType()->isIntegerTy() &&
-           v->getType()->getIntegerBitWidth() > 64;
   }
 
   // Build a constant-zero/undef placeholder of the given LLVM type.
@@ -1212,16 +1202,16 @@ private:
     // Pre-create LLVM blocks for every Label so forward branches resolve.
     std::unordered_map<i64, llvm::BasicBlock *> blocks;
     for (const auto &ins : fn.instrs) {
-      if (ins.k == IKind::Label && !blocks.contains(ins.int_val)) {
-        blocks[ins.int_val] = llvm::BasicBlock::Create(
-            *ctx_, "bb" + std::to_string(ins.int_val), F);
+      if (ins.k == IKind::Label && !blocks.contains((i64)ins.int_val)) {
+        blocks[(i64)ins.int_val] = llvm::BasicBlock::Create(
+            *ctx_, "bb" + std::to_string((i64)ins.int_val), F);
       }
     }
 
     bool block_terminated = false;
     for (const auto &ins : fn.instrs) {
       if (ins.k == IKind::Label) {
-        llvm::BasicBlock *target = blocks[ins.int_val];
+        llvm::BasicBlock *target = blocks[(i64)ins.int_val];
         if (!block_terminated &&
             b.GetInsertBlock()->getTerminator() == nullptr) {
           b.CreateBr(target);
@@ -1305,8 +1295,15 @@ private:
     case IKind::ConstInt: {
       llvm::Type *ty = value_llvm_type(i.ty);
       unsigned w = ty->isIntegerTy() ? ty->getIntegerBitWidth() : 64;
-      value_map_[i.result] = llvm::ConstantInt::get(int_ty(w), (u64)i.int_val,
-                                                    /*IsSigned=*/true);
+      if (w <= 64) {
+        value_map_[i.result] = llvm::ConstantInt::get(int_ty(w), (u64)i.int_val,
+                                                      /*IsSigned=*/true);
+      } else {
+        // For >64-bit constants, build an APInt from the i128 value.
+        u64 words[2] = {(u64)i.int_val, (u64)((unsigned __int128)i.int_val >> 64)};
+        value_map_[i.result] = llvm::ConstantInt::get(
+            *ctx_, llvm::APInt(w, llvm::ArrayRef<u64>(words, 2)));
+      }
       break;
     }
     case IKind::ConstBool: {
@@ -1341,15 +1338,6 @@ private:
     case IKind::Or:
     case IKind::Xor: {
       llvm::Type *ity = int_ty(type_width(i.ty));
-      // Sail's `int` is arbitrary precision. When an operand is
-      // already wider than i64 (from unsigned() or a previous i128
-      // operation), widen the arithmetic to i128 so precision isn't
-      // lost. Multiplication is always widened since the product of
-      // two i64 values can exceed i64 range.
-      if (ity->isIntegerTy(64) &&
-          (i.k == IKind::Mul ||
-           is_wide_int(i.args[0]) || is_wide_int(i.args[1])))
-        ity = int_ty(128);
       auto [a, c] = load_int_binop_args(b, i, ity);
       value_map_[i.result] = b.CreateBinOp(binop_for_kind(i.k), a, c);
       break;
@@ -1367,16 +1355,12 @@ private:
       u32 wa = type_width(sty_for(i.args[0]));
       u32 wb = type_width(sty_for(i.args[1]));
       llvm::Type *ity = int_ty(std::max(wa, wb));
-      if (ity->isIntegerTy(64) &&
-          (is_wide_int(i.args[0]) || is_wide_int(i.args[1])))
-        ity = int_ty(128);
       auto [a, c] = load_int_binop_args(b, i, ity);
       value_map_[i.result] = b.CreateICmp(predicate_for_kind(i.k), a, c);
       break;
     }
     case IKind::Neg: {
-      llvm::Type *ity = is_wide_int(i.args[0]) ? int_ty(128)
-                             : value_llvm_type(sty_for(i.args[0]));
+      llvm::Type *ity = value_llvm_type(sty_for(i.args[0]));
       value_map_[i.result] = b.CreateNeg(val_at(b, i.args[0], ity));
       break;
     }
@@ -1564,15 +1548,6 @@ private:
       }
       llvm::Type *srct = value_llvm_type(src_ty);
       llvm::Value *v = val_at(b, i.args[0], srct);
-      // unsigned(bits(64)) → ZExt from FBits(64) to FInt(64).
-      // Widen to i128 so the value is always positive. This is the
-      // entry point for i128 propagation: downstream arithmetic
-      // sees `is_wide_int()` == true and uses i128 operations.
-      if (sw == dw && sw == 64 && i.k == IKind::ZExt &&
-          src_ty.k == SKind::FBits && dst_ty.k == SKind::FInt) {
-        value_map_[i.result] = b.CreateZExt(v, int_ty(128));
-        break;
-      }
       if (sw == dw)
         value_map_[i.result] = v;
       else if (sw > dw)
@@ -1609,14 +1584,14 @@ private:
       break;
     }
     case IKind::Br: {
-      auto it = blocks.find(i.int_val);
+      auto it = blocks.find((i64)i.int_val);
       if (it != blocks.end())
         b.CreateBr(it->second);
       break;
     }
     case IKind::CondBr: {
-      auto t = blocks.find(i.int_val);
-      auto f = blocks.find(i.int_val2);
+      auto t = blocks.find((i64)i.int_val);
+      auto f = blocks.find((i64)i.int_val2);
       if (t == blocks.end() || f == blocks.end())
         break;
       llvm::Value *cond = val_for(i.args[0], int_ty(1));

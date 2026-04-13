@@ -1,23 +1,23 @@
-// C implementations matching the OCaml Sail calling convention.
-// int parameters are int64_t. unit return is int64_t (UNIT=0).
+// C implementations matching the Sail calling convention.
+// int parameters are __int128. unit return is __int128 (UNIT=0).
 // All externs receive state as first parameter.
 
 #include <stdint.h>
 
-static int64_t storage[256];
+static uint64_t storage[256];
 
-int64_t zadd_ints(void *state, int64_t a, int64_t b) {
+__int128 zadd_ints(void *state, __int128 a, __int128 b) {
     (void)state;
     return a + b;
 }
 
-int64_t zstore_value(void *state, int64_t idx, int64_t val) {
+__int128 zstore_value(void *state, __int128 idx, __int128 val) {
     (void)state;
-    storage[idx] = val;
+    storage[(int)idx] = (uint64_t)val;
     return 0; // UNIT
 }
 
-int64_t zload_value(void *state, int64_t idx) {
+__int128 zload_value(void *state, __int128 idx) {
     (void)state;
-    return storage[idx];
+    return (__int128)storage[(int)idx];
 }

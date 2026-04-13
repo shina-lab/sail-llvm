@@ -11,7 +11,7 @@ struct lbits {
     uint64_t bits[16];
 };
 
-struct lbits zpoly_read(void *state, int64_t val, int64_t nbits) {
+struct lbits zpoly_read(void *state, __int128 val, __int128 nbits) {
     (void)state;
     struct lbits result;
     memset(&result, 0, sizeof(result));

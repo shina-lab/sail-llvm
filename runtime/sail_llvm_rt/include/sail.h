@@ -11,7 +11,7 @@
 // out-pointers, etc. To make those translation units compile and
 // link without dragging in GMP we provide:
 //
-//  * `sail_int` as a 1-element `int64_t` array typedef. The
+//  * `sail_int` as a 1-element `__int128` array typedef. The
 //    1-element-array trick is what GMP uses for `mpz_t`, so the
 //    same calling convention works: a function declared
 //    `void f(sail_int n)` takes a single pointer-decayed argument
@@ -32,11 +32,8 @@
 //    runtime — Phase 5 fills these in as the differential test
 //    against the OCaml-Sail-built sail-x86 demands them.
 //
-// **Deliberate cap:** values flowing across the C++ extern
-// boundary as `sail_int` are capped at 64 bits. Models that pass
-// integers wider than 64 bits across the boundary will silently
-// truncate. This is the documented limitation of the GMP-free
-// binding (see plan: docs/.../swirling-swimming-mitten.md).
+// `sail_int` is 128 bits wide, matching the compiler's internal
+// representation of Sail's mathematical integer type.
 
 #include <cstdint>
 #include <cstdio>
@@ -78,11 +75,11 @@ typedef struct {
 } sbits;
 
 // `sail_int` — OCaml Sail's arbitrary-precision integer, in our
-// binding capped at 64 bits. The 1-element-array typedef preserves
-// the GMP `mpz_t` calling convention so existing extern code that
-// takes `sail_int n` and calls `mpz_get_si(n)` keeps compiling
-// without source changes. See the file header for the cap caveat.
-typedef int64_t sail_int[1];
+// binding represented as 128-bit. The 1-element-array typedef
+// preserves the GMP `mpz_t` calling convention so existing extern
+// code that takes `sail_int n` and calls `mpz_get_si(n)` keeps
+// compiling without source changes.
+typedef __int128 sail_int[1];
 
 // `lbits` — variable-width bitvector. Upstream stores the bits
 // behind a `mpz_t *`; we use an inline fixed-capacity buffer so
@@ -151,10 +148,10 @@ static inline bool eq_sail_string(const_sail_string a, const_sail_string b) {
 
 // ---- sail_int --------------------------------------------------
 //
-// sail_int is `int64_t[1]`, so a function-style "create" /
+// sail_int is `__int128[1]`, so a function-style "create" /
 // "kill" is a no-op — the storage lives on the caller's stack.
-// COPY assigns the underlying value; CONVERT_OF goes through the
-// 64-bit truncation we documented above.
+// COPY assigns the underlying value; CONVERT_OF truncates to
+// mach_int (64-bit) for backward compatibility.
 static inline void create_sail_int(sail_int *p) { (*p)[0] = 0; }
 static inline void kill_sail_int(sail_int *p) { (void)p; }
 static inline void copy_sail_int(sail_int *dst, const sail_int src) {

@@ -16,6 +16,9 @@ namespace sail {
 // instruction set with basic blocks, phis, switches, etc. For Phase 1
 // we only need straight-line statements.
 
+// The LLVM integer width used for Sail's mathematical `int` type.
+constexpr u32 kSailIntWidth = 128;
+
 enum class SKind : u8 {
   Unit,
   Bool,
@@ -142,8 +145,8 @@ struct SInstr {
   // Operands
   std::vector<ValueId> args;
   // Payload
-  i64 int_val = 0;
-  i64 int_val2 = 0;
+  __int128 int_val = 0;
+  __int128 int_val2 = 0;
   bool bool_val = false;
   Symbol str_val; // ConstStr (interned)
   Symbol callee;  // Call

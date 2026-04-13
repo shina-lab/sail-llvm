@@ -30,7 +30,7 @@ enum class NExpKind : u8 {
 
 struct NExp {
   NExpKind kind;
-  i64 int_val = 0;
+  __int128 int_val = 0;
   Symbol name; // Var, App
   NExp *l = nullptr;
   NExp *r = nullptr;
@@ -109,7 +109,7 @@ struct Pattern {
   PatKind kind;
   SourceRange range;
   Symbol name; // Var, Constructor name, BitsLit text, StringLit text, As name
-  i64 int_val = 0; // IntLit
+  __int128 int_val = 0; // IntLit
   bool bool_val = false;
   Pattern *const *children = nullptr; // Tuple, Constructor args
   u32 n_children = 0;
@@ -165,7 +165,7 @@ struct Expr {
   ExprKind kind;
   SourceRange range;
   // Common payload (union-ish, used by kind):
-  i64 int_val = 0;
+  __int128 int_val = 0;
   bool bool_val = false;
   Symbol name; // Var, Call callee, Field name, BitsLit text, StringLit text
   Expr *const *children =

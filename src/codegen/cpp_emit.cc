@@ -126,10 +126,10 @@ bool cpp_type_for(const SType &t, const SModule *mod, const Interner *interner,
     *out = "sail_string";
     return true;
   case SKind::FInt:
-    // Sail's `int` lowers to a 64-bit native integer in our
-    // GMP-free runtime. Narrower widths are stored at the same C++
-    // width — code only ever observes the low N bits.
-    *out = "int64_t";
+    if (t.width <= 64)
+      *out = "int64_t";
+    else
+      *out = "__int128";
     return true;
   case SKind::FBits:
     if (t.width == 0) {
@@ -522,7 +522,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       payload_sz = 1;
     os << "struct " << union_name << " {\n";
     os << "  int64_t kind;\n";
-    os << "  union {\n";
+    os << "  union alignas(16) {\n";
     os << "    uint8_t __payload[" << payload_sz << "];\n";
     if (has_variants) {
       const auto &vnames = nit->second;
