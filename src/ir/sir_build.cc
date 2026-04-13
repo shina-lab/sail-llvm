@@ -4293,10 +4293,8 @@ private:
         //   unsigned(bits(N)): range [0, 2^N-1], needs N+1 bits
         //   signed(bits(N)):   range [-2^(N-1), 2^(N-1)-1], needs N bits
         if (vt.k == SKind::FBits) {
-          u32 needed = is_sign ? vt.width : vt.width + 1;
-          u32 int_w = needed <= 64 ? 64 : 128;
           return emit_op(is_sign ? IKind::SExt : IKind::ZExt,
-                         st(SKind::FInt, int_w), {v});
+                         st(SKind::FInt, kSailIntWidth), {v});
         }
         return v;
       }
