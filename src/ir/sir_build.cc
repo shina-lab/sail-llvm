@@ -4196,6 +4196,14 @@ private:
       }
       if (auto arith_k = lookup_arith_op(name);
           arith_k && e->n_children == 2 && !dispatch_via_overload) {
+        // Lower operands under the enclosing expression's elaborated
+        // result type so width-polymorphic children like
+        // `sign_extend(0b1)` in `sign_extend(0b1) | x` can infer the
+        // destination width from the binop context.
+        SType expr_ty = !expected_ty_stack_.empty()
+                            ? expected_ty_stack_.back()
+                            : sema_ty(e);
+        ExpectedTyGuard expected_expr(this, expr_ty);
         ValueId a = lower_expr(e->children[0]);
         ValueId b = lower_expr(e->children[1]);
         // String concatenation: `^` on string operands lowers to a
@@ -4478,7 +4486,23 @@ private:
         // `zero_extend(width, value)` shapes.
         Expr *val_child = e->children[e->n_children - 1];
         Expr *width_child = (e->n_children >= 2) ? e->children[0] : nullptr;
+        auto saved_expected = std::move(expected_ty_stack_);
+        expected_ty_stack_.clear();
         ValueId v = lower_expr(val_child);
+        expected_ty_stack_ = std::move(saved_expected);
+        SType src_ty = sema_ty(val_child);
+        if (val_child && val_child->kind == ExprKind::BitsLit) {
+          BitsLitVal bl = parse_bits_literal(interner_.str(val_child->name));
+          if (bl.width > 0)
+            src_ty = st(SKind::FBits, bl.width);
+        }
+        if (src_ty.k == SKind::FBits && src_ty.width > 0) {
+          SType lowered_ty = value_ty_for(v);
+          if (lowered_ty.k == SKind::FBits && lowered_ty.width > 0 &&
+              lowered_ty.width != src_ty.width) {
+            v = coerce(v, src_ty);
+          }
+        }
         SType vt = value_ty_for(v);
         u32 target_w = 0;
         if (width_child) {
