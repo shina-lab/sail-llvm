@@ -2844,16 +2844,19 @@ private:
                       i64 hi) {
     u32 total_w = base_ty.width;
     u32 slice_w = u32(hi - lo + 1);
-    u64 mask = (slice_w >= 64) ? ~u64(0) : ((u64(1) << slice_w) - 1);
-    u64 shifted_mask = mask << lo;
-    u64 cleared_mask = ~shifted_mask;
-    ValueId cm = emit_const_int(i64(cleared_mask), total_w);
-    ValueId cleared = emit_op(IKind::And, base_ty, {base_val, cm});
-    ValueId rhs_w = coerce(rhs, base_ty);
-    ValueId mc = emit_const_int(i64(mask), total_w);
-    ValueId masked = emit_op(IKind::And, base_ty, {rhs_w, mc});
+    SType slice_ty = st(SKind::FBits, slice_w);
+    ValueId zero_slice = emit_const_bits(0, slice_w);
+    ValueId ones = emit_op(IKind::Not, slice_ty, {zero_slice});
+    ValueId rhs_bits = coerce(rhs, slice_ty);
+    ValueId rhs_ext =
+        (total_w > slice_w) ? emit_op(IKind::ZExt, base_ty, {rhs_bits}) : rhs_bits;
+    ValueId ones_ext =
+        (total_w > slice_w) ? emit_op(IKind::ZExt, base_ty, {ones}) : ones;
     ValueId shamt = emit_const_int(lo, total_w);
-    ValueId shifted = emit_op(IKind::Shl, base_ty, {masked, shamt});
+    ValueId mask = emit_op(IKind::Shl, base_ty, {ones_ext, shamt});
+    ValueId not_mask = emit_op(IKind::Not, base_ty, {mask});
+    ValueId cleared = emit_op(IKind::And, base_ty, {base_val, not_mask});
+    ValueId shifted = emit_op(IKind::Shl, base_ty, {rhs_ext, shamt});
     return emit_op(IKind::Or, base_ty, {cleared, shifted});
   }
 
@@ -3601,7 +3604,7 @@ private:
     case ExprKind::BitsLit: {
       // The parser stored the literal text in e->name (e.g., "0xff", "0b1010").
       BitsLitVal bl = parse_bits_literal(interner_.str(e->name));
-      u64 value = bl.value;
+      __int128 value = static_cast<__int128>(bl.value);
       u32 width = bl.width ? bl.width : 1;
       // If the surrounding context expects a wider FBits, widen the
       // literal up to that width. The literal value is the same;
@@ -3615,7 +3618,7 @@ private:
           target_w = exp.width;
         }
       }
-      return emit_const_bits(i64(value), target_w);
+      return emit_const_bits(value, target_w);
     }
     case ExprKind::Var: {
       // Mutable read: load from the slot.
@@ -3984,7 +3987,7 @@ private:
           ValueId one = emit_const_int(1, vty.width);
           ValueId mask = emit_op(IKind::Shl, vty, {one, idx});
           // cleared = vec & ~mask
-          ValueId not_mask = emit_op(IKind::Xor, vty, {mask, emit_const_int(-1, vty.width)});
+          ValueId not_mask = emit_op(IKind::Not, vty, {mask});
           ValueId cleared = emit_op(IKind::And, vty, {vec, not_mask});
           // bit = (val & 1) << idx
           val = coerce(val, vty);
@@ -4208,9 +4211,7 @@ private:
             (xt.k == SKind::FBits) ? xt.width : (xt.k == SKind::Bool ? 1 : 64);
         SType rty =
             (xt.k == SKind::Bool) ? st(SKind::Bool) : st(SKind::FBits, w);
-        ValueId mask = emit_const_int(-1, w);
-        // emit_const_int emits FInt — we need it to match xt.
-        return emit_op(IKind::Xor, rty, {coerce(x, rty), coerce(mask, rty)});
+        return emit_op(IKind::Not, rty, {coerce(x, rty)});
       }
       // option / list constructors and other zero-impl builtins:
       // lower as a constant 0 placeholder so the IR doesn't reference
@@ -5869,7 +5870,8 @@ private:
         ValueId rhs_ext =
             (base_ty.width > slice_w) ? emit_op(IKind::ZExt, base_ty, {rhs_bits})
                                       : rhs_bits;
-        ValueId ones = emit_const_bits(-1, slice_w);
+        ValueId zero_slice = emit_const_bits(0, slice_w);
+        ValueId ones = emit_op(IKind::Not, slice_ty, {zero_slice});
         ValueId ones_ext =
             (base_ty.width > slice_w) ? emit_op(IKind::ZExt, base_ty, {ones})
                                       : ones;

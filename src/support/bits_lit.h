@@ -16,7 +16,7 @@ namespace sail {
 // Anything else (empty / no `0x|0b` prefix / unrecognised digits)
 // yields `{0, 0}`.
 struct BitsLitVal {
-  u64 value;
+  unsigned __int128 value;
   u32 width;
 };
 
@@ -38,7 +38,7 @@ inline BitsLitVal parse_bits_literal(std::string_view text) {
         d = 10 + c - 'A';
       else
         continue;
-      r.value = (r.value << 4) | u64(d);
+      r.value = (r.value << 4) | static_cast<unsigned __int128>(d);
       r.width += 4;
     }
     return r;
@@ -50,7 +50,7 @@ inline BitsLitVal parse_bits_literal(std::string_view text) {
         continue;
       if (c != '0' && c != '1')
         continue;
-      r.value = (r.value << 1) | u64(c - '0');
+      r.value = (r.value << 1) | static_cast<unsigned __int128>(c - '0');
       r.width += 1;
     }
     return r;
