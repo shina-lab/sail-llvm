@@ -3821,6 +3821,23 @@ private:
           return false;
         if (let_e->pat->kind == PatKind::Var && !let_e->pat->name.valid())
           return false;
+        // Form 0: let x : {v1, ..., vN} = expr — the let has a Set
+        // type annotation. Case-split regardless of the RHS form.
+        // This handles `let os : {16, 32, 64} = if ... then ... else
+        // opsize(pfx)` where the RHS is an If, not a Call.
+        if (let_e->pat->kind == PatKind::Var && let_e->ty &&
+            let_e->ty->kind == TypeNodeKind::Set && let_e->ty->set_vals &&
+            let_e->ty->n_set > 0) {
+          ValueId xv = lower_expr(let_e->value);
+          xv = coerce(xv, st(SKind::FInt, kSailIntWidth));
+          std::vector<i64> vals(let_e->ty->set_vals,
+                                let_e->ty->set_vals + let_e->ty->n_set);
+          Symbol alias = bare_alias_for_typevar_name(let_e->pat->name);
+          replication_result = run_replication(
+              i + 1, let_e->pat->name.id, xv, vals, let_e->pat->name.id,
+              /*bind_let_value=*/true, alias.id);
+          return true;
+        }
         if (!let_e->value || let_e->value->kind != ExprKind::Call)
           return false;
         // Form 1: let x = setty_call (only for Var patterns)
