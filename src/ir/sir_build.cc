@@ -6333,6 +6333,19 @@ private:
         result_ty = expected_ty_stack_.back();
       }
       result_ty = refine_with_expected(result_ty);
+      // When the caller knows a wider return type than the first-arm
+      // inference (e.g. read_mem$C1_2 expects bits(16) but the n=1
+      // dead arm inferred bits(8)), prefer the expected type so the
+      // result slot is wide enough for the live arm's value.
+      if (!expected_ty_stack_.empty()) {
+        const SType &exp = expected_ty_stack_.back();
+        if (exp.k == result_ty.k && exp.k == SKind::FBits &&
+            exp.width > result_ty.width)
+          result_ty = exp;
+        if (exp.k == result_ty.k && exp.k == SKind::FInt &&
+            exp.width > result_ty.width)
+          result_ty = exp;
+      }
       ValueId scrut = lower_expr(e->body);
       SType scrut_ty = value_ty_for(scrut);
       ValueId slot = kInvalidValue;
