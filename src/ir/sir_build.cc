@@ -6822,6 +6822,42 @@ private:
         }
         return false;
       };
+      auto merge_tuple_with_expected = [&](const SType &actual,
+                                           const SType &expected) -> SType {
+        if (actual.k != SKind::Tuple || expected.k != SKind::Tuple ||
+            actual.n_elems != expected.n_elems)
+          return actual;
+        std::vector<SType> elems;
+        elems.reserve(actual.n_elems);
+        bool changed = false;
+        for (u32 i = 0; i < actual.n_elems; i++) {
+          const SType &a = actual.elems[i];
+          const SType &e = expected.elems[i];
+          SType chosen = a;
+          if (e.k != SKind::Unit) {
+            if (a.k == SKind::Unit) {
+              chosen = e;
+            } else if (e.k == a.k &&
+                       (e.k == SKind::FBits || e.k == SKind::FInt) &&
+                       e.width > 0 && a.width > 0 && e.width != a.width) {
+              chosen = e;
+            } else if (e.k == SKind::FBits && a.k == SKind::FInt &&
+                       a.width == kSailIntWidth && e.width > 0) {
+              chosen = e;
+            }
+          }
+          if (chosen.k != a.k || chosen.width != a.width ||
+              chosen.struct_name_id != a.struct_name_id)
+            changed = true;
+          elems.push_back(chosen);
+        }
+        if (!changed)
+          return actual;
+        SType merged = out_->make_tuple_ty(std::move(elems));
+        merged.struct_name_id = actual.struct_name_id ? actual.struct_name_id
+                                                      : expected.struct_name_id;
+        return merged;
+      };
       // Determine result_ty from sema's widest-of-arms annotation,
       // falling back to the surrounding expected type below.
       SType result_ty = sema_ty(e);
@@ -6879,6 +6915,8 @@ private:
           !tuple_has_default(expected_ty_stack_.back())) {
         result_ty = expected_ty_stack_.back();
       }
+      if (!expected_ty_stack_.empty())
+        result_ty = merge_tuple_with_expected(result_ty, expected_ty_stack_.back());
       result_ty = refine_with_expected(result_ty);
       // When the caller knows a wider return type than the first-arm
       // inference (e.g. read_mem$C1_2 expects bits(16) but the n=1
