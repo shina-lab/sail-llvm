@@ -5476,8 +5476,13 @@ private:
                   any_bound = true;
               }
             }
-            for (auto &[id, val] : call_ret_bindings)
-              typevar_bindings_[id] = val;
+            // Note: do NOT push call_ret_bindings into typevar_bindings_
+            // here. Those bindings are caller-context typevars (e.g. 'n
+            // from an outer fetch(1) call). Pushing them would leak into
+            // the callee's spec suffix and body, causing inner functions
+            // that reuse the same typevar name to see the wrong width.
+            // The call_ret_bindings are used directly for the return
+            // type evaluation below.
             // Source 3: bind a still-unbound return-typevar from the
             // surrounding expected type. Used when an implicit('n)
             // param is elided and only the let-annotation tells us
