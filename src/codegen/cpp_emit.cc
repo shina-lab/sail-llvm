@@ -987,11 +987,11 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     // their base name and don't need an alias.
     const std::string spec_sep = "z4"; // zencode of '$'
 
-    // First pass: collect (base_name, param_type_key) pairs and
-    // detect collisions where two specializations share both the
-    // base name AND parameter types (differing only in return type).
-    // C++ can't overload on return type alone, so we skip aliases
-    // for those groups.
+    // First pass: collect specializations by their erased public C++
+    // parameter types. Multiple monomorphized functions can collapse
+    // to the same public signature; when they also agree on visible
+    // return type and may-throw behavior, we still want one base-name
+    // wrapper instead of exposing only mangled specialized names.
     struct AliasEntry {
       std::string full_name, ret_cpp, param_decl, arg_pass;
       u32 fn_name_id = 0;
@@ -1034,15 +1034,29 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
           {full_name, ret_cpp, param_decl, arg_pass,
            may_throw_names.contains(base_raw) ? 1u : 0u});
     }
-    // Emit only aliases where each (base, param_types) pair
-    // maps to exactly one specialization — C++ overload
-    // resolution can pick it unambiguously.
+    // Emit one alias per erased public signature. If a group contains
+    // multiple equivalent specializations, pick a canonical
+    // representative. Only skip groups that are genuinely ambiguous
+    // at the public API level.
     for (const auto &[key, entries] : alias_groups) {
-      if (entries.size() != 1)
-        continue; // return-type collision — skip
-      const auto &e = entries[0];
+      const AliasEntry *e = &entries[0];
+      bool ambiguous = false;
+      for (size_t i = 1; i < entries.size(); i++) {
+        if (entries[i].ret_cpp != e->ret_cpp ||
+            entries[i].fn_name_id != e->fn_name_id) {
+          ambiguous = true;
+          break;
+        }
+        if (entries[i].full_name.size() < e->full_name.size() ||
+            (entries[i].full_name.size() == e->full_name.size() &&
+             entries[i].full_name < e->full_name)) {
+          e = &entries[i];
+        }
+      }
+      if (ambiguous)
+        continue;
       std::string base = key.substr(0, key.find(':'));
-      if (e.fn_name_id != 0) {
+      if (e->fn_name_id != 0) {
         u32 exn_uid = 0;
         for (const auto &[uid, _variants] : mod.union_variant_names) {
           if (interner.str(Symbol{uid}) == "exception") {
@@ -1052,8 +1066,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         }
         auto nit = mod.union_variant_names.find(exn_uid);
         auto uit = mod.union_info.find(exn_uid);
-        os << "  auto " << base << "(" << e.param_decl << ") {\n";
-        os << "    auto __ret = " << e.full_name << "(" << e.arg_pass << ");\n";
+        os << "  auto " << base << "(" << e->param_decl << ") {\n";
+        os << "    auto __ret = " << e->full_name << "(" << e->arg_pass << ");\n";
         os << "    if (__ret.ztup1 != 0) {\n";
         os << "      have_exception = true;\n";
         os << "      if (current_exception) {\n";
@@ -1090,12 +1104,12 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         os << "    }\n";
         os << "    return __ret.ztup0;\n";
         os << "  }\n";
-      } else if (e.ret_cpp.starts_with("ztuple_")) {
-        os << "  auto " << base << "(" << e.param_decl << ") { return "
-           << e.full_name << "(" << e.arg_pass << ").ztup0; }\n";
+      } else if (e->ret_cpp.starts_with("ztuple_")) {
+        os << "  auto " << base << "(" << e->param_decl << ") { return "
+           << e->full_name << "(" << e->arg_pass << ").ztup0; }\n";
       } else {
-        os << "  " << e.ret_cpp << " " << base << "(" << e.param_decl
-           << ") { return " << e.full_name << "(" << e.arg_pass << "); }\n";
+        os << "  " << e->ret_cpp << " " << base << "(" << e->param_decl
+           << ") { return " << e->full_name << "(" << e->arg_pass << "); }\n";
       }
     }
     os << "\n";

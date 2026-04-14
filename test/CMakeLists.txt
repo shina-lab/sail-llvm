@@ -5,8 +5,9 @@
 # bottom of the source file. The expected output lives next to the code
 # instead of in this CMakeLists, so adding a test only requires dropping
 # a new <name>.sail file into e2e/ — the glob below picks it up
-# automatically. If a matching <name>_impl.c exists alongside it, the
-# test is built through the extern runner that links the C harness in.
+# automatically. If a matching <name>_impl.c or <name>_impl.cpp exists
+# alongside it, the test is built through the extern runner that links
+# the harness in.
 
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/e2e)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/errors)
@@ -53,6 +54,8 @@ foreach(_src IN LISTS _e2e_sail)
   get_filename_component(_name ${_src} NAME_WE)
   if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/e2e/${_name}_impl.c)
     add_e2e_test(${_name} EXTRA_C ${_name}_impl.c)
+  elseif(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/e2e/${_name}_impl.cpp)
+    add_e2e_test(${_name} EXTRA_C ${_name}_impl.cpp RUNNER run_c_harness.cmake)
   else()
     add_e2e_test(${_name})
   endif()
