@@ -5393,8 +5393,8 @@ private:
             auto sig_pi = [&](u32 i) { return sig_param_node(fn_tn, i); };
             std::unordered_map<u32, i64> saved = typevar_bindings_;
             typevar_bindings_.clear();
-            std::unordered_map<u32, i64> call_ret_bindings = saved;
-            bool any_bound = !call_ret_bindings.empty();
+            std::unordered_map<u32, i64> call_ret_bindings;
+            bool any_bound = false;
             // Count source params (including implicits) so we can
             // tell whether the call site is passing the implicits
             // explicitly (`to_bits_truncate(3, x)`) or letting
@@ -5554,7 +5554,8 @@ private:
                   if (rt0->width_nexp->kind == NExpKind::Var &&
                       rt0->width_nexp->name.valid())
                     tv = rt0->width_nexp->name.id;
-                  if (tv && !typevar_bindings_.contains(tv)) {
+                  if (tv && !call_ret_bindings.contains(tv) &&
+                      !typevar_bindings_.contains(tv)) {
                     typevar_bindings_[tv] = i64(ext.width);
                     call_ret_bindings[tv] = i64(ext.width);
                     any_bound = true;
