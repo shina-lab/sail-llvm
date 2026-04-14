@@ -4486,17 +4486,26 @@ private:
         // `zero_extend(width, value)` shapes.
         Expr *val_child = e->children[e->n_children - 1];
         Expr *width_child = (e->n_children >= 2) ? e->children[0] : nullptr;
+        u32 outer_expected_w = 0;
+        if (!expected_ty_stack_.empty()) {
+          const SType &exp = expected_ty_stack_.back();
+          if (exp.k == SKind::FBits && exp.width > 0)
+            outer_expected_w = exp.width;
+        }
         auto saved_expected = std::move(expected_ty_stack_);
         expected_ty_stack_.clear();
         ValueId v = lower_expr(val_child);
         expected_ty_stack_ = std::move(saved_expected);
         SType src_ty = sema_ty(val_child);
-        if (val_child && val_child->kind == ExprKind::BitsLit) {
+        bool preserve_literal_width =
+            val_child && val_child->kind == ExprKind::BitsLit;
+        if (preserve_literal_width) {
           BitsLitVal bl = parse_bits_literal(interner_.str(val_child->name));
           if (bl.width > 0)
             src_ty = st(SKind::FBits, bl.width);
         }
-        if (src_ty.k == SKind::FBits && src_ty.width > 0) {
+        if (preserve_literal_width && src_ty.k == SKind::FBits &&
+            src_ty.width > 0) {
           SType lowered_ty = value_ty_for(v);
           if (lowered_ty.k == SKind::FBits && lowered_ty.width > 0 &&
               lowered_ty.width != src_ty.width) {
@@ -4511,11 +4520,12 @@ private:
             target_w = u32(cv);
         }
         if (target_w == 0) {
-          if (!expected_ty_stack_.empty()) {
-            const SType &exp = expected_ty_stack_.back();
-            if (exp.k == SKind::FBits && exp.width > 0)
-              target_w = exp.width;
-          }
+          // Prefer the outer expected width for one-arg extend calls.
+          // This is the intended inference source for patterns like:
+          //   let imm : bits(64) = sign_extend(fetch(1))
+          // where the callee result may otherwise elaborate as
+          // width-0/width-of-source and collapse to an identity op.
+          target_w = outer_expected_w;
         }
         if (target_w == 0) {
           SType tt = sema_ty(e);
