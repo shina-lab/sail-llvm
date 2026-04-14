@@ -1337,6 +1337,20 @@ private:
     return false;
   }
 
+  struct EvalConstIntGuard {
+    std::unordered_set<u32> &active;
+    u32 id;
+    bool inserted;
+
+    EvalConstIntGuard(std::unordered_set<u32> &active, u32 id)
+        : active(active), id(id), inserted(active.insert(id).second) {}
+
+    ~EvalConstIntGuard() {
+      if (inserted)
+        active.erase(id);
+    }
+  };
+
   bool eval_const_int_expr(Expr *e, i64 *out) {
     if (!e)
       return false;
@@ -1345,9 +1359,9 @@ private:
       return true;
     }
     if (e->kind == ExprKind::Var) {
-      auto rhs_it = local_let_rhs_.find(e->name.id);
-      if (rhs_it != local_let_rhs_.end())
-        return eval_const_int_expr(rhs_it->second, out);
+      EvalConstIntGuard guard(eval_const_int_active_, e->name.id);
+      if (!guard.inserted)
+        return false;
       auto ci = local_const_int_.find(e->name.id);
       if (ci != local_const_int_.end()) {
         *out = ci->second;
@@ -1382,6 +1396,9 @@ private:
         *out = lit->second;
         return true;
       }
+      auto rhs_it = local_let_rhs_.find(e->name.id);
+      if (rhs_it != local_let_rhs_.end())
+        return eval_const_int_expr(rhs_it->second, out);
       return false;
     }
     if (e->kind == ExprKind::If) {
@@ -2164,6 +2181,7 @@ private:
   // b[hi..pos]`) back to its rhs so the dynamic-offset shape detector
   // sees the underlying `pos + N` form.
   std::unordered_map<u32, Expr *> local_let_rhs_;
+  std::unordered_set<u32> eval_const_int_active_;
 
   // Try to evaluate a numeric type expression to a constant int
   // given a set of typevar bindings. Returns true on success and
