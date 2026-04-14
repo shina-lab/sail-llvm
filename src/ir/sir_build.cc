@@ -579,12 +579,24 @@ private:
         (void)eval_nexp(tn->width_nexp, &w);
       if (w > 0 && w <= 4096)
         return st(SKind::FBits, u32(w));
+      // Match sema->SIR lowering's historical default for unresolved
+      // bit widths. This keeps tuple expected types usable even when a
+      // child is `bits('n)` and the current local context hasn't
+      // resolved `'n` to one concrete width.
+      return st(SKind::FBits, 64);
     }
     if (tn->kind == TypeNodeKind::Bool)
       return st(SKind::Bool);
     if (tn->kind == TypeNodeKind::Int || tn->kind == TypeNodeKind::Atom ||
         tn->kind == TypeNodeKind::Range || tn->kind == TypeNodeKind::IntLit)
       return st(SKind::FInt, kSailIntWidth);
+    if (tn->kind == TypeNodeKind::Tuple && tn->n_children > 0) {
+      std::vector<SType> elems;
+      elems.reserve(tn->n_children);
+      for (u32 i = 0; i < tn->n_children; i++)
+        elems.push_back(sty_from_typenode_or_unit(tn->children[i]));
+      return out_->make_tuple_ty(std::move(elems));
+    }
     if (tn->kind == TypeNodeKind::Named && tn->name.valid()) {
       if (const StructInfo *si = struct_info(tn->name.id))
         return lower_struct_info_to_tuple(*si, tn->name.id);
@@ -2198,6 +2210,7 @@ private:
         (void)eval_nexp_with_bindings(tn->width_nexp, bindings, &w);
       if (w > 0 && w <= 4096)
         return st(SKind::FBits, u32(w));
+      return st(SKind::FBits, 64);
     }
     if (tn->kind == TypeNodeKind::Bool)
       return st(SKind::Bool);
@@ -5860,6 +5873,8 @@ private:
       const TypeNode *let_ty = e->ty;
       if (let_ty) {
         switch (let_ty->kind) {
+        case TypeNodeKind::Set:
+          break;
         case TypeNodeKind::Bits: {
           u32 w = let_ty->bits_width;
           if (w == 0 && let_ty->width_nexp) {
@@ -5893,6 +5908,15 @@ private:
           annotated_ty = sty_from_typenode_or_unit(let_ty);
           break;
         }
+        case TypeNodeKind::Tuple: {
+          // Tuple-typed let annotations must also flow into rhs lowering.
+          // Without this, a rhs like:
+          //   let (result, cf) : (bits('os), bit) = match ...
+          // lowers the match without the tuple field widths, and a
+          // polymorphic first element can degrade to Unit in the join slot.
+          annotated_ty = sty_from_typenode_or_unit(let_ty);
+          break;
+        }
         default:
           break;
         }
@@ -5900,6 +5924,9 @@ private:
       if (pat && pat->kind == PatKind::Typed && pat->inner) {
         pat = pat->inner;
       }
+      std::vector<i64> annotated_set;
+      if (let_ty && let_ty->kind == TypeNodeKind::Set && let_ty->set_vals)
+        annotated_set.assign(let_ty->set_vals, let_ty->set_vals + let_ty->n_set);
       // Push the annotated type as expected so a literal initializer
       // (e.g. 0xff for bits(8)) gets coerced to the declared width
       // instead of inheriting whatever the literal's default width is.
@@ -5912,7 +5939,7 @@ private:
       // by Call lowering's case-split-on-bounded-set rewrite for
       // patterns like `let os = opsize(pfx); fetch(os / 8)`. We read
       // the set values straight off the callee's val spec TypeNode.
-      std::vector<i64> bind_set;
+      std::vector<i64> bind_set = annotated_set;
       if (e->value && e->value->kind == ExprKind::Call) {
         const TypeNode *sig_tn = fn_sig_node(e->value->name.id);
         if (sig_tn && sig_tn->kind == TypeNodeKind::Fn && sig_tn->result) {
@@ -5953,6 +5980,13 @@ private:
           // chase a let-bound Var back to its underlying expression
           // (e.g. `let hi = pos + 7; b[hi..pos]`).
           local_let_rhs_[pat->name.id] = e->value;
+          if (!bind_set.empty()) {
+            std::string_view nm = interner_.str(Symbol{pat->name.id});
+            if (!nm.empty() && nm[0] == '\'') {
+              typevar_bindings_[pat->name.id] =
+                  *std::max_element(bind_set.begin(), bind_set.end());
+            }
+          }
           // Mirror an apostrophe-spelled `let 'n = ...` binding under
           // the bare `n` name. Sail-x86 references the same value as
           // either `'os` or `os` interchangeably (e.g. inside the
@@ -5963,7 +5997,7 @@ private:
               bare.valid()) {
             locals_[bare.id] = v;
             if (!bind_set.empty())
-              int_var_set_[bare.id] = std::move(bind_set);
+              int_var_set_[bare.id] = bind_set;
           }
         }
       } else if (e->pat && e->pat->kind == PatKind::Tuple) {
@@ -6774,6 +6808,20 @@ private:
       return emit_bits_slice(v, vt, u32(lo), u32(hi - lo + 1));
     }
     case ExprKind::Match: {
+      auto tuple_has_default = [](const SType &t) {
+        if (t.k != SKind::Tuple)
+          return false;
+        for (u32 i = 0; i < t.n_elems; i++) {
+          const SType &e = t.elems[i];
+          if (e.k == SKind::Unit)
+            return true;
+          if (e.k == SKind::FBits && e.width == 0)
+            return true;
+          if (e.k == SKind::FInt && e.width == 0)
+            return true;
+        }
+        return false;
+      };
       // Determine result_ty from sema's widest-of-arms annotation,
       // falling back to the surrounding expected type below.
       SType result_ty = sema_ty(e);
@@ -6804,26 +6852,25 @@ private:
           }
         }
       }
+      // Sema can also produce a partially-default tuple result such as
+      // `{Unit, Bool}` for a polymorphic match whose arm bodies actually
+      // return `{bits('os), bit}`. In that case, re-run the lightweight
+      // body inference over the whole match and prefer the inferred tuple
+      // when it carries more concrete element kinds or widths.
+      if (cur_fd_ && tuple_has_default(result_ty)) {
+        SType inferred = infer_body_return_type(e, cur_params_, cur_fd_);
+        if (inferred.k != SKind::Unit &&
+            (result_ty.k == SKind::Unit ||
+             result_ty_needs_update(result_ty, inferred))) {
+          result_ty = inferred;
+        }
+      }
       // If sema gave us a Tuple result with default-width elements
       // (Bits with width=0 widened to i64) and the surrounding
       // expected type is a more specific Tuple, prefer expected.
       // This is what makes alu_compute's body match return
       // {bits(8), bool} instead of {i64, bool} when the call site
       // already evaluated the polymorphic 'os to 8.
-      auto tuple_has_default = [](const SType &t) {
-        if (t.k != SKind::Tuple)
-          return false;
-        for (u32 i = 0; i < t.n_elems; i++) {
-          const SType &e = t.elems[i];
-          if (e.k == SKind::Unit)
-            return true;
-          if (e.k == SKind::FBits && e.width == 0)
-            return true;
-          if (e.k == SKind::FInt && e.width == 0)
-            return true;
-        }
-        return false;
-      };
       if (!expected_ty_stack_.empty() &&
           expected_ty_stack_.back().k == SKind::Tuple &&
           result_ty.k == SKind::Tuple &&
