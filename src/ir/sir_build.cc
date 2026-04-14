@@ -1160,6 +1160,12 @@ private:
       out->terms.push_back({e, 1});
       return true;
     }
+    if (e->kind == ExprKind::If) {
+      bool cond = false;
+      if (!eval_const_bool_expr(e->cond, &cond))
+        return false;
+      return linearize(cond ? e->then_e : e->else_e, out);
+    }
     if (e->kind == ExprKind::Call && e->n_children == 1) {
       std::string_view op = interner_.str(e->name);
       if (op == "neg") {
@@ -1266,6 +1272,71 @@ private:
     }
   }
 
+  bool eval_const_bool_expr(Expr *b, bool *bout) {
+    if (!b)
+      return false;
+    if (b->kind == ExprKind::BoolLit) {
+      *bout = b->bool_val;
+      return true;
+    }
+    if (b->kind == ExprKind::Var) {
+      auto rhs_it = local_let_rhs_.find(b->name.id);
+      if (rhs_it != local_let_rhs_.end())
+        return eval_const_bool_expr(rhs_it->second, bout);
+      return false;
+    }
+    if (b->kind == ExprKind::Call && b->n_children == 2) {
+      i64 l = 0, r = 0;
+      if (!eval_const_int_expr(b->children[0], &l) ||
+          !eval_const_int_expr(b->children[1], &r))
+        return false;
+      std::string_view op = interner_.str(b->name);
+      if (op == "==") {
+        *bout = (l == r);
+        return true;
+      }
+      if (op == "!=") {
+        *bout = (l != r);
+        return true;
+      }
+      if (op == "<") {
+        *bout = (l < r);
+        return true;
+      }
+      if (op == "<=") {
+        *bout = (l <= r);
+        return true;
+      }
+      if (op == ">") {
+        *bout = (l > r);
+        return true;
+      }
+      if (op == ">=") {
+        *bout = (l >= r);
+        return true;
+      }
+    }
+    if (b->kind == ExprKind::Call && b->n_children == 1) {
+      std::string_view op = interner_.str(b->name);
+      bool inner = false;
+      if ((op == "not_bool" || op == "not") &&
+          eval_const_bool_expr(b->children[0], &inner)) {
+        *bout = !inner;
+        return true;
+      }
+    }
+    if (b->kind == ExprKind::Call && b->n_children == 2) {
+      std::string_view op = interner_.str(b->name);
+      bool l = false, r = false;
+      if ((op == "&" || op == "|") && eval_const_bool_expr(b->children[0], &l) &&
+          eval_const_bool_expr(b->children[1], &r)) {
+        *bout = (op == "&") ? (l && r) : (l || r);
+        return true;
+      }
+    }
+    return false;
+  }
+
   bool eval_const_int_expr(Expr *e, i64 *out) {
     if (!e)
       return false;
@@ -1274,6 +1345,9 @@ private:
       return true;
     }
     if (e->kind == ExprKind::Var) {
+      auto rhs_it = local_let_rhs_.find(e->name.id);
+      if (rhs_it != local_let_rhs_.end())
+        return eval_const_int_expr(rhs_it->second, out);
       auto ci = local_const_int_.find(e->name.id);
       if (ci != local_const_int_.end()) {
         *out = ci->second;
@@ -1309,6 +1383,12 @@ private:
         return true;
       }
       return false;
+    }
+    if (e->kind == ExprKind::If) {
+      bool cond = false;
+      if (!eval_const_bool_expr(e->cond, &cond))
+        return false;
+      return eval_const_int_expr(cond ? e->then_e : e->else_e, out);
     }
     if (e->kind == ExprKind::Call && e->n_children == 2) {
       i64 l = 0, r = 0;
