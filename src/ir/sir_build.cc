@@ -6155,8 +6155,7 @@ private:
       // This is what sail-x86's write_gpr_ref does for the
       // 8-bit AL/CL/DL/BL slot of a 64-bit GPR vector.
       if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
-          lhs->value->kind == ExprKind::Index && lhs->idx_lo &&
-          lhs->idx_lo->kind == ExprKind::IntLit) {
+          lhs->value->kind == ExprKind::Index && lhs->idx_lo) {
         ValueId base_val = lower_expr(lhs->value);
         SType base_ty = value_ty_for(base_val);
         i64 hi, lo;
@@ -6165,6 +6164,37 @@ private:
             hi >= lo && hi < i64(base_ty.width)) {
           ValueId merged = splice_bits(base_val, base_ty, rhs, lo, hi);
           return update_field_chain(lhs->value, merged);
+        }
+        // Runtime-offset slice assignment with statically known
+        // width, e.g. GPR[idx][os - 1 .. 0] = x where os is an
+        // implicit numeric parameter. This is the nested-index
+        // counterpart of the direct-variable case below.
+        if (base_ty.k == SKind::FBits && lhs->idx_hi) {
+          i64 width_minus_1 = 0;
+          if (eval_const_diff(lhs->idx_lo, lhs->idx_hi, &width_minus_1) &&
+              width_minus_1 >= 0 &&
+              width_minus_1 < i64(base_ty.width)) {
+            u32 slice_w = u32(width_minus_1) + 1;
+            SType slice_ty = st(SKind::FBits, slice_w);
+            ValueId off = lower_expr(lhs->idx_hi);
+            off = coerce(off, base_ty);
+            ValueId rhs_bits = coerce(rhs, slice_ty);
+            ValueId rhs_ext = (base_ty.width > slice_w)
+                                  ? emit_op(IKind::ZExt, base_ty, {rhs_bits})
+                                  : rhs_bits;
+            ValueId zero_slice = emit_const_bits(0, slice_w);
+            ValueId ones = emit_op(IKind::Not, slice_ty, {zero_slice});
+            ValueId ones_ext = (base_ty.width > slice_w)
+                                   ? emit_op(IKind::ZExt, base_ty, {ones})
+                                   : ones;
+            ValueId mask = emit_op(IKind::Shl, base_ty, {ones_ext, off});
+            ValueId not_mask = emit_op(IKind::Not, base_ty, {mask});
+            ValueId cleared =
+                emit_op(IKind::And, base_ty, {base_val, not_mask});
+            ValueId shifted = emit_op(IKind::Shl, base_ty, {rhs_ext, off});
+            ValueId merged = emit_op(IKind::Or, base_ty, {cleared, shifted});
+            return update_field_chain(lhs->value, merged);
+          }
         }
       }
       // Bitvector slice assignment: v[hi..lo] = rhs (or v[i] = rhs).
