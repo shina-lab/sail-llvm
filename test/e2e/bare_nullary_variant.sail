@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union Op = { Add, Sub, Mul }
 
 function f(o : Op) -> int =
@@ -14,6 +15,8 @@ function f(o : Op) -> int =
     Sub => 2,
     Mul => 3
   }
+
+val main : unit -> unit
 
 function main() = {
   print_int(f(Add));

@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function ucmp(a : bits(8), b : bits(8)) -> int = {
   if a <_u b then -1
   else if a == b then 0
@@ -16,6 +17,8 @@ function scmp(a : bits(8), b : bits(8)) -> int = {
   else if a == b then 0
   else 1
 }
+
+val main : unit -> unit
 
 function main() = {
   // unsigned: 0xff > 0x01

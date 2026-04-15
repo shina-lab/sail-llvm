@@ -24,6 +24,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = { N : int }
 
 function bit_pattern(N(n)) = {
@@ -46,6 +47,8 @@ function any_pos(N(n)) = {
     let positive : bool = n > 0;
     positive
 }
+
+val main : unit -> unit
 
 function main() = {
     print_bits(bit_pattern(N(0)));   // 0x00

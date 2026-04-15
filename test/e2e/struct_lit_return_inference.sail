@@ -19,6 +19,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Pt = { x : int, y : int }
 
 function origin() = struct { x = 0, y = 0 }
@@ -37,6 +38,8 @@ function pick(Y()) = struct { x = 0, y = 9 }
 struct Box = { tl : Pt, br : Pt }
 function unit_box() = struct { tl = struct { x = 0, y = 0 },
                                br = struct { x = 1, y = 1 } }
+
+val main : unit -> unit
 
 function main() = {
     let o = origin();

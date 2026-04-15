@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union Op = {
   Imm : int,
   Reg : int,
@@ -20,6 +21,8 @@ function eval(o : Op, regs : (int, int)) -> int = {
     Mem(b, off) => b * 100 + off
   }
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(eval(Imm(42), (10, 20)));

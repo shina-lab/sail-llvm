@@ -7,11 +7,14 @@
 
 default Order dec
 
+$include <prelude.sail>
 function fact forall 'n, 'n >= 0. (n : int) -> int =
   if n <= 1 then 1 else n * fact(n - 1)
 
 function add3 forall 'a 'b 'c, true. (a : int, b : int, c : int) -> int =
   a + b + c
+
+val main : unit -> unit
 
 function main() = {
   print_int(fact(0));    // 1

@@ -7,12 +7,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 bitfield Reg : bits(32) = {
   hi    : 31 .. 16,
   lo    : 15 .. 0,
   byte0 : 7  .. 0,
   byte1 : 15 .. 8
 }
+
+val main : unit -> unit
 
 function main() = {
   let r = Mk_Reg(0xDEADBEEF);

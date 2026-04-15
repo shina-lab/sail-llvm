@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 function sum_iter(n : int) -> int = {
   var s : int = 0;
   var i : int = 1;
@@ -17,6 +18,8 @@ function sum_foreach(n : int) -> int = {
   };
   s
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(sum_iter(10));

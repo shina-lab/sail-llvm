@@ -1,9 +1,12 @@
 default Order dec
 
+$include <prelude.sail>
 // Externally-provided functions implemented in C.
 val mem_write : (int, int) -> unit
 val mem_read : int -> int
 val print_int : int -> unit
+
+val main : unit -> unit
 
 function main() = {
   mem_write(0, 42);

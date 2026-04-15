@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val popcount : forall 'n. bits('n) -> int
 function popcount(b) = {
   var count : int = 0;
@@ -16,6 +17,8 @@ function popcount(b) = {
   };
   count
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(popcount(0xff : bits(8)));

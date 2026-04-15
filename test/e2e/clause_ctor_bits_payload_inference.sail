@@ -30,6 +30,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = {
   Word : bits(16),
   Byte : bits(8),
@@ -39,6 +40,8 @@ union pkt = {
 function ext(Word(w)) = w
 function ext(Byte(b)) = zero_extend(16, b)
 function ext(Empty()) = 0x0000 : bits(16)
+
+val main : unit -> unit
 
 function main() = {
     print_bits(ext(Word(0xABCD)));

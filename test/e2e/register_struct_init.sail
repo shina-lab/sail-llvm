@@ -4,8 +4,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct CPU = { acc : int, pc : int, flags : bits(8) }
 register cpu : CPU = struct { acc = 100, pc = 0x1000, flags = 0xff }
+
+val main : unit -> unit
 
 function main() = {
   print_int(cpu.acc);

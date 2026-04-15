@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Maybe = { ok : bool, val_ : int }
 
 function safe_op(a : int, b : int, op : int) -> Maybe = {
@@ -15,6 +16,8 @@ function safe_op(a : int, b : int, op : int) -> Maybe = {
   };
   struct { ok = false, val_ = 0 }
 }
+
+val main : unit -> unit
 
 function main() = {
   let r1 = safe_op(10, 5, 1);

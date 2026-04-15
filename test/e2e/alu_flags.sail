@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 bitfield Flags : bits(8) = {
   cf : 0 .. 0,
   zf : 1 .. 1,
@@ -20,6 +21,8 @@ function update_flags(result : bits(8), carry : bits(1)) -> unit = {
   flags.zf = zf;
   flags.sf = sf
 }
+
+val main : unit -> unit
 
 function main() = {
   flags = Mk_Flags(0x00);

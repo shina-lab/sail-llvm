@@ -7,6 +7,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() -> unit = {
   let x : bits(64) = 0xFFFFFFFFFFFFFFFF;
   let ux : int = unsigned(x);

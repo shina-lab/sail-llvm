@@ -22,6 +22,8 @@ function read_byte_branch(x, ub, i) = {
   x[hi .. lo]
 }
 
+val main : unit -> unit
+
 function main() -> unit = {
   let x = make_xmm();
   print_endline("b5=" ^ dec_str(unsigned(read_byte_branch(x, 15, 5))));

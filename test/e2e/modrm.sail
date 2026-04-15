@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 bitfield ModRM : bits(8) = {
   mod : 7 .. 6,
   reg : 5 .. 3,
@@ -17,6 +18,8 @@ function describe(b : bits(8)) -> int = {
   let rm : int = unsigned(mr.rm);
   m * 100 + r * 10 + rm
 }
+
+val main : unit -> unit
 
 function main() = {
   // 0xc0 = 11 000 000 = mod=3, reg=0, rm=0

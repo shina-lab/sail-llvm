@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function clz(b : bits(32)) -> int = {
   var i : int = 31;
   while i >= 0 do {
@@ -12,6 +13,8 @@ function clz(b : bits(32)) -> int = {
   };
   32
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(clz(0xffffffff));  // 0

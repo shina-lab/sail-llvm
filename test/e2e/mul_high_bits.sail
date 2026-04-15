@@ -7,6 +7,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register R_LO : bits(64)
 register R_HI : bits(64)
 
@@ -17,6 +18,8 @@ function exec_mul(os, a, b) = {
   R_LO = zero_extend(result[(os - 1)..0]);
   R_HI = zero_extend(result[(os * 2 - 1)..os]);
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   exec_mul(0x0000000080000000, 0x00000003a098b7e8);

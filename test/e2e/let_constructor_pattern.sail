@@ -10,6 +10,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union my_opt = {
   MyNone : unit,
   MySome : int
@@ -28,6 +29,8 @@ function g() -> int = {
   let MyPair(a, b) = MyPair(7, 11);
   a * 100 + b
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(f());   // 42

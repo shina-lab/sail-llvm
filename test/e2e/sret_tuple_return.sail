@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val quad : int -> (int, int, int, int)
 function quad(x) = match x {
   0 => (10, 20, 30, 40),
@@ -17,6 +18,8 @@ function triple(x) = match x {
   0 => (1, 2, 3),
   _ => (4, 5, 6),
 }
+
+val main : unit -> unit
 
 function main() = {
   let (a, b, c, d) = quad(0);

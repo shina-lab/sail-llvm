@@ -8,6 +8,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register R : bits(64) = 0x0000000000000000
 register OUT : bits(64) = 0x0000000000000000
 
@@ -18,6 +19,8 @@ val store_result : (int, bits(16)) -> unit
 function store_result(idx, v) = {
   OUT = zero_extend(v)
 }
+
+val main : unit -> unit
 
 function main() = {
   R = 0xDEADBEEFCAFE1234;

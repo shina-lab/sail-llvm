@@ -12,6 +12,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register r0 : int  register r1 : int  register r2 : int  register r3 : int
 register r4 : int  register r5 : int  register r6 : int  register r7 : int
 register r8 : int  register r9 : int  register r10 : int register r11 : int
@@ -97,6 +98,8 @@ function enc_rri(op : int, rd : int, rs1 : int, imm : int) -> int =
 
 function enc_r(op : int, rd : int) -> int =
   (op << 28) | (rd << 24)
+
+val main : unit -> unit
 
 function main() = {
   // Program: r1 = 5, r2 = 7, r3 = r1 + r2, r4 = r3 << 3, print r3 and r4

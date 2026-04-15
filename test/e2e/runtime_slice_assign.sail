@@ -7,6 +7,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function pack_two(a : bits(64), b : bits(64)) -> bits(128) = {
   var r : bits(128) = zeros();
   foreach (i from 0 to 1) {
@@ -16,6 +17,8 @@ function pack_two(a : bits(64), b : bits(64)) -> bits(128) = {
   };
   r
 }
+
+val main : unit -> unit
 
 function main() = {
   let r : bits(128) = pack_two(0x1122334455667788, 0x99aabbccddeeff00);

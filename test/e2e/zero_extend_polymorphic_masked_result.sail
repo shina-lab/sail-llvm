@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 struct Pfx = { ll : range(0, 2) }
 
 struct Writemask('n : Int), 'n > 0 = {
@@ -47,6 +48,8 @@ function apply_writemask(wm, result, old_dst) = {
   };
   r
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   let pfx = struct { ll = 1 };

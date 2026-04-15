@@ -6,12 +6,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 val compute : int -> (int, int, int, int)
 function compute(x) = match x {
   0 => (10, 20, 30, 40),
   1 => (100, 200, 300, 400),
   _ => (0, 0, 0, 0),
 }
+
+val main : unit -> unit
 
 function main() = {
   let (a, b, c, d) = compute(0);

@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Point = { x : int, y : int }
 struct Polygon = { count : int, pts : vector(4, dec, Point) }
 
@@ -19,6 +20,8 @@ function area(poly : Polygon) -> int = {
   };
   sum
 }
+
+val main : unit -> unit
 
 function main() = {
   p = struct {

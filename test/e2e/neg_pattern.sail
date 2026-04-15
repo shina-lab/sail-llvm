@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function classify(n : int) -> string =
   match n {
     -1   => "minus one",
@@ -12,6 +13,8 @@ function classify(n : int) -> string =
     1    => "one",
     _    => "other"
   }
+
+val main : unit -> unit
 
 function main() = {
   print_endline(classify(-1));

@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function find_min_pos(v : vector(8, dec, int)) -> int = {
   var min_val : int = v[0];
   var min_pos : int = 0;
@@ -19,6 +20,8 @@ function find_min_pos(v : vector(8, dec, int)) -> int = {
   };
   min_pos
 }
+
+val main : unit -> unit
 
 function main() = {
   let v : vector(8, dec, int) = [50, 30, 70, 20, 90, 10, 80, 40];

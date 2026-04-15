@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val sum_first_three : vector(4, dec, int) -> int
 function sum_first_three(v) =
   v[0] + v[1] + v[2]
@@ -15,6 +16,8 @@ function pick(v, i) =
 // Construct vectors via a C extern (Sail surface syntax for vector
 // literals isn't part of this minimal test).
 val mk : (int, int, int, int) -> vector(4, dec, int)
+
+val main : unit -> unit
 
 function main() = {
   let v = mk(10, 20, 30, 40);

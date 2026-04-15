@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 type qword = bits(64)
 
 val mem_store : forall 'n, 'n > 0. (qword, int('n), bits('n)) -> unit
@@ -19,6 +20,8 @@ function write_word(addr : qword, data : bits(16)) -> unit =
 
 function read_word(addr : qword) -> bits(16) =
   phys_read(addr, 16)
+
+val main : unit -> unit
 
 function main() = {
   write_word(0x1000, 0x1000);

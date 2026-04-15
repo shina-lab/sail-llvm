@@ -8,6 +8,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 type qword = bits(64)
 
 // Extern: polymorphic memory write (addr, width, data) -> unit
@@ -44,6 +45,8 @@ function direct_store(addr : qword, data : bits(32)) -> unit =
 
 function direct_load(addr : qword) -> bits(32) =
   mem_load(addr, 32)
+
+val main : unit -> unit
 
 function main() = {
   // 64-bit through wrapper

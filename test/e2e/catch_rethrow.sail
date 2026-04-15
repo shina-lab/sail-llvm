@@ -11,6 +11,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function f(x : int) -> int = {
   try {
     try {
@@ -35,6 +36,8 @@ function inner(x : int) -> int = try {
 }
 
 function safe(x : int) -> int = try { inner(x) } catch { _ => -1 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(f(5));        // 5

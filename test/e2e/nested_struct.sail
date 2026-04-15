@@ -4,12 +4,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Inner = { a : int, b : int }
 struct Outer = { inner : Inner, tag : int }
 
 function get_tag(o : Outer) -> int = o.tag
 function get_a(o : Outer) -> int   = o.inner.a
 function get_b(o : Outer) -> int   = o.inner.b
+
+val main : unit -> unit
 
 function main() = {
   let o = struct { inner = struct { a = 1, b = 2 }, tag = 99 };

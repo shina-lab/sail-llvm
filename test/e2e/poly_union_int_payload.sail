@@ -17,6 +17,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union option('a) = {
   None : unit,
   Some : 'a
@@ -31,6 +32,8 @@ function unwrap_str_len(o : option(string)) -> int = match o {
   None()  => -1,
   Some(s) => string_length(s)
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(unwrap_int(Some(42), 0));     // 42

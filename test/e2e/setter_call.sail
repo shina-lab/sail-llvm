@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register R : bits(64)
 
 val read_R  : unit -> bits(64)
@@ -15,6 +16,8 @@ val write_R : bits(64) -> unit
 function write_R(v) = { R = v }
 
 overload R_op = {read_R, write_R}
+
+val main : unit -> unit
 
 function main() = {
   R = 0x1111111111111111;

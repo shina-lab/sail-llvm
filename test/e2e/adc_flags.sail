@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 bitfield Flags : bits(8) = {
   cf : 0 .. 0, zf : 1 .. 1, sf : 2 .. 2
 }
@@ -21,6 +22,8 @@ function adc(a : bits(16), b : bits(16)) -> bits(16) = {
   set_flags(s[15..0], s[16..16]);
   s[15..0]
 }
+
+val main : unit -> unit
 
 function main() = {
   flags = Mk_Flags(0x00);

@@ -21,6 +21,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Word = { hi : bits(8), lo : bits(8) }
 struct Tagged = { v : int, valid : bool }
 
@@ -37,6 +38,8 @@ function value_of(T(t)) = t.v
 
 function valid_or(W(_), n : int)  = n
 function valid_or(T(t), n : int)  = if t.valid then t.v else n
+
+val main : unit -> unit
 
 function main() = {
     print_bits(combine(W(struct { hi = 0xAB, lo = 0xCD })));    // 0xABCD

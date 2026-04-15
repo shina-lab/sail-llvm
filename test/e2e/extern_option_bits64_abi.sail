@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 type qword = bits(64)
 
 val lookup : qword -> option(qword)
@@ -15,6 +16,8 @@ function show_lookup(x : qword) -> unit = {
     None() => print_int(-1),
   }
 }
+
+val main : unit -> unit
 
 function main() = {
   show_lookup(0x10);

@@ -4,11 +4,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 union exception = {
   Fault : int
 }
 
 function translate(x : bits(64)) -> bits(64) = {
-  if x == 0x1 then throw Fault(77);
-  0x1234
+  if x == 0x0000000000000001 then throw Fault(77);
+  0x0000000000001234
 }

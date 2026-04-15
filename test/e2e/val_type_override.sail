@@ -15,7 +15,10 @@
 
 default Order dec
 
+$include <prelude.sail>
 val narrow_add : (bits(16), bits(16)) -> bits(16)
+
+val main : unit -> unit
 
 function main() = {
   let a : bits(16) = 0x0003;

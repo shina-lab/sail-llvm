@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union exception = { Fault : (int, int) }
 
 register r1 : int
@@ -31,6 +32,8 @@ function step() = {
     };
   if faulted then r1 = 0
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   r1 = 0;

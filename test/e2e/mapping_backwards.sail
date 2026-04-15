@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 mapping reg_name : bits(3) <-> string = {
   0b000 <-> "x0",
   0b001 <-> "ra",
@@ -18,16 +19,18 @@ mapping flag_char : bool <-> string = {
   false <-> "n"
 }
 
+val main : unit -> unit
+
 function main() = {
   // Forward (already covered elsewhere — sanity check).
   print_endline(reg_name(0b010));         // "sp"
   print_endline(flag_char(true));         // "y"
 
   // Backwards: string -> bits / bool.
-  print_bits(reg_name_backwards("x0"));   // 0x0 (3-bit)
-  print_bits(reg_name_backwards("ra"));   // 0x1
-  print_bits(reg_name_backwards("sp"));   // 0x2
-  print_bits(reg_name_backwards("gp"));   // 0x3
+  print_endline(hex_str(unsigned(reg_name_backwards("x0"))));   // 0x0 (3-bit)
+  print_endline(hex_str(unsigned(reg_name_backwards("ra"))));   // 0x1
+  print_endline(hex_str(unsigned(reg_name_backwards("sp"))));   // 0x2
+  print_endline(hex_str(unsigned(reg_name_backwards("gp"))));   // 0x3
   print_int(if flag_char_backwards("y") then 1 else 0);  // 1
   print_int(if flag_char_backwards("n") then 1 else 0)   // 0
 }

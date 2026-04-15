@@ -7,6 +7,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 bitfield ModRM : bits(8) = { mod : 7..6, reg : 5..3, rm : 2..0 }
 
 function decode(m : ModRM) -> string = {
@@ -20,6 +21,8 @@ function decode(m : ModRM) -> string = {
   "mod=" ^ mod_str ^ " reg=" ^ dec_str(unsigned(m.reg))
                   ^ " rm="  ^ dec_str(unsigned(m.rm))
 }
+
+val main : unit -> unit
 
 function main() = {
   print_endline(decode(Mk_ModRM(0xc0)));

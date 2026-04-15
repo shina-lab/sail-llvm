@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function describe_op(op : bits(8), rd : bits(4), rs : bits(4)) -> string = {
   let mnemonic = match op {
     0x01 => "ADD",
@@ -16,6 +17,8 @@ function describe_op(op : bits(8), rd : bits(4), rs : bits(4)) -> string = {
   };
   mnemonic ^ " r" ^ dec_str(unsigned(rd)) ^ ", r" ^ dec_str(unsigned(rs))
 }
+
+val main : unit -> unit
 
 function main() = {
   print_endline(describe_op(0x01, 0x3, 0x5));

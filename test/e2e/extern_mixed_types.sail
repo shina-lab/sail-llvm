@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 // Simulates a memory read: takes address + width, returns bits('n)
 val mock_mem_read : forall 'n, 'n > 0. (bits(64), int('n)) -> bits('n)
 
@@ -13,6 +14,8 @@ val mock_mem_write : forall 'n, 'n > 0. (bits(64), int('n), bits('n)) -> unit
 
 // Fixed-width extern: takes bits(16), returns bits(8)
 val narrow_op : bits(16) -> bits(8)
+
+val main : unit -> unit
 
 function main() = {
   // Write 32 bits

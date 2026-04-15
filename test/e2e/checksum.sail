@@ -2,6 +2,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function fold_carry(x : int) -> int =
   if x > 65535 then (x & 65535) + (x / 65536)
   else x
@@ -17,6 +18,8 @@ function checksum4(a : int, b : int, c : int, d : int) -> int = {
   let folded = fold_to_16(sum);
   (65535 - folded) & 65535
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(checksum4(17664, 52, 0, 0));

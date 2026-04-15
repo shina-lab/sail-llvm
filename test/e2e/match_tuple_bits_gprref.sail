@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 // Regression: a tuple-typed `match` result was being widened from
 // `(bits(32), bit)` to `(int, bit)` before writeback through a GPRRef.
 // That made the specialized `write_gpr_ref(32, ...)` path call the
@@ -69,6 +70,8 @@ function bmi1_like(reg : range(0, 7), src2 : GPRRef, dst : GPRRef) -> unit = {
   let _ = cf;
   write_gpr_ref(os, dst, result)
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   GPR[6] = 0x0000000080000000;

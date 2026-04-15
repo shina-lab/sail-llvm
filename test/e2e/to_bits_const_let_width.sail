@@ -12,11 +12,14 @@
 
 default Order dec
 
+$include <prelude.sail>
 let WIDTH : int = 16
 
 function go(n : int) -> bits(16) = to_bits(WIDTH, n)
 
 function go32(n : int) -> bits(32) = to_bits(WIDTH * 2, n)
+
+val main : unit -> unit
 
 function main() = {
     print_bits(go(43981));      // 0xABCD

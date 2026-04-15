@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 union Event = {
   Tick : int,
   Pair : (int, int),
@@ -12,6 +13,8 @@ function classify(e : Event) -> int =
     Pair(a, b) => a + b,
     Quit => 0,
   }
+
+val main : unit -> unit
 
 function main() = {
   print_int(classify(Tick(42)));

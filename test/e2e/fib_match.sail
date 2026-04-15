@@ -2,12 +2,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 function fib(n : int) -> int =
   match n {
     0 => 0,
     1 => 1,
     _ => fib(n - 1) + fib(n - 2),
   }
+
+val main : unit -> unit
 
 function main() = {
   print_int(fib(0));

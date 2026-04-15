@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union Op = { Add : unit, Sub : unit }
 
 val compute : forall 'os, 'os in {8, 16, 32, 64}.
@@ -29,6 +30,8 @@ function do_alu(op, a_in, b_in, os) = {
   let _ = wb;
   unsigned(result)
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(do_alu(Add(), 4660,  4608, 16));  // 0x2434 = 9268

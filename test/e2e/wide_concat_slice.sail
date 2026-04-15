@@ -2,6 +2,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() = {
   let hi : bits(64) = 0xFFFFFFFF8160F000;
   let lo : bits(16) = 0x007F;

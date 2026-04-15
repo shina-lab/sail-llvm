@@ -2,6 +2,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union color = {
   Red : unit,
   Green : unit,
@@ -16,6 +17,8 @@ mapping clause color_bits = Green() <-> 0b01
 mapping clause color_bits = Blue()  <-> 0b10
 
 end color_bits
+
+val main : unit -> unit
 
 function main() -> unit = {
   let r : bits(2) = color_bits(Red());

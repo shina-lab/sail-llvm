@@ -12,10 +12,13 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Builder = { value : int }
 function set_v(b : Builder, v : int) -> Builder = { b with value = v }
 function add_v(b : Builder, n : int) -> Builder = { b with value = b.value + n }
 function double_v(b : Builder) -> Builder       = { b with value = b.value * 2 }
+
+val main : unit -> unit
 
 function main() = {
   let init = struct { value = 0 };

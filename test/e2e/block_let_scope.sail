@@ -14,6 +14,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function shadow_in_subblock() -> int = {
   let x : int = 1;
   {
@@ -46,6 +47,8 @@ function shadow_var_in_subblock() -> int = {
   };
   outer                  // 5
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(shadow_in_subblock());     // 1

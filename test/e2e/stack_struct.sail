@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Stack = { top : int, slots : vector(8, dec, int) }
 register s : Stack
 
@@ -18,6 +19,8 @@ function pop() -> int = {
   s.top = s.top - 1;
   s.slots[s.top]
 }
+
+val main : unit -> unit
 
 function main() = {
   s = struct { top = 0, slots = [0, 0, 0, 0, 0, 0, 0, 0] };

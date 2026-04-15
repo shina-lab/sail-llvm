@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 // Sum via `::` pattern.
 function sum(xs : list(int)) -> int =
   match xs {
@@ -25,6 +26,8 @@ function rest(xs : list(int)) -> list(int) =
     Nil()  => Nil(),
     _ :: t => t
   }
+
+val main : unit -> unit
 
 function main() = {
   let a : list(int) = [| 10, 20, 30, 40 |];

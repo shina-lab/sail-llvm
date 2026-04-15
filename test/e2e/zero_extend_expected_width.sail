@@ -1,6 +1,9 @@
 default Order dec
 
+$include <prelude.sail>
 register OUT : bits(512) = 0x0
+
+val main : unit -> unit
 
 function main() = {
   let x : bits(256) =

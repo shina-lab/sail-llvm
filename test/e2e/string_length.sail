@@ -6,7 +6,10 @@
 
 default Order dec
 
+$include <prelude.sail>
 function describe(s : string) -> int = string_length(s)
+
+val main : unit -> unit
 
 function main() = {
   print_int(describe(""));            // 0

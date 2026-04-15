@@ -24,10 +24,13 @@
 
 default Order dec
 
+$include <prelude.sail>
 union opt = { MySome : int, MyNone : unit }
 
 function lookup(0) = MyNone()
 function lookup(n) = MySome(n)
+
+val main : unit -> unit
 
 function main() = {
     let r0 = lookup(0);

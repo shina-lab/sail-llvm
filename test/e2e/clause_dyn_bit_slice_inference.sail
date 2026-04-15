@@ -20,6 +20,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = { B : bits(16), I : int }
 
 function bit_at(B(b), I(i)) = b[i..i]
@@ -30,6 +31,8 @@ function let_bit(B(b)) = {
     let i = 4;
     b[i..i]
 }
+
+val main : unit -> unit
 
 function main() = {
     print_bits(bit_at(B(0xABCD), I(0)));    // 0x1

@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Vec3 = { x : int, y : int, z : int }
 struct Particle = { pos : Vec3, vel : Vec3, mass : int }
 
@@ -20,6 +21,8 @@ function step() -> unit = {
   p.pos.y = p.pos.y + p.vel.y;
   p.pos.z = p.pos.z + p.vel.z
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(p.pos.x); print_int(p.pos.y); print_int(p.pos.z);

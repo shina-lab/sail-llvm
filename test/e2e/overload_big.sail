@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function show_int(n : int) -> string  = "int "  ^ dec_str(n)
 function show_b8(b : bits(8)) -> string  = "b8 "  ^ hex_str(unsigned(b))
 function show_b16(b : bits(16)) -> string = "b16 " ^ hex_str(unsigned(b))
@@ -13,6 +14,8 @@ function show_str(s : string) -> string  = "str " ^ s
 function show_bool(b : bool) -> string   = if b then "bool true" else "bool false"
 
 overload show = {show_int, show_b8, show_b16, show_b32, show_str, show_bool}
+
+val main : unit -> unit
 
 function main() = {
   print_endline(show(42));

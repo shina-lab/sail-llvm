@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function dbl(x : int) -> int =
   internal_plet y = x + x in y
 
@@ -12,6 +13,8 @@ function quad(x : int) -> int =
   internal_plet a = x + x in
   internal_plet b = a + a in
   b
+
+val main : unit -> unit
 
 function main() = {
   print_int(dbl(7));    // 14

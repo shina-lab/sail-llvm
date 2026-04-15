@@ -12,6 +12,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function describe_first(xs : list(string)) -> int = match xs {
   Nil()       => 0,
   Cons(h, _)  => string_length(h)
@@ -21,6 +22,8 @@ function describe_second(xs : list(string)) -> int = match xs {
   Cons(_, Cons(h, _)) => string_length(h),
   _                   => -1
 }
+
+val main : unit -> unit
 
 function main() = {
   let xs : list(string) = [|"hello", "world!", ""|];

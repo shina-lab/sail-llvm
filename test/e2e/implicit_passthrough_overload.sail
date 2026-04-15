@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register R : int = 0
 
 val set_r : int -> unit
@@ -13,6 +14,8 @@ val go : int -> unit
 function go(v) = {
   set_r(v)
 }
+
+val main : unit -> unit
 
 function main() = {
   go(1234);

@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function sum(xs : list(int)) -> int =
   match xs {
     Nil()      => 0,
@@ -16,6 +17,8 @@ function len(xs : list(int)) -> int =
     Nil()      => 0,
     Cons(_, t) => 1 + len(t)
   }
+
+val main : unit -> unit
 
 function main() = {
   // Non-empty literal — first element is the list head.

@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union exception = { Fault : (int, int) }
 
 register GPR : vector(16, bits(64))
@@ -44,6 +45,8 @@ function dispatch(reg_field, os) = {
 
 val get_os : bool -> {16, 32, 64}
 function get_os(wide) = if wide then 64 else 32
+
+val main : unit -> unit
 
 function main() -> unit = {
   // RAX = 0x1c200 (115200), RDX = 0, RCX = 0x2580 (9600)

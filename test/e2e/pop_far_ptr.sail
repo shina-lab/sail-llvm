@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register V : bits(32)
 
 val get_val : forall 'n, 'n in {16, 32}. (implicit('n), unit) -> bits('n)
@@ -16,6 +17,8 @@ function test(os : {16, 32}) -> unit = {
   let x : bits('os) = get_val(());
   print_bits(x);
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   V = 0xDEADBEEF;

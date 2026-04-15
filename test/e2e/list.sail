@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 // Recursive sum over a list of ints. Exercises is_empty / head /
 // tail and the runtime list_length helper.
 function sum_list(xs : list(int)) -> int =
@@ -23,6 +24,8 @@ function reverse_list(xs : list(int)) -> list(int) =
 // Build the list 5 :: 4 :: 3 :: 2 :: 1 :: nil.
 function build5() -> list(int) =
   Cons(5, Cons(4, Cons(3, Cons(2, Cons(1, Nil())))))
+
+val main : unit -> unit
 
 function main() = {
   let xs : list(int) = build5();

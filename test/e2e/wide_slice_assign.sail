@@ -4,6 +4,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() = {
   var v : bits(512) = 0x0;
   v[127..0] = 0x00112233445566778899aabbccddeeff;

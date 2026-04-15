@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union exception = {
   MyError : (int, bits(32))
 }
@@ -17,6 +18,8 @@ function push(n, addr, data) =
 
 function thrower() -> unit =
   throw MyError(42, 0xDEADBEEF)
+
+val main : unit -> unit
 
 function main() = {
   // Initialize: 8 bytes of 0xAA at 0x1000

@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 bitfield ModRM : bits(8) = {
   mod : 7..6, reg : 5..3, rm : 2..0
 }
@@ -33,6 +34,8 @@ function decode(prefix : bits(8), opcode : bits(8),
   let pfx = if unsigned(prefix) == 0x66 then "66 " else "";
   pfx ^ get_op_name(opcode) ^ m_str
 }
+
+val main : unit -> unit
 
 function main() = {
   print_endline(decode(0x00, 0x01, 0xc3));

@@ -12,8 +12,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 register r80  : bits(80)  = 0x000000000000000000FF
 register r128 : bits(128) = 0x000000000000000000000000000000AA
+
+val main : unit -> unit
 
 function main() = print_endline("ok")
 

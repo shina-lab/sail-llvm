@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function count_to(x : bits('n)) -> int = {
   var s : int = 0;
   foreach (i from 1 to 'n) {
@@ -11,6 +12,8 @@ function count_to(x : bits('n)) -> int = {
   };
   s
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(count_to(0xff));        // 'n = 8,  sum 1..8 = 36

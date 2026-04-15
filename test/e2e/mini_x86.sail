@@ -7,6 +7,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 bitfield Insn : bits(32) = {
   opcode : 31 .. 24,
   rd     : 23 .. 16,
@@ -43,6 +44,8 @@ function execute(i : Insn) -> unit = {
     _    => ()
   }
 }
+
+val main : unit -> unit
 
 function main() = {
   execute(Mk_Insn(0x04010005));   // MVI r1, 5

@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register R : int = 0
 
 val inner : (int, int) -> unit
@@ -15,6 +16,8 @@ function inner(width, x) = {
   else if width == 16 then R = x + 200
   else R = x + 999
 }
+
+val main : unit -> unit
 
 function main() = {
   inner(8, 1);

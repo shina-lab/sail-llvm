@@ -10,6 +10,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union exception = { Fault : (int, int) }
 
 register data_buf : vector(16, bits(8))
@@ -61,6 +62,8 @@ function do_mov_imm(narrow) = {
   //   v(dest) = sign_extend(os, fetch(if os == 16 then 2 else 4))
   write_n(sign_extend(os, fetch(if os == 16 then 2 else 4)))
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   // Set up data buffer with FF FF FF FF

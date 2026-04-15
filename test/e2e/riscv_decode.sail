@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 bitfield RType : bits(32) = {
   funct7 : 31 .. 25,
   rs2    : 24 .. 20,
@@ -33,6 +34,8 @@ function describe(i : RType) -> string = {
        ^ ", x" ^ dec_str(unsigned(i.rs1))
        ^ ", x" ^ dec_str(unsigned(i.rs2))
 }
+
+val main : unit -> unit
 
 function main() = {
   // ADD x1, x1, x2 (0x002080b3): real RISC-V ADD encoding.

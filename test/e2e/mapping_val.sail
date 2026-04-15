@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val opcode_name : bits(2) <-> string
 mapping opcode_name = {
   0b00 <-> "ADD",
@@ -19,6 +20,8 @@ mapping flag_char = {
   true  <-> "y",
   false <-> "n"
 }
+
+val main : unit -> unit
 
 function main() = {
   print_endline(opcode_name(0b00));

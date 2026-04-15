@@ -5,8 +5,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 function fmt(v : bits(16)) -> string =
   "[" ^ string_of_bits(v) ^ "]"
+
+val main : unit -> unit
 
 function main() = {
   print_endline(fmt(0xabcd));

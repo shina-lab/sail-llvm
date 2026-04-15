@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 struct Mask('n : Int), 'n > 0 = {
   bits : bits('n),
   zeroing : bit,
@@ -16,6 +17,8 @@ val forward_mask : forall 'vl 'n, 'vl > 0 & 'n > 0 & 'vl >= 'n & mod('vl, 'n) ==
 function forward_mask(wm, a, b) = {
   choose_with_mask(wm, a, b)
 }
+
+val main : unit -> unit
 
 function main() = {
   let wm : Mask(4) = struct { bits = 0b1010, zeroing = bitone };

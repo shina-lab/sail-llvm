@@ -4,11 +4,14 @@
 
 default Order dec
 
+$include <prelude.sail>
 function greeting(name : string) -> string =
   concat_str("hello, ", concat_str(name, "!"))
 
 function trio(a : string, b : string, c : string) -> string =
   string_append(string_append(a, b), c)
+
+val main : unit -> unit
 
 function main() = {
   print_endline(greeting("world"));

@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct LinkedList = { head : int, len : int }
 
 function add_one(l : LinkedList) -> LinkedList =
@@ -15,6 +16,8 @@ function build(n : int) -> LinkedList = {
   if n == 0 then struct { head = 0, len = 0 }
   else add_one(build(n - 1))
 }
+
+val main : unit -> unit
 
 function main() = {
   let l = build(5);

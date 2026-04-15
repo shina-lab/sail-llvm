@@ -5,6 +5,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() = {
   // string_startswith
   print_int(if string_startswith("hello world", "hello") then 1 else 0); // 1

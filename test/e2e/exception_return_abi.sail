@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union exception = {
   Fault : (int, int),
   Overflow : unit,
@@ -18,6 +19,8 @@ function maybe_overflow(x : int) -> int = {
   if x > 100 then throw Overflow();
   x * 2
 }
+
+val main : unit -> unit
 
 function main() = {
   // Normal return path

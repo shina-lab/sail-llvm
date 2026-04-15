@@ -3,6 +3,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union op = { Add : (int, int), Mul : (int, int) }
 
 scattered function eval
@@ -12,6 +13,8 @@ function clause eval Add(a, b) = a + b
 function clause eval Mul(a, b) = a * b
 
 end eval
+
+val main : unit -> unit
 
 function main() -> unit = {
   print_int(eval(Add(3, 4)));

@@ -4,8 +4,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct CPU = { pc : int, sp : int }
 register state : CPU
+
+val main : unit -> unit
 
 function main() = {
   state = struct { pc = 0, sp = 100 };

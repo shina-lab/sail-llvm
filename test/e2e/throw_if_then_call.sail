@@ -7,6 +7,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union exn = { Bad : int }
 
 struct Reg = { idx : int, has_rex : bool }
@@ -30,6 +31,8 @@ function unwrap(o : Op) -> int =
     OpA(r) => r.idx,
     OpB(v) => v,
   }
+
+val main : unit -> unit
 
 function main() = {
   print_int(unwrap(pick(false, 5)));   // OpB(105) -> 105

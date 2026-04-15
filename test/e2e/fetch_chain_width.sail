@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 type byte = bits(8)
 type word = bits(16)
 type dword = bits(32)
@@ -147,6 +148,8 @@ function decode_execute() = {
     _ => (),
   }
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   foreach (i from 0 to 5) {

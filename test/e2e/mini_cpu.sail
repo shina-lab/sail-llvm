@@ -7,6 +7,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register pc  : int = 0
 register acc : int = 0
 register mem : vector(16, dec, int)
@@ -35,6 +36,8 @@ function run(prog : vector(16, dec, int)) -> unit = {
   var cont : bool = true;
   while cont do { cont = step(prog) }
 }
+
+val main : unit -> unit
 
 function main() = {
   // Program: LDI 5; STO 0; LDI 7; ADD [0]; PRT; HLT.

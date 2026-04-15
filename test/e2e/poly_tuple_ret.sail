@@ -11,8 +11,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 val compute : forall 'n. (bits('n), bits('n)) -> (bits('n), bool)
 function compute(a, b) = (a + b, true)
+
+val main : unit -> unit
 
 function main() = {
   let (r, w) = compute(0x10 : bits(8), 0x20 : bits(8));

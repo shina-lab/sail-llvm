@@ -3,6 +3,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Pt = { x : int, y : int }
 
 function quadrant(p : Pt) -> int =
@@ -12,6 +13,8 @@ function quadrant(p : Pt) -> int =
     (false, false) => 3,
     (true, false) => 4
   }
+
+val main : unit -> unit
 
 function main() = {
   print_int(quadrant(struct { x = 5, y = 5 }));

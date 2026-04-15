@@ -7,7 +7,10 @@
 
 default Order dec
 
+$include <prelude.sail>
 register R : bits(64)
+
+val main : unit -> unit
 
 function main() -> unit = {
   // Simulate: EBX = 0x28 (40), immediate = 0xFC (-4 signed)

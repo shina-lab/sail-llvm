@@ -36,6 +36,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union opc = {
   Mov : (bits(4), bits(8)),
   Op3 : (bits(4), bits(4), bits(8)),
@@ -45,6 +46,8 @@ union opc = {
 function ren(Mov(rd, imm))     = (rd, imm)
 function ren3(Op3(a, b, imm))  = (a, b, imm)
 function mix_ren(Mix(b, n))    = (b, n)
+
+val main : unit -> unit
 
 function main() = {
     let (a, b) = ren(Mov(0xA, 0x42));

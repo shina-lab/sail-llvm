@@ -3,10 +3,13 @@
 
 default Order dec
 
+$include <prelude.sail>
 register a : int      = 100
 register b : bits(8)  = 0xff
 register c : int      = -7
 register d : bits(16) = 0xdead
+
+val main : unit -> unit
 
 function main() = {
   print_int(a);

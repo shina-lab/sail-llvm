@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 type qword = bits(64)
 type gpr_idx = range(0, 15)
 
@@ -83,6 +84,8 @@ function outer forall 'os, 'os in {8, 16, 32, 64}. (os : int('os), dest : RM) ->
   let _ = os;
   v(dest) = exec_dec(v(8, dest))
 }
+
+val main : unit -> unit
 
 function main() = {
   __write_mem(0x1000, 64, 0x0000000000010001);

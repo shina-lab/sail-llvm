@@ -3,11 +3,14 @@
 
 default Order dec
 
+$include <prelude.sail>
 function width_of(x : bits('n)) -> int =
   'n
 
 function bit_count_estimate(x : bits('n)) -> int =
   'n
+
+val main : unit -> unit
 
 function main() = {
   print_int(width_of(0xff));            // bits(8)  -> 8

@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 $define WHATEVER
 $define OUTER
 
@@ -25,6 +26,8 @@ function nested(x : int) -> int = x - 100
 $endif
 function nested(x : int) -> int = x - 200
 $endif
+
+val main : unit -> unit
 
 function main() = {
   print_int(included(7));   // 8  (took if-branch)

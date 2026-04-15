@@ -26,6 +26,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = {
   B8 : bits(8),
   B16 : bits(16)
@@ -40,6 +41,8 @@ function as_signed(B16(b)) = signed(b)
 // `unsigned` plus arith on the result.
 function shift_in(B8(b))  = unsigned(b) * 256
 function shift_in(B16(b)) = unsigned(b)
+
+val main : unit -> unit
 
 function main() = {
     print_int(val_of(B8(0x42)));        // 66

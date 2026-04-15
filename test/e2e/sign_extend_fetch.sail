@@ -10,6 +10,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register MEM : vector(256, bits(8))
 register POS : int
 
@@ -33,6 +34,8 @@ function fetch(n) = {
   POS = p + n;
   r
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   MEM[0] = 0x6A;

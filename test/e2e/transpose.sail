@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register matrix : vector(3, dec, vector(3, dec, int))
 
 function transpose() -> unit = {
@@ -25,6 +26,8 @@ function dump() -> unit = {
     }
   }
 }
+
+val main : unit -> unit
 
 function main() = {
   foreach (i from 0 to 2) {

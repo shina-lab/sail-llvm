@@ -5,6 +5,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() = {
   print_bits(bool_bit(true));
   print_bits(bool_bit(false));

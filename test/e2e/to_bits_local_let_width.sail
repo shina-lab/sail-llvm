@@ -22,6 +22,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 let WIDTH : int = 8
 
 function plain(n : int) -> bits(8) = {
@@ -38,6 +39,8 @@ function lit_local(n : int) -> bits(8) = {
     let w = 8;
     to_bits(w, n)
 }
+
+val main : unit -> unit
 
 function main() = {
     print_bits(plain(66));          // 0x42

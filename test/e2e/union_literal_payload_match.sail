@@ -13,6 +13,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union token = {
   Word : string,
   Num : int,
@@ -27,6 +28,8 @@ function describe(t : token) -> string = match t {
   Op("+") | Op("-") => "additive",
   Op(_)         => "other op"
 }
+
+val main : unit -> unit
 
 function main() = {
   // The Word("hello") literal arm runs sail_string_eq on the

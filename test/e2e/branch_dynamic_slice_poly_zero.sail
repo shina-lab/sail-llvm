@@ -12,6 +12,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register UB : int
 register I : int
 
@@ -23,6 +24,8 @@ function lane_is_zero(x : bits(128), ub : int, i : int) -> bit = {
   let hi = if ub == 7 then lo + 15 else lo + 7;
   zeroq(x[hi .. lo])
 }
+
+val main : unit -> unit
 
 function main() = {
   let x : bits(128) = 0x112233445566778899AABBCCDDEEFF00;

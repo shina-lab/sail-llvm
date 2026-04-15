@@ -20,6 +20,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = {
   Three : (int, int, int),
   Single : int,
@@ -31,6 +32,8 @@ function as_vec(Three(a, b, c)) = [a, b, c]
 function as_repeat(Single(n)) = [n, n, n]
 
 function as_bytes(Bits3(a, b, c)) = [a, b, c]
+
+val main : unit -> unit
 
 function main() = {
     let v = as_vec(Three(10, 20, 30));

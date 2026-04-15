@@ -6,9 +6,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 val take_far : forall 'n, 'n in {16, 32}. (int('n), bits('n + 16)) -> (bits(64), bits(16))
 function take_far(n, d) =
   (zero_extend(d['n - 1 .. 0]), d['n + 15 .. 'n])
+
+val main : unit -> unit
 
 function main() = {
   // n=16: d is bits(32). d[15..0] = 0xABCD, d[31..16] = 0x1234.

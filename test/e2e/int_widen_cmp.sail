@@ -3,6 +3,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() -> unit = {
   let big : int = pow2(63);   // 2^63, needs i128
   let neg : int = 0 - 1;     // -1, fits in i64

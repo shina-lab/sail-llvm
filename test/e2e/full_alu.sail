@@ -10,6 +10,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 enum ALUOp = {
   OP_ADD, OP_OR, OP_ADC, OP_SBB, OP_AND, OP_SUB, OP_XOR, OP_CMP
 }
@@ -26,6 +27,8 @@ function do_op(op, a, b) =
     OP_XOR => (a ^ b, true),
     OP_CMP => (a - b, false)
   }
+
+val main : unit -> unit
 
 function main() = {
   let (r1, _) = do_op(OP_ADD, 0x10 : bits(8), 0x20 : bits(8));

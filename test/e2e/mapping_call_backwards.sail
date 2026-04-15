@@ -21,6 +21,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 mapping op : bits(2) <-> string = {
   0b00 <-> "ADD",
   0b01 <-> "SUB",
@@ -33,7 +34,7 @@ mapping op : bits(2) <-> string = {
 // for op_backwards comes out as the right width.
 function decode(s : string) -> unit = {
   let b : bits(2) = op_backwards(s);
-  print_bits(b)
+  print_endline(hex_str(unsigned(b)))
 }
 
 // Forward direction: bits(2) -> string, same source name `op`.
@@ -41,6 +42,8 @@ function decode(s : string) -> unit = {
 function encode(b : bits(2)) -> unit = {
   print_endline(op(b))
 }
+
+val main : unit -> unit
 
 function main() = {
   decode("ADD");   // 0x0

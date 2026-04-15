@@ -4,10 +4,13 @@
 
 default Order dec
 
+$include <prelude.sail>
 // Polymorphic extern: returns bits('n) for any 'n
 val poly_read : forall 'n, 'n > 0. (int, int('n)) -> bits('n)
 
 // Test calling the same extern with different widths
+val main : unit -> unit
+
 function main() = {
   // 32-bit call
   let v32 : bits(32) = poly_read(0xDEADBEEF, 32);

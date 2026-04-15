@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function fact_iter(n : int) -> int = {
   var r : int = 1;
   var i : int = 2;
@@ -16,6 +17,8 @@ function fact_iter(n : int) -> int = {
 
 function comb(n : int, k : int) -> int =
   fact_iter(n) / (fact_iter(k) * fact_iter(n - k))
+
+val main : unit -> unit
 
 function main() = {
   print_int(comb(5, 2));   // 10

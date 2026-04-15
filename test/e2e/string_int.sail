@@ -2,6 +2,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() = {
   print_endline("d42:" ^ dec_str(42));
   print_endline("dn7:" ^ dec_str(-7));

@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union exception = {
   MyError : int,
 }
@@ -25,6 +26,8 @@ function caller(x) = {
   // Calls through the overload — do_thing_a can throw
   do_thing(x)
 }
+
+val main : unit -> unit
 
 function main() = {
   // Normal path

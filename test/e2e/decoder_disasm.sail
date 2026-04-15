@@ -14,6 +14,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 scattered union ast
 union clause ast = NOP : unit
 union clause ast = ADD : (bits(3), bits(3))
@@ -42,6 +43,8 @@ scattered function pretty : ast -> string
 function clause pretty(NOP()) = "nop"
 function clause pretty(ADD(rd, rs)) = "add " ^ reg(rd) ^ ", " ^ reg(rs)
 function clause pretty(LDI(rd, _)) = "ldi " ^ reg(rd)
+
+val main : unit -> unit
 
 function main() = {
   // 0x0000 → NOP

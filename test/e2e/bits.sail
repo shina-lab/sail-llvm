@@ -1,5 +1,8 @@
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() = {
   print_bits(0xff);
   print_bits(0xdeadbeef);

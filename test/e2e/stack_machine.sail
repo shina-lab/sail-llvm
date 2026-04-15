@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register stack0 : int
 register stack1 : int
 register stack2 : int
@@ -63,6 +64,8 @@ function execute(op : int, arg : int) -> unit = {
   else if op == 3 then print_int(top())
   else ()
 }
+
+val main : unit -> unit
 
 function main() = {
   sp = 0;

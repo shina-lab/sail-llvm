@@ -4,6 +4,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() = {
   // 80-bit concatenation and slicing
   let hi16 : bits(16) = 0xFFFF;
@@ -15,7 +18,7 @@ function main() = {
   let got_hi : bits(16) = wide[79..64];
 
   // lo should be 0xDEADBEEFCAFE1234
-  print_int(unsigned(got_lo));
+  print_int(signed(got_lo));
   // hi should be 0xFFFF = 65535
   print_int(unsigned(got_hi));
 
@@ -25,7 +28,7 @@ function main() = {
   let c : bits(128) = a @ b;
   let c_lo : bits(64) = c[63..0];
   let c_hi : bits(64) = c[127..64];
-  print_int(unsigned(c_lo));
+  print_int(signed(c_lo));
   print_int(unsigned(c_hi));
 
   // 80-bit from struct field (simulates LGDT descriptor)

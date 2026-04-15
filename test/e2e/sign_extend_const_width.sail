@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register R : int = 0
 
 val widen : (int, int) -> unit
@@ -15,6 +16,8 @@ function widen(width, x) = {
   else if width == 16 then R = x + 2
   else R = x + 99
 }
+
+val main : unit -> unit
 
 function main() = {
   widen(8, 10);

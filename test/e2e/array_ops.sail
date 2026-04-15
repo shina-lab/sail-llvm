@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register a : vector(8, dec, int)
 register b : vector(8, dec, int)
 
@@ -20,9 +21,13 @@ function reverse_into() -> unit = {
   }
 }
 
+val main : unit -> unit
+
 function main() = {
-  a = [10, 20, 30, 40, 50, 60, 70, 80];
-  b = [0, 0, 0, 0, 0, 0, 0, 0];
+  foreach (i from 0 to 7) {
+    a[i] = (i + 1) * 10;
+    b[i] = 0
+  };
   copy();
   foreach (i from 0 to 7) print_int(b[i]);
   reverse_into();

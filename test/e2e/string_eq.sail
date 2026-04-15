@@ -3,12 +3,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 function classify(s : string) -> int = {
   if s == "hello" then 1
   else if s == "world" then 2
   else if s != "" then 3
   else 0
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(classify("hello"));

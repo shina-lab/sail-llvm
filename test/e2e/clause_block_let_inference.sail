@@ -22,6 +22,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = {
   W : bits(16),
   W2 : bits(16)
@@ -36,6 +37,8 @@ function go(W2(b)) = {
     let m = b * 2;
     m
 }
+
+val main : unit -> unit
 
 function main() = {
     print_bits(go(W(0xABCD)));

@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register R : bits(64)
 
 // Return a tuple of (data, flag) — mirrors __rdseed64 extern
@@ -14,6 +15,8 @@ val get_pair : unit -> (bits(64), bits(1))
 function get_pair() -> (bits(64), bits(1)) = {
   (0xDEADBEEFCAFEBABE, 0b1)
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   let (data, flag) = get_pair();

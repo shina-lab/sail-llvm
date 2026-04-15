@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register stack : vector(8, dec, int)
 register sp : int = 0
 
@@ -37,6 +38,8 @@ function exec_op(op : int) -> unit = {
   };
   push(r)
 }
+
+val main : unit -> unit
 
 function main() = {
   push(10);

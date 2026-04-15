@@ -9,6 +9,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register r0 : int
 register r1 : int
 register r2 : int
@@ -50,6 +51,8 @@ function execute(opcode : int, rd : int, rs1 : int, rs2 : int, imm : int) -> uni
   else
     ()
 }
+
+val main : unit -> unit
 
 function main() = {
   // Initialize: r1 = 10, r2 = 20

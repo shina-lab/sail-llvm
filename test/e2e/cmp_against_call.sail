@@ -5,10 +5,13 @@
 
 default Order dec
 
+$include <prelude.sail>
 val pow2 : int -> int
 
 function check(quotient : int, os : int) -> int =
   if quotient >= pow2(os) then 1 else 0
+
+val main : unit -> unit
 
 function main() = {
   print_int(check(14, 16));      // 14 < 65536 -> 0

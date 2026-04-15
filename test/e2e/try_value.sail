@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function risky(x : int) -> int = {
   if x < 0 then throw 99;
   x * 2
@@ -14,6 +15,8 @@ function describe(x : int) -> int =
   try { risky(x) } catch {
     n => n + 1
   }
+
+val main : unit -> unit
 
 function main() = {
   // Success path: returns x * 2.

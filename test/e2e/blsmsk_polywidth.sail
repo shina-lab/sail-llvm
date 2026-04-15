@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 type gpr_idx = range(0, 15)
 type reg_field = range(0, 7)
 
@@ -37,6 +38,8 @@ function bmi1_insn(vex_w : bool, reg : reg_field, src2 : gpr_idx, vvvv : gpr_idx
   let _ = cf;
   v(dst) = result
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   GPR[6] = 0x0000000080000000;

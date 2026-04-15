@@ -18,6 +18,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function safe(b : bits(8)) -> (bits(8), bool) = try {
     if b == 0x00 then throw 999;
     (b * 2, true)
@@ -40,6 +41,8 @@ function from_pkt(N(n)) = try {
 } catch {
     _ => (0x00 : bits(8), false)
 }
+
+val main : unit -> unit
 
 function main() = {
     let (v, ok) = safe(0x10);

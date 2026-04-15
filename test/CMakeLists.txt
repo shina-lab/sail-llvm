@@ -12,6 +12,20 @@
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/e2e)
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/errors)
 
+option(SAIL_ENABLE_OFFICIAL_E2E
+  "Run stdout-based e2e tests with the upstream Sail compiler too"
+  ON)
+
+find_program(SAIL_OFFICIAL NAMES sail)
+if(SAIL_ENABLE_OFFICIAL_E2E AND SAIL_OFFICIAL)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  execute_process(
+    COMMAND ${SAIL_OFFICIAL} --dir
+    OUTPUT_VARIABLE SAIL_OFFICIAL_SHARE_DIR
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+  set(SAIL_OFFICIAL_LIB_DIR ${SAIL_OFFICIAL_SHARE_DIR}/lib)
+endif()
+
 # add_e2e_test(<name> [EXTRA_C <c-file>] [RUNNER <cmake-script>])
 #
 # RUNNER defaults to run_e2e.cmake (or run_extern_e2e.cmake when EXTRA_C
@@ -41,6 +55,33 @@ function(add_e2e_test name)
   add_test(NAME e2e_${name} COMMAND ${_cmd})
 endfunction()
 
+function(add_official_e2e_test name)
+  add_test(NAME official_e2e_${name}
+    COMMAND ${CMAKE_COMMAND}
+      -DSAIL=${SAIL_OFFICIAL}
+      -DSAIL_LIB=${SAIL_OFFICIAL_LIB_DIR}
+      -DPython3_EXECUTABLE=${Python3_EXECUTABLE}
+      -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/${name}.sail
+      -DOUT=${CMAKE_CURRENT_BINARY_DIR}/e2e/official_${name}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_official_e2e.cmake)
+endfunction()
+
+function(add_official_cpp_harness_test name extra_cpp)
+  add_test(NAME official_e2e_${name}
+    COMMAND ${CMAKE_COMMAND}
+      -DSAIL=${SAIL_OFFICIAL}
+      -DSAIL_LIB=${SAIL_OFFICIAL_LIB_DIR}
+      -DPython3_EXECUTABLE=${Python3_EXECUTABLE}
+      -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/${name}.sail
+      -DEXTRA_C=${CMAKE_CURRENT_SOURCE_DIR}/e2e/${extra_cpp}
+      -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/e2e/official_${name}
+      -DOUTPUT_PREFIX=${name}
+      -DPRESERVE=${name}
+      -DCLASS_NAME=Model
+      -DNAMESPACE=model
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_official_cpp_harness_e2e.cmake)
+endfunction()
+
 # Auto-discover every .sail file in e2e/. struct_call.sail is registered
 # explicitly below — it uses a bespoke runner (run_c_harness.cmake) that
 # has nothing to do with the EXPECT-based flow.
@@ -58,8 +99,21 @@ foreach(_src IN LISTS _e2e_sail)
     add_e2e_test(${_name} EXTRA_C ${_name}_impl.cpp RUNNER run_c_harness.cmake)
   else()
     add_e2e_test(${_name})
+    if(SAIL_ENABLE_OFFICIAL_E2E AND SAIL_OFFICIAL)
+      add_official_e2e_test(${_name})
+    endif()
   endif()
 endforeach()
+
+if(SAIL_ENABLE_OFFICIAL_E2E AND NOT SAIL_OFFICIAL)
+  message(STATUS "Upstream Sail compiler not found; official e2e tests disabled")
+endif()
+
+if(SAIL_ENABLE_OFFICIAL_E2E AND SAIL_OFFICIAL)
+  # Known upstream-Sail behavior mismatches that still need source or
+  # adapter work. Keep them in the matrix so ctest exercises them, but
+  # don't fail the whole run until the compatibility work lands.
+endif()
 
 # Expected-error tests. Each .sail file in errors/ is compiled with
 # sailc and required to fail; its `// EXPECT-ERROR:` block lists stderr
@@ -93,6 +147,32 @@ endforeach()
 add_e2e_test(struct_call EXTRA_C struct_call.c RUNNER run_c_harness.cmake)
 add_e2e_test(may_throw_alias EXTRA_C may_throw_alias.cpp RUNNER run_c_harness.cmake)
 add_e2e_test(lbits_byval_callsite_o2 EXTRA_C lbits_byval_callsite_o2_impl.c RUNNER run_extern_e2e_o2.cmake)
+if(SAIL_ENABLE_OFFICIAL_E2E AND SAIL_OFFICIAL)
+  add_test(NAME official_e2e_struct_call
+    COMMAND ${CMAKE_COMMAND}
+      -DSAIL=${SAIL_OFFICIAL}
+      -DSAIL_LIB=${SAIL_OFFICIAL_LIB_DIR}
+      -DPython3_EXECUTABLE=${Python3_EXECUTABLE}
+      -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/struct_call.sail
+      -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/e2e/official_struct_call
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_official_struct_call.cmake)
+  add_test(NAME official_e2e_base_name_alias_collision
+    COMMAND ${CMAKE_COMMAND}
+      -DSAIL=${SAIL_OFFICIAL}
+      -DSAIL_LIB=${SAIL_OFFICIAL_LIB_DIR}
+      -DPython3_EXECUTABLE=${Python3_EXECUTABLE}
+      -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/base_name_alias_collision.sail
+      -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/e2e/official_base_name_alias_collision
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_official_base_name_alias_collision.cmake)
+  add_test(NAME official_e2e_may_throw_alias
+    COMMAND ${CMAKE_COMMAND}
+      -DSAIL=${SAIL_OFFICIAL}
+      -DSAIL_LIB=${SAIL_OFFICIAL_LIB_DIR}
+      -DPython3_EXECUTABLE=${Python3_EXECUTABLE}
+      -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/may_throw_alias.sail
+      -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/e2e/official_may_throw_alias
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_official_may_throw_alias.cmake)
+endif()
 
 # SIR source-location plumbing test: invokes sailc --dump-sir -v on a
 # small sail file and asserts the output contains source-loc annotations

@@ -9,6 +9,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 scattered function op : int -> int
 
 function clause op(1) = 10
@@ -24,6 +25,8 @@ val combine : (int, int) -> int
 function clause combine(0, y) = y
 function clause combine(x, 0) = x
 function clause combine(x, y) = x + y
+
+val main : unit -> unit
 
 function main() = {
   print_int(op(1));

@@ -10,9 +10,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Inner = { a : int, b : int }
 struct Outer = { x : int, inner : Inner }
 register o : Outer = struct { x = 10, inner = struct { a = 1, b = 2 } }
+
+val main : unit -> unit
 
 function main() = {
   print_int(o.x);

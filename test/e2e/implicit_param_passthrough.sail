@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val inner : forall 'n, 8 <= 'n & 'n <= 64. (implicit('n), int) -> int
 function inner(n, x) = {
   // n should be the width parameter, x is data
@@ -14,6 +15,8 @@ val outer : forall 'w, 'w in {16, 32, 64}. int('w) -> int
 function outer(w) = {
   inner(w, 100)
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(outer(16));

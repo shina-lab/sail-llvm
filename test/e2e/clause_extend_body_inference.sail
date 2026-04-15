@@ -23,6 +23,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = {
   B8 : bits(8),
   B16 : bits(16)
@@ -36,6 +37,8 @@ function widen_s(B16(b)) = b
 
 function narrow(B8(b))  = b
 function narrow(B16(b)) = truncate(b, 8)
+
+val main : unit -> unit
 
 function main() = {
     print_bits(widen_z(B8(0xFF)));         // 0x00FF

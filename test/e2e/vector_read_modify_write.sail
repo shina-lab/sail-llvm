@@ -3,6 +3,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register regs : vector(8, bits(64))
 
 function write_reg(idx : int, v : bits(64)) -> unit = {
@@ -21,6 +22,8 @@ function add_reg32(idx : int, imm : bits(32)) -> unit = {
   // Zero-extend the 32-bit result back to 64 bits (x86 behavior)
   regs[idx] = zero_extend(result)
 }
+
+val main : unit -> unit
 
 function main() = {
   // Initialize reg 3 (EBX in x86) to 0x3800

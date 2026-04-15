@@ -14,6 +14,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Inner = { value : int }
 struct Outer = { inner : Inner, count : int }
 
@@ -22,6 +23,8 @@ function build() -> Outer = {
   let o : Outer = struct { inner = i, count = 7 };
   o
 }
+
+val main : unit -> unit
 
 function main() = {
   let r = build();

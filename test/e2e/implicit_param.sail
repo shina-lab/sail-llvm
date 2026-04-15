@@ -9,12 +9,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 // `n` is implicit but referenced from the body as a value: it must
 // equal the typevar that names the return-type width. The fix
 // binds the implicit param to the concrete value (8 / 16 / 64)
 // rather than zero.
 val width_of : forall 'n, 'n > 0. (implicit('n), bits('n)) -> int
 function width_of(n, _b) = n
+
+val main : unit -> unit
 
 function main() = {
   let a : bits(8)  = sail_zeros(8);

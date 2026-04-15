@@ -4,12 +4,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 // Extern taking sail_int and returning int
 val add_ints : (int, int) -> int
 
 // Extern taking int and returning unit
 val store_value : (int, int) -> unit
 val load_value : int -> int
+
+val main : unit -> unit
 
 function main() = {
   // Test int parameter passing

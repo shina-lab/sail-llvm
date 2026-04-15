@@ -14,6 +14,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function scaled(idx : bits(64), s : int) -> bits(64) =
   match s {
     1 => idx,
@@ -21,6 +22,8 @@ function scaled(idx : bits(64), s : int) -> bits(64) =
     4 => idx << 2,
     _ => idx
   }
+
+val main : unit -> unit
 
 function main() = {
   print_bits(scaled(0x4, 1));   // 0x4

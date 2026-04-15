@@ -25,6 +25,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union node = {
   Leaf : int,
   Branch : (int, int),
@@ -36,6 +37,8 @@ union node = {
 function eval(Leaf(n))      = n
 function eval(Branch(a, b)) = a + b
 function eval(Empty())      = 0
+
+val main : unit -> unit
 
 function main() = {
     print_int(eval(Leaf(7)));        // 7

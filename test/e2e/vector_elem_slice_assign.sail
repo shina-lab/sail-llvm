@@ -11,11 +11,14 @@
 
 default Order dec
 
+$include <prelude.sail>
 register V : vector(4, bits(64))
 
 function setlow(idx : int, b : bits(8)) -> unit = {
   V[idx][7 .. 0] = b
 }
+
+val main : unit -> unit
 
 function main() = {
   V[0] = 0x1122334455667780;

@@ -13,7 +13,10 @@
 
 default Order dec
 
+$include <prelude.sail>
 function get_bit(b : bits(32), i : int) -> bits(1) = b[i..i]
+
+val main : unit -> unit
 
 function main() = {
   let b : bits(32) = 0x80000001;

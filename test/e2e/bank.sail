@@ -7,6 +7,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Account = { balance : int, owner_id : int }
 register accounts : vector(4, dec, Account)
 
@@ -21,6 +22,8 @@ function withdraw(idx : int, amt : int) -> int = {
 }
 
 function balance(idx : int) -> int = accounts[idx].balance
+
+val main : unit -> unit
 
 function main() = {
   accounts[0] = struct { balance = 0, owner_id = 1 };

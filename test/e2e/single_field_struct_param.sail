@@ -29,6 +29,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct OneInner = { f : int }
 struct OneOuter = { mid : OneInner }
 
@@ -42,6 +43,8 @@ function get_f(o : OneOuter) -> int = o.mid.f
 function get_deep(o : DeepOuter) -> int = o.deep.inner.f
 
 function get_a_f(o : MultiOuter) -> int = o.a.f
+
+val main : unit -> unit
 
 function main() = {
     print_int(get_f(struct { mid = struct { f = 42 } }));   // 42

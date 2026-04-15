@@ -12,6 +12,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 mapping reg_name : bits(3) <-> string = {
   0b000 <-> "x0",
   0b001 <-> "ra",
@@ -37,11 +38,13 @@ function describe(s : string) -> string =
     reg_name(idx) => reg_name(idx)
   }
 
+val main : unit -> unit
+
 function main() = {
-  print_bits(name_to_idx("x0"));   // 0x0
-  print_bits(name_to_idx("ra"));   // 0x1
-  print_bits(name_to_idx("sp"));   // 0x2
-  print_bits(name_to_idx("t2"));   // 0x7
+  print_endline(hex_str(unsigned(name_to_idx("x0"))));   // 0x0
+  print_endline(hex_str(unsigned(name_to_idx("ra"))));   // 0x1
+  print_endline(hex_str(unsigned(name_to_idx("sp"))));   // 0x2
+  print_endline(hex_str(unsigned(name_to_idx("t2"))));   // 0x7
   print_endline(describe("ra"));   // "ra"
   print_endline(describe("t1"))    // "t1"
 }

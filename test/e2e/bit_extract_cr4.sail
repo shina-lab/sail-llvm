@@ -4,7 +4,10 @@
 
 default Order dec
 
+$include <prelude.sail>
 register CR4 : bits(64)
+
+val main : unit -> unit
 
 function main() = {
   // CR4 with LA57 (bit 12) set

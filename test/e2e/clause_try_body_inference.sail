@@ -18,6 +18,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = { N : int }
 
 function safe(N(n)) = try {
@@ -34,6 +35,8 @@ function safe2(N(n)) = try {
     0 => -1,
     _ => -2
 }
+
+val main : unit -> unit
 
 function main() = {
     print_int(safe(N(5)));    // 10

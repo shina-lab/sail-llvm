@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function leibniz(terms : int) -> int = {
   var sum : int = 0;
   var i : int = 0;
@@ -16,6 +17,8 @@ function leibniz(terms : int) -> int = {
   };
   sum * 4
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(leibniz(10));    // 3048

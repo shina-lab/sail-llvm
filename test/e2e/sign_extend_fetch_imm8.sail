@@ -11,6 +11,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 type qword = bits(64)
 
 val fetch : forall 'n, 'n > 0. int('n) -> bits(8 * 'n)
@@ -20,6 +21,8 @@ function fetch(n) = {
     _ => sail_zeros(8 * n),
   }
 }
+
+val main : unit -> unit
 
 function main() = {
   let os = 16;

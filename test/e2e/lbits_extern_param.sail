@@ -3,8 +3,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 // Extern that takes bits('n) and returns the number of set bits
 val count_ones : forall 'n, 'n > 0. (bits('n), int('n)) -> int
+
+val main : unit -> unit
 
 function main() = {
   // 64-bit value with known number of set bits

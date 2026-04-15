@@ -6,8 +6,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 function w(b : bits(16)) -> int = length(b)
 function w8(b : bits(8))  -> int = length(b)
+
+val main : unit -> unit
 
 function main() = {
   print_int(w(0xabcd : bits(16)));

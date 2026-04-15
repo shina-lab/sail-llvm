@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function check_pair(p : (int, int)) -> string =
   match p {
     (0, 0)              => "origin",
@@ -14,6 +15,8 @@ function check_pair(p : (int, int)) -> string =
     (0, _)              => "y-axis",
     _                   => "general"
   }
+
+val main : unit -> unit
 
 function main() = {
   print_endline(check_pair((0, 0)));

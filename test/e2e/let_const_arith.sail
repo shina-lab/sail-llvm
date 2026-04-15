@@ -7,12 +7,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 let ZERO : int = 0
 let ONE  : int = 1
 let TEN  : int = ZERO + 10
 let TWENTY : int = TEN * 2
 let MASK : int = (1 << 8) - 1
 let HEX  : int = 0xff & 0xf0
+
+val main : unit -> unit
 
 function main() = {
   print_int(ZERO);

@@ -4,8 +4,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 val mem_store : forall 'n, 'n > 0. (bits(64), int('n), bits('n)) -> unit
 val mem_load : forall 'n, 'n > 0. (bits(64), int('n)) -> bits('n)
+
+val main : unit -> unit
 
 function main() = {
   // Write a 128-bit value (built via concat) and read back

@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 type segreg_idx = range(0, 5)
 let ES : segreg_idx = 0
 let CS : segreg_idx = 1
@@ -147,6 +148,8 @@ function do_test() = {
   if pfx2.has_opsize then print_int(1) else print_int(0);  // must be 0
   print_int(os2)                                            // must be 32
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   cur_mode = LongMode;

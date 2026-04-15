@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union Inst = {
   Halt : unit,
   Inc  : int,
@@ -30,6 +31,8 @@ function exec(i : Inst) -> bool = {
     }
   }
 }
+
+val main : unit -> unit
 
 function main() = {
   exec(Set(0, 10));

@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union Maybe = { JustVal : int, NoVal : unit }
 
 function get_or(m : Maybe, def : int) -> int =
@@ -16,6 +17,8 @@ function get_or(m : Maybe, def : int) -> int =
 function safe_div(a : int, b : int) -> Maybe =
   if b == 0 then NoVal()
   else JustVal(a / b)
+
+val main : unit -> unit
 
 function main() = {
   print_int(get_or(safe_div(10, 2), -1));

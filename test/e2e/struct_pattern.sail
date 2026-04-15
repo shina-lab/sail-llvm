@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Pt = { x : int, y : int }
 
 function classify(p : Pt) -> int =
@@ -13,6 +14,8 @@ function classify(p : Pt) -> int =
     struct { x = _, y = 0 } => 2,
     struct { x = a, y = b } => a + b
   }
+
+val main : unit -> unit
 
 function main() = {
   print_int(classify(struct { x = 0, y = 0 }));

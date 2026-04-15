@@ -21,10 +21,13 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = { N : int }
 
 function go(N(0)) = throw 999
 function go(N(n)) = n * 10
+
+val main : unit -> unit
 
 function main() = {
     print_int(try { go(N(5)) } catch { _ => -1 });   // 50

@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val cmp_u_pred : forall 'n, 0 < 'n & 'n <= 64. (bits('n), bits('n), range(0, 7)) -> bit
 function cmp_u_pred(a, b, pred) = {
   let eq : bit = if a == b then bitone else bitzero;
@@ -41,6 +42,8 @@ function avx_pcmp_u(eb, a, b, pred) = {
   };
   r
 }
+
+val main : unit -> unit
 
 function main() = {
   let a : bits(256) = zeros();

@@ -2,12 +2,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 function fizzbuzz_one(n : int) -> int = {
   if n % 15 == 0 then -3       // -3 = FizzBuzz
   else if n % 3 == 0 then -1   // -1 = Fizz
   else if n % 5 == 0 then -2   // -2 = Buzz
   else n
 }
+
+val main : unit -> unit
 
 function main() = {
   var i : int = 1;

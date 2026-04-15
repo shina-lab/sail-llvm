@@ -16,6 +16,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union shape = {
   Pair    : (int, int),
   Triple  : (int, int, int),
@@ -36,6 +37,8 @@ function single_val(s : shape) -> int = match s {
   Single(n) => n,
   _         => -1
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(sum_pair(Pair(5, 7)));            // 12

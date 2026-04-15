@@ -6,6 +6,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() = {
   print_int(min(5, 3));         // 3
   print_int(min(3, 5));         // 3

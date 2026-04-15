@@ -22,11 +22,14 @@
 
 default Order dec
 
+$include <prelude.sail>
 function concat10(a : bits(5), b : bits(5)) -> bits(10) = a @ b
 
 function concat12(a : bits(5), b : bits(7)) -> bits(12) = a @ b
 
 function take4(b : bits(4)) -> bits(4) = b
+
+val main : unit -> unit
 
 function main() = {
     print_bits(concat10(0x02, 0x03));    // 0x043

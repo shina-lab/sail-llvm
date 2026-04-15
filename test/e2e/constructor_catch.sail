@@ -11,6 +11,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union exception = {
   Boom : (int, int),
   Bzzt : int,
@@ -26,6 +27,8 @@ function classify(x : int) -> int = try may_fail(x) catch {
   Boom(a, b) => a + b,        // 10 + 20 = 30
   Bzzt(n)    => n + 1,        // 99 + 1 = 100
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(classify(5));   // 500 (no throw)

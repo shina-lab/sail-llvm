@@ -3,12 +3,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 register r1 : bits(32)
 register r2 : bits(64)
 
 function add_to_r1(imm : bits(32)) -> unit = {
   r1 = r1 + imm
 }
+
+val main : unit -> unit
 
 function main() = {
   r1 = 0x00003800;

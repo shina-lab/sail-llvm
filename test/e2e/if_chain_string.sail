@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function classify(s : int) -> string = {
   let absval = if s < 0 then 0 - s else s;
   if absval < 10 then "small"
@@ -13,6 +14,8 @@ function classify(s : int) -> string = {
   else if absval < 1000 then "large"
   else "huge"
 }
+
+val main : unit -> unit
 
 function main() = {
   print_endline(classify(5));

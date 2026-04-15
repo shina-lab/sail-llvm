@@ -6,9 +6,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 function add_int(a : int, b : int) -> int = a + b
 function add_bits(a : bits(8), b : bits(8)) -> bits(8) = a + b
 overload add = {add_int, add_bits}
+
+val main : unit -> unit
 
 function main() = {
   print_int(add(3, 4));

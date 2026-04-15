@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 enum ElemOp = { Need8 }
 
 val extract_elem : forall 'vl 'eb, 'vl > 0 & 'eb > 0 & 'vl >= 'eb.
@@ -28,6 +29,8 @@ function apply_elem_op(op, eb, a, b) = {
   };
   r
 }
+
+val main : unit -> unit
 
 function main() = {
   let r : bits(64) = apply_elem_op(Need8, 8, 0x1122334455667788, 0x0102030405060708);

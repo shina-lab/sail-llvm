@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function slice_only(selector : bits(16)) -> int = {
   let index : bits(13) = selector[15 .. 3];
   unsigned(index)
@@ -21,6 +22,8 @@ function full(selector : bits(16)) -> int = {
   let off : bits(16) = index @ 0b000;
   unsigned(off)
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(slice_only(0x0008));   // 1

@@ -16,6 +16,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 // nested is declared FIRST and references inner; without the
 // pre-pass, inner is unresolvable here.
 union nested = {
@@ -33,6 +34,8 @@ function describe(n : nested) -> string = match n {
   Outer(_, B(_))       => "outer-b-other",
   Outer(_, A(_))       => "outer-a"
 }
+
+val main : unit -> unit
 
 function main() = {
   print_endline(describe(Outer(0, A(7))));

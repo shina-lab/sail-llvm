@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 type gpr_idx = range(0, 15)
 
 register GPR : vector(16, bits(64))
@@ -35,6 +36,8 @@ function mov_imm_like(os, op) = {
   };
   print_int(unsigned(v(os, reg)))
 }
+
+val main : unit -> unit
 
 function main() = {
   mov_imm_like(16, 0b001);

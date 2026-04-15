@@ -15,12 +15,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = { Y : int, N : unit }
 
 function go(b : bool) -> (pkt, pkt) =
     if b then (Y(1), Y(2)) else (N(), N())
 
 function unwrap(p : pkt) -> int = match p { Y(v) => v, N() => -1 }
+
+val main : unit -> unit
 
 function main() = {
     let (a, b) = go(true);

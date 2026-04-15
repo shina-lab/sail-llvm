@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function compute(x : int) -> int = pure {
   let y = x + 1;
   let z = y * 2;
@@ -12,6 +13,8 @@ function compute(x : int) -> int = pure {
 }
 
 function trivial(x : int) -> int = pure x
+
+val main : unit -> unit
 
 function main() = {
   print_int(compute(5));    // ((5+1)*2)-3 = 9

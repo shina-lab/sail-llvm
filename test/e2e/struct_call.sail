@@ -2,6 +2,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Stats = {
   count : int,
   total : int,

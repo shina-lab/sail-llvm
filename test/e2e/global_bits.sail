@@ -4,9 +4,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 let A : bits(8)  = 0xab
 let B : bits(16) = 0xcdef
 let C : bits(32) = 0xdeadbeef
+
+val main : unit -> unit
 
 function main() = {
   print_bits(A);

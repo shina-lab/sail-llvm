@@ -14,6 +14,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function risky(x : int) -> int = {
   if x == 1 then throw 100;
   if x == 2 then throw 200;
@@ -26,6 +27,8 @@ function describe(x : int) -> int = try { risky(x) } catch {
   200 => 2000,
   n   => n * 10
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(describe(1));   // 1000 — literal arm 1 fires

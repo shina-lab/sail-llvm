@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function is_prime(n : int) -> bool = {
   if n < 2 then return false;
   if n == 2 then return true;
@@ -16,6 +17,8 @@ function is_prime(n : int) -> bool = {
   };
   true
 }
+
+val main : unit -> unit
 
 function main() = {
   foreach (n from 0 to 20) {

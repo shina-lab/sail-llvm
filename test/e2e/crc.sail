@@ -3,6 +3,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function crc_step(crc : bits(32), byte : bits(32)) -> bits(32) = {
   var c : bits(32) = crc ^ byte;
   var i : int = 0;
@@ -22,6 +23,8 @@ function crc32(b0 : bits(32), b1 : bits(32), b2 : bits(32), b3 : bits(32)) -> bi
   crc = crc_step(crc, b3);
   crc ^ 0xffffffff
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(unsigned(crc32(0x00000061, 0x00000062, 0x00000063, 0x00000064)));

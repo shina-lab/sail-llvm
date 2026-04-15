@@ -2,8 +2,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 function pick(v : vector(4, dec, int), i : int) -> int =
   v[i]
+
+val main : unit -> unit
 
 function main() = {
   let v = [11, 22, 33, 44];

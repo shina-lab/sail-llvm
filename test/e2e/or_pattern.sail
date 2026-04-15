@@ -10,6 +10,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function classify(x : int) -> int = match x {
   0 => 0,
   1 | 2 | 3 => 1,
@@ -22,6 +23,8 @@ function describe(c : bits(8)) -> int = match c {
   0x10 | 0x20 | 0x30 | 0x40 => 2,
   _ => 3
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(classify(0));      // 0

@@ -5,6 +5,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() = {
   var ebx : bits(32) = 0x00003800;
   var count : int = 0;

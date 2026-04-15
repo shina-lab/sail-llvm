@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Pt = { x : int, y : int }
 
 function describe(p : Pt) -> string =
@@ -14,6 +15,8 @@ function describe(p : Pt) -> string =
     struct { x = 0, y = b } => "y:" ^ dec_str(b),
     struct { x = a, y = b } => "(" ^ dec_str(a) ^ "," ^ dec_str(b) ^ ")"
   }
+
+val main : unit -> unit
 
 function main() = {
   print_endline(describe(struct { x = 0, y = 0 }));

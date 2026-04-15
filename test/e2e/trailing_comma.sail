@@ -2,7 +2,10 @@
 
 default Order dec
 
+$include <prelude.sail>
 function add3(a : int, b : int, c : int) -> int = a + b + c
+
+val main : unit -> unit
 
 function main() -> unit = {
   let r = add3(

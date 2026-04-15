@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 register CF : bit = 0b0
 register OF : bit = 0b0
 
@@ -10,6 +11,8 @@ function do_imul_dyn forall 'os, 'os in {16, 32, 64}. (os : int('os), a : bits('
   OF = CF;
   to_bits_truncate('os, product)
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   let a : bits(64) = 0x0000000000000400;

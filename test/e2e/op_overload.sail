@@ -6,9 +6,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 function and_vec(a : bits(8), b : bits(8)) -> bits(8) = a & b
 function plus_int(a : int, b : int) -> int = a + b
 overload operator & = {and_vec, plus_int}
+
+val main : unit -> unit
 
 function main() = {
   let x : bits(8) = 0xff;

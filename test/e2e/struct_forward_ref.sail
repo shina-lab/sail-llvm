@@ -13,6 +13,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 // Outer is declared FIRST and references Inner. Without the second
 // sub-pass, Outer's `inner` field type was an empty Tuple and
 // `o.inner.value` returned garbage.
@@ -29,6 +30,8 @@ function f() -> int = {
   let o : Outer = struct { inner = i, count = 5 };
   o.count + o.inner.value
 }
+
+val main : unit -> unit
 
 function main() = print_int(f())
 

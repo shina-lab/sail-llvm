@@ -11,6 +11,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function is_even(n : int) -> bool =
   if n <= 0 then true else is_odd(n - 1)
 and is_odd(n : int) -> bool =
@@ -20,6 +21,8 @@ function classify(n : int) -> int =
   if is_even(n) then 0 else 1
 and double_classify(n : int) -> int =
   classify(n) * 2
+
+val main : unit -> unit
 
 function main() = {
   print_int(if is_even(0) then 1 else 0);   // 1

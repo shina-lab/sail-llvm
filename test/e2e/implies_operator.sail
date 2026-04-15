@@ -2,6 +2,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() -> unit = {
   let r1 = false ==> false;   // true
   let r2 = true ==> true;     // true

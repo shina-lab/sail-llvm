@@ -6,8 +6,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Pt = { x : int, y : int }
 register pts : vector(3, dec, Pt)
+
+val main : unit -> unit
 
 function main() = {
   pts[0] = struct { x = 1, y = 2 };

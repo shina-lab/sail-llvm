@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val sign : int -> int
 function clause sign(x) if x > 0 = 1
 function clause sign(x) if x < 0 = -1
@@ -20,6 +21,8 @@ function clause classify(_)                = 3    // large
 val abs2 : (int, int) -> int
 function clause abs2(a, b) if a + b >= 0 = a + b
 function clause abs2(a, b)               = 0 - (a + b)
+
+val main : unit -> unit
 
 function main() = {
   print_int(sign(7));        // 1

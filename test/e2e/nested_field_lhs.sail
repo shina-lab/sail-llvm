@@ -4,9 +4,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Inner = { x : int, y : int }
 struct Outer = { tag : int, inner : Inner }
 register state : Outer
+
+val main : unit -> unit
 
 function main() = {
   state = struct { tag = 1, inner = struct { x = 0, y = 0 } };

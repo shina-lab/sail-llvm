@@ -5,6 +5,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() = {
   var sum1 : int = 0;
   foreach (i from 1 to 10) sum1 = sum1 + i;

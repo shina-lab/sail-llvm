@@ -4,6 +4,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() = {
   // Constant index (baseline)
   var x : bits(32) = 0x00000000;

@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register R : vector(8, bits(64))
 
 val write_reg : forall 'os, 'os in {16, 64}. (implicit('os), int, bits('os)) -> unit
@@ -14,6 +15,8 @@ function write_reg(os, idx, v) = match os {
 }
 
 overload v = {write_reg}
+
+val main : unit -> unit
 
 function main() -> unit = {
   R[7] = 0x0000000000000000;

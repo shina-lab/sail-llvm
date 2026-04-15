@@ -5,11 +5,14 @@
 
 default Order dec
 
+$include <prelude.sail>
 function check(a : bool, b : bool) -> int = {
   if a && b then 1
   else if a || b then 2
   else 0
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(check(true, true));

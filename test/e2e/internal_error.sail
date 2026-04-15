@@ -9,12 +9,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 function f(x : int) -> int = match x {
   0 => 100,
   1 => 200,
   2 => 300,
   _ => internal_error("not implemented")
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(f(0));

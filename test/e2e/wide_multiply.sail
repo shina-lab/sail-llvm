@@ -3,6 +3,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() -> unit = {
   let a : bits(64) = 0x0000000080000000;
   let b : bits(64) = 0x00000003a098ac30;

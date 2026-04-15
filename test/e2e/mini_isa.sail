@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 bitfield Inst : bits(32) = {
   opcode : 31 .. 24,
   rd     : 23 .. 16,
@@ -41,6 +42,8 @@ function execute(inst : Inst) -> unit = {
     _    => ()
   }
 }
+
+val main : unit -> unit
 
 function main() = {
   r1 = 5;

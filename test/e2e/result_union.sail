@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union R = {
   Ok : int,
   Err : int
@@ -19,6 +20,8 @@ function describe(r : R) -> int =
     Ok(v)  => v + 1000,
     Err(e) => 0 - e
   }
+
+val main : unit -> unit
 
 function main() = {
   print_int(describe(check(5)));

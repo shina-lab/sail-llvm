@@ -5,7 +5,10 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Pt = { x : int, y : int }
+
+val main : unit -> unit
 
 function main() = {
   let p1 = struct { x = 1, y = 2 };

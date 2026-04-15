@@ -1,10 +1,13 @@
 default Order dec
 
+$include <prelude.sail>
 function abs(x : int) -> int =
   if x < 0 then -x else x
 
 function max(a : int, b : int) -> int =
   if a >= b then a else b
+
+val main : unit -> unit
 
 function main() = {
   print_int(abs(-7));

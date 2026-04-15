@@ -5,8 +5,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 // Extern: takes bits('n), flips all bits, returns bits('n)
 val flip_bits : forall 'n, 'n > 0. (bits('n), int('n)) -> bits('n)
+
+val main : unit -> unit
 
 function main() = {
   // 64-bit round trip

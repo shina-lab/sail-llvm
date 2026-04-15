@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 bitfield PTE : bits(64) = {
   present  : 0..0,
   writable : 1..1,
@@ -23,6 +24,8 @@ function describe_pte(p : PTE) -> string = {
   let d_str = if p.dirty    == 0b1 then "D" else "-";
   p_str ^ w_str ^ u_str ^ a_str ^ d_str
 }
+
+val main : unit -> unit
 
 function main() = {
   print_endline(describe_pte(Mk_PTE(0x0000000000000027)));   // PWUA-

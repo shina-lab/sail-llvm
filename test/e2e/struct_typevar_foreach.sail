@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 struct Mask('n : Int), 'n > 0 = {
   bits : bits('n),
   zeroing : bit,
@@ -21,6 +22,8 @@ function apply_mask(wm, value, old) = {
   };
   r
 }
+
+val main : unit -> unit
 
 function main() = {
   let wm : Mask(4) = struct { bits = 0b1010, zeroing = bitzero };

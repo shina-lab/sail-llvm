@@ -8,6 +8,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union AddrMode = {
   Imm    : int,
   Reg    : int,
@@ -26,6 +27,8 @@ function compute_addr(am : AddrMode, regs : (int, int)) -> int = {
     IdxMem(b, i, s) => b + i * s
   }
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(compute_addr(Imm(42), (10, 20)));

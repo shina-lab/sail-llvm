@@ -5,8 +5,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Reg = { value : bits(32), tag : int }
 register r : Reg
+
+val main : unit -> unit
 
 function main() = {
   r = struct { value = 0, tag = 7 };

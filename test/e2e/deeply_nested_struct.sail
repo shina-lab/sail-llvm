@@ -7,9 +7,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Inner = { a : int, b : int }
 struct Middle = { left : Inner, right : Inner, mid : int }
 struct Outer = { up : Middle, down : Middle }
+
+val main : unit -> unit
 
 function main() = {
   let o = struct {

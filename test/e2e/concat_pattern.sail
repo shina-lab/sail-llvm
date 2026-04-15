@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 scattered function decode : bits(16) -> int
 
 // Opcode 0b000 in the top 3 bits: ADD rd, rs where each reg is 3 bits
@@ -29,6 +30,8 @@ function clause decode(_) = -1
 // for the 3 / 10-bit slices.
 val to_int : bits('n) -> int
 function to_int(x) = unsigned(x)
+
+val main : unit -> unit
 
 function main() = {
   // 0b000 @ 010 @ 011 @ 0000000  => ADD r2, r3 => 2*100 + 3 = 203

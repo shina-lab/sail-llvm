@@ -7,6 +7,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union Sig = {
   Trip  : bool,
   Count : int,
@@ -20,6 +21,8 @@ function describe(s : Sig) -> int =
     Count(n)    => n + 100,
     Off         => 999
   }
+
+val main : unit -> unit
 
 function main() = {
   print_int(describe(Trip(true)));

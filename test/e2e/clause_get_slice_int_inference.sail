@@ -14,12 +14,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = { N : int }
 
 function low_byte(N(n))   = get_slice_int(8, n, 0)
 function next_byte(N(n))  = get_slice_int(8, n, 8)
 function as_word(N(n))    = to_bits(16, n)
 function as_qword(N(n))   = to_bits(32, n)
+
+val main : unit -> unit
 
 function main() = {
     print_bits(low_byte(N(0xABCD)));    // 0xCD

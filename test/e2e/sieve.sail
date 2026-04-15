@@ -4,7 +4,10 @@
 
 default Order dec
 
+$include <prelude.sail>
 register sieve : vector(20, dec, int)
+
+val main : unit -> unit
 
 function main() = {
   foreach (i from 0 to 19) sieve[i] = 1;

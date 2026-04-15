@@ -26,6 +26,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union shape = {
   Circle : int,
   Square : int,
@@ -35,6 +36,8 @@ union shape = {
 function area(Circle(r)) = r * r * 3
 function area(Square(s)) = { let q = s * s in q }
 function area(Rect(w, h)) = w * h
+
+val main : unit -> unit
 
 function main() = {
     print_int(area(Circle(5)));   // 75

@@ -8,6 +8,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register R : vector(4, bits(64))
 
 val write_reg : forall 'os, 'os in {16, 64}. (implicit('os), int, bits('os)) -> unit
@@ -33,6 +34,8 @@ function xchg(a : int, b : int, os : {16, 64}) -> unit = {
   v(a) = v(os, b);
   v(b) = temp
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   R[0] = 0xAAAAAAAAAAAA1234;

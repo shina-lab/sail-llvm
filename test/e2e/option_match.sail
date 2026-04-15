@@ -5,10 +5,13 @@
 
 default Order dec
 
+$include <prelude.sail>
 function find_value(x : int) -> option(int) = {
   if x > 0 then Some(x * 10)
   else None()
 }
+
+val main : unit -> unit
 
 function main() = {
   // Some case

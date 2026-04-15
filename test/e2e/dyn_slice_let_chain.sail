@@ -12,6 +12,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function via_let(b : bits(32), pos : int) -> bits(8) = {
     let hi = pos + 7;
     b[hi..pos]
@@ -27,6 +28,8 @@ function via_double_let(b : bits(32), base : int) -> bits(8) = {
     let hi = lo + 7;
     b[hi..lo]
 }
+
+val main : unit -> unit
 
 function main() = {
     print_bits(via_let(0xDEADBEEF, 0));     // 0xEF

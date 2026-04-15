@@ -10,6 +10,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 type gpr_idx = range(0, 0)
 struct GPRRef = { gpr_idx : gpr_idx }
 
@@ -20,6 +21,8 @@ function read_gpr_ref(os, r) = GPR[r.gpr_idx][os - 1 .. 0]
 
 val write_gpr_ref : forall 'os, 'os in {8, 16, 32, 64}. (implicit('os), GPRRef, bits('os)) -> unit
 function write_gpr_ref(os, r, x) = GPR[r.gpr_idx][os - 1 .. 0] = x
+
+val main : unit -> unit
 
 function main() = {
   let dest = struct { gpr_idx = 0 };

@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function classify(s : string) -> int =
   match s {
     "hello" => 1,
@@ -11,6 +12,8 @@ function classify(s : string) -> int =
     ""      => 0,
     _       => 99
   }
+
+val main : unit -> unit
 
 function main() = {
   print_int(classify("hello"));

@@ -10,6 +10,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register V : vector(2, bits(64))
 
 val read_v : forall 'os, 'os in {8, 64}. (implicit('os), int) -> bits(64)
@@ -22,6 +23,8 @@ overload v = {read_v, write_v}
 
 val pair : bits(64) -> (bits(64), bool)
 function pair(x) = (x + 0x100, true)
+
+val main : unit -> unit
 
 function main() = {
   V[0] = 0x0000000000000005;

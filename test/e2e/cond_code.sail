@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 bitfield Flags : bits(8) = {
   cf : 0..0, zf : 1..1, sf : 2..2, of : 3..3
 }
@@ -27,6 +28,8 @@ function cond_taken(cc : int) -> bool = {
     _ => false
   }
 }
+
+val main : unit -> unit
 
 function main() = {
   flags.zf = 0b1;

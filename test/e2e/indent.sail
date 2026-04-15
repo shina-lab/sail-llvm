@@ -4,6 +4,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function indent(level : int) -> string = {
   var s : string = "";
   var i : int = 0;
@@ -16,6 +17,8 @@ function indent(level : int) -> string = {
 
 function show(level : int, msg : string) -> unit =
   print_endline(indent(level) ^ msg)
+
+val main : unit -> unit
 
 function main() = {
   show(0, "root");

@@ -12,6 +12,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union exn = { Bad : int }
 
 val maybe_throw : int -> int
@@ -25,6 +26,8 @@ function translate(use_throw, x) = {
   if use_throw then maybe_throw(x)
   else x + 100
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(translate(false, 5));   // 5 + 100 = 105

@@ -18,6 +18,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val ones_n : forall 'n. int('n) -> bits(8 * 'n)
 function ones_n(n) = sail_ones(n * 8)
 
@@ -30,6 +31,8 @@ function pick(big : bool) -> int = {
   let v : bits(64) = zero_extend(ones_n(if big then 4 else 2));
   unsigned(v)
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(pick(false));   // ones_n(2)  -> 0xFFFF       = 65535

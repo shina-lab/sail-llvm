@@ -23,11 +23,14 @@
 
 default Order dec
 
+$include <prelude.sail>
 function go(b : bool) -> (int, bits(8)) =
     if b then (1, 0xFF) else (0, 0x00)
 
 function go3(b : bool) -> (int, bits(8), bits(16)) =
     if b then (10, 0xAB, 0x1234) else (20, 0xCD, 0xABCD)
+
+val main : unit -> unit
 
 function main() = {
     let (a, b) = go(true);

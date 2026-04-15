@@ -17,11 +17,14 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = { N : int }
 
 function as_list(N(n)) = Cons(n, Nil())
 
 function with_two(N(n)) = Cons(n, Cons(n + 1, Nil()))
+
+val main : unit -> unit
 
 function main() = {
     let l = as_list(N(42));

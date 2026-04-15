@@ -8,6 +8,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() = {
   let x : bits(64) = sign_extend(0b1) | 0x1234;
   let y : bits(64) = sign_extend(0b0) | 0x1234;

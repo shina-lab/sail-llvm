@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 // Forward-declare the AST type. Individual variants are added via
 // `union clause` below.
 scattered union ast
@@ -56,6 +57,8 @@ function imm_of(a : ast) -> int =
     LDI(_, imm) => unsigned(imm),
     _           => -1
   }
+
+val main : unit -> unit
 
 function main() = {
   // NOP literal

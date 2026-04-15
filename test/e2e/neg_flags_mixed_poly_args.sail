@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 register CF : bit
 register PF : bit
 register AF : bit
@@ -32,6 +33,8 @@ function update_flags_sub(result, a, b) = {
   AF = af_wide[4];
   update_SF_ZF_PF(result)
 }
+
+val main : unit -> unit
 
 function main() = {
   let x : bits(32) = 0xfffffff8;

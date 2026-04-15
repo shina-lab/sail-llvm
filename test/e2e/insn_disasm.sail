@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 bitfield Insn : bits(32) = {
   opcode : 31 .. 24,
   rd     : 23 .. 16,
@@ -24,6 +25,8 @@ function decode(i : Insn) -> string = {
   };
   mnemonic ^ " r" ^ dec_str(rd) ^ ", " ^ hex_str(imm)
 }
+
+val main : unit -> unit
 
 function main() = {
   print_endline(decode(Mk_Insn(0x01010100)));

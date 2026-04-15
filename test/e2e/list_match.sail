@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 // Sum a list via match. Replaces the if/is_empty form from
 // test/e2e/list.sail with idiomatic destructuring.
 function sum(xs : list(int)) -> int =
@@ -37,6 +38,8 @@ function contains(xs : list(int), n : int) -> bool =
     Nil()      => false,
     Cons(h, t) => if h == n then true else contains(t, n)
   }
+
+val main : unit -> unit
 
 function main() = {
   // Build via the cons operator. Right-associative so this parses

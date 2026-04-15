@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function a() -> int = {
   print_endline("entered a");
   throw 11
@@ -24,6 +25,8 @@ function c() -> int = {
   print_endline("after b (unreachable)");
   v + 2
 }
+
+val main : unit -> unit
 
 function main() = {
   print_endline("calling c");

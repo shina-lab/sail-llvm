@@ -15,11 +15,14 @@
 
 default Order dec
 
+$include <prelude.sail>
 function get_byte(b : bits(32), pos : int) -> bits(8) = b[pos+7..pos]
 
 function get_nibble(b : bits(32), pos : int) -> bits(4) = b[pos+3..pos]
 
 function get_word(b : bits(32), pos : int) -> bits(16) = b[pos+15..pos]
+
+val main : unit -> unit
 
 function main() = {
     print_bits(get_byte(0xDEADBEEF, 0));    // 0xEF

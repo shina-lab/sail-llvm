@@ -21,6 +21,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union word = {
   W : (bits(8), bits(8)),
   Nibble : (bits(4), bits(12)),
@@ -30,6 +31,8 @@ union word = {
 function combine(W(hi, lo))           = hi @ lo
 function combine(Nibble(hi, lo))      = hi @ lo
 function combine(Triple(a, b, c))     = a @ b @ c
+
+val main : unit -> unit
 
 function main() = {
     print_bits(combine(W(0xAB, 0xCD)));               // 0xABCD

@@ -15,6 +15,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val alu_op : forall 'n. (int, bits('n), bits('n)) -> (bits('n), bool)
 function alu_op(op, a, b) =
   match op {
@@ -25,6 +26,8 @@ function alu_op(op, a, b) =
     5 => (a - b, false),    // CMP (don't write back)
     _ => (a, false)
   }
+
+val main : unit -> unit
 
 function main() = {
   let (r1, w1) = alu_op(1, 0x10 : bits(8), 0x20 : bits(8));

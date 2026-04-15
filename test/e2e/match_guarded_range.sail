@@ -7,6 +7,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register MEM : vector(256, bits(8))
 
 val read_mem : forall 'n, 'n > 0. (bits(64), int('n)) -> bits(8 * 'n)
@@ -18,6 +19,8 @@ function read_mem(addr, n) = {
     _ => zeros()
   }
 }
+
+val main : unit -> unit
 
 function main() -> unit = {
   MEM[0] = 0x20;

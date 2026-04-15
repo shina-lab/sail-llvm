@@ -22,6 +22,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val classify_int : int -> int
 function classify_int(0)  = 100
 function classify_int(1)  = 200
@@ -56,6 +57,8 @@ val sgn : int -> int
 function sgn(0)             = 0
 function sgn(n) if n < 0    = -1
 function sgn(n)             = 1
+
+val main : unit -> unit
 
 function main() = {
   print_int(classify_int(0));                    // 100

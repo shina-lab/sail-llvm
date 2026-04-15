@@ -11,6 +11,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function f() -> int = {
   let outer : ((int, int), int) = ((3, 4), 5);
   let ((a, b), c) = outer;
@@ -23,6 +24,8 @@ function g() -> int = {
   let ((a, b), (c, d)) = t;
   a + b + c + d  // 33
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(f());

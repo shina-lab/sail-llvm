@@ -4,8 +4,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 val mem_store : forall 'n, 'n > 0. (bits(64), int('n), bits('n)) -> unit
 val mem_load : forall 'n, 'n > 0. (bits(64), int('n)) -> bits('n)
+
+val main : unit -> unit
 
 function main() = {
   // Simulate PUSHAL: write 8 x 32-bit values to stack

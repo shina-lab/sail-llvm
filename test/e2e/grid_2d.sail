@@ -6,7 +6,10 @@
 
 default Order dec
 
+$include <prelude.sail>
 register grid : vector(3, dec, vector(3, dec, int))
+
+val main : unit -> unit
 
 function main() = {
   foreach (i from 0 to 2) {

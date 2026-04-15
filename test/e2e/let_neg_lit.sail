@@ -5,9 +5,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 let MAX : int = 100
 let MIN : int = -100
 let NEG : int = 0 - 50
+
+val main : unit -> unit
 
 function main() = {
   print_int(MAX);

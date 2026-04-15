@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val mem_store : forall 'n, 'n > 0. (bits(64), int('n), bits('n)) -> unit
 val mem_load : forall 'n, 'n > 0. (bits(64), int('n)) -> bits('n)
 
@@ -36,6 +37,8 @@ function dispatch(sel : int) -> unit = {
   let v : bits(64) = mem_load(0x1000, 64);
   print_int(unsigned(v[31..0]))  // 0xAAAAAAAA = 2863311530
 }
+
+val main : unit -> unit
 
 function main() = {
   dispatch(0)

@@ -8,10 +8,13 @@
 
 default Order dec
 
+$include <prelude.sail>
 function bad() -> int = {
   print_endline("calling bad");
   throw 7
 }
+
+val main : unit -> unit
 
 function main() = {
   print_endline("before");

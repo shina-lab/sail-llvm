@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 scattered enum Color
 enum clause Color = Red
 enum clause Color = Green
@@ -24,6 +25,8 @@ function flip(m : Mode) -> int = match m {
   Lo => 0,
   Hi => 1
 }
+
+val main : unit -> unit
 
 function main() = {
   print_int(rgb(Red));

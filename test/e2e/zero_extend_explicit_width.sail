@@ -11,9 +11,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 function ze16(x : bits(8)) -> bits(16) = zero_extend(16, x)
 function se16(x : bits(8)) -> bits(16) = sign_extend(16, x)
 function ze32(x : bits(8)) -> bits(32) = zero_extend(32, x)
+
+val main : unit -> unit
 
 function main() = {
   print_bits(ze16(0x80));   // 0x0080

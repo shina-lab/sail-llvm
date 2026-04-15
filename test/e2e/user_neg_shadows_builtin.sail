@@ -23,6 +23,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 function neg(true)  = false
 function neg(false) = true
 
@@ -30,6 +31,8 @@ function not(true)  = false
 function not(false) = true
 
 function int_neg(n : int) -> int = -n
+
+val main : unit -> unit
 
 function main() = {
     print_endline(if neg(true) then "T" else "F");    // F

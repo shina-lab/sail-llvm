@@ -2,8 +2,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 function greet(name : string) -> string =
   "hello, " ^ name
+
+val main : unit -> unit
 
 function main() = {
   print_endline(greet("world"));

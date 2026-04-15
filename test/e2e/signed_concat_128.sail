@@ -7,7 +7,10 @@
 
 default Order dec
 
+$include <prelude.sail>
 register R : bits(64)
+
+val main : unit -> unit
 
 function main() -> unit = {
   let neg : int = 0 - 555500;

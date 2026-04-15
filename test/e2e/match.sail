@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 function classify(n : int) -> int =
   match n {
     0 => 100,
@@ -14,6 +15,8 @@ function quadrant(p : (int, int)) -> int =
     (x, y) if x > 0 & y > 0 => 1,
     (_, _) => 9
   }
+
+val main : unit -> unit
 
 function main() = {
   print_int(classify(0));

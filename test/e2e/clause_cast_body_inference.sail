@@ -21,6 +21,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union insn = {
   LdImm : (bits(4), bits(8)),
   Add   : (bits(4), bits(4))
@@ -40,6 +41,8 @@ function with_let(Add(rd, rs)) = {
     let tag = (0b0011 : bits(4));
     tag @ rd @ rs @ (0x0 : bits(4))
 }
+
+val main : unit -> unit
 
 function main() = {
     print_bits(encode(LdImm(0x3, 0x42)));     // 0x1342

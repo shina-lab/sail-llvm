@@ -24,11 +24,14 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = { N : int }
 
 function show_dec(N(n)) = dec_str(n)
 function show_hex(N(n)) = hex_str(n)
 function show_via(N(n)) = string_of_int(n)
+
+val main : unit -> unit
 
 function main() = {
     print_endline(show_dec(N(42)));        // 42

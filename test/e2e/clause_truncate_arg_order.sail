@@ -15,11 +15,14 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = { B : bits(32) }
 
 function shrink16(B(b)) = truncate(b, 16)
 function shrink8(B(b))  = truncate(b, 8)
 function shrink4(B(b))  = truncate(b, 4)
+
+val main : unit -> unit
 
 function main() = {
     print_bits(shrink16(B(0xDEADBEEF)));      // 0xBEEF

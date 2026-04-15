@@ -6,6 +6,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 // Map a 3-bit register index to its conventional name.
 mapping reg_name : bits(3) <-> string = {
   0b000 <-> "x0",
@@ -34,6 +35,8 @@ function disasm(insn : bits(12)) -> string = {
   let rs : bits(3)  = insn[6..4];
   op_name(op) ^ " " ^ reg_name(rd) ^ ", " ^ reg_name(rs)
 }
+
+val main : unit -> unit
 
 function main() = {
   // op=00 (ADD), rd=001 (ra), rs=010 (sp), tail 0000

@@ -7,9 +7,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 // Extern that returns bits(80). The C implementation should
 // return a value where bits 64-79 are 0xABCD.
 val test_read80 : int -> bits(80)
+
+val main : unit -> unit
 
 function main() = {
   // Call the extern with a known value

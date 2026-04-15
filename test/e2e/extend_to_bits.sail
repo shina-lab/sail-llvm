@@ -6,6 +6,9 @@
 
 default Order dec
 
+$include <prelude.sail>
+val main : unit -> unit
+
 function main() = {
   let v = to_bits(8, 42);
   print_bits(v);

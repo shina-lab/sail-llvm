@@ -8,6 +8,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register r : option(int) = None()
 
 function read_r() -> int =
@@ -15,6 +16,8 @@ function read_r() -> int =
     Some(v) => v,
     None() => -1
   }
+
+val main : unit -> unit
 
 function main() = {
   print_int(read_r());      // None() default → -1

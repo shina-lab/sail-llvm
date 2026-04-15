@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 enum ElemOp = { Need8 }
 
 // Regression: lowering the RHS of `r[(lo + 'eb - 1)..lo] = ...` used the
@@ -26,6 +27,8 @@ function packedish(op, eb, a, b) = {
   };
   r
 }
+
+val main : unit -> unit
 
 function main() = {
   let half : bits(128) = 0x00112233445566778899AABBCCDDEEFF;

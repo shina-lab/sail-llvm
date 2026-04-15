@@ -13,6 +13,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 bitfield ctrl : bits(8) = {
   enable  : 0,
   mode    : 2..1,
@@ -23,6 +24,8 @@ function get_mode_idx(c : ctrl) -> int = unsigned(c[mode])
 function get_mode_dot(c : ctrl) -> int = unsigned(c.mode)
 function get_rsvd_idx(c : ctrl) -> int = unsigned(c[rsvd])
 function get_enable(c : ctrl)   -> int = unsigned(c[enable])
+
+val main : unit -> unit
 
 function main() = {
   let c : ctrl = Mk_ctrl(0b10101101);

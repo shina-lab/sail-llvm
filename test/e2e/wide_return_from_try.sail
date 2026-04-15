@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val mem_load : forall 'n, 'n > 0. (bits(64), int('n)) -> bits('n)
 val mem_store : forall 'n, 'n > 0. (bits(64), int('n), bits('n)) -> unit
 
@@ -15,6 +16,8 @@ function try_load_80(addr : bits(64)) -> bits(80) = {
     _ => zeros()
   }
 }
+
+val main : unit -> unit
 
 function main() = {
   let base : bits(64) = 0xFFFFFFFF8160F000;

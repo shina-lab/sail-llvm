@@ -5,6 +5,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val read_word : int -> int effect {rmem}
 function read_word(addr) = addr * 2 + 1
 
@@ -13,6 +14,8 @@ function write_word(addr, value) = addr + value
 
 val pure_helper : int -> int pure
 function pure_helper(x) = x * x
+
+val main : unit -> unit
 
 function main() = {
   print_int(read_word(7));      // 15

@@ -5,8 +5,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Entry = { key : int, val_ : int }
 register table : vector(4, dec, Entry)
+
+val main : unit -> unit
 
 function main() = {
   table[0] = struct { key = 1, val_ = 100 };

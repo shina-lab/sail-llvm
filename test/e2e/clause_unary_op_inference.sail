@@ -12,6 +12,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union pkt = { B : bits(8), Bo : bool }
 
 function inv_b(B(b))  = ~(b)
@@ -19,6 +20,8 @@ function inv_b(Bo(_)) = 0x00 : bits(8)
 
 function flip(Bo(b))  = not_bool(b)
 function flip(B(_))   = false
+
+val main : unit -> unit
 
 function main() = {
     print_bits(inv_b(B(0x00)));    // 0xFF

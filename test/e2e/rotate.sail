@@ -10,9 +10,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 val rotr : forall 'n, 'n in {8, 16, 32}. (bits('n), int) -> bits('n)
 function rotr(b, n) =
   (b >> n) | (b << (length(b) - n))
+
+val main : unit -> unit
 
 function main() = {
   print_bits(rotr(0xa5 : bits(8), 4));       // expect 0x5A

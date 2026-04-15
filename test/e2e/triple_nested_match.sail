@@ -7,6 +7,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 union Op  = { Add, Sub, Mul }
 union Val = { Num : int, NoVal : unit }
 
@@ -28,6 +29,8 @@ function show(v : Val) -> int =
     Num(n)  => n,
     NoVal() => -999
   }
+
+val main : unit -> unit
 
 function main() = {
   print_int(show(compute(Add, Num(3), Num(4))));

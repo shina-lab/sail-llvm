@@ -4,8 +4,11 @@
 
 default Order dec
 
+$include <prelude.sail>
 // Extern: slice bits [hi..lo] from a wide bitvector
 val extern_slice : forall 'n 'm, 'n > 0 & 'm > 0. (bits('n), int('n), int, int('m)) -> bits('m)
+
+val main : unit -> unit
 
 function main() = {
   // Build an 80-bit value: 0xABCD_0123456789ABCDEF

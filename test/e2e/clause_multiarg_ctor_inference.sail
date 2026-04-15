@@ -27,12 +27,15 @@
 
 default Order dec
 
+$include <prelude.sail>
 union vec3 = { V3 : (int, int, int) }
 
 function dot(V3(a, b, c), V3(x, y, z)) = a * x + b * y + c * z
 
 // Same shape, different arithmetic, same int return.
 function sum(V3(a, b, c), V3(x, y, z)) = (a + x) + (b + y) + (c + z)
+
+val main : unit -> unit
 
 function main() = {
     print_int(dot(V3(1, 2, 3), V3(4, 5, 6)));    // 4 + 10 + 18 = 32

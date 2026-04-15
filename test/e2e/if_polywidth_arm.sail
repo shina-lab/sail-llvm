@@ -8,6 +8,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 val read_gpr_inner : forall 'os, 'os in {8, 16, 32, 64}. (implicit('os), int) -> bits('os)
 function read_gpr_inner(os, idx) =
   match os {
@@ -21,6 +22,8 @@ val read_gpr_outer : forall 'os, 'os in {8, 16, 32, 64}. (implicit('os), int) ->
 function read_gpr_outer(os, idx) =
   if os == 8 then 0xEE
   else read_gpr_inner(idx)
+
+val main : unit -> unit
 
 function main() = {
   let a : bits(8)  = read_gpr_outer(0);

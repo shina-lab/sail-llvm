@@ -1,5 +1,6 @@
 default Order dec
 
+$include <prelude.sail>
 struct Point = {
   x : int,
   y : int,
@@ -16,6 +17,8 @@ function shift(p : Point, dx : int, dy : int) -> Point = struct {
 }
 
 function with_x(p : Point, nx : int) -> Point = { p with x = nx }
+
+val main : unit -> unit
 
 function main() = {
   let o = origin();

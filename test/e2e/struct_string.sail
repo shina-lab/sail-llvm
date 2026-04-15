@@ -8,10 +8,13 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Named = { id : int, name : string }
 
 function describe(n : Named) -> string =
   "id=" ^ dec_str(n.id) ^ "/" ^ n.name
+
+val main : unit -> unit
 
 function main() = {
   let alice = struct { id = 1, name = "alice" };

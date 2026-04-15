@@ -5,9 +5,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 register R : bits(32) = 0x00000000
 
 function extract_bit22(v : bits(32)) -> bit = v[22]
+
+val main : unit -> unit
 
 function main() = {
   R = 0x00CF9B00;

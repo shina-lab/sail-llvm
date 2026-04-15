@@ -5,9 +5,12 @@
 
 default Order dec
 
+$include <prelude.sail>
 function foo() -> int = 42
 
 function bar(x : int) -> int = x + 1
+
+val main : unit -> unit
 
 function main() = {
   let foo : int = 7;

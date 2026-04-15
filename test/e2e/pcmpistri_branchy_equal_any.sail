@@ -19,6 +19,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 register UB : range(0, 15)
 register I : range(0, 7)
 
@@ -37,12 +38,14 @@ function branchy_eq(a, b) = {
   }
 }
 
+val main : unit -> unit
+
 function main() = {
   let a : bits(128) = 0x00000000000000000073257325003a25;
   let b : bits(128) = 0x00006962732f7273752f3a6e6962732f;
   UB = 15;
   I = 1;
-  print_bits(branchy_eq(a, b))
+  print_endline(hex_str(unsigned(branchy_eq(a, b))))
 }
 
 // EXPECT:

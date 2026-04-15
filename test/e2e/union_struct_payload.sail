@@ -11,6 +11,7 @@
 
 default Order dec
 
+$include <prelude.sail>
 struct Point = { x : int, y : int }
 
 union Shape = {
@@ -25,6 +26,8 @@ function area_proxy(s : Shape) -> int =
     Segment(a, b) => (b.x - a.x) + (b.y - a.y),
     Solid(n)      => n * 1000
   }
+
+val main : unit -> unit
 
 function main() = {
   let p = struct { x = 3, y = 4 };
