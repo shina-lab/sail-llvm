@@ -190,11 +190,16 @@ __int128 rem_round_zero(__int128 a, __int128 b) {
 }
 __int128 get_slice_int(__int128 len, __int128 n, __int128 start) {
   int l = (int)len, s = (int)start;
-  if (l <= 0 || l > 64 || s < 0 || s >= 128) return 0;
+  if (l <= 0 || s < 0) return 0;
+  if (l > 128) l = 128;
+  if (s >= 128) return 0;
   unsigned __int128 un = (unsigned __int128)n;
   un >>= s;
-  if (l == 64) return (__int128)(long long)(unsigned long long)un;
-  return (__int128)(long long)(((unsigned long long)un) & ((1ULL << l) - 1));
+  if (l < 128) {
+    unsigned __int128 mask = ((unsigned __int128)1 << l) - 1;
+    un &= mask;
+  }
+  return (__int128)un;
 }
 
 const char *sail_string_concat(const char *a, const char *b) {
