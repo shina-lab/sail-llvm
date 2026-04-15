@@ -6776,10 +6776,25 @@ private:
       // [e1, e2, ...] vector literal — produces a fixed-size vector.
       std::vector<ValueId> vals;
       SType ety = st(SKind::FInt, kSailIntWidth);
+      bool have_expected_elem = false;
+      if (!expected_ty_stack_.empty()) {
+        const SType &exp = expected_ty_stack_.back();
+        if (exp.k == SKind::Vector && exp.elems && exp.width == e->n_children) {
+          ety = exp.elems[0];
+          have_expected_elem = true;
+        }
+      }
       for (u32 i = 0; i < e->n_children; i++) {
-        ValueId v = lower_expr(e->children[i]);
+        ValueId v;
+        if (have_expected_elem) {
+          ExpectedTyGuard _e(this, ety);
+          v = lower_expr(e->children[i]);
+          v = coerce(v, ety);
+        } else {
+          v = lower_expr(e->children[i]);
+        }
         vals.push_back(v);
-        if (i == 0)
+        if (i == 0 && !have_expected_elem)
           ety = value_ty_for(v);
       }
       SType vt = out_->make_vector_ty(ety, e->n_children);
