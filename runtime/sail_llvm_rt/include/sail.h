@@ -335,8 +335,10 @@ static inline void append(lbits *out, const lbits hi, const lbits lo) {
 // and the template overloads below.
 // ----------------------------------------------------------------
 
+#define SAIL_BITS_FIELD_DEFINED 1
+
 template <int N> struct sail_bits_field {
-  unsigned _BitInt(N) __value = {};
+  uint64_t __value[(N + 63) / 64] = {};
 
   // lbits-compatible read-only members.
   static constexpr uint64_t len = N;
@@ -351,6 +353,7 @@ template <int N> struct sail_bits_field {
 
   // Assignment from lbits (results of bytes_to_bits etc.).
   sail_bits_field &operator=(const lbits &lb) {
+    std::memset(__value, 0, sizeof(__value));
     std::memcpy(&__value, lb.bits, sizeof(__value));
     return *this;
   }
@@ -380,16 +383,16 @@ static inline void bytes_to_bits(sail_bits_field<N> *out, const uint8_t *in,
                                  size_t nbytes, size_t nbits) {
   (void)nbytes;
   (void)nbits;
-  out->__value = {};
+  std::memset(out->__value, 0, sizeof(out->__value));
   std::memcpy(&out->__value, in, (nbits + 7) / 8);
 }
 
 template <int N> static inline void create_lbits(sail_bits_field<N> *p) {
-  p->__value = {};
+  std::memset(p->__value, 0, sizeof(p->__value));
 }
 template <int N> static inline void kill_lbits(sail_bits_field<N> *) {}
 template <int N> static inline void recreate_lbits(sail_bits_field<N> *p) {
-  p->__value = {};
+  std::memset(p->__value, 0, sizeof(p->__value));
 }
 template <int N>
 static inline void copy_lbits(sail_bits_field<N> *dst, const lbits &src) {
@@ -402,7 +405,8 @@ static inline void copy_lbits(sail_bits_field<N> *dst, const lbits &src) {
 // the reverse trampoline to read from the wrong buffer offset.
 template <int N>
 static inline void store_fbits_into(sail_bits_field<N> *out, fbits v) {
-  out->__value = static_cast<unsigned _BitInt(N)>(v);
+  std::memset(out->__value, 0, sizeof(out->__value));
+  std::memcpy(out->__value, &v, sizeof(v));
 }
 
 // Backwards-compatibility shims: hand-written OCaml Sail externs
