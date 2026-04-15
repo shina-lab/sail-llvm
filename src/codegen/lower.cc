@@ -1465,7 +1465,24 @@ private:
           args.push_back(val_at(b, i.args[k], want));
         }
       }
-      llvm::Value *r = b.CreateCall(callee_fn, args);
+      auto *call = b.CreateCall(callee_fn, args);
+      // Mirror byval on the call site, not just the callee declaration.
+      // Without this, LLVM can treat the passed pointer as an ordinary ptr
+      // and optimize away stores that initialize the pointee, even though the
+      // ABI-lowered call later copies the aggregate by value.
+      {
+        unsigned pi = param_offset;
+        for (const SType &p : callee_sir_params ? *callee_sir_params
+                                                : std::vector<SType>{}) {
+          if (p.k == SKind::LBits) {
+            call->addParamAttr(
+                pi, llvm::Attribute::getWithByValType(*ctx_,
+                                                      lbits_llvm_type()));
+          }
+          pi++;
+        }
+      }
+      llvm::Value *r = call;
       if (callee_sret) {
         // Load the result from the sret buffer.
         auto frt = func_return_ty_.find(callee);
