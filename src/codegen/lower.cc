@@ -1343,15 +1343,35 @@ private:
     case IKind::Mul:
     case IKind::SDiv:
     case IKind::SRem:
-    case IKind::Shl:
-    case IKind::LShr:
-    case IKind::AShr:
     case IKind::And:
     case IKind::Or:
     case IKind::Xor: {
       llvm::Type *ity = int_ty(type_width(i.ty));
       auto [a, c] = load_int_binop_args(b, i, ity);
       value_map_[i.result] = b.CreateBinOp(binop_for_kind(i.k), a, c);
+      break;
+    }
+    case IKind::Shl:
+    case IKind::LShr:
+    case IKind::AShr: {
+      // LLVM's shl/lshr/ashr produce poison when the shift amount is
+      // >= the operand width, but Sail defines `x << n` as
+      // `x * 2^n mod 2^width` — i.e. 0 for n >= width. Guard with a
+      // select so out-of-range shift counts collapse cleanly.
+      // AShr still needs to deliver the all-sign-bits limit value.
+      u32 w = type_width(i.ty);
+      llvm::Type *ity = int_ty(w);
+      auto [a, c] = load_int_binop_args(b, i, ity);
+      llvm::Value *shifted = b.CreateBinOp(binop_for_kind(i.k), a, c);
+      llvm::Value *limit = llvm::ConstantInt::get(ity, w);
+      llvm::Value *in_range = b.CreateICmpULT(c, limit);
+      llvm::Value *fallback;
+      if (i.k == IKind::AShr) {
+        fallback = b.CreateAShr(a, llvm::ConstantInt::get(ity, w - 1));
+      } else {
+        fallback = llvm::ConstantInt::get(ity, 0);
+      }
+      value_map_[i.result] = b.CreateSelect(in_range, shifted, fallback);
       break;
     }
     case IKind::ICmpEq:
