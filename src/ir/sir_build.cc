@@ -562,6 +562,10 @@ private:
     ValueId payload_slot; // alloca pointer
   };
   std::vector<ExnLanding> exn_landing_stack_;
+  // Scratch AST nodes synthesized during lowering for branch-shaped expression
+  // splitting. They only need to live for the duration of the current builder.
+  std::vector<std::unique_ptr<Expr>> scratch_exprs_;
+  std::vector<std::unique_ptr<Expr *[]>> scratch_children_;
 
   // Translate a (possibly null) TypeNode into the SIR SType for the
   // common shapes used by let/var annotations in clause bodies. Used
@@ -1129,6 +1133,8 @@ private:
   bool linearize(Expr *e, LinearInt *out) {
     if (!e)
       return false;
+    while (e && e->kind == ExprKind::Cast && e->value)
+      e = e->value;
     // First collapse any fully constant subexpression. This keeps
     // forms like `'vl / 'n` usable inside larger linear expressions
     // such as `(lo + ('vl / 'n) - 1) - lo`, which is the shape used
@@ -1162,9 +1168,14 @@ private:
     }
     if (e->kind == ExprKind::If) {
       bool cond = false;
-      if (!eval_const_bool_expr(e->cond, &cond))
-        return false;
-      return linearize(cond ? e->then_e : e->else_e, out);
+      if (eval_const_bool_expr(e->cond, &cond))
+        return linearize(cond ? e->then_e : e->else_e, out);
+      // Non-constant branch-shaped integers still participate usefully in
+      // symbolic width questions like `(x + 7) - x`: treating the whole if as
+      // an opaque atom lets identical occurrences cancel, while remaining
+      // conservative for everything else.
+      out->terms.push_back({e, 1});
+      return true;
     }
     if (e->kind == ExprKind::Call && e->n_children == 1) {
       std::string_view op = interner_.str(e->name);
@@ -1223,6 +1234,8 @@ private:
   }
 
   Expr *chase_local_let_rhs(Expr *e) {
+    while (e && e->kind == ExprKind::Cast && e->value)
+      e = e->value;
     while (e && e->kind == ExprKind::Var) {
       auto it = local_let_rhs_.find(e->name.id);
       if (it == local_let_rhs_.end() || !it->second)
@@ -1230,26 +1243,107 @@ private:
       if (it->second == e)
         break;
       e = it->second;
+      while (e && e->kind == ExprKind::Cast && e->value)
+        e = e->value;
     }
     return e;
+  }
+
+  Expr *make_scratch_expr(const Expr &proto) {
+    auto e = std::make_unique<Expr>(proto);
+    Expr *raw = e.get();
+    scratch_exprs_.push_back(std::move(e));
+    return raw;
+  }
+
+  Expr *make_scratch_call(const Expr *proto, Expr *a, Expr *b) {
+    Expr *e = make_scratch_expr(*proto);
+    auto kids = std::make_unique<Expr *[]>(2);
+    kids[0] = a;
+    kids[1] = b;
+    e->children = kids.get();
+    e->n_children = 2;
+    scratch_children_.push_back(std::move(kids));
+    return e;
+  }
+
+  Expr *make_scratch_cast(const Expr *proto, Expr *inner) {
+    Expr *e = make_scratch_expr(*proto);
+    e->value = inner;
+    return e;
+  }
+
+  bool split_branch_expr(Expr *expr, Expr **cond_out, Expr **then_out,
+                         Expr **else_out) {
+    Expr *e = chase_local_let_rhs(expr);
+    if (!e)
+      return false;
+    if (e->kind == ExprKind::If) {
+      if (!e->cond || !e->then_e || !e->else_e)
+        return false;
+      *cond_out = e->cond;
+      *then_out = e->then_e;
+      *else_out = e->else_e;
+      return true;
+    }
+    if (e->kind == ExprKind::Cast && e->value) {
+      Expr *inner_cond = nullptr;
+      Expr *inner_then = nullptr;
+      Expr *inner_else = nullptr;
+      if (!split_branch_expr(e->value, &inner_cond, &inner_then, &inner_else))
+        return false;
+      *cond_out = inner_cond;
+      *then_out = make_scratch_cast(e, inner_then);
+      *else_out = make_scratch_cast(e, inner_else);
+      return true;
+    }
+    if (e->kind == ExprKind::Call && e->n_children == 2 && e->children) {
+      Expr *lhs_cond = nullptr;
+      Expr *lhs_then = nullptr;
+      Expr *lhs_else = nullptr;
+      Expr *rhs_cond = nullptr;
+      Expr *rhs_then = nullptr;
+      Expr *rhs_else = nullptr;
+      bool lhs_split =
+          split_branch_expr(e->children[0], &lhs_cond, &lhs_then, &lhs_else);
+      bool rhs_split =
+          split_branch_expr(e->children[1], &rhs_cond, &rhs_then, &rhs_else);
+      if (!lhs_split && !rhs_split)
+        return false;
+      if (lhs_split && rhs_split && !same_expr(lhs_cond, rhs_cond))
+        return false;
+      Expr *cond = lhs_split ? lhs_cond : rhs_cond;
+      Expr *then_lhs = lhs_split ? lhs_then : e->children[0];
+      Expr *else_lhs = lhs_split ? lhs_else : e->children[0];
+      Expr *then_rhs = rhs_split ? rhs_then : e->children[1];
+      Expr *else_rhs = rhs_split ? rhs_else : e->children[1];
+      *cond_out = cond;
+      *then_out = make_scratch_call(e, then_lhs, then_rhs);
+      *else_out = make_scratch_call(e, else_lhs, else_rhs);
+      return true;
+    }
+    return false;
   }
 
   bool split_branch_shaped_slice(Expr *hi_expr, Expr *lo_expr, Expr **cond_out,
                                  Expr **then_hi_out, Expr **then_lo_out,
                                  Expr **else_hi_out, Expr **else_lo_out) {
-    Expr *hi = chase_local_let_rhs(hi_expr);
-    Expr *lo = chase_local_let_rhs(lo_expr);
-    if (!hi || !lo || hi->kind != ExprKind::If || lo->kind != ExprKind::If)
+    Expr *hi_cond = nullptr;
+    Expr *hi_then = nullptr;
+    Expr *hi_else = nullptr;
+    Expr *lo_cond = nullptr;
+    Expr *lo_then = nullptr;
+    Expr *lo_else = nullptr;
+    if (!split_branch_expr(hi_expr, &hi_cond, &hi_then, &hi_else) ||
+        !split_branch_expr(lo_expr, &lo_cond, &lo_then, &lo_else))
       return false;
-    if (!same_expr(hi->cond, lo->cond))
+    if (!same_expr(hi_cond, lo_cond))
       return false;
-    if (!hi->then_e || !hi->else_e || !lo->then_e || !lo->else_e)
-      return false;
-    *cond_out = hi->cond;
-    *then_hi_out = hi->then_e;
-    *then_lo_out = lo->then_e;
-    *else_hi_out = hi->else_e;
-    *else_lo_out = lo->else_e;
+    *cond_out = hi_cond;
+    *then_hi_out = hi_then;
+    *then_lo_out = lo_then;
+    *else_hi_out = hi_else;
+    *else_lo_out = lo_else;
     return true;
   }
 
