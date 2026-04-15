@@ -4,7 +4,7 @@
 
 #include <stdint.h>
 
-static uint64_t storage[256];
+static int64_t storage[256];
 
 __int128 zadd_ints(void *state, __int128 a, __int128 b) {
     (void)state;
@@ -13,7 +13,7 @@ __int128 zadd_ints(void *state, __int128 a, __int128 b) {
 
 __int128 zstore_value(void *state, __int128 idx, __int128 val) {
     (void)state;
-    storage[(int)idx] = (uint64_t)val;
+    storage[(int)idx] = (int64_t)val;
     return 0; // UNIT
 }
 

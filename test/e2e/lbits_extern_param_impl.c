@@ -10,10 +10,10 @@ struct lbits {
     uint64_t bits[16];
 };
 
-int64_t zcount_ones(void *state, struct lbits val, int64_t nbits) {
+__int128 zcount_ones(void *state, struct lbits val, __int128 nbits) {
     (void)state;
     (void)nbits;
-    int64_t count = 0;
+    __int128 count = 0;
     uint64_t remaining = val.len;
     for (int i = 0; remaining > 0 && i < 16; i++) {
         uint64_t word = val.bits[i];

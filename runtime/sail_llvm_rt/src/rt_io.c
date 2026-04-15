@@ -20,8 +20,31 @@ static const char *vsail_strdup_format(const char *fmt, ...) {
   return out;
 }
 
+/* Render a signed __int128 in decimal into `buf` (NUL-terminated).
+ * Caller must provide at least 41 bytes. Returns strlen of output. */
+static int render_i128_dec(__int128 n, char *buf) {
+  if (n == 0) { buf[0] = '0'; buf[1] = 0; return 1; }
+  int neg = 0;
+  unsigned __int128 u;
+  if (n < 0) { neg = 1; u = (unsigned __int128)(-(n + 1)) + 1u; }
+  else u = (unsigned __int128)n;
+  char tmp[40];
+  int len = 0;
+  while (u) { tmp[len++] = (char)('0' + (int)(u % 10)); u /= 10; }
+  int out = 0;
+  if (neg) buf[out++] = '-';
+  for (int i = len - 1; i >= 0; i--) buf[out++] = tmp[i];
+  buf[out] = 0;
+  return out;
+}
+
 const char *sail_dec_str(__int128 n) {
-  return vsail_strdup_format("%lld", (long long)n);
+  char buf[42];
+  render_i128_dec(n, buf);
+  size_t len = strlen(buf);
+  char *out = (char *)malloc(len + 1);
+  memcpy(out, buf, len + 1);
+  return out;
 }
 
 /* Render an unsigned __int128 into `buf` as `hex_digits` uppercase hex
@@ -50,10 +73,27 @@ const char *sail_string_of_bits(unsigned __int128 val, int width) {
 
 const char *sail_hex_str(__int128 n) {
   /* Sail's hex_str prints "0x" prefix and lowercase hex with no padding. */
-  long long v = (long long)n;
-  if (v < 0)
-    return vsail_strdup_format("-0x%llx", -v);
-  return vsail_strdup_format("0x%llx", v);
+  int neg = 0;
+  unsigned __int128 u;
+  if (n < 0) { neg = 1; u = (unsigned __int128)(-(n + 1)) + 1u; }
+  else u = (unsigned __int128)n;
+  char digits[33];
+  int len = 0;
+  if (u == 0) digits[len++] = '0';
+  while (u) {
+    unsigned d = (unsigned)(u & 0xf);
+    digits[len++] = d < 10 ? (char)('0' + d) : (char)('a' + d - 10);
+    u >>= 4;
+  }
+  size_t total = (size_t)len + 2 + (neg ? 1 : 0);
+  char *out = (char *)malloc(total + 1);
+  size_t p = 0;
+  if (neg) out[p++] = '-';
+  out[p++] = '0';
+  out[p++] = 'x';
+  for (int i = len - 1; i >= 0; i--) out[p++] = digits[i];
+  out[p] = 0;
+  return out;
 }
 
 int sail_string_eq(const char *a, const char *b) {
@@ -230,7 +270,9 @@ void sail_prerr_endline(const char *s) {
 }
 
 void sail_print_int(__int128 n) {
-  printf("%lld\n", (long long)n);
+  char buf[42];
+  render_i128_dec(n, buf);
+  puts(buf);
 }
 
 void sail_print_bits(unsigned __int128 val, int width) {
