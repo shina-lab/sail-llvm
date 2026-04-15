@@ -5445,6 +5445,78 @@ private:
           args.push_back(v);
           arg_tys.push_back(vt);
         }
+        auto concrete_bits_source_ty = [&](Expr *arg) -> SType {
+          while (arg && arg->kind == ExprKind::Cast)
+            arg = arg->value;
+          if (!arg)
+            return st(SKind::Unit);
+          if (arg->kind == ExprKind::Var) {
+            auto mit = mutables_.find(arg->name.id);
+            if (mit != mutables_.end())
+              return mit->second.ty;
+            auto lit = locals_.find(arg->name.id);
+            if (lit != locals_.end())
+              return value_ty_for(lit->second);
+            if (prog_.registers.contains(arg->name.id))
+              return register_ty(arg->name.id);
+            auto wit = prog_.let_const_width.find(arg->name.id);
+            if (wit != prog_.let_const_width.end() && wit->second > 0)
+              return st(SKind::FBits, wit->second);
+          }
+          return st(SKind::Unit);
+        };
+        // Concrete source annotations on stable value sources win over
+        // earlier default-width bindings collected from context-dependent
+        // args like zeros(). Without this, a call such as
+        //   update_flags_sub(zeros() - x, zeros(), x)
+        // can bind 'n=64 from the first two args before the final
+        // `x : bits(32)` arrives, producing an impossible mixed-width
+        // specialization. We only trust direct variables/field reads here:
+        // expressions like zeros() or broadcast(...) may already have been
+        // contextually widened and are not safe sources for rebinding.
+        for (u32 i = 0; i < e->n_children; i++) {
+          const TypeNode *pt = call_sig_pi(i + call_implicit_off);
+          Expr *arg = e->children[i];
+          if (!pt)
+            continue;
+          SType src = concrete_bits_source_ty(arg);
+          if (src.k == SKind::FBits && src.width > 0) {
+            const NExp *we = nullptr;
+            if (pt->kind == TypeNodeKind::Bits)
+              we = pt->width_nexp;
+            if (we && we->kind == NExpKind::Var && we->name.valid()) {
+              call_typevar_bindings[we->name.id] = i64(src.width);
+            } else if (we && we->kind == NExpKind::Mul && we->l && we->r) {
+              const NExp *lhs = we->l;
+              const NExp *rhs = we->r;
+              if (lhs->kind == NExpKind::Const && rhs->kind == NExpKind::Var &&
+                  rhs->name.valid() && lhs->int_val != 0 &&
+                  i64(src.width) % lhs->int_val == 0) {
+                call_typevar_bindings[rhs->name.id] =
+                    i64(src.width) / lhs->int_val;
+              }
+              if (rhs->kind == NExpKind::Const && lhs->kind == NExpKind::Var &&
+                  lhs->name.valid() && rhs->int_val != 0 &&
+                  i64(src.width) % rhs->int_val == 0) {
+                call_typevar_bindings[lhs->name.id] =
+                    i64(src.width) / rhs->int_val;
+              }
+            }
+          }
+        }
+        // Now that we've seen the whole argument list, the call-local
+        // typevar environment is complete. Re-instantiate each expected
+        // parameter type and coerce any width-polymorphic bits arg to the
+        // final unified width before we choose the specialization key.
+        for (u32 i = 0; i < args.size(); i++) {
+          SType want = instantiate_call_expected(i);
+          if (want.k == SKind::FBits && want.width > 0 &&
+              i < arg_tys.size() && arg_tys[i].k == SKind::FBits &&
+              arg_tys[i].width != want.width) {
+            args[i] = coerce(args[i], want);
+            arg_tys[i] = want;
+          }
+        }
         // Collect constant integer arg values. These go into the
         // spec key suffix so that calls like exec_stos(16, asz) and
         // exec_stos(32, asz) get distinct specializations. Inside
