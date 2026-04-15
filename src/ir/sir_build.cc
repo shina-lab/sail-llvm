@@ -1222,6 +1222,37 @@ private:
     return true;
   }
 
+  Expr *chase_local_let_rhs(Expr *e) {
+    while (e && e->kind == ExprKind::Var) {
+      auto it = local_let_rhs_.find(e->name.id);
+      if (it == local_let_rhs_.end() || !it->second)
+        break;
+      if (it->second == e)
+        break;
+      e = it->second;
+    }
+    return e;
+  }
+
+  bool split_branch_shaped_slice(Expr *hi_expr, Expr *lo_expr, Expr **cond_out,
+                                 Expr **then_hi_out, Expr **then_lo_out,
+                                 Expr **else_hi_out, Expr **else_lo_out) {
+    Expr *hi = chase_local_let_rhs(hi_expr);
+    Expr *lo = chase_local_let_rhs(lo_expr);
+    if (!hi || !lo || hi->kind != ExprKind::If || lo->kind != ExprKind::If)
+      return false;
+    if (!same_expr(hi->cond, lo->cond))
+      return false;
+    if (!hi->then_e || !hi->else_e || !lo->then_e || !lo->else_e)
+      return false;
+    *cond_out = hi->cond;
+    *then_hi_out = hi->then_e;
+    *then_lo_out = lo->then_e;
+    *else_hi_out = hi->else_e;
+    *else_lo_out = lo->else_e;
+    return true;
+  }
+
   // Try to compute `lhs - rhs` at compile time. Linearises both
   // sides then subtracts; succeeds only when every atom cancels and
   // a pure integer remains. Handles the all-literal case, the
@@ -7017,6 +7048,119 @@ private:
           if (vt.width > w)
             return emit_op(IKind::Trunc, st(SKind::FBits, w), {shifted});
           return shifted;
+        }
+      }
+      // Branch-shaped dynamic slice bounds:
+      //   let lo = if c then e1 else e2;
+      //   let hi = if c then lo + k1 else lo + k2;
+      //   x[hi .. lo]
+      //
+      // Lower this as a real branch rather than falling back to the
+      // unsliced base. Each arm still needs a statically known slice
+      // width, but the two arms may differ (e.g. 16-bit vs 8-bit lane
+      // selection in PCMPISTRI/PCMPISTRM). In that case, materialize
+      // the result in the wider fixed-width slot and coerce each arm
+      // into it.
+      if (!ok && vt.k == SKind::FBits && e->idx_lo && e->idx_hi) {
+        Expr *branch_cond = nullptr;
+        Expr *then_hi = nullptr;
+        Expr *then_lo = nullptr;
+        Expr *else_hi = nullptr;
+        Expr *else_lo = nullptr;
+        if (split_branch_shaped_slice(e->idx_lo, e->idx_hi, &branch_cond,
+                                      &then_hi, &then_lo, &else_hi,
+                                      &else_lo)) {
+          auto with_branch_lo_rhs = [&](Expr *branch_lo_expr, auto &&fn) {
+            if (e->idx_hi && e->idx_hi->kind == ExprKind::Var) {
+              u32 lo_id = e->idx_hi->name.id;
+              auto it = local_let_rhs_.find(lo_id);
+              Expr *saved = (it != local_let_rhs_.end()) ? it->second : nullptr;
+              bool had = (it != local_let_rhs_.end());
+              local_let_rhs_[lo_id] = branch_lo_expr;
+              auto result = fn();
+              if (had)
+                local_let_rhs_[lo_id] = saved;
+              else
+                local_let_rhs_.erase(lo_id);
+              return result;
+            }
+            return fn();
+          };
+          auto infer_branch_slice_ty = [&](Expr *hi_expr,
+                                           Expr *lo_expr) -> SType {
+            i64 hi_v = 0, lo_v = 0;
+            if (eval_const_int_expr(hi_expr, &hi_v) &&
+                eval_const_int_expr(lo_expr, &lo_v) && lo_v >= 0 &&
+                hi_v >= lo_v && hi_v < i64(vt.width)) {
+              return st(SKind::FBits, u32(hi_v - lo_v + 1));
+            }
+            i64 width_minus_1 = 0;
+            if (eval_const_diff(hi_expr, lo_expr, &width_minus_1) &&
+                width_minus_1 >= 0 && width_minus_1 < i64(vt.width)) {
+              return st(SKind::FBits, u32(width_minus_1) + 1);
+            }
+            return st(SKind::Unit);
+          };
+          auto lower_branch_slice = [&](Expr *hi_expr, Expr *lo_expr,
+                                        const SType &result_ty) -> ValueId {
+            i64 hi_v = 0, lo_v = 0;
+            if (eval_const_int_expr(hi_expr, &hi_v) &&
+                eval_const_int_expr(lo_expr, &lo_v) && lo_v >= 0 &&
+                hi_v >= lo_v && hi_v < i64(vt.width)) {
+              u32 w = u32(hi_v - lo_v + 1);
+              return emit_bits_slice(v, vt, u32(lo_v), w);
+            }
+            i64 width_minus_1 = 0;
+            if (eval_const_diff(hi_expr, lo_expr, &width_minus_1) &&
+                width_minus_1 >= 0 && width_minus_1 < i64(vt.width)) {
+              u32 w = u32(width_minus_1) + 1;
+              ValueId off = lower_expr(lo_expr);
+              ValueId shamt = coerce(off, vt);
+              ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});
+              if (vt.width > w)
+                return emit_op(IKind::Trunc, st(SKind::FBits, w), {shifted});
+              return shifted;
+            }
+            return kInvalidValue;
+          };
+          SType then_ty =
+              with_branch_lo_rhs(then_lo, [&] { return infer_branch_slice_ty(then_hi, then_lo); });
+          SType else_ty =
+              with_branch_lo_rhs(else_lo, [&] { return infer_branch_slice_ty(else_hi, else_lo); });
+          if (then_ty.k == SKind::FBits && else_ty.k == SKind::FBits) {
+            u32 branch_w = std::max(then_ty.width, else_ty.width);
+            SType result_ty = st(SKind::FBits, branch_w);
+            if (!expected_ty_stack_.empty() &&
+                expected_ty_stack_.back().k == SKind::FBits &&
+                expected_ty_stack_.back().width >= branch_w) {
+              result_ty = expected_ty_stack_.back();
+            }
+            ValueId slot = emit_alloca(result_ty);
+            ValueId cond = lower_expr(branch_cond);
+            cond = coerce(cond, st(SKind::Bool));
+            u32 bb_then = cur_->fresh_block();
+            u32 bb_else = cur_->fresh_block();
+            u32 bb_join = cur_->fresh_block();
+            emit_cond_br(cond, bb_then, bb_else);
+
+            auto saved_locals = locals_;
+            emit_label(bb_then);
+            ValueId then_v = with_branch_lo_rhs(
+                then_lo, [&] { return lower_branch_slice(then_hi, then_lo, result_ty); });
+            emit_store(slot, coerce(then_v, result_ty), result_ty);
+            emit_br(bb_join);
+
+            locals_ = saved_locals;
+            emit_label(bb_else);
+            ValueId else_v = with_branch_lo_rhs(
+                else_lo, [&] { return lower_branch_slice(else_hi, else_lo, result_ty); });
+            emit_store(slot, coerce(else_v, result_ty), result_ty);
+            emit_br(bb_join);
+
+            locals_ = saved_locals;
+            emit_label(bb_join);
+            return emit_load(slot, result_ty);
+          }
         }
       }
       if (!ok || vt.k != SKind::FBits) {
