@@ -11,7 +11,7 @@ void sail_prerr_endline(const char *s);
 void sail_print(const char *s);
 void sail_prerr(const char *s);
 void sail_print_int(__int128 n);
-void sail_print_bits(unsigned long long val, int width);
+void sail_print_bits(unsigned __int128 val, int width);
 void sail_exit(int code);
 const char *sail_string_concat(const char *a, const char *b);
 int sail_string_eq(const char *a, const char *b);
@@ -24,7 +24,7 @@ __int128 rem_round_zero(__int128 a, __int128 b);
 __int128 get_slice_int(__int128 len, __int128 n, __int128 start);
 const char *sail_dec_str(__int128 n);
 const char *sail_hex_str(__int128 n);
-const char *sail_string_of_bits(unsigned long long val, int width);
+const char *sail_string_of_bits(unsigned __int128 val, int width);
 
 /* Bare-named Sail prelude builtins that real specs call directly.
  * The names match what the parser produces for `string_length(s)` etc.

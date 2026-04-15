@@ -134,7 +134,7 @@ public:
     add_extern("sail_prerr", st(SKind::Unit), {st(SKind::Str)});
     add_extern("sail_print_int", st(SKind::Unit), {st(SKind::FInt, kSailIntWidth)});
     add_extern("sail_print_bits", st(SKind::Unit),
-               {st(SKind::FInt, 64), st(SKind::FInt, 32)});
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, 32)});
     // (No exception runtime: throws and catches are pure SIR control
     // flow with the payload carried in the return tuple alongside
     // the status field. See compute_may_throw / enqueue_spec.)
@@ -145,7 +145,7 @@ public:
     add_extern("sail_string_eq", st(SKind::FInt, 32),
                {st(SKind::Str), st(SKind::Str)});
     add_extern("sail_string_of_bits", st(SKind::Str),
-               {st(SKind::FInt, 64), st(SKind::FInt, 32)});
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, 32)});
     // list(int) helpers — see runtime/sail_llvm_rt for the C side.
     // Lists are represented as opaque pointers (SKind::List).
     add_extern("sail_list_nil", st(SKind::List), {});
@@ -2912,17 +2912,17 @@ private:
   // an icmp or literal-pattern test can compare against an integer
   // constant. Pulled out so the three literal-pattern guards in
   // test_pattern aren't each spelling the same three-way SKind check.
-  // Lower a bits-typed argument and return the (i64-extended value,
+  // Lower a bits-typed argument and return the (i128-extended value,
   // i32 width-constant) pair that the runtime helpers
   // sail_print_bits / sail_string_of_bits expect. The width comes from
   // the SSA operand's recorded SIR type, defaulting to 64 when the
   // operand isn't an FBits value. Used by every Sail-side print/render
-  // builtin that maps to a `(i64, i32)` runtime ABI.
-  std::pair<ValueId, ValueId> lower_bits_arg_zext_i64(Expr *child) {
+  // builtin that maps to a `(i128, i32)` runtime ABI.
+  std::pair<ValueId, ValueId> lower_bits_arg_zext_i128(Expr *child) {
     ValueId arg = lower_expr(child);
     SType at = value_ty_for(arg);
     u32 width = (at.k == SKind::FBits && at.width) ? at.width : 64;
-    ValueId zarg = (at.k == SKind::FBits && width < 64)
+    ValueId zarg = (at.k == SKind::FBits && width < kSailIntWidth)
                        ? emit_op(IKind::ZExt, st(SKind::FInt, kSailIntWidth), {arg})
                        : arg;
     return {zarg, emit_const_int(i64(width), 32)};
@@ -6141,12 +6141,12 @@ private:
         callee = interner_.intern(std::format("sail_{}", name));
       } else if (name == "print_bits" && e->n_children == 1) {
         // sail_print_bits(zext_to_i64(val), width)
-        auto [zarg, wval] = lower_bits_arg_zext_i64(e->children[0]);
+        auto [zarg, wval] = lower_bits_arg_zext_i128(e->children[0]);
         return emit_call("sail_print_bits", st(SKind::Unit), {zarg, wval});
       } else if ((name == "string_of_bits" || name == "BitStr" ||
                   name == "bits_str") &&
                  e->n_children == 1) {
-        auto [zarg, wval] = lower_bits_arg_zext_i64(e->children[0]);
+        auto [zarg, wval] = lower_bits_arg_zext_i128(e->children[0]);
         return emit_call("sail_string_of_bits", st(SKind::Str), {zarg, wval});
       } else if (name == "dec_str" && e->n_children == 1) {
         ValueId arg = lower_expr(e->children[0]);

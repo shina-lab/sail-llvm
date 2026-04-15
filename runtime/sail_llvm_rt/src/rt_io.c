@@ -24,10 +24,28 @@ const char *sail_dec_str(__int128 n) {
   return vsail_strdup_format("%lld", (long long)n);
 }
 
-const char *sail_string_of_bits(unsigned long long val, int width) {
+/* Render an unsigned __int128 into `buf` as `hex_digits` uppercase hex
+ * characters (zero-padded), followed by a NUL. Caller must ensure buf
+ * has room for hex_digits + 1 bytes. hex_digits is clamped to 32. */
+static void render_i128_hex(unsigned __int128 val, int hex_digits, char *buf) {
+  if (hex_digits > 32) hex_digits = 32;
+  buf[hex_digits] = '\0';
+  for (int i = hex_digits - 1; i >= 0; i--) {
+    unsigned d = (unsigned)(val & 0xf);
+    buf[i] = d < 10 ? (char)('0' + d) : (char)('A' + d - 10);
+    val >>= 4;
+  }
+}
+
+const char *sail_string_of_bits(unsigned __int128 val, int width) {
   /* Match sail_print_bits format: 0xNN with width-padded hex digits. */
   int hex_digits = (width + 3) / 4;
-  return vsail_strdup_format("0x%0*llX", hex_digits, val);
+  if (hex_digits > 32) hex_digits = 32;
+  char *out = (char *)malloc((size_t)hex_digits + 3);
+  out[0] = '0';
+  out[1] = 'x';
+  render_i128_hex(val, hex_digits, out + 2);
+  return out;
 }
 
 const char *sail_hex_str(__int128 n) {
@@ -210,10 +228,12 @@ void sail_print_int(__int128 n) {
   printf("%lld\n", (long long)n);
 }
 
-void sail_print_bits(unsigned long long val, int width) {
+void sail_print_bits(unsigned __int128 val, int width) {
   /* Sail prints bitvectors as 0xNN (hex) with width-padded digits. */
   int hex_digits = (width + 3) / 4;
-  printf("0x%0*llX\n", hex_digits, val);
+  char buf[33];
+  render_i128_hex(val, hex_digits, buf);
+  printf("0x%s\n", buf);
 }
 
 void sail_exit(int code) {
