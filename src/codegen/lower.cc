@@ -1576,7 +1576,24 @@ private:
         }
       }
       llvm::Type *srct = value_llvm_type(src_ty);
-      llvm::Value *v = val_at(b, i.args[0], srct);
+      llvm::Value *v = nullptr;
+      if (i.k == IKind::SExt) {
+        llvm::Value *raw = val_for(i.args[0], srct);
+        if (raw && raw->getType()->isIntegerTy() && srct->isIntegerTy()) {
+          unsigned hw = raw->getType()->getIntegerBitWidth();
+          unsigned swt = srct->getIntegerBitWidth();
+          if (hw == swt)
+            v = raw;
+          else if (hw > swt)
+            v = b.CreateTrunc(raw, srct);
+          else
+            v = b.CreateZExt(raw, srct);
+        } else {
+          v = coerce_to(b, raw, srct);
+        }
+      } else {
+        v = val_at(b, i.args[0], srct);
+      }
       if (sw == dw)
         value_map_[i.result] = v;
       else if (sw > dw)

@@ -4490,12 +4490,40 @@ private:
         // result type so width-polymorphic children like
         // `sign_extend(0b1)` in `sign_extend(0b1) | x` can infer the
         // destination width from the binop context.
+        //
+        // Some polymorphic helpers have no val-spec-backed type node,
+        // so sema leaves the binop itself at Unknown. In that case,
+        // still let the first concrete operand seed the expected
+        // width for the second one. This keeps rhs calls like
+        // `sign_extend(bit)` from collapsing to width-1 and then
+        // being zero-extended later by the generic common-width path.
         SType expr_ty = !expected_ty_stack_.empty()
                             ? expected_ty_stack_.back()
                             : sema_ty(e);
-        ExpectedTyGuard expected_expr(this, expr_ty);
-        ValueId a = lower_expr(e->children[0]);
-        ValueId b = lower_expr(e->children[1]);
+        ValueId a;
+        {
+          ExpectedTyGuard expected_lhs(this, expr_ty);
+          a = lower_expr(e->children[0]);
+        }
+        SType rhs_expected = expr_ty;
+        SType lhs_ty = value_ty_for(a);
+        auto intlike = [](const SType &t) {
+          return t.k == SKind::FBits || t.k == SKind::FInt;
+        };
+        if (rhs_expected.k == SKind::Unit) {
+          rhs_expected = lhs_ty;
+        } else if (lhs_ty.k != SKind::Unit &&
+                   ((intlike(rhs_expected) && intlike(lhs_ty) &&
+                     rhs_expected.width > 0 && lhs_ty.width > rhs_expected.width) ||
+                    (rhs_expected.k != lhs_ty.k && intlike(rhs_expected) &&
+                     intlike(lhs_ty)))) {
+          rhs_expected = lhs_ty;
+        }
+        ValueId b;
+        {
+          ExpectedTyGuard expected_rhs(this, rhs_expected);
+          b = lower_expr(e->children[1]);
+        }
         // String concatenation: `^` on string operands lowers to a
         // runtime call rather than a bitwise xor.
         if (name == "^" && (value_ty_for(a).k == SKind::Str ||
@@ -4549,8 +4577,33 @@ private:
         return emit_op(*arith_k, rty, {a, b});
       }
       if (auto cmp_k = lookup_cmp_op(name); cmp_k && e->n_children == 2) {
-        ValueId a = lower_expr(e->children[0]);
-        ValueId b = lower_expr(e->children[1]);
+        // Comparisons return Bool, so the outer expected type rarely
+        // helps the operands. Instead, seed each side from the
+        // operand's own elaborated type and, once one side is
+        // concrete, let it drive the expected width for the other.
+        // This is what keeps shapes like
+        //   (w['os*2-1 .. 'os] ^ sign_extend(w['os-1])) == zeros()
+        // from lowering the xor subtree with no width context.
+        SType lhs_expected = sema_ty(e->children[0]);
+        SType rhs_expected = sema_ty(e->children[1]);
+        ValueId a;
+        {
+          ExpectedTyGuard expected_lhs(this, lhs_expected);
+          a = lower_expr(e->children[0]);
+        }
+        if (rhs_expected.k == SKind::Unit)
+          rhs_expected = value_ty_for(a);
+        else if (value_ty_for(a).k != SKind::Unit &&
+                 type_bit_width(rhs_expected) == 64 &&
+                 value_ty_for(a).k == SKind::FBits &&
+                 value_ty_for(a).width != 64) {
+          rhs_expected = value_ty_for(a);
+        }
+        ValueId b;
+        {
+          ExpectedTyGuard expected_rhs(this, rhs_expected);
+          b = lower_expr(e->children[1]);
+        }
         // String equality / inequality: dispatch to a runtime helper
         // because the SSA values are pointers to NUL-terminated bytes.
         if ((name == "==" || name == "!=") &&
@@ -5273,14 +5326,31 @@ private:
           }
         }
         const TypeNode *call_fn_tn = fn_sig_node(callee_fd->name.id);
-        auto call_sig_pi = [&](u32 i) {
-          return sig_param_node(call_fn_tn, i);
+        auto call_sig_pi = [&](u32 i) -> const TypeNode * {
+          if (call_fn_tn)
+            return sig_param_node(call_fn_tn, i);
+          return i < callee_fd->n_params ? callee_fd->params[i]->ty : nullptr;
         };
-        u32 call_source_n = sig_param_count(call_fn_tn);
+        u32 call_source_n =
+            call_fn_tn ? sig_param_count(call_fn_tn) : callee_fd->n_params;
+        u32 call_leading_implicit_n = 0;
+        if (call_fn_tn) {
+          call_leading_implicit_n = sig_leading_implicit_count(call_fn_tn);
+        } else {
+          while (call_leading_implicit_n < callee_fd->n_params &&
+                 callee_fd->params[call_leading_implicit_n] &&
+                 callee_fd->params[call_leading_implicit_n]->ty &&
+                 callee_fd->params[call_leading_implicit_n]->ty->kind ==
+                     TypeNodeKind::Implicit) {
+            call_leading_implicit_n++;
+          }
+        }
         u32 call_implicit_off =
-            e->n_children < call_source_n
-                ? sig_leading_implicit_count(call_fn_tn)
-                : 0;
+            e->n_children < call_source_n ? call_leading_implicit_n : 0;
+        const TypeNode *call_result_tn =
+            (call_fn_tn && call_fn_tn->kind == TypeNodeKind::Fn)
+                ? call_fn_tn->result
+                : callee_fd->return_ty;
         // Width-propagation: when the val spec has a literal-int
         // arg paired with an Implicit('os) source param AND another
         // source param is bits('os), patch the corresponding spec
@@ -5288,7 +5358,7 @@ private:
         // sail-x86's `push(16, v(reg))` lowers `v(reg)` with no
         // expected width and reads bits(64), so push gets routed to
         // the wide spec and the stack ends up holding the full GPR.
-        if (call_fn_tn && call_fn_tn->kind == TypeNodeKind::Fn) {
+        if (call_source_n > 0) {
           // Count source params and figure out the implicit-elide
           // offset (mirrors the enqueue/Source 1 logic).
           // First pass: collect typevar bindings from constant-int
@@ -5571,9 +5641,8 @@ private:
         SType lit_ret_ty = st(SKind::Unit);
         bool has_lit_ret = false;
         {
-          const TypeNode *fn_tn = fn_sig_node(callee_fd->name.id);
-          if (fn_tn && fn_tn->kind == TypeNodeKind::Fn && fn_tn->result) {
-            auto sig_pi = [&](u32 i) { return sig_param_node(fn_tn, i); };
+          if (call_result_tn) {
+            auto sig_pi = [&](u32 i) { return call_sig_pi(i); };
             std::unordered_map<u32, i64> saved = typevar_bindings_;
             typevar_bindings_.clear();
             std::unordered_map<u32, i64> call_ret_bindings;
@@ -5584,10 +5653,7 @@ private:
             // them be derived from a typed arg (`to_bits_truncate(x)`
             // where x : bits(3)). When the call elides them, skip the
             // leading implicits to match args to declared positions.
-            u32 source_n = sig_param_count(fn_tn);
-            u32 implicit_off = e->n_children < source_n
-                                   ? sig_leading_implicit_count(fn_tn)
-                                   : 0;
+            u32 implicit_off = call_implicit_off;
             for (u32 i = 0; i < e->n_children; i++) {
               const TypeNode *pt = sig_pi(i + implicit_off);
               Expr *arg_e = e->children[i];
@@ -5692,7 +5758,7 @@ private:
               // non-literal implicit args — Source 3 must not override.
               std::unordered_set<u32> explicitly_provided;
               if (implicit_off == 0) {
-                u32 n_implicit = sig_leading_implicit_count(fn_tn);
+                u32 n_implicit = call_leading_implicit_n;
                 for (u32 i = 0; i < n_implicit && i < e->n_children; i++) {
                   const TypeNode *pt = sig_pi(i);
                   Expr *arg_e = e->children[i];
@@ -5709,7 +5775,7 @@ private:
                 }
               }
               const SType &ext = expected_ty_stack_.back();
-              const TypeNode *rt0 = fn_tn->result;
+              const TypeNode *rt0 = call_result_tn;
               if (ext.k == SKind::FBits && ext.width > 0 && rt0 &&
                   rt0->kind == TypeNodeKind::Bits && rt0->width_nexp) {
                 // Check if the return nexp references any of the
@@ -5750,7 +5816,7 @@ private:
               // Evaluate the return type. Two shapes:
               //   * Bits(width_nexp) -> FBits(w)
               //   * Tuple(...) -> Tuple of evaluated elements
-              const TypeNode *rt = fn_tn->result;
+              const TypeNode *rt = call_result_tn;
               auto eval_one = [&](const TypeNode *tn, SType *out_st) -> bool {
                 SType ty =
                     sty_from_typenode_with_bindings_or_unit(tn, call_ret_bindings);
