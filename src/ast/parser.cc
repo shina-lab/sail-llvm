@@ -209,10 +209,41 @@ private:
   __int128 consume_int_lit_value(int base = 10) {
     std::string text(interner_.str(peek().value));
     advance();
-    // strtoll handles the low 64 bits; for values that fit in i64
-    // (the vast majority of Sail constants) this is sufficient.
-    // Full i128 parsing can be added later if needed.
-    return (__int128)std::strtoll(text.c_str(), nullptr, base);
+    // Parse into __int128 directly so literals in [INT64_MAX+1, 2^127)
+    // — like the 2^63 magnitude of INT64_MIN's absolute value — round-
+    // trip correctly. strtoll saturated those to INT64_MAX, so
+    // `-9223372036854775808` parsed as `-9223372036854775807`.
+    // Mirrors strtoll's rules for base 0 (0x -> hex, 0 -> octal, else
+    // decimal) so bitfield indices that depend on auto-detect still work.
+    size_t i = 0;
+    size_t n = text.size();
+    if (base == 0) {
+      if (n >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
+        base = 16;
+        i = 2;
+      } else if (n >= 1 && text[0] == '0') {
+        base = 8;
+        i = 1;
+      } else {
+        base = 10;
+      }
+    } else if (base == 16 && n >= 2 && text[0] == '0' &&
+               (text[1] == 'x' || text[1] == 'X')) {
+      i = 2;
+    }
+    unsigned __int128 v = 0;
+    for (; i < n; i++) {
+      char c = text[i];
+      if (c == '_') continue;
+      int d;
+      if (c >= '0' && c <= '9') d = c - '0';
+      else if (c >= 'a' && c <= 'f') d = 10 + c - 'a';
+      else if (c >= 'A' && c <= 'F') d = 10 + c - 'A';
+      else break;
+      if (d >= base) break;
+      v = v * (unsigned __int128)base + (unsigned __int128)d;
+    }
+    return (__int128)v;
   }
 
   // Expect an Ident token at the current position, consume it, and
