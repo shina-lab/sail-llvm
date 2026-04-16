@@ -25,6 +25,7 @@ void print_usage() {
       "                  comma-separated base classes, e.g. 'public Base, private B2'\n"
       "  --c-header-include <file>\n"
       "                  extra #include for the generated header\n"
+      "  -D <key>=<val>  define an integer `config' value (e.g. -D base.xlen=64)\n"
       "  --dump-sir      print SIR text after build and stop\n"
       "  --dump-ast      print parsed AST and stop\n"
       "  --dump-sema     print elaborated sema program and stop\n"
@@ -77,6 +78,33 @@ int main(int argc, char **argv) {
       opts.verbose = true;
     } else if (a == "-Werror") {
       opts.werror = true;
+    } else if (a.size() >= 2 && a[0] == '-' && a[1] == 'D') {
+      // -D key=value  — compile-time integer config. Single-arg form
+      // (`-Dbase.xlen=64`) and two-arg form (`-D base.xlen=64`) both work.
+      std::string kv = a.substr(2);
+      if (kv.empty()) {
+        if (i + 1 >= argc) {
+          std::fprintf(stderr, "sailc: -D expects key=value\n");
+          return 1;
+        }
+        kv = argv[++i];
+      }
+      auto eq = kv.find('=');
+      if (eq == std::string::npos) {
+        std::fprintf(stderr, "sailc: -D expects key=value, got '%s'\n",
+                     kv.c_str());
+        return 1;
+      }
+      std::string key = kv.substr(0, eq);
+      std::string val_str = kv.substr(eq + 1);
+      char *end = nullptr;
+      long long v = std::strtoll(val_str.c_str(), &end, 0);
+      if (end == val_str.c_str() || *end != '\0') {
+        std::fprintf(stderr, "sailc: -D value must be an integer, got '%s'\n",
+                     val_str.c_str());
+        return 1;
+      }
+      opts.config.values[std::move(key)] = static_cast<sail::i64>(v);
     } else if (a == "-h" || a == "--help") {
       print_usage();
       return 0;

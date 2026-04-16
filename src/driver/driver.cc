@@ -271,7 +271,7 @@ int run_driver(const DriverOptions &opts) {
 
   // ---- Type check ----
   ElaboratedProgram prog;
-  type_check(files, type_arena, interner, diag, &prog);
+  type_check(files, type_arena, interner, diag, opts.config, &prog);
   if (report_if_errors(diag))
     return 1;
 
@@ -287,7 +287,7 @@ int run_driver(const DriverOptions &opts) {
 
   // ---- Build SIR ----
   SModule module;
-  build_sir(prog, interner, diag, &module);
+  build_sir(prog, interner, diag, opts.config, &module);
   if (report_if_errors(diag))
     return 1;
 

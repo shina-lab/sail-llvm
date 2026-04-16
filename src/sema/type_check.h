@@ -9,6 +9,7 @@
 #include "driver/diag.h"
 #include "sema/type.h"
 #include "support/arena.h"
+#include "support/config_store.h"
 #include "support/intern.h"
 
 namespace sail {
@@ -146,7 +147,8 @@ struct ElaboratedProgram {
 };
 
 void type_check(const std::vector<File> &files, Arena &type_arena,
-                Interner &interner, DiagEngine &diag, ElaboratedProgram *out);
+                Interner &interner, DiagEngine &diag,
+                const ConfigStore &config, ElaboratedProgram *out);
 
 } // namespace sail
 

@@ -83,8 +83,9 @@ bool is_bits_to_int_cast(std::string_view n) {
 class Builder {
 public:
   Builder(const ElaboratedProgram &prog, Interner &interner, DiagEngine &diag,
-          SModule *out)
-      : prog_(prog), interner_(interner), diag_(diag), out_(out),
+          const ConfigStore &config, SModule *out)
+      : prog_(prog), interner_(interner), diag_(diag), config_(config),
+        out_(out),
         cache_(std::make_unique<SpecializationCache>(prog, interner, out)) {}
 
   void build() {
@@ -467,6 +468,7 @@ private:
   const ElaboratedProgram &prog_;
   Interner &interner_;
   DiagEngine &diag_;
+  const ConfigStore &config_;
   SModule *out_;
 
   // Monomorphisation engine. Owns the spec cache, the worklist, the
@@ -5082,49 +5084,22 @@ private:
         return emit_call("vector_update_subrange", vty,
                          {vec, hi, lo, val});
       }
-      // __config("path.key") — runtime config lookup. For now, hardcode
-      // common values for RV64. Returns an i64.
+      // __config("path.key") — look up a compile-time value supplied via
+      // `-D path=value` on the command line. A program that references
+      // `config` without providing the corresponding -D is a compile
+      // error: we don't know what integer to emit and silent defaults
+      // would mis-compile the model.
       if (name == "__config" && e->n_children == 1) {
-        // The argument is a string literal with the config path.
         Expr *arg = e->children[0];
         std::string_view path;
         if (arg && arg->kind == ExprKind::StringLit)
           path = interner_.str(arg->name);
-        // Hardcoded RV64GCV config matching rv64d_v256_e64.json.
         i64 val = 0;
-        if (path == "base.xlen") val = 64;
-        else if (path == "base.E_enabled") val = 0;
-        // Standard extensions
-        else if (path == "extensions.M.supported") val = 1;
-        else if (path == "extensions.A.supported") val = 1;
-        else if (path == "extensions.F.supported") val = 1;
-        else if (path == "extensions.D.supported") val = 1;
-        else if (path == "extensions.B.supported") val = 1;
-        else if (path == "extensions.C.supported") val = 1;
-        else if (path == "extensions.V.supported") val = 1;
-        else if (path == "extensions.S.supported") val = 1;
-        else if (path == "extensions.U.supported") val = 1;
-        else if (path == "extensions.H.supported") val = 0;
-        // Zfinx conflicts with F, must be disabled
-        else if (path == "extensions.Zfinx.supported") val = 0;
-        else if (path == "extensions.Zdinx.supported") val = 0;
-        else if (path == "extensions.Zhinx.supported") val = 0;
-        else if (path == "extensions.Zhinxmin.supported") val = 0;
-        // Vector config
-        else if (path == "vector.vlen_exp") val = 8; // VLEN=256
-        else if (path == "vector.elen_exp") val = 6; // ELEN=64
-        // PMP
-        else if (path == "memory.pmp.count") val = 16;
-        else if (path == "memory.pmp.usable_count") val = 16;
-        else if (path == "memory.pmp.grain") val = 0;
-        // Misc
-        else if (path.find("clock_frequency") != std::string_view::npos) val = 1000000;
-        else if (path.find("regions") != std::string_view::npos) val = 0;
-        else if (path.find("dtb_address") != std::string_view::npos) val = 0;
-        else if (path.find("misaligned") != std::string_view::npos) val = 0;
-        // Default for other extensions: enabled (most are safe)
-        else if (path.find("supported") != std::string_view::npos) val = 1;
-        else if (path.find(".count") != std::string_view::npos) val = 16;
+        if (!config_.lookup(path, &val)) {
+          diag_.error(e->range.begin,
+                      "config value '{}' not supplied (use -D {}=<int>)",
+                      path, path);
+        }
         return emit_const_int(val, 64);
       }
       // sizeof(n) — returns the runtime value of a type-level constant.
@@ -7496,12 +7471,15 @@ private:
     }
     case ExprKind::StructUpdate: {
       // { base with f = v, ... } — copy base, override the named fields.
+      // Sema rejects struct-update on a concretely non-struct base
+      // (sema/type_check.cc ExprKind::StructUpdate). If we land here
+      // with a non-struct SIR type, the sema base was Unknown — fall
+      // through and return the base unchanged, the best we can do
+      // without a struct layout.
       ValueId base = lower_expr(e->value);
       SType bt = value_ty_for(base);
-      if (bt.k != SKind::Tuple || bt.struct_name_id == 0) {
-        diag_.error(e->range.begin, "struct update on non-struct value");
+      if (bt.k != SKind::Tuple || bt.struct_name_id == 0)
         return base;
-      }
       const StructInfo *si_p = struct_info(bt.struct_name_id);
       if (!si_p)
         return base;
@@ -8158,8 +8136,8 @@ private:
 } // namespace
 
 void build_sir(const ElaboratedProgram &prog, Interner &interner,
-               DiagEngine &diag, SModule *out) {
-  Builder b(prog, interner, diag, out);
+               DiagEngine &diag, const ConfigStore &config, SModule *out) {
+  Builder b(prog, interner, diag, config, out);
   b.build();
 }
 

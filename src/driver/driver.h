@@ -4,11 +4,19 @@
 #include <string>
 #include <vector>
 
+#include "support/config_store.h"
+
 namespace sail {
 
 struct DriverOptions {
   std::vector<std::string> input_files;
   std::string output_path; // empty = stdout
+  // Compile-time integer config values supplied via `-D key=value`. Read
+  // by sema (type-level `config foo.bar` const-eval) and SIR build
+  // (value-position `config foo.bar`). Missing keys at either site are
+  // a compile error — the previous RV64 hardcoded defaults lived where
+  // they didn't belong and have been removed.
+  ConfigStore config;
   bool emit_ll = false;    // stop after emitting .ll
   // Emit <out>.o + <out>.h. The .o is a single relocatable object;
   // the .h declares the OCaml-Sail-compatible C++ class with inline
