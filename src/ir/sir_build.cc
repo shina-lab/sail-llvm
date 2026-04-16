@@ -3932,6 +3932,14 @@ private:
       // position. Some of those are actually nullary enum or union
       // variants used without parens. Disambiguate by checking the
       // registries before falling back to the catch-all bind.
+      {
+        std::string_view nm = interner_.str(p->name);
+        if (nm == "bitzero" || nm == "bitone") {
+          u32 w = scrut_ty.width ? scrut_ty.width : 1;
+          ValueId k = emit_const_int(nm == "bitone" ? 1 : 0, w);
+          return emit_bool_op(IKind::ICmpEq, scrut, k);
+        }
+      }
       if (const i64 *eval = enum_variant_value_for(p->name.id)) {
         u32 w = scrut_ty.width ? scrut_ty.width : 64;
         ValueId k = emit_const_int(*eval, w);
@@ -4147,11 +4155,15 @@ private:
       return;
     if (p->kind == PatKind::Var && p->name.valid()) {
       // Don't bind enum or nullary union variants — those are
-      // constructor patterns mis-parsed as Vars, not bindings.
+      // constructor patterns mis-parsed as Vars, not bindings. Ditto
+      // the bit-literal names bitzero / bitone, which the pattern
+      // tester treats as constants matching the scrutinee's value.
       bool is_enum_variant = enum_variant_value_for(p->name.id) != nullptr;
       auto *uvr = union_variant_for(p->name.id);
       bool is_nullary_union = uvr && uvr->arity == 0;
-      if (!is_enum_variant && !is_nullary_union)
+      std::string_view nm = interner_.str(p->name);
+      bool is_bit_lit = (nm == "bitzero" || nm == "bitone");
+      if (!is_enum_variant && !is_nullary_union && !is_bit_lit)
         locals_[p->name.id] = scrut;
       return;
     }
