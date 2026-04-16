@@ -141,6 +141,19 @@ struct ElaboratedProgram {
   // typevar has a known set constraint, enabling per-value specialization.
   std::unordered_map<u32, std::unordered_map<u32, std::vector<i64>>>
       fn_typevar_sets;
+  // Per-Call typevar bindings derived at check time. When a Call
+  // references a function whose signature has typevar params (e.g.
+  // `bits('n)`), sema matches the call's argument Expr.types against
+  // the declared param Types and records the resolved typevar->value
+  // bindings here. sir_build reads this at Call lowering time so it
+  // doesn't have to re-derive from lowered SIR types.
+  //
+  // The map is keyed by Expr * (identity) — the caller inspects a
+  // Call expression pointer. Bindings are a sorted (typevar_id,
+  // value) vector so the spec-cache suffix generation reads them in
+  // a deterministic order.
+  std::unordered_map<const Expr *, std::vector<std::pair<u32, i64>>>
+      call_typevar_bindings;
   // Function name id -> FunDef *. Built by sema as a flat lookup so
   // downstream consumers (the SIR builder) don't have to re-iterate
   // `functions` linearly. Same FunDef* lifetime as `functions`.

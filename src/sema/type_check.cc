@@ -2777,6 +2777,148 @@ private:
     return oit->second[0];
   }
 
+  // Walk a callee param Type paired with its call-site arg Type and
+  // emit (typevar_id, value) bindings to `out`. Mirrors sir_build's
+  // walk_typevar_bindings but operates on the sema arg side before
+  // lowering happens. Skips binding 'n from an Int('n) param matched
+  // against an Int arg when the arg is a free typevar itself (no
+  // useful value).
+  template <typename Record>
+  void walk_call_tv_bindings(const Type *pt, const Type *at,
+                             Record &&record) {
+    if (!pt || !at)
+      return;
+    // `bits('n)` param against a concrete Bits arg.
+    if (pt->kind == TypeKind::Bits && pt->nexp &&
+        at->kind == TypeKind::Bits && at->width > 0) {
+      const NExp *we = pt->nexp;
+      if (we->kind == NExpKind::Var && we->name.valid())
+        record(we->name.id, i64(at->width));
+      if (we->kind == NExpKind::Mul && we->l && we->r) {
+        const NExp *lhs = we->l;
+        const NExp *rhs = we->r;
+        if (lhs->kind == NExpKind::Const && rhs->kind == NExpKind::Var &&
+            rhs->name.valid() && lhs->int_val != 0 &&
+            i64(at->width) % lhs->int_val == 0) {
+          record(rhs->name.id, i64(at->width) / lhs->int_val);
+        }
+        if (rhs->kind == NExpKind::Const && lhs->kind == NExpKind::Var &&
+            lhs->name.valid() && rhs->int_val != 0 &&
+            i64(at->width) % rhs->int_val == 0) {
+          record(lhs->name.id, i64(at->width) / rhs->int_val);
+        }
+      }
+    }
+    // Tuple param: recurse into children.
+    if (pt->kind == TypeKind::Tuple && at->kind == TypeKind::Tuple) {
+      for (u32 i = 0, n = std::min(pt->n_children, at->n_children); i < n; i++)
+        walk_call_tv_bindings(pt->children[i], at->children[i], record);
+    }
+    // Applied struct/union with typevar args (`Writemask('nm)`): match
+    // by struct_name_id and extract typevars from pt's app_args
+    // against the arg's lowered children/field types.
+    if ((pt->kind == TypeKind::Tuple || pt->kind == TypeKind::Union) &&
+        pt->app_args && pt->n_app_args > 0 && at->kind == pt->kind &&
+        at->struct_name_id == pt->struct_name_id) {
+      for (u32 j = 0; j < pt->n_app_args; j++) {
+        const Type *arg = pt->app_args[j];
+        if (!arg)
+          continue;
+        u32 tv_id = 0;
+        if ((arg->kind == TypeKind::Int || arg->kind == TypeKind::Implicit ||
+             arg->kind == TypeKind::Bits) &&
+            arg->nexp && arg->nexp->kind == NExpKind::Var &&
+            arg->nexp->name.valid()) {
+          tv_id = arg->nexp->name.id;
+        }
+        if (tv_id == 0)
+          continue;
+        // Look for a concrete bits width in at's children/app_args.
+        for (u32 i = 0; i < at->n_children; i++) {
+          const Type *f = at->children[i];
+          if (f && f->kind == TypeKind::Bits && f->width > 0) {
+            record(tv_id, i64(f->width));
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // Const-fold an argument expression to an integer for typevar
+  // Source-1 binding. Recognises IntLit directly and Var references
+  // into let_const_value or into a locally-bound Int (through the
+  // currently-being-checked locals_).
+  bool arg_const_int(const Expr *arg, i64 *out) const {
+    if (!arg)
+      return false;
+    if (arg->kind == ExprKind::IntLit) {
+      *out = i64(arg->int_val);
+      return true;
+    }
+    if (arg->kind == ExprKind::Var && arg->name.valid()) {
+      auto it = out_->let_const_value.find(arg->name.id);
+      if (it != out_->let_const_value.end()) {
+        *out = it->second;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // For a Call expression whose callee has a known Fn type, derive
+  // the call-site typevar bindings (Sources 1 and 2: const-int args
+  // matched against Int('n)/Implicit('n) params, and concrete Bits
+  // args matched against Bits('n) params). Store in
+  // call_typevar_bindings keyed by the Call Expr. sir_build reads
+  // these to pre-seed typevar_bindings_ at Call lowering time.
+  void record_call_typevar_bindings(Expr *e, const Type *fnt) {
+    if (!e || !fnt || fnt->kind != TypeKind::Fn)
+      return;
+    auto [params, n_params] = fn_param_span(fnt);
+    // Determine whether the call elides leading implicits. If
+    // n_params > e->n_children and there are leading implicit params,
+    // the elided prefix count is n_params - e->n_children.
+    u32 n_implicit = 0;
+    for (u32 k = 0; k < n_params; k++) {
+      if (!params[k] || params[k]->kind != TypeKind::Implicit)
+        break;
+      n_implicit++;
+    }
+    u32 implicit_off =
+        (e->n_children < n_params) ? n_implicit : 0;
+    std::unordered_map<u32, i64> bindings;
+    for (u32 i = 0; i < e->n_children; i++) {
+      u32 pi = i + implicit_off;
+      if (pi >= n_params || !params[pi] || !e->children[i])
+        continue;
+      const Type *pt = params[pi];
+      // Source 1: int-literal / const-Var arg paired with Int/Implicit
+      // typevar nexp.
+      if ((pt->kind == TypeKind::Int || pt->kind == TypeKind::Implicit) &&
+          pt->nexp && pt->nexp->kind == NExpKind::Var &&
+          pt->nexp->name.valid()) {
+        i64 const_val = 0;
+        if (arg_const_int(e->children[i], &const_val)) {
+          bindings[pt->nexp->name.id] = const_val;
+        }
+      }
+      // Source 2: concrete-width arg Type matched against param Type.
+      const Type *at = static_cast<const Type *>(e->children[i]->type);
+      if (at) {
+        walk_call_tv_bindings(pt, at, [&](u32 id, i64 val) {
+          if (!bindings.contains(id))
+            bindings[id] = val;
+        });
+      }
+    }
+    if (bindings.empty())
+      return;
+    std::vector<std::pair<u32, i64>> sorted(bindings.begin(), bindings.end());
+    std::sort(sorted.begin(), sorted.end());
+    out_->call_typevar_bindings[e] = std::move(sorted);
+  }
+
   Type *check_expr(Expr *e) {
     if (!e)
       return unknown();
@@ -2912,6 +3054,14 @@ private:
             fnt = it2->second;
         }
       }
+      // Derive and record call-site typevar bindings from the callee's
+      // declared Fn type matched against arg Expr.types. sir_build
+      // reads these to pre-seed typevar_bindings_ at Call lowering
+      // time, so it doesn't re-derive the same bindings from lowered
+      // SIR types. Runs after overload rewrite so the bindings key on
+      // the resolved alt, not the overload-set name.
+      if (fnt && fnt->kind == TypeKind::Fn)
+        record_call_typevar_bindings(e, fnt);
       // Arity check against the source-level FunDef. Avoids the
       // lowered Fn type's two pitfalls: struct params lower to
       // Tuple{...} (looking like flat params), and val-spec

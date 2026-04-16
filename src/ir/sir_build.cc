@@ -6059,6 +6059,23 @@ private:
             SuppressTypevarBindings _suppress_tv(this);
             std::unordered_map<u32, i64> call_ret_bindings;
             bool any_bound = false;
+            // Seed from sema-recorded call-site typevar bindings. Sema
+            // pre-computes these by matching arg Expr.types against
+            // param Types at check time (Sources 1 and 2 from the
+            // Type-side); the loops below supplement with bindings
+            // that require sir_build's spec-time state
+            // (local_const_int_, int_var_set_, typevar bindings from
+            // the outer spec, post-lowering arg SIR widths).
+            {
+              auto sit = prog_.call_typevar_bindings.find(e);
+              if (sit != prog_.call_typevar_bindings.end()) {
+                for (auto &[id, val] : sit->second) {
+                  typevar_bindings_[id] = val;
+                  call_ret_bindings[id] = val;
+                  any_bound = true;
+                }
+              }
+            }
             // Count source params (including implicits) so we can
             // tell whether the call site is passing the implicits
             // explicitly (`to_bits_truncate(3, x)`) or letting
