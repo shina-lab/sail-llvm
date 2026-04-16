@@ -316,6 +316,17 @@ void *sail_list_tail(void *list) {
 
 int sail_list_is_empty(void *list) { return list == NULL; }
 
+int sail_list_equal(void *a, void *b) {
+  struct sail_list_cell *p = (struct sail_list_cell *)a;
+  struct sail_list_cell *q = (struct sail_list_cell *)b;
+  while (p && q) {
+    if (p->head != q->head) return 0;
+    p = p->tail;
+    q = q->tail;
+  }
+  return p == NULL && q == NULL;
+}
+
 __int128 sail_list_length(void *list) {
   __int128 n = 0;
   for (struct sail_list_cell *c = (struct sail_list_cell *)list; c;

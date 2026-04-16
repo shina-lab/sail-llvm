@@ -155,6 +155,8 @@ public:
     add_extern("sail_list_tail", st(SKind::List), {st(SKind::List)});
     add_extern("sail_list_is_empty", st(SKind::Bool), {st(SKind::List)});
     add_extern("sail_list_length", st(SKind::FInt, kSailIntWidth), {st(SKind::List)});
+    add_extern("sail_list_equal", st(SKind::Bool),
+               {st(SKind::List), st(SKind::List)});
 
     // Numeric helpers provided by the runtime. They have plain int
     // ABIs but Sail's val specs declare them with polymorphic
@@ -4912,6 +4914,14 @@ private:
         // together a per-field ICmpEq (or OR together !=s for `!=`).
         SType ta = value_ty_for(a);
         SType tb = value_ty_for(b);
+        if ((name == "==" || name == "!=") && ta.k == SKind::List &&
+            tb.k == SKind::List) {
+          ValueId raw =
+              emit_call("sail_list_equal", st(SKind::Bool), {a, b});
+          if (name == "!=")
+            return emit_op(IKind::Not, st(SKind::Bool), {raw});
+          return raw;
+        }
         if ((name == "==" || name == "!=") && ta.k == SKind::Tuple &&
             tb.k == SKind::Tuple && ta.n_elems == tb.n_elems &&
             ta.n_elems > 0) {
