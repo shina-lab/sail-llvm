@@ -1046,51 +1046,15 @@ private:
       default:
         break;
       }
-      // zero_extend / sign_extend: the source-level wrappers take
-      // `(width, value)`, while the underlying Sail builtins use
-      // `(value, width)`. Inference returns FBits with the explicit
-      // target width so clause bodies shaped `zero_extend(16, b)` or
-      // `sail_zero_extend(b, 16)` keep the right result type.
-      Expr *extend_width_child = nullptr;
-      if ((n == "zero_extend" || n == "sign_extend") &&
-          body->n_children == 2) {
-        extend_width_child = body->children[0];
-      } else if ((n == "sail_zero_extend" || n == "sail_sign_extend") &&
-                 body->n_children == 2) {
-        extend_width_child = body->children[1];
-      }
-      if (extend_width_child &&
-          extend_width_child->kind == ExprKind::IntLit) {
-        i64 w = extend_width_child->int_val;
-        if (w > 0 && w <= 4096)
-          return st(SKind::FBits, u32(w));
-      }
-      // truncate / truncate_lsb: Sail's prelude form is
-      // `truncate(value, length)` — value first, length second. The
-      // length literal is what we read for the result width.
-      if ((n == "truncate" || n == "truncate_lsb" || n == "sail_truncate" ||
-           n == "sail_truncate_lsb") &&
-          body->n_children == 2 && body->children[1] &&
-          body->children[1]->kind == ExprKind::IntLit) {
-        i64 w = body->children[1]->int_val;
-        if (w > 0 && w <= 4096)
-          return st(SKind::FBits, u32(w));
-      }
-      // get_slice_int(width, value, lsb) -> bits(width). First arg
-      // is the literal width.
-      if (n == "get_slice_int" && body->n_children == 3 && body->children[0] &&
-          body->children[0]->kind == ExprKind::IntLit) {
-        i64 w = body->children[0]->int_val;
-        if (w > 0 && w <= 4096)
-          return st(SKind::FBits, u32(w));
-      }
-      // to_bits(width, value) -> bits(width).
-      if ((n == "to_bits" || n == "bits_of_int") && body->n_children == 2 &&
-          body->children[0] && body->children[0]->kind == ExprKind::IntLit) {
-        i64 w = body->children[0]->int_val;
-        if (w > 0 && w <= 4096)
-          return st(SKind::FBits, u32(w));
-      }
+      // Width-polymorphic builtins (zero_extend / sign_extend /
+      // truncate / truncate_lsb / get_slice_int / to_bits /
+      // bits_of_int and their sail_* aliases) used to be pattern-
+      // matched here by peeking at the literal-width arg. Sema now
+      // narrows these calls' Expr.type to Bits(N) at check_expr time
+      // (see type_check.cc Call case), and the fast-path at the top
+      // of this function picks it up. Handles strictly more cases
+      // than the old peeking: sema's eval_const_expr folds let-
+      // constants and casts, not just bare ExprKind::IntLit.
       // List builtins. Cons and Nil are list constructors; the SIR
       // tracks every list as an opaque pointer regardless of its
       // element type.
@@ -6680,21 +6644,44 @@ private:
       } else {
         ret_ty = sema_ty(e);
       }
-      // Last-ditch: look up the callee in the runtime extern table.
-      // Compiler-builtin externs like `pow2` aren't in prog_.globals
-      // (sema doesn't see them) and the call expression's e->type is
-      // unset, so without this the call would be emitted with a Unit
-      // return type. value_ty_for() then returns Unit and any
-      // downstream coerce() turns the call result into a constant
-      // zero — which silently broke `quotient >= pow2(os)` in
-      // exec_div / exec_idiv and made every DIV path raise #DE.
-      if (ret_ty.k == SKind::Unit) {
-        for (const auto &ext : out_->externs) {
-          if (ext.name.id == e->name.id) {
-            ret_ty = ext.ret;
-            break;
-          }
+      // Runtime externs have a fixed ABI return type (e.g. sail_int /
+      // i128 for bit-vector helpers). When the callee is in the extern
+      // table, its declared ret dominates: the call itself has to match
+      // the LLVM declaration, regardless of what sema might have
+      // narrowed the semantic result to (see the extend / truncate /
+      // get_slice_int / to_bits family — sema narrows these to Bits(N),
+      // but the runtime function still returns i128).
+      //
+      // Pre-existing motivation for this lookup: compiler-builtin
+      // externs like `pow2` aren't in prog_.globals and their call
+      // expressions may have e->type unset — without consulting the
+      // extern table the ret_ty would fall through as Unit and
+      // value_ty_for() would downstream-coerce the result to zero.
+      // That silently broke `quotient >= pow2(os)` in sail-x86's
+      // exec_div / exec_idiv path.
+      bool have_extern_ret = false;
+      SType extern_ret = st(SKind::Unit);
+      for (const auto &ext : out_->externs) {
+        if (ext.name.id == e->name.id) {
+          extern_ret = ext.ret;
+          have_extern_ret = true;
+          break;
         }
+      }
+      if (have_extern_ret) {
+        // Remember sema's semantic type so we can coerce the result
+        // down to it after calling the extern at its ABI type.
+        SType semantic_ty = ret_ty;
+        ret_ty = extern_ret;
+        ValueId call_result = emit_call(callee, ret_ty, std::move(args));
+        // Coerce only when sema narrowed the semantic type below the
+        // extern's ABI (e.g. i128 → b8 for get_slice_int(8, n, 0)).
+        if (semantic_ty.k != SKind::Unit &&
+            (semantic_ty.k != extern_ret.k ||
+             semantic_ty.width != extern_ret.width)) {
+          return coerce(call_result, semantic_ty);
+        }
+        return call_result;
       }
       return emit_call(callee, ret_ty, std::move(args));
     }
