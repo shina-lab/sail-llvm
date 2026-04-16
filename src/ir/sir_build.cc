@@ -6545,6 +6545,11 @@ private:
           } else if (sema_concrete) {
             ret_ty = sema_ty(e);
           } else {
+            // Genuine polymorphic body (`function pick(c, a, b) =
+            // if c then a else b`) — sema can't resolve the return
+            // without per-call arg-type bindings. Walk the body with
+            // the call-site arg types so a/b resolve to their actual
+            // SIR types.
             ret_ty =
                 infer_body_return_type(callee_fd->body, arg_tys, callee_fd);
           }

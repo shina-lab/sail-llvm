@@ -2727,6 +2727,14 @@ private:
                     "'{}' has type {} and cannot be called",
                     interner_.str(e->name), type_name(fnt));
         t = error_t();
+      } else if (fnt && fnt->kind == TypeKind::Union) {
+        // Union constructor call `MySome(x)` — the result is the parent
+        // union type, looked up via union_variant_ref (which carries
+        // union_id for every registered variant name). Without this,
+        // a clause body shaped `match x { ... => MySome(v) }` would
+        // have every arm typed Unknown and the match itself fall
+        // through to Unknown, forcing sir_build to walk the body again.
+        t = fnt;
       } else if (fnt && fnt->kind == TypeKind::Fn) {
         t = fnt->result;
         // Check argument types against declared parameter types.
@@ -3221,8 +3229,7 @@ private:
       if (e->idx_hi)
         check_expr(e->idx_hi);
       // Bits slice with literal endpoints. Sail writes `bv[hi..lo]`
-      // so idx_lo holds the high bit and idx_hi the low bit; mirror
-      // the SIR builder's body-shape inference at sir_build.cc:474.
+      // so idx_lo holds the high bit and idx_hi the low bit.
       if (recv && recv->kind == TypeKind::Bits && e->idx_lo &&
           e->idx_lo->kind == ExprKind::IntLit && e->idx_hi &&
           e->idx_hi->kind == ExprKind::IntLit) {
@@ -3232,6 +3239,17 @@ private:
           t = bits_t(hi - lo + 1);
           break;
         }
+      }
+      // Dynamic single-bit slice `b[i..i]` — when both endpoints are
+      // the same Var, the result is exactly 1 bit regardless of the
+      // runtime index value. Lets a clause body like `b[i..i]` narrow
+      // to Bits(1) without sir_build's fallback walker re-deriving it.
+      if (recv && recv->kind == TypeKind::Bits && e->idx_lo && e->idx_hi &&
+          e->idx_lo->kind == ExprKind::Var &&
+          e->idx_hi->kind == ExprKind::Var &&
+          e->idx_lo->name == e->idx_hi->name) {
+        t = bits_t(1);
+        break;
       }
       if (recv && recv->kind == TypeKind::Vector && recv->n_children > 0 &&
           recv->children[0]) {
