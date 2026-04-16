@@ -2729,11 +2729,7 @@ private:
         t = error_t();
       } else if (fnt && fnt->kind == TypeKind::Union) {
         // Union constructor call `MySome(x)` — the result is the parent
-        // union type, looked up via union_variant_ref (which carries
-        // union_id for every registered variant name). Without this,
-        // a clause body shaped `match x { ... => MySome(v) }` would
-        // have every arm typed Unknown and the match itself fall
-        // through to Unknown, forcing sir_build to walk the body again.
+        // union type.
         t = fnt;
       } else if (fnt && fnt->kind == TypeKind::Fn) {
         t = fnt->result;
@@ -2783,6 +2779,23 @@ private:
         }
       } else {
         t = unknown();
+      }
+      // Union constructor call where the constructor's name resolves
+      // in globals to Unknown (the common case — union variants are
+      // registered with Unknown type, not the parent union, so the
+      // Fn-vs-Union branches above don't fire). Look up the variant
+      // via union_variant_ref to recover the parent union id, then
+      // synthesise the union type. Without this, a clause body shaped
+      // `match x { ... => MySome(v) }` would have every arm typed
+      // Unknown and the match itself fall through to Unknown,
+      // forcing sir_build to walk the body again.
+      if (!is_concrete(t) && e->name.valid()) {
+        auto vit = out_->union_variant_ref.find(e->name.id);
+        if (vit != out_->union_variant_ref.end()) {
+          Type *ut = make_simple(arena_, TypeKind::Union);
+          ut->struct_name_id = vit->second.union_id;
+          t = ut;
+        }
       }
       // Overload set call (`read_mem(...)` → resolve_mem_data / ref /
       // etc.) — `fnt` came back null because the overload-set name
