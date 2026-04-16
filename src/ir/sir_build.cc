@@ -3081,6 +3081,18 @@ private:
           saved_local_const_int(b_->local_const_int_),
           saved_int_var_set(b_->int_var_set_),
           saved_typevar_bindings(b_->typevar_bindings_) {}
+    // Copy the captured state back into the builder without ending
+    // the snapshot. Used by dispatch_match_arms / If / replication
+    // to reset to pre-arm state between iterations; the destructor
+    // restores a final time on scope exit.
+    void reset() {
+      b->locals_ = saved_locals;
+      b->mutables_ = saved_mutables;
+      b->local_let_rhs_ = saved_local_let_rhs;
+      b->local_const_int_ = saved_local_const_int;
+      b->int_var_set_ = saved_int_var_set;
+      b->typevar_bindings_ = saved_typevar_bindings;
+    }
     ~ScopeSnapshot() {
       b->locals_ = std::move(saved_locals);
       b->mutables_ = std::move(saved_mutables);
@@ -4697,31 +4709,16 @@ private:
   void dispatch_match_arms(MatchArm *arms, u32 n_arms, ValueId scrut,
                            SType scrut_ty, ValueId result_slot, SType result_ty,
                            u32 bb_join) {
-    // Snapshot every per-name cache a pattern binding can populate so
-    // each arm lowers against the scope that existed *before* any arm
-    // ran. Without the analysis-cache entries, a Var-pattern shadow
-    // like `match e { x => ... }` wouldn't fully replace an outer
-    // `local_let_rhs_[x]` / `local_const_int_[x]` on reset.
-    auto saved_locals = locals_;
-    auto saved_mutables = mutables_;
-    auto saved_local_let_rhs = local_let_rhs_;
-    auto saved_local_const_int = local_const_int_;
-    auto saved_int_var_set = int_var_set_;
-    auto saved_typevar_bindings = typevar_bindings_;
-    auto restore = [&]() {
-      locals_ = saved_locals;
-      mutables_ = saved_mutables;
-      local_let_rhs_ = saved_local_let_rhs;
-      local_const_int_ = saved_local_const_int;
-      int_var_set_ = saved_int_var_set;
-      typevar_bindings_ = saved_typevar_bindings;
-    };
+    // Each arm lowers against the scope that existed before any arm
+    // ran. ScopeSnapshot captures the full per-name cache; reset()
+    // rolls back between arms and the destructor restores on return.
+    ScopeSnapshot ss(this);
     for (u32 i = 0; i < n_arms; i++) {
       MatchArm *a = &arms[i];
       Pattern *p = a->pat;
       if (!p)
         continue;
-      restore();
+      ss.reset();
       u32 bb_arm = cur_->fresh_block();
       u32 bb_next = cur_->fresh_block();
       ValueId match_cond = test_pattern(p, scrut, scrut_ty);
@@ -4744,7 +4741,6 @@ private:
       emit_br(bb_join);
       emit_label(bb_next);
     }
-    restore();
   }
 
   ValueId lower_expr(Expr *e) {
@@ -4883,22 +4879,9 @@ private:
                                  u32 alias_name_id = 0) -> ValueId {
         // Snapshot every per-name cache so state introduced by one
         // replica (a var, a local_let_rhs_ entry from a nested let)
-        // doesn't bleed into the next replica. Same pattern as the
-        // match-arm dispatcher.
-        auto saved_locals = locals_;
-        auto saved_mutables = mutables_;
-        auto saved_local_let_rhs = local_let_rhs_;
-        auto saved_int_var_set = int_var_set_;
-        auto saved_local_const_int = local_const_int_;
-        auto saved_typevar_bindings = typevar_bindings_;
-        auto restore_env = [&]() {
-          locals_ = saved_locals;
-          mutables_ = saved_mutables;
-          local_let_rhs_ = saved_local_let_rhs;
-          int_var_set_ = saved_int_var_set;
-          local_const_int_ = saved_local_const_int;
-          typevar_bindings_ = saved_typevar_bindings;
-        };
+        // doesn't bleed into the next replica.
+        ScopeSnapshot replica_scope(this);
+        auto restore_env = [&]() { replica_scope.reset(); };
         CaseSplitResult split = lower_finite_int_case_split_value(
             xv, vals,
             [&](i64 lit) {
@@ -8300,20 +8283,7 @@ private:
       // Snapshot every per-name cache so bindings introduced inside
       // one branch don't bleed into the other branch or past the
       // join point. Matches the match-arm dispatcher's shape.
-      auto saved_locals = locals_;
-      auto saved_mutables = mutables_;
-      auto saved_local_let_rhs = local_let_rhs_;
-      auto saved_local_const_int = local_const_int_;
-      auto saved_int_var_set = int_var_set_;
-      auto saved_typevar_bindings = typevar_bindings_;
-      auto restore_scope = [&]() {
-        locals_ = saved_locals;
-        mutables_ = saved_mutables;
-        local_let_rhs_ = saved_local_let_rhs;
-        local_const_int_ = saved_local_const_int;
-        int_var_set_ = saved_int_var_set;
-        typevar_bindings_ = saved_typevar_bindings;
-      };
+      ScopeSnapshot if_scope(this);
       // Then block — lower the then-arm BEFORE deciding the slot
       // type, so an Unknown sema-type can be improved by what the
       // body actually produces.
@@ -8360,7 +8330,7 @@ private:
       emit_br(bb_join);
       // Else block — restore pre-then scope so bindings from then
       // don't leak into else (would violate SSA dominance).
-      restore_scope();
+      if_scope.reset();
       emit_label(bb_else);
       if (e->else_e) {
         ValueId ev = lower_expr(e->else_e);
@@ -8377,7 +8347,7 @@ private:
       emit_br(bb_join);
       // Restore for the join — neither branch's bindings are visible
       // outside the if.
-      restore_scope();
+      if_scope.reset();
       emit_label(bb_join);
       if (slot != kInvalidValue)
         return emit_load(slot, result_ty);
