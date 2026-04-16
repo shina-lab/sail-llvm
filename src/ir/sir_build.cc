@@ -6924,6 +6924,13 @@ private:
           ValueId v2 = coerce(v, vty);
           ValueId slot = emit_alloca(vty);
           emit_store(slot, v2, vty);
+          // Clear analysis caches so a preceding outer let's folded
+          // constant for the same name doesn't bleed into slice
+          // evaluation of this mutable. The var is runtime-valued.
+          local_let_rhs_.erase(pat->name.id);
+          local_const_int_.erase(pat->name.id);
+          int_var_set_.erase(pat->name.id);
+          typevar_bindings_.erase(pat->name.id);
           mutables_[pat->name.id] = {slot, vty};
           locals_[pat->name.id] = slot;
         } else {
