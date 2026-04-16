@@ -4467,8 +4467,14 @@ private:
       bool is_nullary_union = uvr && uvr->arity == 0;
       std::string_view nm = interner_.str(p->name);
       bool is_bit_lit = (nm == "bitzero" || nm == "bitone");
-      if (!is_enum_variant && !is_nullary_union && !is_bit_lit)
+      if (!is_enum_variant && !is_nullary_union && !is_bit_lit) {
+        // Pattern-introduced bindings must shadow any outer mutable
+        // var with the same name — otherwise `var x; match e {(x,_)=>x}`
+        // reads the outer var's slot instead of the pattern's value.
+        // ScopeSnapshot restores mutables_ on arm exit.
+        mutables_.erase(p->name.id);
         locals_[p->name.id] = scrut;
+      }
       return;
     }
     if (p->kind == PatKind::Tuple) {
@@ -4618,8 +4624,10 @@ private:
     if (p->kind == PatKind::As) {
       if (p->inner)
         bind_pattern_locals(p->inner, scrut, scrut_ty);
-      if (p->name.valid())
+      if (p->name.valid()) {
+        mutables_.erase(p->name.id);
         locals_[p->name.id] = scrut;
+      }
     }
     if (p->kind == PatKind::Or) {
       // Best-effort: bind any Vars from the first alternative. Real
@@ -4654,12 +4662,14 @@ private:
                            SType scrut_ty, ValueId result_slot, SType result_ty,
                            u32 bb_join) {
     auto saved_locals = locals_;
+    auto saved_mutables = mutables_;
     for (u32 i = 0; i < n_arms; i++) {
       MatchArm *a = &arms[i];
       Pattern *p = a->pat;
       if (!p)
         continue;
       locals_ = saved_locals;
+      mutables_ = saved_mutables;
       u32 bb_arm = cur_->fresh_block();
       u32 bb_next = cur_->fresh_block();
       ValueId match_cond = test_pattern(p, scrut, scrut_ty);
@@ -4683,6 +4693,7 @@ private:
       emit_label(bb_next);
     }
     locals_ = saved_locals;
+    mutables_ = saved_mutables;
   }
 
   ValueId lower_expr(Expr *e) {
