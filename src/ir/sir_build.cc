@@ -633,6 +633,61 @@ private:
     });
   }
 
+  // Type-based walker: lowers a sema Type to SType, resolving any
+  // symbolic nexp (width_nexp etc.) via `resolve`. With step D's
+  // lossless Type, consumers that previously needed the raw TypeNode
+  // read from Type directly.
+  template <typename Resolve>
+  SType sty_from_type_generic(const Type *t, Resolve &&resolve) {
+    if (!t)
+      return st(SKind::Unit);
+    switch (t->kind) {
+    case TypeKind::Bool:
+      return st(SKind::Bool);
+    case TypeKind::String:
+      return st(SKind::Str);
+    case TypeKind::Int:
+    case TypeKind::Implicit:
+      return st(SKind::FInt, kSailIntWidth);
+    case TypeKind::Bits: {
+      i64 w = t->width;
+      if (w == 0 && t->nexp)
+        (void)resolve(t->nexp, &w);
+      if (w > 0 && w <= 4096)
+        return st(SKind::FBits, u32(w));
+      return st(SKind::FBits, 64);
+    }
+    case TypeKind::Tuple: {
+      std::vector<SType> elems;
+      elems.reserve(t->n_children);
+      for (u32 i = 0; i < t->n_children; i++)
+        elems.push_back(sty_from_type_generic(t->children[i], resolve));
+      SType tt = out_->make_tuple_ty(std::move(elems));
+      tt.struct_name_id = t->struct_name_id;
+      return tt;
+    }
+    case TypeKind::Vector: {
+      SType elem = (t->n_children > 0 && t->children[0])
+                       ? sty_from_type_generic(t->children[0], resolve)
+                       : st(SKind::FInt, kSailIntWidth);
+      return out_->make_vector_ty(elem, u32(t->width));
+    }
+    case TypeKind::Union:
+      return out_->make_union_ty(t->struct_name_id);
+    case TypeKind::List:
+      return st(SKind::List);
+    default:
+      return st(SKind::Unit);
+    }
+  }
+
+  SType sty_from_type_with_bindings_or_unit(
+      const Type *t, const std::unordered_map<u32, i64> &bindings) {
+    return sty_from_type_generic(t, [&](const NExp *n, i64 *o) {
+      return eval_nexp_with_bindings(n, bindings, o);
+    });
+  }
+
   // RAII helper that snapshots infer_local_binds_ on construction and
   // restores it on destruction. Any pattern bindings installed for
   // the inference of a sub-tree are dropped automatically on scope
@@ -5880,32 +5935,22 @@ private:
               push_param(fnt->children[i]);
           }
         }
-        const TypeNode *call_fn_tn = fn_sig_node(callee_fd->name.id);
-        auto call_sig_pi = [&](u32 i) -> const TypeNode * {
-          if (call_fn_tn)
-            return sig_param_node(call_fn_tn, i);
-          return i < callee_fd->n_params ? callee_fd->params[i]->ty : nullptr;
+        // Callee signature as sema Types. With step D's lossless Type,
+        // we read typevar / implicit / set info directly off the param
+        // Types rather than going back to the raw TypeNode via
+        // fn_signature_node.
+        const Type *call_fn = fn_global(callee_fd->name.id);
+        auto call_sig_pi = [&](u32 i) -> const Type * {
+          return sema_param_at(call_fn, i);
         };
         u32 call_source_n =
-            call_fn_tn ? sig_param_count(call_fn_tn) : callee_fd->n_params;
-        u32 call_leading_implicit_n = 0;
-        if (call_fn_tn) {
-          call_leading_implicit_n = sig_leading_implicit_count(call_fn_tn);
-        } else {
-          while (call_leading_implicit_n < callee_fd->n_params &&
-                 callee_fd->params[call_leading_implicit_n] &&
-                 callee_fd->params[call_leading_implicit_n]->ty &&
-                 callee_fd->params[call_leading_implicit_n]->ty->kind ==
-                     TypeNodeKind::Implicit) {
-            call_leading_implicit_n++;
-          }
-        }
+            call_fn ? sema_param_count(call_fn) : callee_fd->n_params;
+        u32 call_leading_implicit_n = leading_implicit_count(callee_fd->name.id);
         u32 call_implicit_off =
             e->n_children < call_source_n ? call_leading_implicit_n : 0;
-        const TypeNode *call_result_tn =
-            (call_fn_tn && call_fn_tn->kind == TypeNodeKind::Fn)
-                ? call_fn_tn->result
-                : callee_fd->return_ty;
+        const Type *call_result_ty =
+            (call_fn && call_fn->kind == TypeKind::Fn) ? call_fn->result
+                                                       : nullptr;
         // Width-propagation: when the val spec has a literal-int
         // arg paired with an Implicit('os) source param AND another
         // source param is bits('os), patch the corresponding spec
@@ -5923,24 +5968,21 @@ private:
           // single-value int_var_set_).
           std::unordered_map<u32, i64> tv;
           for (u32 i = 0; i < e->n_children; i++) {
-            const TypeNode *pt = call_sig_pi(i + call_implicit_off);
+            const Type *pt = call_sig_pi(i + call_implicit_off);
             Expr *arg_e = e->children[i];
             if (!pt || !arg_e)
               continue;
             i64 arg_val;
             if (!eval_const_int_expr(arg_e, &arg_val))
               continue;
-            const NExp *param_nexp = nullptr;
-            if (pt->kind == TypeNodeKind::IntLit ||
-                pt->kind == TypeNodeKind::Atom ||
-                pt->kind == TypeNodeKind::Range ||
-                pt->kind == TypeNodeKind::Implicit) {
-              param_nexp = pt->width_nexp;
-            } else if (pt->kind == TypeNodeKind::App && pt->name.valid() &&
-                       interner_.str(pt->name) == "int" &&
-                       pt->n_children > 0 && pt->children[0]) {
-              param_nexp = pt->children[0]->width_nexp;
-            }
+            // Int/Implicit params carry their typevar nexp on Type.
+            // sema lowers IntLit/Atom/Range/int('n) all to TypeKind::Int
+            // with `nexp` set, and Implicit to TypeKind::Implicit with
+            // `nexp` set.
+            const NExp *param_nexp =
+                (pt->kind == TypeKind::Int || pt->kind == TypeKind::Implicit)
+                    ? pt->nexp
+                    : nullptr;
             if (param_nexp && param_nexp->kind == NExpKind::Var &&
                 param_nexp->name.valid()) {
               tv[param_nexp->name.id] = arg_val;
@@ -5959,13 +6001,12 @@ private:
             for (u32 i = 0, n = std::min<u32>(e->n_children,
                                               expected_param_tys.size());
                  i < n; i++) {
-              const TypeNode *pt = call_sig_pi(i + call_implicit_off);
-              if (!pt || pt->kind != TypeNodeKind::Bits || !pt->width_nexp)
+              const Type *pt = call_sig_pi(i + call_implicit_off);
+              if (!pt || pt->kind != TypeKind::Bits || !pt->nexp)
                 continue;
-              if (pt->width_nexp->kind != NExpKind::Var ||
-                  !pt->width_nexp->name.valid())
+              if (pt->nexp->kind != NExpKind::Var || !pt->nexp->name.valid())
                 continue;
-              auto bit = tv.find(pt->width_nexp->name.id);
+              auto bit = tv.find(pt->nexp->name.id);
               if (bit == tv.end() || bit->second <= 0 || bit->second > 4096)
                 continue;
               expected_param_tys[i] = st(SKind::FBits, u32(bit->second));
@@ -5979,13 +6020,12 @@ private:
           if (arg_idx >= expected_param_tys.size())
             return st(SKind::Unit);
           SType want = expected_param_tys[arg_idx];
-          const TypeNode *pt = call_sig_pi(arg_idx + call_implicit_off);
+          const Type *pt = call_sig_pi(arg_idx + call_implicit_off);
           if (!pt)
             return want;
-          if (pt->kind == TypeNodeKind::Bits && pt->width_nexp) {
+          if (pt->kind == TypeKind::Bits && pt->nexp) {
             i64 w = 0;
-            if (eval_nexp_with_bindings(pt->width_nexp, call_typevar_bindings,
-                                        &w) &&
+            if (eval_nexp_with_bindings(pt->nexp, call_typevar_bindings, &w) &&
                 w > 0 && w <= 4096) {
               want = st(SKind::FBits, u32(w));
             }
@@ -6064,8 +6104,8 @@ private:
               vt = inner_ty;
             }
           }
-          if (const TypeNode *pt = call_sig_pi(i + call_implicit_off)) {
-            bind_typevars_into(pt, vt, &call_typevar_bindings);
+          if (const Type *pt = call_sig_pi(i + call_implicit_off)) {
+            bind_typevars_into_t(pt, vt, &call_typevar_bindings);
           }
           args.push_back(v);
           arg_tys.push_back(vt);
@@ -6100,15 +6140,15 @@ private:
         // expressions like zeros() or broadcast(...) may already have been
         // contextually widened and are not safe sources for rebinding.
         for (u32 i = 0; i < e->n_children; i++) {
-          const TypeNode *pt = call_sig_pi(i + call_implicit_off);
+          const Type *pt = call_sig_pi(i + call_implicit_off);
           Expr *arg = e->children[i];
           if (!pt)
             continue;
           SType src = concrete_bits_source_ty(arg);
           if (src.k == SKind::FBits && src.width > 0) {
             const NExp *we = nullptr;
-            if (pt->kind == TypeNodeKind::Bits)
-              we = pt->width_nexp;
+            if (pt->kind == TypeKind::Bits)
+              we = pt->nexp;
             if (we && we->kind == NExpKind::Var && we->name.valid()) {
               call_typevar_bindings[we->name.id] = i64(src.width);
             } else if (we && we->kind == NExpKind::Mul && we->l && we->r) {
@@ -6197,8 +6237,7 @@ private:
         bool has_lit_ret = false;
         std::vector<std::pair<u32, i64>> call_tv_bindings;
         {
-          if (call_result_tn) {
-            auto sig_pi = [&](u32 i) { return call_sig_pi(i); };
+          if (call_result_ty) {
             SuppressTypevarBindings _suppress_tv(this);
             std::unordered_map<u32, i64> call_ret_bindings;
             bool any_bound = false;
@@ -6210,27 +6249,19 @@ private:
             // leading implicits to match args to declared positions.
             u32 implicit_off = call_implicit_off;
             for (u32 i = 0; i < e->n_children; i++) {
-              const TypeNode *pt = sig_pi(i + implicit_off);
+              const Type *pt = call_sig_pi(i + implicit_off);
               Expr *arg_e = e->children[i];
               if (!pt)
                 continue;
               // Source 1: int literal (or constant-valued Var) arg
-              // paired with a numeric-typevar param shape —
-              // `int('n)` / `atom('n)` / `range('n)` / `implicit('n)`.
-              if (arg_e &&
-                  ((pt->kind == TypeNodeKind::IntLit ||
-                    pt->kind == TypeNodeKind::Atom ||
-                    pt->kind == TypeNodeKind::Range ||
-                    pt->kind == TypeNodeKind::Implicit) ||
-                   (pt->kind == TypeNodeKind::App && pt->name.valid() &&
-                    interner_.str(pt->name) == "int" && pt->n_children > 0 &&
-                    pt->children[0]))) {
-                const NExp *param_nexp = nullptr;
-                if (pt->kind == TypeNodeKind::App)
-                  param_nexp = pt->children[0]->width_nexp;
-                else
-                  param_nexp = pt->width_nexp;
-                if (!(param_nexp && param_nexp->kind == NExpKind::Var &&
+              // paired with a numeric-typevar param shape. sema lowers
+              // int('n)/atom('n)/range('n) to TypeKind::Int with nexp
+              // set, and implicit('n) to TypeKind::Implicit with nexp.
+              if (arg_e && (pt->kind == TypeKind::Int ||
+                            pt->kind == TypeKind::Implicit) &&
+                  pt->nexp) {
+                const NExp *param_nexp = pt->nexp;
+                if (!(param_nexp->kind == NExpKind::Var &&
                       param_nexp->name.valid()))
                   continue;
                 i64 const_val = 0;
@@ -6275,7 +6306,7 @@ private:
               // Source 2: derive width typevars from already-lowered args.
               if (i < arg_tys.size()) {
                 auto before = call_ret_bindings.size();
-                bind_typevars_into(pt, arg_tys[i], &call_ret_bindings);
+                bind_typevars_into_t(pt, arg_tys[i], &call_ret_bindings);
                 if (call_ret_bindings.size() != before)
                   any_bound = true;
               }
@@ -6315,24 +6346,21 @@ private:
               if (implicit_off == 0) {
                 u32 n_implicit = call_leading_implicit_n;
                 for (u32 i = 0; i < n_implicit && i < e->n_children; i++) {
-                  const TypeNode *pt = sig_pi(i);
+                  const Type *pt = call_sig_pi(i);
                   Expr *arg_e = e->children[i];
-                  if (pt &&
-                      (pt->kind == TypeNodeKind::Implicit ||
-                       pt->kind == TypeNodeKind::IntLit ||
-                       pt->kind == TypeNodeKind::Atom) &&
-                      pt->width_nexp &&
-                      pt->width_nexp->kind == NExpKind::Var &&
-                      pt->width_nexp->name.valid() && arg_e &&
+                  if (pt && (pt->kind == TypeKind::Implicit ||
+                             pt->kind == TypeKind::Int) &&
+                      pt->nexp && pt->nexp->kind == NExpKind::Var &&
+                      pt->nexp->name.valid() && arg_e &&
                       arg_e->kind != ExprKind::IntLit) {
-                    explicitly_provided.insert(pt->width_nexp->name.id);
+                    explicitly_provided.insert(pt->nexp->name.id);
                   }
                 }
               }
               const SType &ext = expected_ty_stack_.back();
-              const TypeNode *rt0 = call_result_tn;
+              const Type *rt0 = call_result_ty;
               if (ext.k == SKind::FBits && ext.width > 0 && rt0 &&
-                  rt0->kind == TypeNodeKind::Bits && rt0->width_nexp) {
+                  rt0->kind == TypeKind::Bits && rt0->nexp) {
                 // Check if the return nexp references any of the
                 // explicitly-provided typevars. For simple `bits('n)`,
                 // check the Var directly. For `bits(k * 'n)`, check
@@ -6353,11 +6381,11 @@ private:
                   }
                   return false;
                 };
-                if (!nexp_uses_provided(rt0->width_nexp)) {
+                if (!nexp_uses_provided(rt0->nexp)) {
                   u32 tv = 0;
-                  if (rt0->width_nexp->kind == NExpKind::Var &&
-                      rt0->width_nexp->name.valid())
-                    tv = rt0->width_nexp->name.id;
+                  if (rt0->nexp->kind == NExpKind::Var &&
+                      rt0->nexp->name.valid())
+                    tv = rt0->nexp->name.id;
                   if (tv && !call_ret_bindings.contains(tv) &&
                       !typevar_bindings_.contains(tv)) {
                     typevar_bindings_[tv] = i64(ext.width);
@@ -6368,27 +6396,30 @@ private:
               }
             }
             if (any_bound) {
-              // Evaluate the return type. Two shapes:
-              //   * Bits(width_nexp) -> FBits(w)
-              //   * Tuple(...) -> Tuple of evaluated elements
-              const TypeNode *rt = call_result_tn;
-              auto eval_one = [&](const TypeNode *tn, SType *out_st) -> bool {
+              // Evaluate the return type from the declared sema Type
+              // under the derived bindings. Three shapes:
+              //   * Bits(nexp) -> FBits(eval(nexp))
+              //   * Named struct / Union with typevar args -> Tuple/Union
+              //   * Tuple of width-polymorphic elements
+              const Type *rt = call_result_ty;
+              auto eval_one = [&](const Type *tt, SType *out_st) -> bool {
                 SType ty =
-                    sty_from_typenode_with_bindings_or_unit(tn, call_ret_bindings);
+                    sty_from_type_with_bindings_or_unit(tt, call_ret_bindings);
                 if (ty.k == SKind::Unit)
                   return false;
                 *out_st = ty;
                 return true;
               };
-              if (rt->kind == TypeNodeKind::Bits && rt->width_nexp) {
+              if (rt->kind == TypeKind::Bits && rt->nexp) {
                 SType w_ty;
                 if (eval_one(rt, &w_ty)) {
                   lit_ret_ty = w_ty;
                   has_lit_ret = true;
                   ret_suffix = "$R" + std::to_string(w_ty.width);
                 }
-              } else if (rt->kind == TypeNodeKind::App ||
-                         rt->kind == TypeNodeKind::Named) {
+              } else if (rt->kind == TypeKind::Union ||
+                         (rt->kind == TypeKind::Tuple &&
+                          rt->struct_name_id != 0)) {
                 SType app_ty;
                 if (eval_one(rt, &app_ty)) {
                   lit_ret_ty = app_ty;
@@ -6396,7 +6427,7 @@ private:
                   ret_suffix = "$RT";
                   cache_->append_mangle(ret_suffix, app_ty);
                 }
-              } else if (rt->kind == TypeNodeKind::Tuple &&
+              } else if (rt->kind == TypeKind::Tuple &&
                          rt->n_children > 0 && rt->n_children <= 8) {
                 std::vector<SType> elems;
                 bool ok = true;

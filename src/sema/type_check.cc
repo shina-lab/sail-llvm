@@ -1910,14 +1910,17 @@ private:
     auto result_defers_to_body = [](const Type *r) {
       if (!r || r->kind == TypeKind::Unknown || r->kind == TypeKind::Error)
         return true;
-      if (r->kind == TypeKind::Bits && r->width == 0)
+      // Polymorphic-width Bits with a nexp ('n) is from a real val
+      // spec — don't overwrite. The nexp is load-bearing for the
+      // spec-time return type evaluation in sir_build.
+      if (r->kind == TypeKind::Bits && r->width == 0 && !r->nexp)
         return true;
       if (r->kind == TypeKind::Tuple) {
         for (u32 i = 0; i < r->n_children; i++) {
           const Type *c = r->children[i];
           if (!c || c->kind == TypeKind::Unknown || c->kind == TypeKind::Error)
             return true;
-          if (c->kind == TypeKind::Bits && c->width == 0)
+          if (c->kind == TypeKind::Bits && c->width == 0 && !c->nexp)
             return true;
         }
       }
