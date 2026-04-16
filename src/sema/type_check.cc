@@ -242,11 +242,15 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
   }
   case TypeNodeKind::Vector: {
     // vector(N, T) — fixed-size array. We track the length and one
-    // element type. Length comes from the literal nexp constant if
-    // available; otherwise default 0 (unknown).
+    // element type. Length comes from the literal nexp constant or
+    // an alias-chased fold via fold_nexp_via_aliases. Otherwise
+    // default 0 (unknown).
     Type *t = make_simple(a, TypeKind::Vector);
-    if (tn->width_nexp && tn->width_nexp->kind == NExpKind::Const)
-      t->width = tn->width_nexp->int_val;
+    if (tn->width_nexp) {
+      i64 len = 0;
+      if (fold_nexp_via_aliases(tn->width_nexp, prog, &len) && len > 0)
+        t->width = len;
+    }
     set_single_elem_child(t, tn->elem, a, prog);
     return t;
   }
