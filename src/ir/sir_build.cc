@@ -714,6 +714,18 @@ private:
     });
   }
 
+  // RAII helper that snapshots infer_local_binds_ on construction and
+  // restores it on destruction. Any pattern bindings installed for
+  // the inference of a sub-tree are dropped automatically on scope
+  // exit, matching the 4 open-coded save/restore sites that used to
+  // manage this map.
+  struct InferLocalBindsScope {
+    Builder *b;
+    std::unordered_map<u32, SType> saved;
+    InferLocalBindsScope(Builder *b_) : b(b_), saved(b_->infer_local_binds_) {}
+    ~InferLocalBindsScope() { b->infer_local_binds_ = std::move(saved); }
+  };
+
   // Walk a Pattern and stash any var bindings into infer_local_binds_
   // using the supplied scrutinee type. Lightweight pattern-binding
   // helper used only by the Match-handler return-type fallback —
@@ -847,7 +859,7 @@ private:
       // to resolve `Var x`. The block's value is the type of the
       // final statement; intermediate types are computed only for
       // their binding side effects.
-      auto saved = infer_local_binds_;
+      InferLocalBindsScope _scope(this);
       for (u32 i = 0; i + 1 < body->n_children; i++) {
         Expr *stmt = body->children[i];
         if (stmt && stmt->kind == ExprKind::Let && stmt->pat) {
@@ -860,10 +872,8 @@ private:
           bind_pattern_for_inference(stmt->pat, rhs);
         }
       }
-      SType r = infer_body_return_type(body->children[body->n_children - 1],
-                                       params, fd, depth + 1);
-      infer_local_binds_ = std::move(saved);
-      return r;
+      return infer_body_return_type(body->children[body->n_children - 1],
+                                    params, fd, depth + 1);
     }
     case ExprKind::Cast: {
       // `(e : ty)` — the target type is in `body->ty` (a TypeNode).
@@ -920,11 +930,9 @@ private:
       // hi and lo aren't function params or constructor-pattern
       // bindings.
       SType rhs_ty = infer_body_return_type(body->value, params, fd, depth + 1);
-      auto saved = infer_local_binds_;
+      InferLocalBindsScope _scope(this);
       bind_pattern_for_inference(body->pat, rhs_ty);
-      SType r = infer_body_return_type(body->body, params, fd, depth + 1);
-      infer_local_binds_ = std::move(saved);
-      return r;
+      return infer_body_return_type(body->body, params, fd, depth + 1);
     }
     case ExprKind::Match: {
       // Walk every match arm and return the *widest* non-Unit body
@@ -945,11 +953,10 @@ private:
           infer_body_return_type(body->body, params, fd, depth + 1);
       SType widest = st(SKind::Unit);
       for (u32 i = 0; i < body->n_arms; i++) {
-        auto saved = infer_local_binds_;
+        InferLocalBindsScope _scope(this);
         bind_pattern_for_inference(body->arms[i].pat, scrut_guess);
         SType t =
             infer_body_return_type(body->arms[i].body, params, fd, depth + 1);
-        infer_local_binds_ = std::move(saved);
         if (t.k == SKind::Unit)
           continue;
         if (widest.k == SKind::Unit ||
@@ -7925,11 +7932,10 @@ private:
         SType scrut_guess =
             infer_body_return_type(e->body, cur_params_, cur_fd_);
         for (u32 i = 0; i < e->n_arms; i++) {
-          auto saved = infer_local_binds_;
+          InferLocalBindsScope _scope(this);
           bind_pattern_for_inference(e->arms[i].pat, scrut_guess);
           SType t =
               infer_body_return_type(e->arms[i].body, cur_params_, cur_fd_);
-          infer_local_binds_ = std::move(saved);
           if (t.k != SKind::Unit) {
             result_ty = t;
             break;
