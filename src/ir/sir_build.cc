@@ -8133,9 +8133,27 @@ private:
                                i_val, hi);
       emit_cond_br(c, bb_body, bb_exit);
       emit_label(bb_body);
-      // Make the loop variable visible inside the body.
+      // Make the loop variable visible inside the body. Save any
+      // outer binding with the same name so it's restored after the
+      // loop — `var i = 999; foreach (i from 1 to 5) ...` should
+      // leave the outer `i` intact on loop exit.
+      bool had_outer_mut = false;
+      MutableSlot outer_mut{};
+      bool had_outer_local = false;
+      ValueId outer_local{};
       if (e->iter_name.valid()) {
+        if (auto mit = mutables_.find(e->iter_name.id);
+            mit != mutables_.end()) {
+          had_outer_mut = true;
+          outer_mut = mit->second;
+        }
+        if (auto lit = locals_.find(e->iter_name.id);
+            lit != locals_.end()) {
+          had_outer_local = true;
+          outer_local = lit->second;
+        }
         mutables_[e->iter_name.id] = {slot, ity};
+        locals_.erase(e->iter_name.id);
       }
       lower_expr(e->body);
       // Increment / decrement.
@@ -8145,8 +8163,16 @@ private:
       emit_store(slot, next_i, ity);
       emit_br(bb_cond);
       emit_label(bb_exit);
-      if (e->iter_name.valid())
-        mutables_.erase(e->iter_name.id);
+      if (e->iter_name.valid()) {
+        if (had_outer_mut)
+          mutables_[e->iter_name.id] = outer_mut;
+        else
+          mutables_.erase(e->iter_name.id);
+        if (had_outer_local)
+          locals_[e->iter_name.id] = outer_local;
+        else
+          locals_.erase(e->iter_name.id);
+      }
       return kInvalidValue;
     }
     case ExprKind::While: {
