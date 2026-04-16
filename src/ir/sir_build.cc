@@ -3052,6 +3052,35 @@ private:
     typevar_bindings_.erase(name_id);
   }
 
+  // Pattern binding: a match-arm Var/As pattern binds `name` to the
+  // scrutinee value. Drops any outer mutable slot for the same name
+  // and clears its analysis caches so downstream slice/width folds
+  // use the pattern-bound value rather than the shadowed outer
+  // binding. The enclosing dispatcher's ScopeSnapshot handles arm
+  // exit.
+  void bind_pattern_value(u32 name_id, ValueId scrut) {
+    mutables_.erase(name_id);
+    clear_analysis_caches(name_id);
+    locals_[name_id] = scrut;
+  }
+
+  // Mutable-slot binding: a `var x` or a foreach iter binds `name`
+  // to the given alloca slot. Any outer let/var info for the same
+  // name is stale; clear the analysis caches before installing the
+  // new slot. Whether locals_ gets the slot or is erased (leaving
+  // reads to fall through to mutables_) depends on context: `var`
+  // wants locals_[name] = slot (for the initial store path); foreach
+  // iter wants locals_.erase(name) so reads load via mutables_.
+  void bind_mutable_slot(u32 name_id, ValueId slot, SType vty,
+                         bool mirror_into_locals) {
+    clear_analysis_caches(name_id);
+    mutables_[name_id] = {slot, vty};
+    if (mirror_into_locals)
+      locals_[name_id] = slot;
+    else
+      locals_.erase(name_id);
+  }
+
   // Look up the SIR type of a previously-emitted ValueId. We walk the
   // current function's instruction list backward — fine because most
   // operands are recently produced. Phase 4 will track this in a map.
@@ -4453,15 +4482,8 @@ private:
       bool is_nullary_union = uvr && uvr->arity == 0;
       std::string_view nm = interner_.str(p->name);
       bool is_bit_lit = (nm == "bitzero" || nm == "bitone");
-      if (!is_enum_variant && !is_nullary_union && !is_bit_lit) {
-        // Pattern-introduced bindings must shadow any outer mutable
-        // var with the same name — otherwise `var x; match e {(x,_)=>x}`
-        // reads the outer var's slot instead of the pattern's value.
-        // dispatch_match_arms restores everything on arm exit.
-        mutables_.erase(p->name.id);
-        clear_analysis_caches(p->name.id);
-        locals_[p->name.id] = scrut;
-      }
+      if (!is_enum_variant && !is_nullary_union && !is_bit_lit)
+        bind_pattern_value(p->name.id, scrut);
       return;
     }
     if (p->kind == PatKind::Tuple) {
@@ -4611,11 +4633,8 @@ private:
     if (p->kind == PatKind::As) {
       if (p->inner)
         bind_pattern_locals(p->inner, scrut, scrut_ty);
-      if (p->name.valid()) {
-        mutables_.erase(p->name.id);
-        clear_analysis_caches(p->name.id);
-        locals_[p->name.id] = scrut;
-      }
+      if (p->name.valid())
+        bind_pattern_value(p->name.id, scrut);
     }
     if (p->kind == PatKind::Or) {
       // Best-effort: bind any Vars from the first alternative. Real
@@ -6817,12 +6836,8 @@ private:
           ValueId v2 = coerce(v, vty);
           ValueId slot = emit_alloca(vty);
           emit_store(slot, v2, vty);
-          // Clear analysis caches so a preceding outer let's folded
-          // constant for the same name doesn't bleed into slice
-          // evaluation of this mutable. The var is runtime-valued.
-          clear_analysis_caches(pat->name.id);
-          mutables_[pat->name.id] = {slot, vty};
-          locals_[pat->name.id] = slot;
+          bind_mutable_slot(pat->name.id, slot, vty,
+                            /*mirror_into_locals=*/true);
         } else {
           // Immutable let. If there's a type annotation, coerce the
           // value to the declared type so subsequent reads see the
@@ -8114,9 +8129,8 @@ private:
       std::optional<ScopeSnapshot> loop_scope;
       if (e->iter_name.valid()) {
         loop_scope.emplace(this);
-        mutables_[e->iter_name.id] = {slot, ity};
-        locals_.erase(e->iter_name.id);
-        clear_analysis_caches(e->iter_name.id);
+        bind_mutable_slot(e->iter_name.id, slot, ity,
+                          /*mirror_into_locals=*/false);
       }
       lower_expr(e->body);
       // Increment / decrement.
