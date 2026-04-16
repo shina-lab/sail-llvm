@@ -1480,36 +1480,55 @@ private:
     }
     expect(TokKind::Equal);
     expect(TokKind::LBrace);
-    auto parse_int_lit = [&](i32 *out) -> bool {
-      if (!at(TokKind::IntLit))
-        return false;
-      *out = i32(consume_int_lit_value(0));
-      return true;
+    // Each bit-range endpoint is either an IntLit or an Ident that
+    // references a `type X : Int = N` alias. The Ident form can't be
+    // folded here (the alias map hasn't been built yet), so record
+    // the Symbol and let sema resolve it.
+    auto parse_endpoint = [&](i32 *out_lit, Symbol *out_ref) -> bool {
+      if (at(TokKind::IntLit)) {
+        *out_lit = i32(consume_int_lit_value(0));
+        out_ref->id = 0;
+        return true;
+      }
+      if (at(TokKind::Ident)) {
+        *out_ref = peek().value;
+        *out_lit = 0;
+        advance();
+        return true;
+      }
+      return false;
     };
     // Each field: ident : hi .. lo  (or ident : i for single bit).
     std::vector<Symbol> names;
     std::vector<i32> his, los;
+    std::vector<Symbol> his_ref, los_ref;
     while (!at(TokKind::RBrace) && !at(TokKind::Eof)) {
       if (at(TokKind::Ident)) {
         Symbol fn = peek().value;
         advance();
         if (consume(TokKind::Colon)) {
           i32 hi = 0, lo = 0;
-          if (parse_int_lit(&hi)) {
+          Symbol hi_ref{0}, lo_ref{0};
+          if (parse_endpoint(&hi, &hi_ref)) {
             // Two-token .. lookahead.
             if (at(TokKind::Dot) && peek(1).kind == TokKind::Dot) {
               advance();
               advance();
-              if (parse_int_lit(&lo)) {
+              if (parse_endpoint(&lo, &lo_ref)) {
                 names.push_back(fn);
                 his.push_back(hi);
                 los.push_back(lo);
+                his_ref.push_back(hi_ref);
+                los_ref.push_back(lo_ref);
               }
             } else {
               lo = hi;
+              lo_ref = hi_ref;
               names.push_back(fn);
               his.push_back(hi);
               los.push_back(lo);
+              his_ref.push_back(hi_ref);
+              los_ref.push_back(lo_ref);
             }
           }
         }
@@ -1534,6 +1553,8 @@ private:
       d->bf_field_names = arena_.copy_vec(names);
       d->bf_field_hi = arena_.copy_vec(his);
       d->bf_field_lo = arena_.copy_vec(los);
+      d->bf_field_hi_ref = arena_.copy_vec(his_ref);
+      d->bf_field_lo_ref = arena_.copy_vec(los_ref);
     }
     return d;
   }

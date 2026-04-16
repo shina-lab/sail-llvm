@@ -284,10 +284,15 @@ struct Decl {
   // Bitfield payload (DeclKind::Bitfield).
   // bf_width is the underlying bits(N) width.
   // bf_field_names / bf_field_hi / bf_field_lo are parallel arrays.
+  // bf_field_hi_ref / bf_field_lo_ref carry an identifier that sema
+  // should fold through its type-alias map. A zero-id entry means
+  // the parser already stored a literal integer in bf_field_hi/lo.
   u32 bf_width = 0;
   Symbol *bf_field_names = nullptr;
   i32 *bf_field_hi = nullptr;
   i32 *bf_field_lo = nullptr;
+  Symbol *bf_field_hi_ref = nullptr;
+  Symbol *bf_field_lo_ref = nullptr;
   u32 bf_n_fields = 0;
   // For `union clause name = Variant : ty`: the Decl looks like a
   // single-variant UnionDef, but sema appends the variant to an

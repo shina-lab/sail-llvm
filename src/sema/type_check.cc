@@ -1669,6 +1669,18 @@ private:
       for (u32 i = 0; i < d->bf_n_fields; i++) {
         i32 hi = d->bf_field_hi[i];
         i32 lo = d->bf_field_lo[i];
+        // If the parser recorded an identifier reference for either
+        // endpoint, resolve it now through let_const_value.
+        if (d->bf_field_hi_ref && d->bf_field_hi_ref[i].valid()) {
+          auto it = out_->let_const_value.find(d->bf_field_hi_ref[i].id);
+          if (it != out_->let_const_value.end())
+            hi = i32(it->second);
+        }
+        if (d->bf_field_lo_ref && d->bf_field_lo_ref[i].valid()) {
+          auto it = out_->let_const_value.find(d->bf_field_lo_ref[i].id);
+          if (it != out_->let_const_value.end())
+            lo = i32(it->second);
+        }
         Symbol fname = d->bf_field_names[i];
         if (fname.valid() && !bf_local_names.insert(fname.id).second) {
           diag_.error(d->loc, "duplicate field '{}' in bitfield '{}'",
