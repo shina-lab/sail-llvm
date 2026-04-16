@@ -246,21 +246,6 @@ public:
       }
     }
 
-    // Flag overload sets that have at least one user-defined
-    // alternative — operator-name dispatch only routes through the
-    // overload set when there's a real user function to call,
-    // otherwise it falls through to the built-in operator lowering.
-    // The funcs_by_name and overload_set_of_alt maps themselves come
-    // from sema on `prog_`.
-    for (const auto &kv : prog_.overloads) {
-      for (u32 alt : kv.second) {
-        if (prog_.funcs_by_name.contains(alt)) {
-          overload_has_user_alt_.insert(kv.first);
-          break;
-        }
-      }
-    }
-
     // Emit a global per register. Sort by name so the ModelState
     // layout is deterministic across compilations (prog_.registers
     // is an unordered_map whose iteration order varies).
@@ -2615,11 +2600,6 @@ private:
   // name id so the binop dispatch knows to keep the built-in
   // lowering instead of recursing through the overload set.
   u32 cur_in_overload_id_ = 0;
-  // Cache: operator name id -> whether at least one of its overload
-  // alternatives is a user-defined function (not a val-only stub).
-  // Avoids re-walking prog_.overloads on every binop.
-  std::unordered_set<u32> overload_has_user_alt_;
-
   // Type variable bindings for the current specialization. When a
   // function's parameter is `bits('n)` and the spec is built with
   // FBits(8), 'n is bound to 8 here. References to 'n in expression
@@ -5066,7 +5046,7 @@ private:
       // set. The has-user-alt flag is precomputed in build().
       bool dispatch_via_overload = false;
       if (e->n_children == 2 && cur_in_overload_id_ != e->name.id) {
-        dispatch_via_overload = overload_has_user_alt_.contains(e->name.id);
+        dispatch_via_overload = prog_.overload_has_user_alt.contains(e->name.id);
       }
       // Logical and / or (Sail's &&, ||): lower as bool binops.
       // We don't yet implement true short-circuit evaluation, but

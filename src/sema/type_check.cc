@@ -706,6 +706,18 @@ public:
     for (const auto &kv : out_->overloads)
       for (u32 alt : kv.second)
         out_->overload_set_of_alt[alt] = kv.first;
+    // Pass 4b: flag overload sets that have at least one user-defined
+    // alternative. Used by sir_build's operator dispatch to decide
+    // whether to route through the overload set or fall through to
+    // the built-in operator lowering.
+    for (const auto &kv : out_->overloads) {
+      for (u32 alt : kv.second) {
+        if (out_->funcs_by_name.contains(alt)) {
+          out_->overload_has_user_alt.insert(kv.first);
+          break;
+        }
+      }
+    }
   }
 
   // Build a synthetic FunDef named `sail_register_init` whose body is

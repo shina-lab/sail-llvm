@@ -108,6 +108,13 @@ struct ElaboratedProgram {
   // arity matches and whose first param type matches the call's first
   // arg SIR type (good enough for the common Sail overload patterns).
   std::unordered_map<u32, std::vector<u32>> overloads;
+  // Overload-set name id -> true iff the set has at least one
+  // user-defined alternative (a FunDef in funcs_by_name). Operator-
+  // name dispatch in sir_build only routes through the overload set
+  // when a user alt exists; otherwise it falls through to the
+  // built-in operator lowering. Precomputed here because it's a
+  // pure function of the sema tables.
+  std::unordered_set<u32> overload_has_user_alt;
   // ValSpec / FunDef name id -> the original TypeNode for the
   // function's signature. Stored so the SIR builder can introspect
   // implicit-numeric parameters (`implicit('n)`) — the lowered
