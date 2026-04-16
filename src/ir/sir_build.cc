@@ -737,6 +737,35 @@ private:
                                FunDef *fd, int depth = 0) {
     if (!body || depth > 6)
       return st(SKind::Unit);
+    // Fast path: sema's elaborated Expr.type is authoritative for most
+    // shapes. Fall through to the walker only when sema left the
+    // expression at Unknown/Error (the permissive resolver's corners)
+    // or at width-0 polymorphic bits — the walker has special-case
+    // handling for `zero_extend(N, b)` / `@` / slices that resolves
+    // the concrete width from literal args. Check the sema Type
+    // directly: lower_type_into defaults Bits(0)→FBits(64) and
+    // Unknown→Unit, so a lowered SType hides the "don't know" cases
+    // the walker recovers. Shape matches the `needs_reinfer` predicate
+    // used at the spec-cache enqueue site.
+    if (const Type *annot = static_cast<const Type *>(body->type);
+        annot && annot->kind != TypeKind::Unknown &&
+        annot->kind != TypeKind::Error) {
+      bool width_poly = (annot->kind == TypeKind::Bits && annot->width == 0);
+      bool tuple_with_poly = false;
+      if (annot->kind == TypeKind::Tuple) {
+        for (u32 i = 0; i < annot->n_children; i++) {
+          const Type *c = annot->children[i];
+          if (!c || c->kind == TypeKind::Unknown ||
+              c->kind == TypeKind::Error ||
+              (c->kind == TypeKind::Bits && c->width == 0)) {
+            tuple_with_poly = true;
+            break;
+          }
+        }
+      }
+      if (!width_poly && !tuple_with_poly)
+        return lower_type_into(out_, annot);
+    }
     switch (body->kind) {
     case ExprKind::IntLit:
       return st(SKind::FInt, kSailIntWidth);
