@@ -660,6 +660,14 @@ public:
         else if (d->kind == DeclKind::Let && d->expr) {
           locals_.clear();
           check_expr(d->expr);
+        } else if (d->kind == DeclKind::RegisterDef && d->expr) {
+          // Type-check register initializer expressions so sir_build
+          // can read elaborated Expr.type. Without this, a cast like
+          // `mk(0xAB : bits(8))` in a register init had the Cast's
+          // e->type unset, Cast lowering defaulted to int, and an
+          // overload dispatch picked mk_int instead of mk_bits.
+          locals_.clear();
+          check_expr(d->expr);
         }
       }
     }
@@ -3262,15 +3270,29 @@ private:
       // Vector literal `[e1, e2, ...]`. Take the first child's type
       // as the element type — every element is supposed to share
       // it. The IR builder uses this to set the SIR Vector layout.
+      // An `int` element next to a `bits(N)` one is tolerated: plain
+      // IntLit sources (e.g. `0`) re-read as bits(N) through the
+      // expected-type coercion downstream. sail_mem_read is the
+      // common case — `[0x1122...64bit, 0, 0, ...]`.
       Type *et = nullptr;
       for (u32 i = 0; i < e->n_children; i++) {
         Type *ct = check_expr(e->children[i]);
         if (!et && is_concrete(ct))
           et = ct;
-        else if (et && is_concrete(ct) && !types_compatible(et, ct))
-          diag_.error(e->children[i]->range.begin,
-                      "vector element has type {}, expected {}",
-                      type_name(ct), type_name(et));
+        else if (et && is_concrete(ct) && !types_compatible(et, ct)) {
+          bool et_bits_ct_int = et->kind == TypeKind::Bits &&
+                                ct->kind == TypeKind::Int;
+          bool et_int_ct_bits = et->kind == TypeKind::Int &&
+                                ct->kind == TypeKind::Bits;
+          if (et_int_ct_bits) {
+            // A later bits element refines the element type.
+            et = ct;
+          } else if (!et_bits_ct_int) {
+            diag_.error(e->children[i]->range.begin,
+                        "vector element has type {}, expected {}",
+                        type_name(ct), type_name(et));
+          }
+        }
       }
       if (et) {
         Type *vt = make_simple(arena_, TypeKind::Vector);
