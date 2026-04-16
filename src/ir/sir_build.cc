@@ -2818,143 +2818,59 @@ private:
   // Walk a TypeNode and extract type variable references that
   // correspond to the given SIR parameter type. For `bits('n)` with
   // sir param FBits(W), bind 'n -> W. Recursive for tuples.
-  void bind_typevars(const TypeNode *tn, const SType &sty) {
+  // Walk a TypeNode paired with its matched SIR shape, calling
+  // `record(tv_id, value)` for every typevar resolution. Dedupe is
+  // the caller's responsibility; `record` is only called when a
+  // binding is applicable. Used in two modes:
+  //   - mutate this builder's typevar_bindings_ in-place (spec build)
+  //   - accumulate into a caller map (call-site arg refinement)
+  template <typename Record>
+  void walk_typevar_bindings(const TypeNode *tn, const SType &sty,
+                             Record &&record) {
     if (!tn)
       return;
     if (tn->kind == TypeNodeKind::Bits || tn->kind == TypeNodeKind::IntLit) {
       if (tn->width_nexp && (sty.k == SKind::FBits || sty.k == SKind::FInt)) {
         const NExp *we = tn->width_nexp;
-        // bits('n) -> 'n = sty.width. Don't clobber any existing
-        // binding — the call-site mangle-parse may already have
-        // seeded the right value (e.g. read_far_pointer's `'os = 16`
-        // from the bind suffix).
-        //
-        // Skip IntLit+FInt: `int('os)` lowered to FInt(64) would bind
-        // 'os=64, but the FInt width (64) is just the storage type, not
-        // the runtime value. The forall Set constraint path below
-        // handles the correct set of possible values.
+        // bits('n) -> 'n = sty.width. Skip IntLit+FInt: `int('os)`
+        // lowered to FInt(64) would bind 'os=64, but the FInt width
+        // (64) is just the storage type, not the runtime value. The
+        // forall Set constraint path below handles the correct set.
         bool skip_int_param =
             tn->kind == TypeNodeKind::IntLit && sty.k == SKind::FInt;
         if (!skip_int_param && we->kind == NExpKind::Var &&
-            we->name.valid() &&
-            !typevar_bindings_.contains(we->name.id)) {
-          typevar_bindings_[we->name.id] = i64(sty.width);
+            we->name.valid()) {
+          record(we->name.id, i64(sty.width));
         }
         // bits(k * 'n) -> 'n = sty.width / k. Used by sail-x86's
-        // `fetch : forall 'n. int('n) -> bits(8 * 'n)`: when we
-        // build the fetch spec for return type bits(16), we need
-        // to deduce 'n = 2 so the implicit('n) param of the
-        // downstream phys_read call gets the right concrete value
-        // and __read_mem actually reads 16 bits, not 0 or 64.
+        // `fetch : forall 'n. int('n) -> bits(8 * 'n)`.
         if (we->kind == NExpKind::Mul && we->l && we->r) {
           const NExp *lhs = we->l;
           const NExp *rhs = we->r;
           if (lhs->kind == NExpKind::Const && rhs->kind == NExpKind::Var &&
               rhs->name.valid() && lhs->int_val != 0 &&
-              i64(sty.width) % lhs->int_val == 0 &&
-              !typevar_bindings_.contains(rhs->name.id)) {
-            typevar_bindings_[rhs->name.id] = i64(sty.width) / lhs->int_val;
+              i64(sty.width) % lhs->int_val == 0) {
+            record(rhs->name.id, i64(sty.width) / lhs->int_val);
           }
           if (rhs->kind == NExpKind::Const && lhs->kind == NExpKind::Var &&
               lhs->name.valid() && rhs->int_val != 0 &&
-              i64(sty.width) % rhs->int_val == 0 &&
-              !typevar_bindings_.contains(lhs->name.id)) {
-            typevar_bindings_[lhs->name.id] = i64(sty.width) / rhs->int_val;
-          }
-        }
-      }
-    }
-    if (tn->kind == TypeNodeKind::Tuple && sty.k == SKind::Tuple) {
-      for (u32 i = 0, n = std::min(tn->n_children, sty.n_elems); i < n; i++) {
-        bind_typevars(tn->children[i], sty.elems[i]);
-      }
-    }
-    if ((tn->kind == TypeNodeKind::Named || tn->kind == TypeNodeKind::App) &&
-        sty.k == SKind::Tuple && sty.struct_name_id != 0 &&
-        tn->name.valid() && tn->name.id == sty.struct_name_id) {
-      auto bind_app_child = [&](const TypeNode *arg) {
-        if (!arg)
-          return;
-        u32 tv_id = 0;
-        if (arg->kind == TypeNodeKind::Var && arg->name.valid()) {
-          tv_id = arg->name.id;
-        } else if ((arg->kind == TypeNodeKind::Implicit ||
-                    arg->kind == TypeNodeKind::IntLit ||
-                    arg->kind == TypeNodeKind::Atom ||
-                    arg->kind == TypeNodeKind::Range) &&
-                   arg->width_nexp && arg->width_nexp->kind == NExpKind::Var &&
-                   arg->width_nexp->name.valid()) {
-          tv_id = arg->width_nexp->name.id;
-        }
-        if (tv_id == 0 || typevar_bindings_.contains(tv_id))
-          return;
-        for (u32 i = 0; i < sty.n_elems; i++) {
-          const SType &field = sty.elems[i];
-          if ((field.k == SKind::FBits || field.k == SKind::Vector) &&
-              field.width > 0) {
-            typevar_bindings_[tv_id] = i64(field.width);
-            break;
-          }
-        }
-      };
-      for (u32 i = 0; i < tn->n_children; i++)
-        bind_app_child(tn->children[i]);
-    }
-    if (tn->kind == TypeNodeKind::Vector && sty.k == SKind::Vector) {
-      // The vector's length nexp could itself be a typevar.
-      if (tn->width_nexp && tn->width_nexp->kind == NExpKind::Var &&
-          tn->width_nexp->name.valid()) {
-        typevar_bindings_[tn->width_nexp->name.id] = i64(sty.width);
-      }
-    }
-  }
-
-  // Call-lowering variant of bind_typevars that accumulates bindings in
-  // a caller-provided map instead of mutating the current function's
-  // specialization environment. Used to refine later argument expected
-  // types from earlier concrete arguments within the same polymorphic
-  // call (e.g. `apply_writemask(..., bits('vl), zeros())`).
-  void bind_typevars_into(const TypeNode *tn, const SType &sty,
-                          std::unordered_map<u32, i64> *out) {
-    if (!tn || !out)
-      return;
-    if (tn->kind == TypeNodeKind::Bits || tn->kind == TypeNodeKind::IntLit) {
-      if (tn->width_nexp && (sty.k == SKind::FBits || sty.k == SKind::FInt)) {
-        const NExp *we = tn->width_nexp;
-        bool skip_int_param =
-            tn->kind == TypeNodeKind::IntLit && sty.k == SKind::FInt;
-        if (!skip_int_param && we->kind == NExpKind::Var && we->name.valid() &&
-            !out->contains(we->name.id)) {
-          (*out)[we->name.id] = i64(sty.width);
-        }
-        if (we->kind == NExpKind::Mul && we->l && we->r) {
-          const NExp *lhs = we->l;
-          const NExp *rhs = we->r;
-          if (lhs->kind == NExpKind::Const && rhs->kind == NExpKind::Var &&
-              rhs->name.valid() && lhs->int_val != 0 &&
-              i64(sty.width) % lhs->int_val == 0 &&
-              !out->contains(rhs->name.id)) {
-            (*out)[rhs->name.id] = i64(sty.width) / lhs->int_val;
-          }
-          if (rhs->kind == NExpKind::Const && lhs->kind == NExpKind::Var &&
-              lhs->name.valid() && rhs->int_val != 0 &&
-              i64(sty.width) % rhs->int_val == 0 &&
-              !out->contains(lhs->name.id)) {
-            (*out)[lhs->name.id] = i64(sty.width) / rhs->int_val;
+              i64(sty.width) % rhs->int_val == 0) {
+            record(lhs->name.id, i64(sty.width) / rhs->int_val);
           }
         }
       }
     }
     if (tn->kind == TypeNodeKind::Tuple && sty.k == SKind::Tuple) {
       for (u32 i = 0, n = std::min(tn->n_children, sty.n_elems); i < n; i++)
-        bind_typevars_into(tn->children[i], sty.elems[i], out);
+        walk_typevar_bindings(tn->children[i], sty.elems[i], record);
     }
     if ((tn->kind == TypeNodeKind::Named || tn->kind == TypeNodeKind::App) &&
         sty.k == SKind::Tuple && sty.struct_name_id != 0 &&
         tn->name.valid() && tn->name.id == sty.struct_name_id) {
-      auto bind_app_child = [&](const TypeNode *arg) {
+      for (u32 j = 0; j < tn->n_children; j++) {
+        const TypeNode *arg = tn->children[j];
         if (!arg)
-          return;
+          continue;
         u32 tv_id = 0;
         if (arg->kind == TypeNodeKind::Var && arg->name.valid()) {
           tv_id = arg->name.id;
@@ -2966,27 +2882,49 @@ private:
                    arg->width_nexp->name.valid()) {
           tv_id = arg->width_nexp->name.id;
         }
-        if (tv_id == 0 || out->contains(tv_id))
-          return;
+        if (tv_id == 0)
+          continue;
         for (u32 i = 0; i < sty.n_elems; i++) {
           const SType &field = sty.elems[i];
           if ((field.k == SKind::FBits || field.k == SKind::Vector) &&
               field.width > 0) {
-            (*out)[tv_id] = i64(field.width);
+            record(tv_id, i64(field.width));
             break;
           }
         }
-      };
-      for (u32 i = 0; i < tn->n_children; i++)
-        bind_app_child(tn->children[i]);
+      }
     }
     if (tn->kind == TypeNodeKind::Vector && sty.k == SKind::Vector) {
       if (tn->width_nexp && tn->width_nexp->kind == NExpKind::Var &&
-          tn->width_nexp->name.valid() &&
-          !out->contains(tn->width_nexp->name.id)) {
-        (*out)[tn->width_nexp->name.id] = i64(sty.width);
+          tn->width_nexp->name.valid()) {
+        record(tn->width_nexp->name.id, i64(sty.width));
       }
     }
+  }
+
+  // Spec-build path: bind typevars into the current builder's
+  // typevar_bindings_, skipping names already bound so a call-site
+  // mangle-parse pre-seed (e.g. read_far_pointer's `'os = 16` from
+  // the bind suffix) isn't clobbered.
+  void bind_typevars(const TypeNode *tn, const SType &sty) {
+    walk_typevar_bindings(tn, sty, [&](u32 id, i64 val) {
+      if (!typevar_bindings_.contains(id))
+        typevar_bindings_[id] = val;
+    });
+  }
+
+  // Call-lowering path: accumulate typevar bindings in a caller-
+  // provided map. Used to refine later argument expected types from
+  // earlier concrete arguments within the same polymorphic call
+  // (e.g. `apply_writemask(..., bits('vl), zeros())`).
+  void bind_typevars_into(const TypeNode *tn, const SType &sty,
+                          std::unordered_map<u32, i64> *out) {
+    if (!out)
+      return;
+    walk_typevar_bindings(tn, sty, [&](u32 id, i64 val) {
+      if (!out->contains(id))
+        (*out)[id] = val;
+    });
   }
 
   // Mutable bindings (introduced by `var`): name -> (alloca slot, type).
