@@ -3372,13 +3372,23 @@ private:
                           st(SKind::Bool), {tag_a, tag_b});
     for (size_t t = 0; t < uit->second.size(); t++) {
       const std::vector<SType> &payload = uit->second[t];
-      if (payload.empty())
+      // Nullary variants (no payload, or payload exclusively of Unit
+      // sentinel fields) carry no information beyond their tag — skip
+      // the payload-compare leg so we don't diff garbage bytes.
+      bool has_real_payload = false;
+      for (const SType &fty : payload) {
+        if (fty.k != SKind::Unit) {
+          has_real_payload = true;
+          break;
+        }
+      }
+      if (!has_real_payload)
         continue;
       ValueId variant_eq = kInvalidValue;
       for (size_t f = 0; f < payload.size(); f++) {
         SType fty = payload[f];
         if (fty.k == SKind::Unit)
-          fty = st(SKind::FInt, kSailIntWidth);
+          continue;
         ValueId fa = emit_union_get_field(a, i64(t), u32(f), fty);
         ValueId fb = emit_union_get_field(b, i64(t), u32(f), fty);
         ValueId cmp = emit_value_equal(fa, fty, fb, fty, is_eq);
