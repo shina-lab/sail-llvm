@@ -598,7 +598,13 @@ private:
   // by the body-inference Block walker so an explicit `var b :
   // bits(8) = ...` carries through to the binding type. Returns Unit
   // for shapes the inference walker doesn't model.
-  SType sty_from_typenode_or_unit(const TypeNode *tn) {
+  // TypeNode -> SType walker. Parameterized on `Resolve`, a callable
+  // (const NExp *, i64 *) -> bool that folds a width/length nexp.
+  // Callers pass either eval_nexp (reading this builder's per-spec
+  // typevar/fold state) or a lambda keyed on an explicit bindings
+  // map — all cases share this one walker.
+  template <typename Resolve>
+  SType sty_from_typenode_generic(const TypeNode *tn, Resolve &&resolve) {
     if (!tn)
       return st(SKind::Unit);
     if (tn->kind == TypeNodeKind::Bits) {
@@ -606,12 +612,12 @@ private:
       if (tn->bits_width > 0)
         w = tn->bits_width;
       else if (tn->width_nexp)
-        (void)eval_nexp(tn->width_nexp, &w);
+        (void)resolve(tn->width_nexp, &w);
       if (w > 0 && w <= 4096)
         return st(SKind::FBits, u32(w));
       // Match sema->SIR lowering's historical default for unresolved
-      // bit widths. This keeps tuple expected types usable even when a
-      // child is `bits('n)` and the current local context hasn't
+      // bit widths. This keeps tuple expected types usable even when
+      // a child is `bits('n)` and the current local context hasn't
       // resolved `'n` to one concrete width.
       return st(SKind::FBits, 64);
     }
@@ -626,15 +632,15 @@ private:
       std::vector<SType> elems;
       elems.reserve(tn->n_children);
       for (u32 i = 0; i < tn->n_children; i++)
-        elems.push_back(sty_from_typenode_or_unit(tn->children[i]));
+        elems.push_back(sty_from_typenode_generic(tn->children[i], resolve));
       return out_->make_tuple_ty(std::move(elems));
     }
     if (tn->kind == TypeNodeKind::Vector) {
       i64 length = 0;
       if (tn->width_nexp)
-        (void)eval_nexp(tn->width_nexp, &length);
+        (void)resolve(tn->width_nexp, &length);
       if (length > 0 && length <= 4096) {
-        SType elem = tn->elem ? sty_from_typenode_or_unit(tn->elem)
+        SType elem = tn->elem ? sty_from_typenode_generic(tn->elem, resolve)
                               : st(SKind::FInt, kSailIntWidth);
         return out_->make_vector_ty(elem, u32(length));
       }
@@ -646,7 +652,7 @@ private:
         return out_->make_union_ty(tn->name.id);
       auto ait = prog_.type_aliases.find(tn->name.id);
       if (ait != prog_.type_aliases.end() && ait->second)
-        return sty_from_typenode_or_unit(ait->second);
+        return sty_from_typenode_generic(ait->second, resolve);
     }
     if (tn->kind == TypeNodeKind::App && tn->name.valid()) {
       if (const StructInfo *si = struct_info(tn->name.id)) {
@@ -655,7 +661,7 @@ private:
         i64 app_width = 0;
         if (tn->n_children > 0 && tn->children[0] &&
             tn->children[0]->width_nexp) {
-          (void)eval_nexp(tn->children[0]->width_nexp, &app_width);
+          (void)resolve(tn->children[0]->width_nexp, &app_width);
         }
         for (const Type *ft : si->field_types) {
           SType et = lower_type_into(out_, ft);
@@ -671,9 +677,15 @@ private:
         return out_->make_union_ty(tn->name.id);
       auto ait = prog_.type_aliases.find(tn->name.id);
       if (ait != prog_.type_aliases.end() && ait->second)
-        return sty_from_typenode_or_unit(ait->second);
+        return sty_from_typenode_generic(ait->second, resolve);
     }
     return st(SKind::Unit);
+  }
+
+  SType sty_from_typenode_or_unit(const TypeNode *tn) {
+    return sty_from_typenode_generic(tn, [&](const NExp *n, i64 *o) {
+      return eval_nexp(n, o);
+    });
   }
 
   // Walk a Pattern and stash any var bindings into infer_local_binds_
@@ -2717,46 +2729,26 @@ private:
   //   'n + k / k + 'n
   //   'n - k
   //   2 ^ 'n        ->  pow2(binding['n])
-  bool eval_nexp(const NExp *n, i64 *out) {
+  // Evaluate a width/length nexp using `resolve_var` to handle Var
+  // nodes — callers inject policy (class-state lookup vs explicit
+  // bindings map). The structural cases (Const, Add/Sub/Mul, Neg)
+  // are shared.
+  template <typename ResolveVar>
+  bool eval_nexp_generic(const NExp *n, ResolveVar &&resolve_var, i64 *out) {
     if (!n)
       return false;
     switch (n->kind) {
     case NExpKind::Const:
       *out = n->int_val;
       return true;
-    case NExpKind::Var: {
-      if (!n->name.valid())
-        return false;
-      auto it = typevar_bindings_.find(n->name.id);
-      if (it != typevar_bindings_.end()) {
-        *out = it->second;
-        return true;
-      }
-      // Also check local_const_int_ and int_var_set_ for the bare
-      // name (strip leading '). This handles the case where 'os is
-      // used in a type annotation but the binding is under `os`
-      // (e.g. function parameter from a case-split).
-      std::string_view raw = interner_.str(n->name);
-      if (!raw.empty() && raw[0] == '\'') {
-        Symbol bare = interner_.intern(std::string(raw.substr(1)));
-        auto ci = local_const_int_.find(bare.id);
-        if (ci != local_const_int_.end()) {
-          *out = ci->second;
-          return true;
-        }
-        auto si = int_var_set_.find(bare.id);
-        if (si != int_var_set_.end() && si->second.size() == 1) {
-          *out = si->second[0];
-          return true;
-        }
-      }
-      return false;
-    }
+    case NExpKind::Var:
+      return n->name.valid() ? resolve_var(n, out) : false;
     case NExpKind::Add:
     case NExpKind::Sub:
     case NExpKind::Mul: {
       i64 a, b;
-      if (!eval_nexp(n->l, &a) || !eval_nexp(n->r, &b))
+      if (!eval_nexp_generic(n->l, resolve_var, &a) ||
+          !eval_nexp_generic(n->r, resolve_var, &b))
         return false;
       *out = (n->kind == NExpKind::Add)   ? a + b
              : (n->kind == NExpKind::Sub) ? a - b
@@ -2765,7 +2757,7 @@ private:
     }
     case NExpKind::Neg: {
       i64 a;
-      if (!eval_nexp(n->l, &a))
+      if (!eval_nexp_generic(n->l, resolve_var, &a))
         return false;
       *out = -a;
       return true;
@@ -2774,108 +2766,53 @@ private:
     default:
       return false;
     }
+  }
+
+  bool eval_nexp(const NExp *n, i64 *out) {
+    return eval_nexp_generic(n, [&](const NExp *v, i64 *o) {
+      auto it = typevar_bindings_.find(v->name.id);
+      if (it != typevar_bindings_.end()) {
+        *o = it->second;
+        return true;
+      }
+      // Also check local_const_int_ and int_var_set_ for the bare
+      // name (strip leading '). This handles `'os` used in a type
+      // annotation when the binding is under `os` (e.g. a function
+      // parameter from a case-split).
+      std::string_view raw = interner_.str(v->name);
+      if (!raw.empty() && raw[0] == '\'') {
+        Symbol bare = interner_.intern(std::string(raw.substr(1)));
+        if (auto ci = local_const_int_.find(bare.id);
+            ci != local_const_int_.end()) {
+          *o = ci->second;
+          return true;
+        }
+        if (auto si = int_var_set_.find(bare.id);
+            si != int_var_set_.end() && si->second.size() == 1) {
+          *o = si->second[0];
+          return true;
+        }
+      }
+      return false;
+    }, out);
   }
 
   bool eval_nexp_with_bindings(
       const NExp *n, const std::unordered_map<u32, i64> &bindings, i64 *out) {
-    if (!n)
-      return false;
-    switch (n->kind) {
-    case NExpKind::Const:
-      *out = n->int_val;
-      return true;
-    case NExpKind::Var: {
-      if (!n->name.valid())
+    return eval_nexp_generic(n, [&](const NExp *v, i64 *o) {
+      auto it = bindings.find(v->name.id);
+      if (it == bindings.end())
         return false;
-      auto it = bindings.find(n->name.id);
-      if (it != bindings.end()) {
-        *out = it->second;
-        return true;
-      }
-      return false;
-    }
-    case NExpKind::Add:
-    case NExpKind::Sub:
-    case NExpKind::Mul: {
-      i64 a, b;
-      if (!eval_nexp_with_bindings(n->l, bindings, &a) ||
-          !eval_nexp_with_bindings(n->r, bindings, &b))
-        return false;
-      *out = (n->kind == NExpKind::Add)   ? a + b
-             : (n->kind == NExpKind::Sub) ? a - b
-                                          : a * b;
+      *o = it->second;
       return true;
-    }
-    case NExpKind::Neg: {
-      i64 a;
-      if (!eval_nexp_with_bindings(n->l, bindings, &a))
-        return false;
-      *out = -a;
-      return true;
-    }
-    case NExpKind::App:
-    default:
-      return false;
-    }
+    }, out);
   }
 
   SType sty_from_typenode_with_bindings_or_unit(
       const TypeNode *tn, const std::unordered_map<u32, i64> &bindings) {
-    if (!tn)
-      return st(SKind::Unit);
-    if (tn->kind == TypeNodeKind::Bits) {
-      i64 w = 0;
-      if (tn->bits_width > 0)
-        w = tn->bits_width;
-      else if (tn->width_nexp)
-        (void)eval_nexp_with_bindings(tn->width_nexp, bindings, &w);
-      if (w > 0 && w <= 4096)
-        return st(SKind::FBits, u32(w));
-      return st(SKind::FBits, 64);
-    }
-    if (tn->kind == TypeNodeKind::Bool)
-      return st(SKind::Bool);
-    if (tn->kind == TypeNodeKind::String)
-      return st(SKind::Str);
-    if (tn->kind == TypeNodeKind::Int || tn->kind == TypeNodeKind::Atom ||
-        tn->kind == TypeNodeKind::Range || tn->kind == TypeNodeKind::IntLit)
-      return st(SKind::FInt, kSailIntWidth);
-    if (tn->kind == TypeNodeKind::Named && tn->name.valid()) {
-      if (const StructInfo *si = struct_info(tn->name.id))
-        return lower_struct_info_to_tuple(*si, tn->name.id);
-      if (prog_.unions.contains(tn->name.id))
-        return out_->make_union_ty(tn->name.id);
-      auto ait = prog_.type_aliases.find(tn->name.id);
-      if (ait != prog_.type_aliases.end() && ait->second)
-        return sty_from_typenode_with_bindings_or_unit(ait->second, bindings);
-    }
-    if (tn->kind == TypeNodeKind::App && tn->name.valid()) {
-      if (const StructInfo *si = struct_info(tn->name.id)) {
-        std::vector<SType> elems;
-        elems.reserve(si->field_types.size());
-        i64 app_width = 0;
-        if (tn->n_children > 0 && tn->children[0] &&
-            tn->children[0]->width_nexp) {
-          (void)eval_nexp_with_bindings(tn->children[0]->width_nexp, bindings,
-                                        &app_width);
-        }
-        for (const Type *ft : si->field_types) {
-          SType et = lower_type_into(out_, ft);
-          if (app_width > 0 && et.k == SKind::FBits && et.width == 64)
-            et.width = u32(app_width);
-          elems.push_back(et);
-        }
-        SType tt = out_->make_tuple_ty(elems);
-        tt.struct_name_id = tn->name.id;
-        return tt;
-      }
-      if (prog_.unions.contains(tn->name.id))
-        return out_->make_union_ty(tn->name.id);
-      auto ait = prog_.type_aliases.find(tn->name.id);
-      if (ait != prog_.type_aliases.end() && ait->second)
-        return sty_from_typenode_with_bindings_or_unit(ait->second, bindings);
-    }
-    return st(SKind::Unit);
+    return sty_from_typenode_generic(tn, [&](const NExp *n, i64 *o) {
+      return eval_nexp_with_bindings(n, bindings, o);
+    });
   }
 
   // Walk a TypeNode and extract type variable references that
