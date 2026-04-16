@@ -2723,6 +2723,14 @@ private:
         *out = it->second;
         return true;
       }
+      // Top-level `type X : Int = 32` aliases land in let_const_value
+      // via sema. A bits annotation `bits(X)` lowers to a Var nexp
+      // referencing X — fold it here so width resolution succeeds.
+      if (auto cit = prog_.let_const_value.find(n->name.id);
+          cit != prog_.let_const_value.end()) {
+        *out = cit->second;
+        return true;
+      }
       // Also check local_const_int_ and int_var_set_ for the bare
       // name (strip leading '). This handles the case where 'os is
       // used in a type annotation but the binding is under `os`
@@ -2761,7 +2769,29 @@ private:
       *out = -a;
       return true;
     }
-    case NExpKind::App:
+    case NExpKind::App: {
+      // A bare identifier in a type-width nexp is parsed as
+      // NExpKind::App with a name but no recorded args (the parser
+      // drains them). `bits(xlen)` where `xlen` is a top-level
+      // `type xlen : Int = 32` lands here — resolve it through
+      // let_const_value, the same place eval resolves a typevar-bound
+      // named type alias.
+      if (n->name.valid()) {
+        if (auto cit = prog_.let_const_value.find(n->name.id);
+            cit != prog_.let_const_value.end()) {
+          *out = cit->second;
+          return true;
+        }
+        // Also try the typevar bindings (an outer `let 'n = 32`
+        // whose name happened to re-parse as App here).
+        if (auto ti = typevar_bindings_.find(n->name.id);
+            ti != typevar_bindings_.end()) {
+          *out = ti->second;
+          return true;
+        }
+      }
+      return false;
+    }
     default:
       return false;
     }
