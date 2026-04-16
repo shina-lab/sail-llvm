@@ -8,6 +8,8 @@
 
 namespace sail {
 
+struct NExp; // defined in ast/ast.h — borrowed as a pointer only.
+
 // Phase 1: minimal semantic types. Phase 2 replaces this with hash-consed
 // types in a TypeArena (see plan).
 enum class TypeKind : u8 {
@@ -42,6 +44,19 @@ struct Type {
   // For Tuple types that originated from a struct definition: the
   // struct's interned name id (0 = anonymous tuple).
   u32 struct_name_id = 0;
+  // Symbolic width / value. Borrows a pointer into the parser arena:
+  //   * Bits with `bits('n)` or `bits(nexp)` that didn't fold to a
+  //     literal width: carries the width nexp.
+  //   * Int coming from IntLit('n)/Atom('n)/Range('n..'m): carries
+  //     the int nexp.
+  //   * Implicit('n): carries the typevar nexp.
+  // nullptr when the source was a plain concrete shape.
+  const NExp *nexp = nullptr;
+  // Finite value set (for Int coming from `{8, 16, 32, 64}` or a
+  // `type name = {...}` alias). Borrows the `set_vals` pointer from
+  // the parser arena (same life as the TypeNode it was lowered from).
+  const i64 *set_vals = nullptr;
+  u32 n_set = 0;
 };
 
 } // namespace sail

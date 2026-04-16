@@ -205,11 +205,25 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
   case TypeNodeKind::Bool:
     return make_simple(a, TypeKind::Bool);
   case TypeNodeKind::Int:
+    return make_simple(a, TypeKind::Int);
   case TypeNodeKind::IntLit:
   case TypeNodeKind::Range:
-  case TypeNodeKind::Atom:
-  case TypeNodeKind::Set:
-    return make_simple(a, TypeKind::Int);
+  case TypeNodeKind::Atom: {
+    // Preserve the typevar nexp so sir_build can resolve typevar
+    // bindings from Type alone, without consulting fn_signature_node.
+    Type *t = make_simple(a, TypeKind::Int);
+    t->nexp = tn->width_nexp;
+    return t;
+  }
+  case TypeNodeKind::Set: {
+    // Finite value set like `{8, 16, 32, 64}`. Preserve the values so
+    // sir_build's case-split-on-bounded-set replication can read from
+    // Type directly.
+    Type *t = make_simple(a, TypeKind::Int);
+    t->set_vals = tn->set_vals;
+    t->n_set = tn->n_set;
+    return t;
+  }
   case TypeNodeKind::String:
     return make_simple(a, TypeKind::String);
   case TypeNodeKind::Real:
@@ -222,14 +236,20 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     // Fall back to folding the width_nexp through the program's
     // type-alias / int-constant map so `bits(xlen)` resolves when
     // xlen is a `type xlen : Int = 32` alias. Write back to the
-    // TypeNode so downstream consumers (sir_build's TypeNode walkers)
-    // see the concrete width without re-folding.
+    // TypeNode so downstream consumers see the concrete width without
+    // re-folding.
     if (w == 0 && tn->width_nexp) {
       if (fold_nexp_via_aliases(tn->width_nexp, prog, &w) && w > 0 &&
           w <= 4096)
         const_cast<TypeNode *>(tn)->bits_width = w;
     }
     t->width = w;
+    // Unresolved symbolic width (`bits('n)`, `bits('n + 16)`): carry
+    // the nexp on the Type so sir_build can evaluate it at spec time
+    // with call-site typevar bindings. nullptr when the width folded
+    // to a literal.
+    if (w == 0 && tn->width_nexp)
+      t->nexp = tn->width_nexp;
     return t;
   }
   case TypeNodeKind::Tuple: {
@@ -346,8 +366,11 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     }
     return make_simple(a, TypeKind::Unknown);
   }
-  case TypeNodeKind::Implicit:
-    return make_simple(a, TypeKind::Implicit);
+  case TypeNodeKind::Implicit: {
+    Type *t = make_simple(a, TypeKind::Implicit);
+    t->nexp = tn->width_nexp;
+    return t;
+  }
   case TypeNodeKind::Var:
     return make_simple(a, TypeKind::Unknown);
   }
