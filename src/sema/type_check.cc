@@ -385,8 +385,20 @@ public:
   // Try to evaluate `e` as a compile-time integer constant. Handles
   // int / bits literals, references to other already-evaluated let
   // constants, and Call nodes for the standard arith / bitwise / shift
-  // operators applied to other constants. Returns true on success.
+  // operators applied to other constants. Public entry: no local
+  // bindings are in scope (top-level let / type-alias initializer).
   bool eval_const_expr(const Expr *e, i64 *out_val) {
+    std::unordered_map<u32, i64> local;
+    return eval_const_expr_in(e, local, out_val);
+  }
+
+  // Internal worker: also consults `local`, an inner-scope binding
+  // table populated by `match` pattern Vars and Block lets. Avoids
+  // the mutate-out_->let_const_value-and-restore pattern; each
+  // inner scope just chains into a temporary local map.
+  bool eval_const_expr_in(const Expr *e,
+                          const std::unordered_map<u32, i64> &local,
+                          i64 *out_val) {
     if (!e)
       return false;
     if (e->kind == ExprKind::IntLit) {
@@ -402,6 +414,10 @@ public:
       return true;
     }
     if (e->kind == ExprKind::Var) {
+      if (auto it = local.find(e->name.id); it != local.end()) {
+        *out_val = it->second;
+        return true;
+      }
       auto it = out_->let_const_value.find(e->name.id);
       if (it == out_->let_const_value.end())
         return false;
@@ -409,60 +425,42 @@ public:
       return true;
     }
     if (e->kind == ExprKind::Cast && e->value) {
-      // Type ascription doesn't change the integer value.
-      return eval_const_expr(e->value, out_val);
+      return eval_const_expr_in(e->value, local, out_val);
     }
     if (e->kind == ExprKind::If) {
       i64 cond = 0;
-      if (!eval_const_expr(e->cond, &cond))
+      if (!eval_const_expr_in(e->cond, local, &cond))
         return false;
-      return eval_const_expr(cond ? e->then_e : e->else_e, out_val);
+      return eval_const_expr_in(cond ? e->then_e : e->else_e, local, out_val);
     }
     if (e->kind == ExprKind::Match && e->body) {
-      // `match scrut { 0 => a, 1 => b, _ => c }` in a type-alias
-      // initializer: fold the scrutinee, then walk arms for a literal
-      // or wildcard match. Pattern Var binds the scrut under the name
-      // for the arm body's fold.
+      // Fold the scrutinee, then walk arms for a literal, wildcard,
+      // or Var-pattern match. Var binds the scrutinee under the
+      // pattern name in a freshly-extended local scope.
       i64 scrut = 0;
-      if (!eval_const_expr(e->body, &scrut))
+      if (!eval_const_expr_in(e->body, local, &scrut))
         return false;
       for (u32 i = 0; i < e->n_arms; i++) {
         MatchArm *a = &e->arms[i];
         Pattern *p = a->pat;
         if (!p || !a->body) continue;
-        if (p->kind == PatKind::IntLit && i64(p->int_val) == scrut) {
-          return eval_const_expr(a->body, out_val);
-        }
-        if (p->kind == PatKind::Wildcard) {
-          return eval_const_expr(a->body, out_val);
-        }
+        if (p->kind == PatKind::IntLit && i64(p->int_val) == scrut)
+          return eval_const_expr_in(a->body, local, out_val);
+        if (p->kind == PatKind::Wildcard)
+          return eval_const_expr_in(a->body, local, out_val);
         if (p->kind == PatKind::Var && p->name.valid()) {
-          // Bind the pattern name and recurse; restore on exit.
-          u32 id = p->name.id;
-          auto it = out_->let_const_value.find(id);
-          std::optional<i64> saved;
-          if (it != out_->let_const_value.end())
-            saved = it->second;
-          out_->let_const_value[id] = scrut;
-          bool ok = eval_const_expr(a->body, out_val);
-          if (saved)
-            out_->let_const_value[id] = *saved;
-          else
-            out_->let_const_value.erase(id);
-          return ok;
+          auto extended = local;
+          extended[p->name.id] = scrut;
+          return eval_const_expr_in(a->body, extended, out_val);
         }
       }
       return false;
     }
     if (e->kind == ExprKind::Block) {
-      // `{ let x = a; expr }`-style constant block: fold each Let to
-      // a local const binding and evaluate the trailing expression
-      // under those bindings. Non-Let statements are skipped (they
-      // can't affect a pure const computation). Bindings revert on
-      // exit so an outer let_const_value isn't clobbered.
-      std::unordered_map<u32, i64> saved;
-      std::vector<u32> added;
-      bool ok = true;
+      // `{ let x = a; ...; expr }`: chain Var-pattern lets into a
+      // local binding map, stop on a non-Let middle statement, fold
+      // the trailing expression under the accumulated scope.
+      auto extended = local;
       for (u32 i = 0; i < e->n_children; i++) {
         Expr *stmt = e->children[i];
         if (!stmt) continue;
@@ -470,41 +468,22 @@ public:
             stmt->pat->kind == PatKind::Var && stmt->pat->name.valid() &&
             stmt->value) {
           i64 v;
-          if (!eval_const_expr(stmt->value, &v)) { ok = false; break; }
-          u32 id = stmt->pat->name.id;
-          auto it = out_->let_const_value.find(id);
-          if (it != out_->let_const_value.end())
-            saved[id] = it->second;
-          added.push_back(id);
-          out_->let_const_value[id] = v;
+          if (!eval_const_expr_in(stmt->value, extended, &v))
+            return false;
+          extended[stmt->pat->name.id] = v;
           continue;
         }
-        // Trailing expression: evaluate and stop.
-        if (i + 1 == e->n_children) {
-          ok = eval_const_expr(stmt, out_val);
-          break;
-        }
-        // Intervening non-Let statement: can't constant-fold a block
-        // that has meaningful side effects. Bail.
-        ok = false;
-        break;
+        if (i + 1 == e->n_children)
+          return eval_const_expr_in(stmt, extended, out_val);
+        return false; // intervening non-Let: not const-foldable
       }
-      // Restore let_const_value to pre-block state so the block's
-      // local lets don't leak to callers.
-      for (u32 id : added) {
-        if (auto sit = saved.find(id); sit != saved.end())
-          out_->let_const_value[id] = sit->second;
-        else
-          out_->let_const_value.erase(id);
-      }
-      return ok;
+      return false;
     }
     if (e->kind == ExprKind::Call) {
       std::string_view n = interner_.str(e->name);
       // sizeof(type_name) — look up the type alias const value.
-      if (e->n_children == 1 && n == "sizeof") {
-        return eval_const_expr(e->children[0], out_val);
-      }
+      if (e->n_children == 1 && n == "sizeof")
+        return eval_const_expr_in(e->children[0], local, out_val);
       // __config("path") — look up a compile-time value supplied via
       // `-D path=value` on the command line. Missing keys leave the
       // const-eval as a non-result, which matches the semantics for any
@@ -517,22 +496,20 @@ public:
             return true;
         }
       }
-      // constraint(val)
-      if (e->n_children == 1 && n == "constraint") {
-        return eval_const_expr(e->children[0], out_val);
-      }
+      if (e->n_children == 1 && n == "constraint")
+        return eval_const_expr_in(e->children[0], local, out_val);
       if (e->n_children == 1 && (n == "neg" || n == "-")) {
         i64 a;
-        if (!eval_const_expr(e->children[0], &a))
+        if (!eval_const_expr_in(e->children[0], local, &a))
           return false;
         *out_val = -a;
         return true;
       }
       if (e->n_children == 2) {
         i64 a, b;
-        if (!eval_const_expr(e->children[0], &a))
+        if (!eval_const_expr_in(e->children[0], local, &a))
           return false;
-        if (!eval_const_expr(e->children[1], &b))
+        if (!eval_const_expr_in(e->children[1], local, &b))
           return false;
         return apply_const_binop(n, a, b, out_val);
       }
