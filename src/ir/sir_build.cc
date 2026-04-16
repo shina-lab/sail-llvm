@@ -4874,10 +4874,38 @@ private:
           IKind cmp_k = (name == "==") ? IKind::ICmpNe : IKind::ICmpEq;
           return emit_bool_op(cmp_k, raw, zero);
         }
-        // Coerce both operands to a common type. Pick the wider one
-        // so we don't lose information.
+        // Structural equality on struct values: ICmpEq on a Tuple
+        // would compare the SSA handles, not the field contents. AND
+        // together a per-field ICmpEq (or OR together !=s for `!=`).
         SType ta = value_ty_for(a);
         SType tb = value_ty_for(b);
+        if ((name == "==" || name == "!=") && ta.k == SKind::Tuple &&
+            tb.k == SKind::Tuple && ta.n_elems == tb.n_elems &&
+            ta.n_elems > 0) {
+          bool is_eq = (name == "==");
+          ValueId acc = kInvalidValue;
+          for (u32 i = 0; i < ta.n_elems; i++) {
+            ValueId fa = emit_tuple_field(a, i, ta.elems[i]);
+            ValueId fb = emit_tuple_field(b, i, tb.elems[i]);
+            SType ft_a = ta.elems[i];
+            SType ft_b = tb.elems[i];
+            u32 fw = std::max(type_bit_width(ft_a), type_bit_width(ft_b));
+            SType fc = (ft_a.k == SKind::FBits || ft_b.k == SKind::FBits)
+                           ? st(SKind::FBits, fw)
+                           : st(SKind::FInt, fw);
+            fa = coerce(fa, fc);
+            fb = coerce(fb, fc);
+            ValueId cmp = emit_op(is_eq ? IKind::ICmpEq : IKind::ICmpNe,
+                                  st(SKind::Bool), {fa, fb});
+            if (acc == kInvalidValue)
+              acc = cmp;
+            else
+              acc = emit_bool_op(is_eq ? IKind::And : IKind::Or, acc, cmp);
+          }
+          return acc;
+        }
+        // Coerce both operands to a common type. Pick the wider one
+        // so we don't lose information.
         u32 wa = type_bit_width(ta);
         u32 wb = type_bit_width(tb);
         u32 w = std::max(wa, wb);
