@@ -5640,8 +5640,27 @@ private:
           val_child = e->children[0];
           width_child = e->children[1];
         } else {
-          val_child = e->children[e->n_children - 1];
-          width_child = e->children[0];
+          // User-facing `zero_extend`/`sign_extend` is overloaded with
+          // both arg orders: `(int('m), bits('n))` and
+          // `(bits('n), int('m))`. Detect the value side from the
+          // child sema types rather than assuming a fixed order — the
+          // user's source call determines position.
+          SType t0 = sema_ty(e->children[0]);
+          SType t1 = sema_ty(e->children[e->n_children - 1]);
+          bool t1_is_bits = (t1.k == SKind::FBits);
+          bool t0_is_bits = (t0.k == SKind::FBits);
+          if (t1_is_bits && !t0_is_bits) {
+            val_child = e->children[e->n_children - 1];
+            width_child = e->children[0];
+          } else if (t0_is_bits && !t1_is_bits) {
+            val_child = e->children[0];
+            width_child = e->children[e->n_children - 1];
+          } else {
+            // Both or neither bits — fall back to legacy
+            // `(width, value)` order.
+            val_child = e->children[e->n_children - 1];
+            width_child = e->children[0];
+          }
         }
         u32 outer_expected_w = 0;
         if (!expected_ty_stack_.empty()) {
