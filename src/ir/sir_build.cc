@@ -6776,6 +6776,18 @@ private:
     case ExprKind::Let: {
       // bool_val is set by the parser to mark `var` (mutable) bindings.
       bool is_var = e->bool_val;
+      // `let x = v in body` form: the binding is only visible inside
+      // `body`, so snapshot-and-restore the scope maps around the
+      // whole expression. The statement form (inside a Block) has a
+      // null `body` field and relies on the outer block's
+      // ScopeSnapshot to bound the binding's lifetime.
+      bool is_let_in = (e->body != nullptr);
+      std::unordered_map<u32, ValueId> saved_locals_letin;
+      std::unordered_map<u32, MutableSlot> saved_mutables_letin;
+      if (is_let_in) {
+        saved_locals_letin = locals_;
+        saved_mutables_letin = mutables_;
+      }
       // Unwrap a Typed pattern (`var x : T = e`) into the inner Var
       // and remember the annotated type so the var slot has the
       // declared SIR type instead of the initializer's inferred type.
@@ -6941,8 +6953,14 @@ private:
         SType vty = value_ty_for(v);
         bind_pattern_locals(e->pat, v, vty);
       }
-      if (e->body)
-        return lower_expr(e->body);
+      if (e->body) {
+        ValueId r = lower_expr(e->body);
+        if (is_let_in) {
+          locals_ = std::move(saved_locals_letin);
+          mutables_ = std::move(saved_mutables_letin);
+        }
+        return r;
+      }
       return kInvalidValue;
     }
     case ExprKind::Return: {
