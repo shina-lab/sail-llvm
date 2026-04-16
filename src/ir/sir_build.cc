@@ -5139,9 +5139,34 @@ private:
       // user-function call path that would otherwise mangle the
       // operator name into a symbol.
       if ((name == "&&" || name == "||") && e->n_children == 2) {
+        // Short-circuit evaluation: the right-hand side only runs
+        // when the left-hand side can't decide the result. Without
+        // this, side effects on the rhs fire even for `true || _`
+        // or `false && _`, which breaks sail-x86 helpers like
+        // `if rm == 4 && fetch_sib() then ...`.
+        bool is_and = (name == "&&");
         ValueId a = coerce(lower_expr(e->children[0]), st(SKind::Bool));
+        ValueId slot = emit_alloca(st(SKind::Bool));
+        u32 bb_eval_rhs = cur_->fresh_block();
+        u32 bb_skip = cur_->fresh_block();
+        u32 bb_join = cur_->fresh_block();
+        // For &&: go to rhs when lhs is true, skip otherwise.
+        // For ||: go to rhs when lhs is false, skip otherwise.
+        if (is_and)
+          emit_cond_br(a, bb_eval_rhs, bb_skip);
+        else
+          emit_cond_br(a, bb_skip, bb_eval_rhs);
+        emit_label(bb_skip);
+        // On the skip path the result is the lhs (which is
+        // false for && and true for ||).
+        emit_store(slot, emit_const_bool(!is_and), st(SKind::Bool));
+        emit_br(bb_join);
+        emit_label(bb_eval_rhs);
         ValueId b = coerce(lower_expr(e->children[1]), st(SKind::Bool));
-        return emit_bool_op((name == "&&") ? IKind::And : IKind::Or, a, b);
+        emit_store(slot, b, st(SKind::Bool));
+        emit_br(bb_join);
+        emit_label(bb_join);
+        return emit_load(slot, st(SKind::Bool));
       }
       // Logical implication: a ==> b is equivalent to !a || b.
       if (name == "==>" && e->n_children == 2) {
