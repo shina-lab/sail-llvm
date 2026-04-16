@@ -3060,8 +3060,8 @@ private:
   }
 
   // Compare two SSA values of the same Sail type, descending into
-  // aggregate structure (tuples, vectors). Returns an i1. For `==` we
-  // AND a chain of ICmpEq; for `!=` we OR a chain of ICmpNe.
+  // aggregate structure (tuples, vectors, unions). Returns an i1. For
+  // `==` we AND a chain of ICmpEq; for `!=` we OR a chain of ICmpNe.
   ValueId emit_value_equal(ValueId a, SType ta, ValueId b, SType tb,
                            bool is_eq) {
     if (ta.k == SKind::Tuple && tb.k == SKind::Tuple &&
@@ -3084,6 +3084,18 @@ private:
       }
       return acc;
     }
+    if (ta.k == SKind::Union && tb.k == SKind::Union &&
+        ta.struct_name_id == tb.struct_name_id) {
+      ValueId result = emit_union_equal(a, b, ta.struct_name_id, is_eq);
+      if (result != kInvalidValue)
+        return result;
+    }
+    if (ta.k == SKind::List && tb.k == SKind::List) {
+      ValueId raw = emit_call("sail_list_equal", st(SKind::Bool), {a, b});
+      if (!is_eq)
+        return emit_op(IKind::Not, st(SKind::Bool), {raw});
+      return raw;
+    }
     u32 fw = std::max(type_bit_width(ta), type_bit_width(tb));
     SType fc = (ta.k == SKind::FBits || tb.k == SKind::FBits)
                    ? st(SKind::FBits, fw)
@@ -3092,6 +3104,54 @@ private:
     b = coerce(b, fc);
     return emit_op(is_eq ? IKind::ICmpEq : IKind::ICmpNe, st(SKind::Bool),
                    {a, b});
+  }
+
+  // Structural equality on two union-typed SSA values of the same
+  // union id. Walks every declared variant, guards its payload
+  // comparison with `tag_a == t`, and AND-reduces into a base
+  // `tag_a == tag_b`. Returns kInvalidValue if the union isn't
+  // registered (caller falls back to scalar ICmp).
+  ValueId emit_union_equal(ValueId a, ValueId b, u32 union_id, bool is_eq) {
+    auto uit = out_->union_info.find(union_id);
+    if (uit == out_->union_info.end())
+      return kInvalidValue;
+    ValueId tag_a = emit_op(IKind::UnionTag, st(SKind::FInt, 64), {a});
+    ValueId tag_b = emit_op(IKind::UnionTag, st(SKind::FInt, 64), {b});
+    ValueId acc = emit_op(is_eq ? IKind::ICmpEq : IKind::ICmpNe,
+                          st(SKind::Bool), {tag_a, tag_b});
+    for (size_t t = 0; t < uit->second.size(); t++) {
+      const std::vector<SType> &payload = uit->second[t];
+      if (payload.empty())
+        continue;
+      ValueId variant_eq = kInvalidValue;
+      for (size_t f = 0; f < payload.size(); f++) {
+        SType fty = payload[f];
+        if (fty.k == SKind::Unit)
+          fty = st(SKind::FInt, kSailIntWidth);
+        ValueId fa = emit_union_get_field(a, i64(t), u32(f), fty);
+        ValueId fb = emit_union_get_field(b, i64(t), u32(f), fty);
+        ValueId cmp = emit_value_equal(fa, fty, fb, fty, is_eq);
+        if (variant_eq == kInvalidValue)
+          variant_eq = cmp;
+        else
+          variant_eq = emit_bool_op(is_eq ? IKind::And : IKind::Or,
+                                    variant_eq, cmp);
+      }
+      ValueId tag_const = emit_const_int(i64(t), 64);
+      ValueId is_this_variant = emit_op(IKind::ICmpEq, st(SKind::Bool),
+                                        {tag_a, tag_const});
+      ValueId implication;
+      if (is_eq) {
+        ValueId not_this = emit_op(IKind::Not, st(SKind::Bool),
+                                    {is_this_variant});
+        implication = emit_bool_op(IKind::Or, not_this, variant_eq);
+        acc = emit_bool_op(IKind::And, acc, implication);
+      } else {
+        implication = emit_bool_op(IKind::And, is_this_variant, variant_eq);
+        acc = emit_bool_op(IKind::Or, acc, implication);
+      }
+    }
+    return acc;
   }
 
   // Recursively compare two Tuple-typed SSA values field-by-field,
@@ -4955,60 +5015,12 @@ private:
           bool is_eq = (name == "==");
           return emit_struct_equal(a, ta, b, tb, is_eq);
         }
-        // Structural equality on union values: walk every declared
-        // variant, guard its payload comparison with `tag_a == t`, and
-        // AND the result into a base `tag_a == tag_b` comparison.
         if ((name == "==" || name == "!=") && ta.k == SKind::Union &&
             tb.k == SKind::Union && ta.struct_name_id == tb.struct_name_id) {
-          bool is_eq = (name == "==");
-          auto uit = out_->union_info.find(ta.struct_name_id);
-          if (uit != out_->union_info.end()) {
-            ValueId tag_a =
-                emit_op(IKind::UnionTag, st(SKind::FInt, 64), {a});
-            ValueId tag_b =
-                emit_op(IKind::UnionTag, st(SKind::FInt, 64), {b});
-            ValueId acc = emit_op(
-                is_eq ? IKind::ICmpEq : IKind::ICmpNe,
-                st(SKind::Bool), {tag_a, tag_b});
-            for (size_t t = 0; t < uit->second.size(); t++) {
-              const std::vector<SType> &payload = uit->second[t];
-              if (payload.empty())
-                continue;
-              ValueId variant_eq = kInvalidValue;
-              for (size_t f = 0; f < payload.size(); f++) {
-                SType fty = payload[f];
-                if (fty.k == SKind::Unit)
-                  fty = st(SKind::FInt, kSailIntWidth);
-                ValueId fa = emit_union_get_field(a, i64(t), u32(f), fty);
-                ValueId fb = emit_union_get_field(b, i64(t), u32(f), fty);
-                ValueId cmp = emit_value_equal(fa, fty, fb, fty, is_eq);
-                if (variant_eq == kInvalidValue)
-                  variant_eq = cmp;
-                else
-                  variant_eq = emit_bool_op(
-                      is_eq ? IKind::And : IKind::Or, variant_eq, cmp);
-              }
-              // Only require this variant's payload match when tag_a
-              // selects this variant.
-              ValueId tag_const = emit_const_int(i64(t), 64);
-              ValueId is_this_variant = emit_op(
-                  IKind::ICmpEq, st(SKind::Bool), {tag_a, tag_const});
-              ValueId not_this = emit_op(IKind::Not, st(SKind::Bool),
-                                          {is_this_variant});
-              // For ==: implication = !active || variant_eq
-              // For !=: implication = active && variant_neq
-              ValueId implication;
-              if (is_eq) {
-                implication = emit_bool_op(IKind::Or, not_this, variant_eq);
-                acc = emit_bool_op(IKind::And, acc, implication);
-              } else {
-                implication = emit_bool_op(IKind::And, is_this_variant,
-                                           variant_eq);
-                acc = emit_bool_op(IKind::Or, acc, implication);
-              }
-            }
-            return acc;
-          }
+          ValueId r =
+              emit_union_equal(a, b, ta.struct_name_id, name == "==");
+          if (r != kInvalidValue)
+            return r;
         }
         // Coerce both operands to a common type. Pick the wider one
         // so we don't lose information.
