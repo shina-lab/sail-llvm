@@ -594,17 +594,23 @@ private:
   }
 
   // Coerce a value into a target aggregate-element type. Integer fields
-  // get a width-correcting zext/trunc; other types pass through if they
-  // already match, otherwise fall back to a null of the target type so
-  // insertvalue stays well-typed. Used by MakeTuple / VecLit / VecUpdate
-  // / UnionMake when shoving SSA values into struct or array slots.
+  // get a width-correcting zext/trunc; pointer fields accept integer
+  // sources via inttoptr (e.g. string pointers round-tripped through a
+  // 64-bit exception register). Other mismatches fall back to null so
+  // insertvalue stays well-typed. Used by MakeTuple / VecLit /
+  // VecUpdate / UnionMake when shoving SSA values into struct or
+  // array slots.
   llvm::Value *coerce_field(llvm::IRBuilder<> &b, llvm::Value *v,
                             llvm::Type *ft) {
     if (ft->isIntegerTy())
       return coerce_to(b, v, ft);
-    if (v->getType() != ft)
-      return llvm::Constant::getNullValue(ft);
-    return v;
+    if (v->getType() == ft)
+      return v;
+    if (ft->isPointerTy() && v->getType()->isIntegerTy())
+      return b.CreateIntToPtr(v, ft);
+    if (ft->isIntegerTy() && v->getType()->isPointerTy())
+      return b.CreatePtrToInt(v, ft);
+    return llvm::Constant::getNullValue(ft);
   }
 
   // Opaque pointer type in the default address space. Used everywhere

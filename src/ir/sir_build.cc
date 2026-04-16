@@ -4507,24 +4507,46 @@ private:
         // Flatten Tuple sub-patterns: `Err2((a, b))` has 1 child
         // (the Tuple pattern), but the corresponding __exn_arg stores
         // are flat — one per tuple element. Expand the Tuple children.
-        std::vector<Pattern *> flat_pats;
+        // Similarly, a Tuple-typed (struct) payload was flattened into
+        // consecutive exn_args by the throw side; reconstruct the
+        // Tuple value on the catch side so the user pattern can
+        // access its fields.
+        u32 arg_idx = 0;
         for (u32 i = 0; i < p->n_children; i++) {
           Pattern *c = p->children[i];
-          if (c && c->kind == PatKind::Tuple) {
-            for (u32 j = 0; j < c->n_children; j++)
-              flat_pats.push_back(c->children[j]);
-          } else {
-            flat_pats.push_back(c);
-          }
-        }
-        for (u32 i = 0,
-                 n = std::min<u32>(u32(flat_pats.size()), u32(exn_arg_ids_.size()));
-             i < n; i++) {
-          ValueId v = emit_reg_load(exn_arg_ids_[i], st(SKind::FInt, 64));
           SType fty = (i < field_tys.size()) ? field_tys[i]
                                              : st(SKind::FInt, 64);
-          v = coerce(v, fty);
-          bind_pattern_locals(flat_pats[i], v, fty);
+          if (c && c->kind == PatKind::Tuple) {
+            for (u32 j = 0; j < c->n_children; j++) {
+              if (arg_idx >= exn_arg_ids_.size()) break;
+              SType ety = (fty.k == SKind::Tuple && j < fty.n_elems)
+                              ? fty.elems[j]
+                              : st(SKind::FInt, 64);
+              ValueId v =
+                  emit_reg_load(exn_arg_ids_[arg_idx++], st(SKind::FInt, 64));
+              v = coerce(v, ety);
+              bind_pattern_locals(c->children[j], v, ety);
+            }
+          } else if (fty.k == SKind::Tuple && fty.n_elems > 0) {
+            // Reassemble the struct from consecutive exn_args.
+            std::vector<ValueId> elems;
+            elems.reserve(fty.n_elems);
+            for (u32 j = 0; j < fty.n_elems; j++) {
+              if (arg_idx >= exn_arg_ids_.size()) break;
+              ValueId v =
+                  emit_reg_load(exn_arg_ids_[arg_idx++], st(SKind::FInt, 64));
+              v = coerce(v, fty.elems[j]);
+              elems.push_back(v);
+            }
+            ValueId agg = emit_op(IKind::MakeTuple, fty, elems);
+            bind_pattern_locals(c, agg, fty);
+          } else {
+            if (arg_idx >= exn_arg_ids_.size()) break;
+            ValueId v =
+                emit_reg_load(exn_arg_ids_[arg_idx++], st(SKind::FInt, 64));
+            v = coerce(v, fty);
+            bind_pattern_locals(c, v, fty);
+          }
         }
         return;
       }
@@ -7319,25 +7341,27 @@ private:
       ValueId payload;
       if (e->value && e->value->kind == ExprKind::Call) {
         if (auto *uvr = union_variant_for(e->value->name.id)) {
-          // Flatten tuple-typed payload children into individual exn_arg
-          // registers. `throw Err2((a, b))` has 1 Call child (a Tuple
-          // expr); expand it to 2 exn_arg stores so the catch pattern
-          // can bind each element independently.
-          std::vector<Expr *> flat_args;
+          // Flatten Tuple-typed payload values (including struct
+          // literals that lower to Tuple SSA values) into individual
+          // exn_arg registers. `throw Err2((a, b))` or
+          // `throw MyErr(struct{x=.., y=..})` produce a Tuple at the
+          // SSA level — expand each field so the catch pattern can
+          // bind elements independently.
+          std::vector<ValueId> flat_vals;
           for (u32 i = 0; i < e->value->n_children; i++) {
-            Expr *c = e->value->children[i];
-            if (c && c->kind == ExprKind::Tuple) {
-              for (u32 j = 0; j < c->n_children; j++)
-                flat_args.push_back(c->children[j]);
+            ValueId av = lower_expr(e->value->children[i]);
+            SType at = value_ty_for(av);
+            if (at.k == SKind::Tuple && at.n_elems > 0) {
+              for (u32 j = 0; j < at.n_elems; j++)
+                flat_vals.push_back(emit_tuple_field(av, j, at.elems[j]));
             } else {
-              flat_args.push_back(c);
+              flat_vals.push_back(av);
             }
           }
           for (u32 i = 0,
-                   n = std::min<u32>(u32(flat_args.size()), u32(exn_arg_ids_.size()));
+                   n = std::min<u32>(u32(flat_vals.size()), u32(exn_arg_ids_.size()));
                i < n; i++) {
-            ValueId av = lower_expr(flat_args[i]);
-            av = coerce(av, st(SKind::FInt, 64));
+            ValueId av = coerce(flat_vals[i], st(SKind::FInt, 64));
             emit_reg_store(exn_arg_ids_[i], st(SKind::FInt, 64), av);
           }
           payload = emit_const_int(uvr->tag, 64);
