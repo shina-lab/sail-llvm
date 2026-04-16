@@ -2784,6 +2784,27 @@ private:
       } else {
         t = unknown();
       }
+      // Overload set call (`read_mem(...)` → resolve_mem_data / ref /
+      // etc.) — `fnt` came back null because the overload-set name
+      // lives in `out_->overloads`, not `out_->globals`. Adopt the
+      // first alternative's declared return type as the call's type
+      // so a clause body that forwards an overloaded call's result
+      // (`function read_memref_val(os, m) = read_mem(m)`) narrows
+      // through here instead of bottoming out at Unknown.
+      if (!is_concrete(t) && e->name.valid()) {
+        auto oit = out_->overloads.find(e->name.id);
+        if (oit != out_->overloads.end()) {
+          for (u32 alt_id : oit->second) {
+            auto ait = out_->globals.find(alt_id);
+            if (ait != out_->globals.end() && ait->second &&
+                ait->second->kind == TypeKind::Fn && ait->second->result &&
+                is_concrete(ait->second->result)) {
+              t = ait->second->result;
+              break;
+            }
+          }
+        }
+      }
       // Width-polymorphic builtin narrowing. The extend / truncate /
       // get_slice_int / to_bits family all return `bits('n)` where 'n
       // comes from a literal call arg. Prelude names without a precise
