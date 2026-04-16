@@ -1584,9 +1584,14 @@ private:
     }
   }
 
-  void bind_pattern(const Pattern *p, Type *t) {
+  void bind_pattern(Pattern *p, Type *t) {
     if (!p)
       return;
+    // Annotate the pattern with its elaborated type so downstream
+    // stages (sir_build) can read it directly instead of re-deriving.
+    // Unknown here is a deliberate non-answer — same convention as
+    // Expr.type.
+    p->type = t ? t : unknown();
     switch (p->kind) {
     case PatKind::Var:
     case PatKind::As:

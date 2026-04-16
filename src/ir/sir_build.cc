@@ -676,7 +676,18 @@ private:
     if (!pat)
       return;
     if (pat->kind == PatKind::Var && pat->name.valid()) {
-      infer_local_binds_[pat->name.id] = scrut_ty;
+      // Prefer sema's elaborated Pattern.type over the scrutinee-
+      // derived guess when sema has a concrete answer. Falls back to
+      // scrut_ty (pre-Phase-4B behaviour) when sema left the pattern
+      // at Unknown/null, keeping the permissive resolver's corner
+      // cases working until every pattern kind is migrated.
+      const Type *annot = static_cast<const Type *>(pat->type);
+      if (annot && annot->kind != TypeKind::Unknown &&
+          annot->kind != TypeKind::Error) {
+        infer_local_binds_[pat->name.id] = lower_type_into(out_, annot);
+      } else {
+        infer_local_binds_[pat->name.id] = scrut_ty;
+      }
       return;
     }
     if (pat->kind == PatKind::Tuple && scrut_ty.k == SKind::Tuple) {
