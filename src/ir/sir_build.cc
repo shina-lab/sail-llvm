@@ -576,7 +576,6 @@ private:
   // handler can fall back to body inference when sema didn't type
   // the match expression.
   FunDef *cur_fd_ = nullptr;
-  std::vector<SType> cur_params_;
   // Optional pattern-binding map consulted by infer_body_return_type's
   // Var case. Populated by the Match-handler fallback so a clause-merged
   // arm body like `Leaf(n) => n` (where `n` is a constructor-pattern
@@ -2147,7 +2146,6 @@ private:
     }
     cur_user_ret_ty_ = user_ret_ty;
     cur_fd_ = fd;
-    cur_params_ = params;
     ValueId result;
     {
       ExpectedTyGuard _e(this, may_throw ? user_ret_ty : cur_->return_ty);
@@ -7448,24 +7446,8 @@ private:
       // success path, the catch arm body's value on the catch path.
       // Pre-allocated so both paths converge through memory and
       // mem2reg phis it later. The result type comes from sema's
-      // widest-of-arms annotation; falls back to expected_ty_stack_
-      // below when sema couldn't compute it. As a final fallback,
-      // walk the body and arm bodies via infer_body_return_type so
-      // a try whose body is `Call go(...)` to a clause-merged
-      // unannotated function still gets a real result_ty.
+      // widest-of-arms annotation.
       SType result_ty = refine_with_expected(sema_ty(e));
-      if (result_ty.k == SKind::Unit && cur_fd_) {
-        SType t = infer_body_return_type(e->body, cur_params_, cur_fd_);
-        if (t.k == SKind::Unit) {
-          for (u32 i = 0; i < e->n_arms; i++) {
-            t = infer_body_return_type(e->arms[i].body, cur_params_, cur_fd_);
-            if (t.k != SKind::Unit)
-              break;
-          }
-        }
-        if (t.k != SKind::Unit)
-          result_ty = t;
-      }
       // Lower the body BEFORE allocating the result slot so we can
       // refine result_ty from the body's actual lowered type when
       // sema's elaborated type was wrong (e.g. `Tuple{?, Bool}`
@@ -7902,45 +7884,6 @@ private:
       // Determine result_ty from sema's widest-of-arms annotation,
       // falling back to the surrounding expected type below.
       SType result_ty = sema_ty(e);
-      // If sema didn't annotate the match — typical for clause-merged
-      // function bodies whose return type is being pre-inferred — walk
-      // the arm bodies and pick the widest non-Unit type. Without this
-      // a callsite that supplies no expected type (e.g. `print_int(
-      // match r { Some(v) => v, None() => -1 })`) leaves result_ty at
-      // Unit, no result slot is allocated, and each arm's value is
-      // dropped on the join.
-      if (result_ty.k == SKind::Unit && cur_fd_) {
-        // Infer the scrutinee type from the body without lowering, then
-        // walk each arm's pattern to populate `infer_local_binds_` with
-        // the pattern var → payload-type bindings. This lets a clause
-        // body like `Leaf(n) => n` resolve `n` to the Leaf payload type
-        // instead of bottoming out at Unit.
-        SType scrut_guess =
-            infer_body_return_type(e->body, cur_params_, cur_fd_);
-        for (u32 i = 0; i < e->n_arms; i++) {
-          InferLocalBindsScope _scope(this);
-          bind_pattern_for_inference(e->arms[i].pat, scrut_guess);
-          SType t =
-              infer_body_return_type(e->arms[i].body, cur_params_, cur_fd_);
-          if (t.k != SKind::Unit) {
-            result_ty = t;
-            break;
-          }
-        }
-      }
-      // Sema can also produce a partially-default tuple result such as
-      // `{Unit, Bool}` for a polymorphic match whose arm bodies actually
-      // return `{bits('os), bit}`. In that case, re-run the lightweight
-      // body inference over the whole match and prefer the inferred tuple
-      // when it carries more concrete element kinds or widths.
-      if (cur_fd_ && tuple_has_default(result_ty)) {
-        SType inferred = infer_body_return_type(e, cur_params_, cur_fd_);
-        if (inferred.k != SKind::Unit &&
-            (result_ty.k == SKind::Unit ||
-             result_ty_needs_update(result_ty, inferred))) {
-          result_ty = inferred;
-        }
-      }
       // If sema gave us a Tuple result with default-width elements
       // (Bits with width=0 widened to i64) and the surrounding
       // expected type is a more specific Tuple, prefer expected.
