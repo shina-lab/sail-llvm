@@ -603,6 +603,16 @@ private:
         elems.push_back(sty_from_typenode_or_unit(tn->children[i]));
       return out_->make_tuple_ty(std::move(elems));
     }
+    if (tn->kind == TypeNodeKind::Vector) {
+      i64 length = 0;
+      if (tn->width_nexp)
+        (void)eval_nexp(tn->width_nexp, &length);
+      if (length > 0 && length <= 4096) {
+        SType elem = tn->elem ? sty_from_typenode_or_unit(tn->elem)
+                              : st(SKind::FInt, kSailIntWidth);
+        return out_->make_vector_ty(elem, u32(length));
+      }
+    }
     if (tn->kind == TypeNodeKind::Named && tn->name.valid()) {
       if (const StructInfo *si = struct_info(tn->name.id))
         return lower_struct_info_to_tuple(*si, tn->name.id);
@@ -5130,9 +5140,27 @@ private:
       // user-defined union variant, fall through to the variant
       // constructor path below — the user's definition takes
       // precedence over the stdlib stub.
+      if (name == "vector_init" && e->n_children >= 1 &&
+          !union_variant_for(e->name.id)) {
+        ValueId init_val = lower_expr(e->children[0]);
+        // Look for the target vector length from the expected type.
+        u32 length = 0;
+        if (!expected_ty_stack_.empty()) {
+          const SType &exp = expected_ty_stack_.back();
+          if (exp.k == SKind::Vector && exp.width > 0)
+            length = exp.width;
+        }
+        if (length > 0) {
+          SType ety = value_ty_for(init_val);
+          SType vt = out_->make_vector_ty(ety, length);
+          std::vector<ValueId> elems(length, init_val);
+          return emit_op(IKind::VecLit, vt, std::move(elems));
+        }
+        return emit_const_int(0);
+      }
       if ((name == "None" || name == "Some" || name == "Nil" ||
            name == "Cons" || name == "Ok" || name == "Err" || name == "head" ||
-           name == "tail" || name == "list_length" || name == "vector_init") &&
+           name == "tail" || name == "list_length") &&
           !union_variant_for(e->name.id)) {
         for (u32 i = 0; i < e->n_children; i++)
           lower_expr(e->children[i]);
@@ -6678,6 +6706,9 @@ private:
           annotated_ty = sty_from_typenode_or_unit(let_ty);
           break;
         }
+        case TypeNodeKind::Vector:
+          annotated_ty = sty_from_typenode_or_unit(let_ty);
+          break;
         default:
           break;
         }
