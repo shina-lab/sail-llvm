@@ -8268,7 +8268,23 @@ private:
       u32 bb_else = cur_->fresh_block();
       u32 bb_join = cur_->fresh_block();
       emit_cond_br(cond, bb_then, bb_else);
+      // Snapshot every per-name cache so bindings introduced inside
+      // one branch don't bleed into the other branch or past the
+      // join point. Matches the match-arm dispatcher's shape.
       auto saved_locals = locals_;
+      auto saved_mutables = mutables_;
+      auto saved_local_let_rhs = local_let_rhs_;
+      auto saved_local_const_int = local_const_int_;
+      auto saved_int_var_set = int_var_set_;
+      auto saved_typevar_bindings = typevar_bindings_;
+      auto restore_scope = [&]() {
+        locals_ = saved_locals;
+        mutables_ = saved_mutables;
+        local_let_rhs_ = saved_local_let_rhs;
+        local_const_int_ = saved_local_const_int;
+        int_var_set_ = saved_int_var_set;
+        typevar_bindings_ = saved_typevar_bindings;
+      };
       // Then block — lower the then-arm BEFORE deciding the slot
       // type, so an Unknown sema-type can be improved by what the
       // body actually produces.
@@ -8313,9 +8329,9 @@ private:
         emit_store(slot, tv, result_ty);
       }
       emit_br(bb_join);
-      // Else block — restore the pre-then locals so bindings from
-      // then don't leak into else (would violate SSA dominance).
-      locals_ = saved_locals;
+      // Else block — restore pre-then scope so bindings from then
+      // don't leak into else (would violate SSA dominance).
+      restore_scope();
       emit_label(bb_else);
       if (e->else_e) {
         ValueId ev = lower_expr(e->else_e);
@@ -8330,9 +8346,9 @@ private:
         emit_store(slot, zero, result_ty);
       }
       emit_br(bb_join);
-      // Restore for the join — neither branch's locals are visible
+      // Restore for the join — neither branch's bindings are visible
       // outside the if.
-      locals_ = saved_locals;
+      restore_scope();
       emit_label(bb_join);
       if (slot != kInvalidValue)
         return emit_load(slot, result_ty);
