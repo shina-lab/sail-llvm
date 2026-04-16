@@ -2439,12 +2439,23 @@ private:
           if (arity_min > 1 && got > 0 &&
               (got < arity_min || got > arity_max)) {
             // Surface-form tolerance: `f((a, b))` is accepted for
-            // a flat `function f(a, b)` signature.
+            // a flat `function f(a, b)` signature. Also accept a
+            // single arg whose inferred type is a Tuple of the right
+            // arity — happens when the caller passes a tuple-typed
+            // variable (`let p : (int,int) = ...; f(p)`) rather than
+            // an inline tuple literal.
             bool wrapped_tuple_match =
                 got == 1 && e->children[0] &&
-                e->children[0]->kind == ExprKind::Tuple &&
-                e->children[0]->n_children >= arity_min &&
-                e->children[0]->n_children <= arity_max;
+                ((e->children[0]->kind == ExprKind::Tuple &&
+                  e->children[0]->n_children >= arity_min &&
+                  e->children[0]->n_children <= arity_max) ||
+                 (e->children[0]->type &&
+                  static_cast<const Type *>(e->children[0]->type)->kind ==
+                      TypeKind::Tuple &&
+                  static_cast<const Type *>(e->children[0]->type)->n_children >=
+                      arity_min &&
+                  static_cast<const Type *>(e->children[0]->type)->n_children <=
+                      arity_max));
             if (!wrapped_tuple_match) {
               if (arity_min == arity_max) {
                 diag_.error(e->range.begin,
