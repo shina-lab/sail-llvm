@@ -1787,9 +1787,17 @@ private:
         continue;
       u32 src_n = sema_param_count(fn);
       u32 implicit_n = leading_implicit_count(alt_id);
+      // Treat a single explicit Unit parameter as equivalent to zero
+      // source args: `val foo : unit -> X` declares foo_unit, but the
+      // call site writes `foo()` with no args. Without this the
+      // resolver skips every unit-arg alt and falls back to alts[0].
+      bool nullary_unit_alt =
+          want_arity == 0 && (src_n - implicit_n) == 1 &&
+          sema_param_at(fn, implicit_n) &&
+          sema_param_at(fn, implicit_n)->kind == TypeKind::Unit;
       bool elided = (src_n - implicit_n) == want_arity;
       bool explicit_match = src_n == want_arity;
-      if (!elided && !explicit_match)
+      if (!elided && !explicit_match && !nullary_unit_alt)
         continue;
       bool all_match = true;
       for (u32 ai = 0; ai < arg_tys.size(); ai++) {
