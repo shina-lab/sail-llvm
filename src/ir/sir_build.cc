@@ -6771,65 +6771,18 @@ private:
       // and remember the annotated type so the var slot has the
       // declared SIR type instead of the initializer's inferred type.
       Pattern *pat = e->pat;
-      SType annotated_ty = st(SKind::Unit);
       // The parser stores `var x : T = e`'s type annotation in the
-      // Let expr's `ty` field (not in the pattern). Walk it for the
-      // simple cases (Bits, Int, Bool) so the var slot has the
-      // declared SIR width.
+      // Let expr's `ty` field (not in the pattern). sty_from_typenode
+      // handles every shape (Bits/Int/Bool/Tuple/Vector/Named/App)
+      // uniformly — including width-nexp folding for `let dec :
+      // bits('n + 1) = ...` where 'n was bound by
+      // build_specialization. Set-typed annotations fall through to
+      // Unit (the refined set is captured separately in bind_set
+      // below).
       const TypeNode *let_ty = e->ty;
-      if (let_ty) {
-        switch (let_ty->kind) {
-        case TypeNodeKind::Set:
-          break;
-        case TypeNodeKind::Bits: {
-          u32 w = let_ty->bits_width;
-          if (w == 0 && let_ty->width_nexp) {
-            // Width is a nexp like `'n + 1`. Evaluate using the
-            // current spec's typevar bindings — the inner Var
-            // (e.g. 'n) was bound by build_specialization to the
-            // concrete value, so `'n + 1` becomes a concrete int.
-            // Without this, `let dec : bits('n + 1) = ...` falls
-            // back to bits(64) and the borrow-bit ZF idiom in
-            // sail-x86's update_SF_ZF_PF loses bit 'n+1, so ZF
-            // is never set and every CMP-then-Jcc pattern in
-            // sail-x86 silently spins.
-            int64_t v = 0;
-            if (eval_nexp(let_ty->width_nexp, &v) && v > 0 && v <= 4096)
-              w = u32(v);
-          }
-          annotated_ty = st(SKind::FBits, u32(w ? w : 64));
-          break;
-        }
-        case TypeNodeKind::Int:
-          annotated_ty = st(SKind::FInt, kSailIntWidth);
-          break;
-        case TypeNodeKind::Bool:
-          annotated_ty = st(SKind::Bool);
-          break;
-        case TypeNodeKind::Named:
-        case TypeNodeKind::App: {
-          // Struct / union / alias annotation. Push the lowered SIR
-          // type so rhs literals see the applied width, e.g. `let wm :
-          // Mask(4) = struct {...}`.
-          annotated_ty = sty_from_typenode_or_unit(let_ty);
-          break;
-        }
-        case TypeNodeKind::Tuple: {
-          // Tuple-typed let annotations must also flow into rhs lowering.
-          // Without this, a rhs like:
-          //   let (result, cf) : (bits('os), bit) = match ...
-          // lowers the match without the tuple field widths, and a
-          // polymorphic first element can degrade to Unit in the join slot.
-          annotated_ty = sty_from_typenode_or_unit(let_ty);
-          break;
-        }
-        case TypeNodeKind::Vector:
-          annotated_ty = sty_from_typenode_or_unit(let_ty);
-          break;
-        default:
-          break;
-        }
-      }
+      SType annotated_ty = let_ty && let_ty->kind != TypeNodeKind::Set
+                               ? sty_from_typenode_or_unit(let_ty)
+                               : st(SKind::Unit);
       if (pat && pat->kind == PatKind::Typed && pat->inner) {
         pat = pat->inner;
       }
