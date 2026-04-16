@@ -2458,6 +2458,49 @@ private:
         t = error_t();
       } else if (fnt && fnt->kind == TypeKind::Fn) {
         t = fnt->result;
+        // Width-polymorphic builtin narrowing. The extend / truncate /
+        // get_slice_int / to_bits family of prelude helpers all have
+        // val specs of the shape `bits('n)` for their return — lowered
+        // to TypeKind::Bits with width 0 above. When one of them is
+        // called with a concrete literal (or a let-constant) in the
+        // width slot, rewrite the Call's type to Bits(N) so downstream
+        // consumers (sir_build's fast-path in infer_body_return_type,
+        // the caller's Expr.type lookup) see the concrete width
+        // instead of re-deriving it themselves. Surface-form aliases:
+        //   zero_extend(N, b)   / sail_zero_extend(b, N)
+        //   sign_extend(N, b)   / sail_sign_extend(b, N)
+        //   truncate(v, N)      / sail_truncate(v, N)
+        //   truncate_lsb(v, N)  / sail_truncate_lsb(v, N)
+        //   to_bits(N, v)       / bits_of_int(N, v)
+        //   get_slice_int(N, v, lsb)
+        if (t && t->kind == TypeKind::Bits && t->width == 0 &&
+            e->name.valid()) {
+          std::string_view n = interner_.str(e->name);
+          auto lit_width_at = [&](u32 arg_idx) -> i64 {
+            if (arg_idx >= e->n_children || !e->children[arg_idx])
+              return 0;
+            i64 v = 0;
+            if (eval_const_expr(e->children[arg_idx], &v) && v > 0 &&
+                v <= 4096)
+              return v;
+            return 0;
+          };
+          i64 w = 0;
+          if (e->n_children == 2) {
+            if (n == "zero_extend" || n == "sign_extend" ||
+                n == "to_bits" || n == "bits_of_int")
+              w = lit_width_at(0);
+            else if (n == "sail_zero_extend" || n == "sail_sign_extend")
+              w = lit_width_at(1);
+            else if (n == "truncate" || n == "truncate_lsb" ||
+                     n == "sail_truncate" || n == "sail_truncate_lsb")
+              w = lit_width_at(1);
+          } else if (e->n_children == 3 && n == "get_slice_int") {
+            w = lit_width_at(0);
+          }
+          if (w > 0)
+            t = bits_t(w);
+        }
         // Check argument types against declared parameter types.
         // Sail has no implicit int↔bits coercion at call sites.
         // Use the FunDef to determine the actual parameter count
