@@ -4493,6 +4493,22 @@ private:
       }
       // vector_update(vec, index, value) — update a single bit/element.
       if (name == "vector_update" && e->n_children == 3) {
+        // Bitfield update: the parser synthesises vector_update for the
+        // surface syntax `[i with field = v]` regardless of what `i`
+        // actually is. When the second child is a bare identifier that
+        // names a registered bitfield field, splice those bits into
+        // the base rather than falling through to the bit-index-at-
+        // index-value path.
+        if (e->children[1]->kind == ExprKind::Var) {
+          if (auto *bf = bitfield_field(e->children[1]->name.id)) {
+            ValueId base = lower_expr(e->children[0]);
+            SType bt = value_ty_for(base);
+            if (bt.k == SKind::FBits) {
+              ValueId rhs = lower_expr(e->children[2]);
+              return splice_bits(base, bt, rhs, bf->lo, bf->hi);
+            }
+          }
+        }
         ValueId vec = lower_expr(e->children[0]);
         ValueId idx = lower_expr(e->children[1]);
         ValueId val = lower_expr(e->children[2]);
