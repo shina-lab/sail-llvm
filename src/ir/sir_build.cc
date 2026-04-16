@@ -1813,58 +1813,46 @@ private:
       cur_in_overload_id_ = it->second;
     else
       cur_in_overload_id_ = 0;
-    // Look up the val spec's TypeNode for this function. If present,
-    // use its children for per-param type annotations — they preserve
-    // `implicit('n)` info that the FunDef's source params lose when
-    // the function body omits explicit types like
-    // `function phys_read(n, addr) = ...`.
-    const TypeNode *sig = fn_sig_node(fd->name.id);
-    auto sig_param = [&](u32 i) { return sig_param_node(sig, i); };
-    // Bind type variables that appear in parameter type annotations.
-    // For each fd source param, walk its type annotation and bind any
-    // referenced 'n / 'm / etc. to the corresponding width from the
-    // SIR-level param type.
+    // Use the val spec's sema Fn type for per-param typevar binding.
+    // With step D's lossless Type (Implicit kind + nexp + app_args
+    // preserved), reading typevars from Type alone is equivalent to
+    // the old TypeNode walk through fn_signature_node.
+    const Type *sig_fn = fn_global(fd->name.id);
     for (u32 i = 0; i < fd->n_params; i++) {
-      const TypeNode *tn = sig_param(i);
-      if (!tn)
-        tn = fd->params[i]->ty;
-      if (tn) {
-        SType pty;
-        // Find the matching spec parameter, accounting for the
-        // tuple-unwrap and implicit-pad cases below.
-        if (params.size() == 1 && params[0].k == SKind::Tuple &&
-            params[0].struct_name_id == 0 &&
-            fd->n_params == params[0].n_elems && i < params[0].n_elems) {
-          pty = params[0].elems[i];
-        } else if (fd->n_params > params.size()) {
-          u32 implicit_n = u32(fd->n_params - params.size());
-          if (i >= implicit_n && (i - implicit_n) < params.size())
-            pty = params[i - implicit_n];
-          else
-            pty = st(SKind::FInt, kSailIntWidth);
-        } else if (i < params.size()) {
-          pty = params[i];
-        } else {
+      const Type *pt = sema_param_at(sig_fn, i);
+      if (!pt)
+        continue;
+      SType pty;
+      // Find the matching spec parameter, accounting for the
+      // tuple-unwrap and implicit-pad cases below.
+      if (params.size() == 1 && params[0].k == SKind::Tuple &&
+          params[0].struct_name_id == 0 &&
+          fd->n_params == params[0].n_elems && i < params[0].n_elems) {
+        pty = params[0].elems[i];
+      } else if (fd->n_params > params.size()) {
+        u32 implicit_n = u32(fd->n_params - params.size());
+        if (i >= implicit_n && (i - implicit_n) < params.size())
+          pty = params[i - implicit_n];
+        else
           pty = st(SKind::FInt, kSailIntWidth);
-        }
-        bind_typevars(tn, pty);
+      } else if (i < params.size()) {
+        pty = params[i];
+      } else {
+        pty = st(SKind::FInt, kSailIntWidth);
       }
+      bind_typevars_t(pt, pty);
     }
     // Also bind type variables from the return type — Sail's
     // `forall 'n. (implicit('n), qword) -> bits('n)` only mentions 'n
     // in the return type, so without this we'd never know that the
     // 'n implicit param should be 64 in the bits(64)-return spec.
-    {
-      const TypeNode *rt =
-          (sig && sig->kind == TypeNodeKind::Fn) ? sig->result : fd->return_ty;
-      if (rt) {
-        SType raw_ret = ret;
-        if (prog_.may_throw_funcs.contains(fd->name.id) &&
-            ret.k == SKind::Tuple && ret.n_elems == 2) {
-          raw_ret = ret.elems[0];
-        }
-        bind_typevars(rt, raw_ret);
+    if (sig_fn && sig_fn->result) {
+      SType raw_ret = ret;
+      if (prog_.may_throw_funcs.contains(fd->name.id) &&
+          ret.k == SKind::Tuple && ret.n_elems == 2) {
+        raw_ret = ret.elems[0];
       }
+      bind_typevars_t(sig_fn->result, raw_ret);
     }
     // First, allocate spec-parameter ValueIds (0..n_params-1). These
     // become the LLVM function parameters.
@@ -1908,13 +1896,10 @@ private:
         // ended up calling `__read_mem(addr, 0)`, so the host
         // returned 0 bytes and the decoder fetched garbage.
         i64 v_int = 0;
-        const TypeNode *pt = sig_param(i);
-        if (!pt)
-          pt = fd->params[i]->ty;
-        if (pt && pt->kind == TypeNodeKind::Implicit && pt->width_nexp &&
-            pt->width_nexp->kind == NExpKind::Var &&
-            pt->width_nexp->name.valid()) {
-          auto it = typevar_bindings_.find(pt->width_nexp->name.id);
+        const Type *pt = sema_param_at(sig_fn, i);
+        if (pt && pt->kind == TypeKind::Implicit && pt->nexp &&
+            pt->nexp->kind == NExpKind::Var && pt->nexp->name.valid()) {
+          auto it = typevar_bindings_.find(pt->nexp->name.id);
           if (it != typevar_bindings_.end())
             v_int = it->second;
         }
@@ -1961,54 +1946,29 @@ private:
     //      that bound width. A single-element set lets the
     //      case-split-on-bounded-set rewrite fire on `result[(os-1)..0]`
     //      and similar shapes inside the body.
-    if (sig && sig->kind == TypeNodeKind::Fn) {
+    if (sig_fn && sig_fn->kind == TypeKind::Fn) {
       for (u32 i = 0; i < fd->n_params; i++) {
-        const TypeNode *pt = sig_param(i);
+        const Type *pt = sema_param_at(sig_fn, i);
         if (!pt || !fd->params[i]->name.valid())
           continue;
         u32 nm = fd->params[i]->name.id;
-        // Resolve type aliases (e.g. operand_size → {8,16,32,64}).
-        const TypeNode *resolved_pt = pt;
-        if (pt->kind == TypeNodeKind::Named) {
-          auto ait = prog_.type_aliases.find(pt->name.id);
-          if (ait != prog_.type_aliases.end())
-            resolved_pt = ait->second;
-        }
-        if (resolved_pt->kind == TypeNodeKind::Set && resolved_pt->set_vals) {
-          int_var_set_[nm] =
-              std::vector<i64>(resolved_pt->set_vals,
-                               resolved_pt->set_vals + resolved_pt->n_set);
+        // Set-typed param (from `{8, 16, 32, 64}` or an alias to one)
+        // — sema lowers to TypeKind::Int with set_vals populated.
+        if (pt->kind == TypeKind::Int && pt->set_vals && pt->n_set > 0) {
+          int_var_set_[nm] = std::vector<i64>(
+              pt->set_vals, pt->set_vals + pt->n_set);
           continue;
         }
         // Single-element-set treatment for both `implicit('n)` and
         // explicit numeric typevar params (`int('n)`, `atom('n)`,
         // `range('n)`) when the typevar was bound from a literal-int
-        // call-site arg. Required for sail-x86's `read_far_pointer(os,
-        // m)` whose body slices `d['os - 1 .. 0]` and `d['os + 15 ..
-        // 'os]` — without the binding `os` reads through a runtime
-        // ValueId and eval_const_idx can't fold the slice.
-        // Extract the typevar nexp from INTEGER-valued parameter
-        // TypeNodes. Only int-like shapes go into int_var_set_; a
-        // `bits('n)` parameter carries a bitvector value, not an
-        // integer, so it must NOT be added (otherwise the case-split
-        // replaces the bitvector data with the width constant).
-        // Shapes handled:
-        //   implicit('n)      → kind=Implicit, width_nexp='n
-        //   int('n)           → kind=IntLit, width_nexp='n
-        //   int('n)           → kind=App("int"), child[0]->width_nexp='n
-        //   atom('n)          → kind=Atom, width_nexp='n
-        //   range('n)         → kind=Range, width_nexp='n
-        const NExp *param_nexp = nullptr;
-        if (pt->kind == TypeNodeKind::Implicit ||
-            pt->kind == TypeNodeKind::IntLit ||
-            pt->kind == TypeNodeKind::Atom ||
-            pt->kind == TypeNodeKind::Range) {
-          param_nexp = pt->width_nexp;
-        } else if (pt->kind == TypeNodeKind::App && pt->name.valid() &&
-                   interner_.str(pt->name) == "int" &&
-                   pt->n_children > 0 && pt->children[0]) {
-          param_nexp = pt->children[0]->width_nexp;
-        }
+        // call-site arg. Only int-like shapes go into int_var_set_;
+        // a `bits('n)` parameter carries a bitvector value, not an
+        // integer, so it must NOT be added.
+        const NExp *param_nexp =
+            (pt->kind == TypeKind::Int || pt->kind == TypeKind::Implicit)
+                ? pt->nexp
+                : nullptr;
         if (param_nexp && param_nexp->kind == NExpKind::Var &&
             param_nexp->name.valid()) {
           u32 tv_id = param_nexp->name.id;
@@ -2805,6 +2765,91 @@ private:
     if (!out)
       return;
     walk_typevar_bindings(tn, sty, [&](u32 id, i64 val) {
+      if (!out->contains(id))
+        (*out)[id] = val;
+    });
+  }
+
+  // Type-based walker. Reads typevar nexp / app_args directly from
+  // the lossless Type so callers don't have to go through the raw
+  // TypeNode via fn_signature_node.
+  template <typename Record>
+  void walk_typevar_bindings_t(const Type *t, const SType &sty,
+                               Record &&record) {
+    if (!t)
+      return;
+    if (t->kind == TypeKind::Bits && t->nexp &&
+        (sty.k == SKind::FBits || sty.k == SKind::FInt)) {
+      const NExp *we = t->nexp;
+      if (we->kind == NExpKind::Var && we->name.valid())
+        record(we->name.id, i64(sty.width));
+      if (we->kind == NExpKind::Mul && we->l && we->r) {
+        const NExp *lhs = we->l;
+        const NExp *rhs = we->r;
+        if (lhs->kind == NExpKind::Const && rhs->kind == NExpKind::Var &&
+            rhs->name.valid() && lhs->int_val != 0 &&
+            i64(sty.width) % lhs->int_val == 0) {
+          record(rhs->name.id, i64(sty.width) / lhs->int_val);
+        }
+        if (rhs->kind == NExpKind::Const && lhs->kind == NExpKind::Var &&
+            lhs->name.valid() && rhs->int_val != 0 &&
+            i64(sty.width) % rhs->int_val == 0) {
+          record(lhs->name.id, i64(sty.width) / rhs->int_val);
+        }
+      }
+    }
+    if (t->kind == TypeKind::Tuple && sty.k == SKind::Tuple) {
+      for (u32 i = 0, n = std::min(t->n_children, sty.n_elems); i < n; i++)
+        walk_typevar_bindings_t(t->children[i], sty.elems[i], record);
+    }
+    // App-applied struct or union (`Writemask('nm)`, `option(bits('n))`).
+    // sema preserves the lowered App args on `t->app_args`. Extract
+    // typevar nexps from the arg Types and match against SIR tuple
+    // field widths.
+    if ((t->kind == TypeKind::Tuple || t->kind == TypeKind::Union) &&
+        t->app_args && t->n_app_args > 0 && sty.k == SKind::Tuple &&
+        sty.struct_name_id != 0 && t->struct_name_id == sty.struct_name_id) {
+      for (u32 j = 0; j < t->n_app_args; j++) {
+        const Type *arg = t->app_args[j];
+        if (!arg)
+          continue;
+        u32 tv_id = 0;
+        if ((arg->kind == TypeKind::Int || arg->kind == TypeKind::Implicit ||
+             arg->kind == TypeKind::Bits) &&
+            arg->nexp && arg->nexp->kind == NExpKind::Var &&
+            arg->nexp->name.valid()) {
+          tv_id = arg->nexp->name.id;
+        }
+        if (tv_id == 0)
+          continue;
+        for (u32 i = 0; i < sty.n_elems; i++) {
+          const SType &field = sty.elems[i];
+          if ((field.k == SKind::FBits || field.k == SKind::Vector) &&
+              field.width > 0) {
+            record(tv_id, i64(field.width));
+            break;
+          }
+        }
+      }
+    }
+    if (t->kind == TypeKind::Vector && sty.k == SKind::Vector) {
+      if (t->nexp && t->nexp->kind == NExpKind::Var && t->nexp->name.valid())
+        record(t->nexp->name.id, i64(sty.width));
+    }
+  }
+
+  void bind_typevars_t(const Type *t, const SType &sty) {
+    walk_typevar_bindings_t(t, sty, [&](u32 id, i64 val) {
+      if (!typevar_bindings_.contains(id))
+        typevar_bindings_[id] = val;
+    });
+  }
+
+  void bind_typevars_into_t(const Type *t, const SType &sty,
+                            std::unordered_map<u32, i64> *out) {
+    if (!out)
+      return;
+    walk_typevar_bindings_t(t, sty, [&](u32 id, i64 val) {
       if (!out->contains(id))
         (*out)[id] = val;
     });
