@@ -5170,10 +5170,23 @@ private:
       }
       // Logical implication: a ==> b is equivalent to !a || b.
       if (name == "==>" && e->n_children == 2) {
+        // a ==> b  <=>  !a || b. Short-circuit semantics match ||:
+        // don't evaluate the consequent b when a is false.
         ValueId a = coerce(lower_expr(e->children[0]), st(SKind::Bool));
+        ValueId slot = emit_alloca(st(SKind::Bool));
+        u32 bb_eval_rhs = cur_->fresh_block();
+        u32 bb_skip = cur_->fresh_block();
+        u32 bb_join = cur_->fresh_block();
+        emit_cond_br(a, bb_eval_rhs, bb_skip);
+        emit_label(bb_skip);
+        emit_store(slot, emit_const_bool(true), st(SKind::Bool));
+        emit_br(bb_join);
+        emit_label(bb_eval_rhs);
         ValueId b = coerce(lower_expr(e->children[1]), st(SKind::Bool));
-        ValueId not_a = emit_op(IKind::Not, st(SKind::Bool), {a});
-        return emit_bool_op(IKind::Or, not_a, b);
+        emit_store(slot, b, st(SKind::Bool));
+        emit_br(bb_join);
+        emit_label(bb_join);
+        return emit_load(slot, st(SKind::Bool));
       }
       if (auto arith_k = lookup_arith_op(name);
           arith_k && e->n_children == 2 && !dispatch_via_overload) {
