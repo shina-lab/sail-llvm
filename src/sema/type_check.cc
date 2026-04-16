@@ -2886,9 +2886,11 @@ private:
       // Overload set resolution. When the callee name is an overload
       // set (not in globals, in overloads), resolve to a concrete
       // alternative at check time and rewrite Expr::name so sir_build
-      // sees a direct call. Skip in Assign-LHS position — the setter
-      // shorthand needs the rhs type for proper resolution and runs
-      // in sir_build's Assign handler.
+      // sees a direct call. Operator-name overloads (`overload
+      // operator & = {...}`) also appear in globals from the kOps
+      // pre-registration, so sir_build keeps its own resolver for
+      // them (its inline arithmetic fallback handles the cases where
+      // resolution picks a non-function name).
       if (e->name.valid() && in_assign_lhs_ == 0 &&
           !out_->globals.contains(e->name.id) &&
           out_->overloads.contains(e->name.id)) {
