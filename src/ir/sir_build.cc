@@ -6688,6 +6688,26 @@ private:
           return kInvalidValue;
         }
       }
+      // Bitfield bracket assignment: r[fname] = rhs where fname is a
+      // declared bitfield field. Equivalent to r.fname = rhs at the
+      // bit level, but the parser routes bracket syntax through Index
+      // with a single Var index — without special-casing, that Var
+      // would be taken as a runtime bit index.
+      if (lhs && lhs->kind == ExprKind::Index && lhs->value &&
+          lhs->value->kind == ExprKind::Var && lhs->idx_lo &&
+          !lhs->idx_hi && lhs->idx_lo->kind == ExprKind::Var) {
+        if (auto *bf = bitfield_field(lhs->idx_lo->name.id)) {
+          VarSink sink = load_var_sink(lhs->value->name.id);
+          if (!sink.ok)
+            return kInvalidValue;
+          if (sink.ty.k != SKind::FBits)
+            return kInvalidValue;
+          ValueId merged =
+              splice_bits(sink.value, sink.ty, rhs, bf->lo, bf->hi);
+          store_var_sink(sink, merged, sink.ty);
+          return kInvalidValue;
+        }
+      }
       // Field LHS assignment: x.f = rhs (or `s.inner.f = rhs`,
       // `arr[i].f = rhs`, etc.). Hand off to update_field_chain, which
       // walks the chain, rebuilds values at every level, and writes
