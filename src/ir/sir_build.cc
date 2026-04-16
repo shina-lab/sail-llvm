@@ -1071,18 +1071,9 @@ private:
       default:
         break;
       }
-      // Bitvector concat `@`: result is FBits whose width is the sum
-      // of the operand widths. Lets a clause body shaped `hi @ lo`
-      // (where hi and lo are constructor-pattern bindings) report a
-      // real FBits return type instead of Unit.
-      if (n == "@" && body->n_children == 2) {
-        SType ta =
-            infer_body_return_type(body->children[0], params, fd, depth + 1);
-        SType tb =
-            infer_body_return_type(body->children[1], params, fd, depth + 1);
-        if (ta.k == SKind::FBits && tb.k == SKind::FBits)
-          return st(SKind::FBits, ta.width + tb.width);
-      }
+      // Bitvector concat `a @ b` is narrowed to Bits(wa + wb) by sema
+      // when both operand types are concrete; picked up by this
+      // function's top-of-body fast-path on Expr.type.
       if (lookup_cmp_op(n))
         return st(SKind::Bool);
       // Look up declared return type.

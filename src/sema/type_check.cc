@@ -2547,6 +2547,29 @@ private:
         if (w > 0)
           t = bits_t(w);
       }
+      // Bitvector concat `a @ b`: when both operands have concrete
+      // Bits widths (from sema's check_expr on each child), the
+      // result is Bits(wa + wb). Parallel narrowing to the extend /
+      // truncate family above — also picked up by sir_build's
+      // infer_body_return_type fast-path so the walker's own @
+      // special-case becomes cold.
+      if (e->name.valid() && e->n_children == 2 &&
+          (!is_concrete(t) ||
+           (t->kind == TypeKind::Bits && t->width == 0))) {
+        std::string_view n = interner_.str(e->name);
+        if (n == "@") {
+          const Type *ta = e->children[0]
+                               ? static_cast<const Type *>(e->children[0]->type)
+                               : nullptr;
+          const Type *tb = e->children[1]
+                               ? static_cast<const Type *>(e->children[1]->type)
+                               : nullptr;
+          if (ta && tb && ta->kind == TypeKind::Bits &&
+              tb->kind == TypeKind::Bits && ta->width > 0 && tb->width > 0) {
+            t = bits_t(ta->width + tb->width);
+          }
+        }
+      }
       break;
     }
     case ExprKind::Let: {
