@@ -4487,8 +4487,15 @@ private:
         // Pattern-introduced bindings must shadow any outer mutable
         // var with the same name — otherwise `var x; match e {(x,_)=>x}`
         // reads the outer var's slot instead of the pattern's value.
-        // ScopeSnapshot restores mutables_ on arm exit.
+        // The analysis caches (const-fold, let-rhs, int-set, typevar)
+        // must also clear so a slice like `b[x+3..x]` doesn't evaluate
+        // `x` against the stale outer rhs / folded constant.
+        // dispatch_match_arms restores everything on arm exit.
         mutables_.erase(p->name.id);
+        local_let_rhs_.erase(p->name.id);
+        local_const_int_.erase(p->name.id);
+        int_var_set_.erase(p->name.id);
+        typevar_bindings_.erase(p->name.id);
         locals_[p->name.id] = scrut;
       }
       return;
@@ -4642,6 +4649,10 @@ private:
         bind_pattern_locals(p->inner, scrut, scrut_ty);
       if (p->name.valid()) {
         mutables_.erase(p->name.id);
+        local_let_rhs_.erase(p->name.id);
+        local_const_int_.erase(p->name.id);
+        int_var_set_.erase(p->name.id);
+        typevar_bindings_.erase(p->name.id);
         locals_[p->name.id] = scrut;
       }
     }
@@ -4677,15 +4688,31 @@ private:
   void dispatch_match_arms(MatchArm *arms, u32 n_arms, ValueId scrut,
                            SType scrut_ty, ValueId result_slot, SType result_ty,
                            u32 bb_join) {
+    // Snapshot every per-name cache a pattern binding can populate so
+    // each arm lowers against the scope that existed *before* any arm
+    // ran. Without the analysis-cache entries, a Var-pattern shadow
+    // like `match e { x => ... }` wouldn't fully replace an outer
+    // `local_let_rhs_[x]` / `local_const_int_[x]` on reset.
     auto saved_locals = locals_;
     auto saved_mutables = mutables_;
+    auto saved_local_let_rhs = local_let_rhs_;
+    auto saved_local_const_int = local_const_int_;
+    auto saved_int_var_set = int_var_set_;
+    auto saved_typevar_bindings = typevar_bindings_;
+    auto restore = [&]() {
+      locals_ = saved_locals;
+      mutables_ = saved_mutables;
+      local_let_rhs_ = saved_local_let_rhs;
+      local_const_int_ = saved_local_const_int;
+      int_var_set_ = saved_int_var_set;
+      typevar_bindings_ = saved_typevar_bindings;
+    };
     for (u32 i = 0; i < n_arms; i++) {
       MatchArm *a = &arms[i];
       Pattern *p = a->pat;
       if (!p)
         continue;
-      locals_ = saved_locals;
-      mutables_ = saved_mutables;
+      restore();
       u32 bb_arm = cur_->fresh_block();
       u32 bb_next = cur_->fresh_block();
       ValueId match_cond = test_pattern(p, scrut, scrut_ty);
@@ -4708,8 +4735,7 @@ private:
       emit_br(bb_join);
       emit_label(bb_next);
     }
-    locals_ = saved_locals;
-    mutables_ = saved_mutables;
+    restore();
   }
 
   ValueId lower_expr(Expr *e) {
@@ -6909,9 +6935,15 @@ private:
           }
           // Shadow any outer mutable binding with the same name so
           // that `var Y; { let Y = 99; Y }` reads 99 inside the block,
-          // not the outer slot. ScopeSnapshot restores both maps on
-          // block exit.
+          // not the outer slot. Also clear the per-name analysis
+          // caches so an outer let's folded constant / refined set /
+          // typevar binding doesn't bleed through into this inner
+          // let's uses (we repopulate below when still applicable).
+          // ScopeSnapshot restores everything on block exit.
           mutables_.erase(pat->name.id);
+          int_var_set_.erase(pat->name.id);
+          local_const_int_.erase(pat->name.id);
+          typevar_bindings_.erase(pat->name.id);
           locals_[pat->name.id] = v;
           if (!bind_set.empty())
             int_var_set_[pat->name.id] = bind_set;
