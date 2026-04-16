@@ -16,6 +16,7 @@
 #include <unordered_set>
 
 #include "ir/sir_specialize.h"
+#include "sema/builtins.h"
 #include "support/bits_lit.h"
 #include "support/const_binop.h"
 
@@ -1038,16 +1039,19 @@ private:
       // List builtins. Cons and Nil are list constructors; the SIR
       // tracks every list as an opaque pointer regardless of its
       // element type.
-      if (n == "Cons" || n == "Nil" || n == "nil")
+      switch (lookup_builtin(n)) {
+      case BuiltinOp::ListNil:
+      case BuiltinOp::ListCons:
+      case BuiltinOp::ListTail:
         return st(SKind::List);
-      if (n == "head" || n == "list_head")
+      case BuiltinOp::ListHead:
+      case BuiltinOp::ListLength:
         return st(SKind::FInt, kSailIntWidth);
-      if (n == "tail" || n == "list_tail")
-        return st(SKind::List);
-      if (n == "is_empty" || n == "list_is_empty")
+      case BuiltinOp::ListIsEmpty:
         return st(SKind::Bool);
-      if (n == "list_length" || n == "length_list")
-        return st(SKind::FInt, kSailIntWidth);
+      default:
+        break;
+      }
       // Builtin string predicates / lengths.
       if (n == "string_length")
         return st(SKind::FInt, kSailIntWidth);
@@ -4288,11 +4292,11 @@ private:
       // list(int) constructor patterns: Nil() / Cons(h, t) over an
       // SKind::List scrutinee. Routes through the runtime helpers.
       if (scrut_ty.k == SKind::List) {
-        std::string_view nm = interner_.str(p->name);
-        if ((nm == "Nil" || nm == "nil") && p->n_children == 0) {
+        BuiltinOp ctor = lookup_builtin(interner_.str(p->name));
+        if (ctor == BuiltinOp::ListNil && p->n_children == 0) {
           return emit_call("sail_list_is_empty", st(SKind::Bool), {scrut});
         }
-        if (nm == "Cons" && p->n_children == 2) {
+        if (ctor == BuiltinOp::ListCons && p->n_children == 2) {
           ValueId empty =
               emit_call("sail_list_is_empty", st(SKind::Bool), {scrut});
           ValueId notempty = emit_op(IKind::Not, st(SKind::Bool), {empty});
@@ -4486,15 +4490,15 @@ private:
       // scrutinee. Extract head/tail via the runtime helpers and
       // recursively bind into the sub-patterns. Nil() binds nothing.
       if (scrut_ty.k == SKind::List) {
-        std::string_view nm = interner_.str(p->name);
-        if (nm == "Cons" && p->n_children == 2) {
+        BuiltinOp ctor = lookup_builtin(interner_.str(p->name));
+        if (ctor == BuiltinOp::ListCons && p->n_children == 2) {
           ValueId h = emit_call("sail_list_head", st(SKind::FInt, kSailIntWidth), {scrut});
           ValueId t_ = emit_call("sail_list_tail", st(SKind::List), {scrut});
           bind_pattern_locals(p->children[0], h, st(SKind::FInt, kSailIntWidth));
           bind_pattern_locals(p->children[1], t_, st(SKind::List));
           return;
         }
-        if (nm == "Nil" || nm == "nil")
+        if (ctor == BuiltinOp::ListNil)
           return;
       }
       // Mapping pattern: bind the inner pattern var(s) to the result
@@ -4971,34 +4975,47 @@ private:
       // sees lists as opaque pointers (SKind::List). Element type
       // isn't tracked — non-int element types ride through the
       // same i64 head slot via implicit zext/trunc at use sites.
-      if ((name == "Nil" || name == "nil") && e->n_children == 0) {
-        return emit_call("sail_list_nil", st(SKind::List), {});
-      }
-      if (name == "Cons" && e->n_children == 2) {
-        ValueId h = lower_expr(e->children[0]);
-        ValueId t_ = lower_expr(e->children[1]);
-        h = coerce(h, st(SKind::FInt, kSailIntWidth));
-        return emit_call("sail_list_cons", st(SKind::List), {h, t_});
-      }
-      if ((name == "head" || name == "list_head") && e->n_children == 1) {
-        ValueId l = lower_expr(e->children[0]);
-        return emit_call("sail_list_head", st(SKind::FInt, kSailIntWidth), {l});
-      }
-      if ((name == "tail" || name == "list_tail") && e->n_children == 1) {
-        ValueId l = lower_expr(e->children[0]);
-        return emit_call("sail_list_tail", st(SKind::List), {l});
-      }
-      if ((name == "is_empty" || name == "list_is_empty") &&
-          e->n_children == 1) {
-        ValueId l = lower_expr(e->children[0]);
-        return emit_call("sail_list_is_empty", st(SKind::Bool), {l});
-      }
-      if ((name == "list_length" || name == "length_list") &&
-          e->n_children == 1) {
+      switch (lookup_builtin(name)) {
+      case BuiltinOp::ListNil:
+        if (e->n_children == 0)
+          return emit_call("sail_list_nil", st(SKind::List), {});
+        break;
+      case BuiltinOp::ListCons:
+        if (e->n_children == 2) {
+          ValueId h = lower_expr(e->children[0]);
+          ValueId t_ = lower_expr(e->children[1]);
+          h = coerce(h, st(SKind::FInt, kSailIntWidth));
+          return emit_call("sail_list_cons", st(SKind::List), {h, t_});
+        }
+        break;
+      case BuiltinOp::ListHead:
+        if (e->n_children == 1) {
+          ValueId l = lower_expr(e->children[0]);
+          return emit_call("sail_list_head", st(SKind::FInt, kSailIntWidth), {l});
+        }
+        break;
+      case BuiltinOp::ListTail:
+        if (e->n_children == 1) {
+          ValueId l = lower_expr(e->children[0]);
+          return emit_call("sail_list_tail", st(SKind::List), {l});
+        }
+        break;
+      case BuiltinOp::ListIsEmpty:
+        if (e->n_children == 1) {
+          ValueId l = lower_expr(e->children[0]);
+          return emit_call("sail_list_is_empty", st(SKind::Bool), {l});
+        }
+        break;
+      case BuiltinOp::ListLength:
         // Disambiguate from `length` of a bitvector — only route to
         // sail_list_length when the arg actually has list type.
-        ValueId l = lower_expr(e->children[0]);
-        return emit_call("sail_list_length", st(SKind::FInt, kSailIntWidth), {l});
+        if (e->n_children == 1) {
+          ValueId l = lower_expr(e->children[0]);
+          return emit_call("sail_list_length", st(SKind::FInt, kSailIntWidth), {l});
+        }
+        break;
+      default:
+        break;
       }
       // Bitvector concat: a @ b. Result width = width(a) + width(b).
       // Lower the children with the surrounding expected type
