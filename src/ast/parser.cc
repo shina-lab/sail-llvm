@@ -1470,8 +1470,10 @@ private:
     }
     // Optional `: bits(N)` underlying type.
     u32 width = 0;
+    TypeNode *underlying_tn = nullptr;
     if (consume(TokKind::Colon)) {
       TypeNode *t = parse_type();
+      underlying_tn = t;
       if (t && t->kind == TypeNodeKind::Bits) {
         width = u32(t->bits_width);
       }
@@ -1523,6 +1525,10 @@ private:
     Decl *d = make_decl(DeclKind::Bitfield);
     d->name = bf_name;
     d->bf_width = width ? width : 64;
+    // Hang on to the underlying `bits(...)` TypeNode so sema can
+    // re-fold the width through type aliases once the alias map is
+    // populated — the parser can't do that itself.
+    d->type = underlying_tn;
     d->bf_n_fields = u32(names.size());
     if (!names.empty()) {
       d->bf_field_names = arena_.copy_vec(names);

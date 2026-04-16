@@ -1557,8 +1557,20 @@ private:
           break;
       }
       type_names_.insert(d->name.id);
+      // If the parser defaulted bf_width to 64 because the underlying
+      // `bits(N)` wasn't a literal (e.g. `bits(xlen)` with
+      // `type xlen : Int = 32`), fold the stored TypeNode's width_nexp
+      // through the alias map now that sema has it populated.
+      u32 bf_width = d->bf_width;
+      if (d->type && d->type->kind == TypeNodeKind::Bits &&
+          d->type->width_nexp) {
+        i64 w = 0;
+        if (fold_nexp_via_aliases(d->type->width_nexp, out_, &w) && w > 0 &&
+            w <= 4096)
+          bf_width = u32(w);
+      }
       ElaboratedProgram::BitfieldInfo bi;
-      bi.width = d->bf_width;
+      bi.width = bf_width;
       // Validate every field's bit range against the parent width and
       // against the hi >= lo invariant. The parser doesn't catch this
       // (it just stores the literals); a typo'd `foo : 35 .. 0` on a
@@ -1581,22 +1593,22 @@ private:
                       interner_.str(fname), hi, lo);
           continue;
         }
-        if (u32(hi) >= d->bf_width) {
+        if (u32(hi) >= bf_width) {
           diag_.error(d->loc,
                       "bitfield field '{}' high bit {} is out of range "
                       "for parent width {}",
-                      interner_.str(fname), hi, d->bf_width);
+                      interner_.str(fname), hi, bf_width);
           continue;
         }
         bi.field_range[fname.id] = {hi, lo};
-        out_->bitfield_field[fname.id] = {hi, lo, d->bf_width};
+        out_->bitfield_field[fname.id] = {hi, lo, bf_width};
       }
       out_->bitfields[d->name.id] = std::move(bi);
       // Create a TypeNode for bits(width) and register it as the
       // type alias for the bitfield's name.
       TypeNode *tn = arena_.make<TypeNode>();
       tn->kind = TypeNodeKind::Bits;
-      tn->bits_width = i64(d->bf_width);
+      tn->bits_width = i64(bf_width);
       out_->type_aliases[d->name.id] = tn;
       // Mk_<name>: register the mangled-name id so the SIR builder
       // can identify the constructor at the call site.
@@ -1605,7 +1617,7 @@ private:
       out_->bitfield_mk[mk_sym.id] = d->name.id;
       // Also expose Mk_<name> as a global "function" so name lookups
       // resolve. The type is bits(N) -> bits(N).
-      Type *bt = bits_t(i64(d->bf_width));
+      Type *bt = bits_t(i64(bf_width));
       out_->globals[mk_sym.id] = make_fn(arena_, {bt}, bt);
       break;
     }
