@@ -7056,6 +7056,15 @@ private:
         if (vt.k == SKind::FBits)
           return emit_bits_slice(v, vt, u32(bf->lo), u32(bf->hi - bf->lo + 1));
       }
+      // Bitfields expose the underlying bitvector as `.bits` — at SIR
+      // level the bitfield value already IS the bitvector, so this is
+      // an identity.
+      if (interner_.str(e->name) == "bits") {
+        ValueId v = lower_expr(e->value);
+        SType vt = value_ty_for(v);
+        if (vt.k == SKind::FBits)
+          return v;
+      }
       // e.f — look up f in the struct registry by the value's struct id.
       ValueId v = lower_expr(e->value);
       SType vt = value_ty_for(v);
