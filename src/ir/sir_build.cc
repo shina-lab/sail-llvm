@@ -2554,8 +2554,16 @@ private:
       EmitCase &&emit_case, TeardownCase &&teardown_case) {
     std::sort(vals.begin(), vals.end(), std::greater<i64>());
     vals.erase(std::unique(vals.begin(), vals.end()), vals.end());
-    if (vals.size() <= 1)
+    if (vals.empty())
       return {};
+    if (vals.size() == 1) {
+      CaseSplitResult out;
+      setup_case(vals[0]);
+      out.value = emit_case(vals[0]);
+      teardown_case(vals[0]);
+      out.emitted = true;
+      return out;
+    }
 
     u32 bb_join = cur_->fresh_block();
     ValueId slot = kInvalidValue;
@@ -2604,8 +2612,14 @@ private:
   template <typename EmitCase>
   CaseSplitResult lower_finite_int_case_split(const FiniteWidthInfo &info,
                                               EmitCase &&emit_case) {
-    if (!has_finite_width_info(info) || info.vals.size() <= 1)
+    if (!has_finite_width_info(info))
       return {};
+    if (info.vals.size() == 1) {
+      CaseSplitResult out;
+      out.value = emit_case(info.vals[0]);
+      out.emitted = true;
+      return out;
+    }
     ValueId xv = lower_expr(info.witness_e);
     xv = coerce(xv, st(SKind::FInt, kSailIntWidth));
     return lower_finite_int_case_split_value(
@@ -5793,7 +5807,9 @@ private:
             if (!arg)
               continue;
             std::vector<i64> vals;
-            if (!expr_finite_int_values(arg, &vals) || vals.size() <= 1)
+            if (!expr_finite_int_values(arg, &vals) || vals.empty())
+              continue;
+            if (vals.size() == 1 && arg->kind == ExprKind::IntLit)
               continue;
             Expr **mut_children = const_cast<Expr **>(e->children);
             Expr *saved = mut_children[i];
