@@ -4267,13 +4267,27 @@ private:
               field_tys.push_back(lower_type_into(out_, t));
           }
         }
-        for (u32 i = 0, n = std::min<u32>(p->n_children, exn_arg_ids_.size());
+        // Flatten Tuple sub-patterns: `Err2((a, b))` has 1 child
+        // (the Tuple pattern), but the corresponding __exn_arg stores
+        // are flat — one per tuple element. Expand the Tuple children.
+        std::vector<Pattern *> flat_pats;
+        for (u32 i = 0; i < p->n_children; i++) {
+          Pattern *c = p->children[i];
+          if (c && c->kind == PatKind::Tuple) {
+            for (u32 j = 0; j < c->n_children; j++)
+              flat_pats.push_back(c->children[j]);
+          } else {
+            flat_pats.push_back(c);
+          }
+        }
+        for (u32 i = 0,
+                 n = std::min<u32>(u32(flat_pats.size()), u32(exn_arg_ids_.size()));
              i < n; i++) {
           ValueId v = emit_reg_load(exn_arg_ids_[i], st(SKind::FInt, 64));
           SType fty = (i < field_tys.size()) ? field_tys[i]
                                              : st(SKind::FInt, 64);
           v = coerce(v, fty);
-          bind_pattern_locals(p->children[i], v, fty);
+          bind_pattern_locals(flat_pats[i], v, fty);
         }
         return;
       }
@@ -7365,10 +7379,24 @@ private:
       ValueId payload;
       if (e->value && e->value->kind == ExprKind::Call) {
         if (auto *uvr = union_variant_for(e->value->name.id)) {
+          // Flatten tuple-typed payload children into individual exn_arg
+          // registers. `throw Err2((a, b))` has 1 Call child (a Tuple
+          // expr); expand it to 2 exn_arg stores so the catch pattern
+          // can bind each element independently.
+          std::vector<Expr *> flat_args;
+          for (u32 i = 0; i < e->value->n_children; i++) {
+            Expr *c = e->value->children[i];
+            if (c && c->kind == ExprKind::Tuple) {
+              for (u32 j = 0; j < c->n_children; j++)
+                flat_args.push_back(c->children[j]);
+            } else {
+              flat_args.push_back(c);
+            }
+          }
           for (u32 i = 0,
-                   n = std::min<u32>(e->value->n_children, exn_arg_ids_.size());
+                   n = std::min<u32>(u32(flat_args.size()), u32(exn_arg_ids_.size()));
                i < n; i++) {
-            ValueId av = lower_expr(e->value->children[i]);
+            ValueId av = lower_expr(flat_args[i]);
             av = coerce(av, st(SKind::FInt, 64));
             emit_reg_store(exn_arg_ids_[i], st(SKind::FInt, 64), av);
           }
