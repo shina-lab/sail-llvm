@@ -675,45 +675,46 @@ private:
   void bind_pattern_for_inference(Pattern *pat, SType scrut_ty) {
     if (!pat)
       return;
-    if (pat->kind == PatKind::Var && pat->name.valid()) {
-      // Prefer sema's elaborated Pattern.type over the scrutinee-
-      // derived guess when sema has a concrete answer. Falls back to
-      // scrut_ty (pre-Phase-4B behaviour) when sema left the pattern
-      // at Unknown/null, keeping the permissive resolver's corner
-      // cases working until every pattern kind is migrated.
-      const Type *annot = static_cast<const Type *>(pat->type);
-      if (annot && annot->kind != TypeKind::Unknown &&
-          annot->kind != TypeKind::Error) {
-        infer_local_binds_[pat->name.id] = lower_type_into(out_, annot);
-      } else {
-        infer_local_binds_[pat->name.id] = scrut_ty;
-      }
-      return;
-    }
-    if (pat->kind == PatKind::Tuple && scrut_ty.k == SKind::Tuple) {
-      for (u32 i = 0, n = std::min(pat->n_children, scrut_ty.n_elems); i < n;
-           i++)
-        bind_pattern_for_inference(pat->children[i], scrut_ty.elems[i]);
-      return;
-    }
-    if (pat->kind == PatKind::Constructor) {
-      auto *uvr = union_variant_for(pat->name.id);
-      if (!uvr)
-        return;
-      const std::vector<SType> *payload =
-          union_variant_payload(uvr->union_id, uvr->tag);
-      if (!payload)
-        return;
-      for (u32 i = 0, n = std::min<u32>(pat->n_children, payload->size());
-           i < n; i++)
-        bind_pattern_for_inference(pat->children[i], (*payload)[i]);
-      return;
-    }
-    if (pat->kind == PatKind::As) {
+    // Sema annotates Pattern.type; prefer it over scrut-ty-derived
+    // guesses. scrut_ty is only used as a fallback when sema left the
+    // pattern un-annotated (Unknown/null), and for Tuple recursion
+    // when the scrutinee shape itself has to drive child lookup.
+    const Type *annot = static_cast<const Type *>(pat->type);
+    SType my_ty = (annot && annot->kind != TypeKind::Unknown &&
+                   annot->kind != TypeKind::Error)
+                      ? lower_type_into(out_, annot)
+                      : scrut_ty;
+    switch (pat->kind) {
+    case PatKind::Var:
       if (pat->name.valid())
-        infer_local_binds_[pat->name.id] = scrut_ty;
-      bind_pattern_for_inference(pat->inner, scrut_ty);
-      return;
+        infer_local_binds_[pat->name.id] = my_ty;
+      break;
+    case PatKind::As:
+      if (pat->name.valid())
+        infer_local_binds_[pat->name.id] = my_ty;
+      bind_pattern_for_inference(pat->inner, my_ty);
+      break;
+    case PatKind::Tuple:
+      // Recurse through the scrutinee's element shape — sema's
+      // annotation on the outer Tuple pattern is the Tuple type
+      // itself, not per-element, so scrut_ty carries the element
+      // types down. Each child's own pat->type takes precedence in
+      // the recursive call.
+      if (my_ty.k == SKind::Tuple) {
+        for (u32 i = 0, n = std::min(pat->n_children, my_ty.n_elems); i < n;
+             i++)
+          bind_pattern_for_inference(pat->children[i], my_ty.elems[i]);
+      }
+      break;
+    case PatKind::Constructor:
+      // Children carry their own pat->type (set by sema's bind_pattern
+      // from the variant payload). Fallback scrut is Unit — any child
+      // without a sema annotation can't be typed at this layer.
+      for (u32 i = 0; i < pat->n_children; i++)
+        bind_pattern_for_inference(pat->children[i], st(SKind::Unit));
+      break;
+    default:
+      break;
     }
   }
 

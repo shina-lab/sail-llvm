@@ -1711,8 +1711,46 @@ private:
           }
         }
       }
-      for (u32 i = 0; i < p->n_children; i++)
-        bind_pattern(p->children[i], unknown());
+      // Bind children with the variant's payload types when available.
+      // Previously we defaulted to Unknown here, forcing sir_build's
+      // pattern-inference helper to re-derive child types from the
+      // scrutinee's SIR shape. With typed children here, downstream
+      // reads of Pattern.type Just Work. Keeps Unknown as fallback when
+      // the constructor doesn't resolve to a known union variant.
+      {
+        const std::vector<Type *> *payload = nullptr;
+        if (p->name.valid()) {
+          auto rit = out_->union_variant_ref.find(p->name.id);
+          if (rit != out_->union_variant_ref.end()) {
+            auto uit = out_->unions.find(rit->second.union_id);
+            if (uit != out_->unions.end() &&
+                size_t(rit->second.tag) < uit->second.variants.size()) {
+              payload = &uit->second.variants[size_t(rit->second.tag)].payload_types;
+            }
+          }
+        }
+        // Match the two surface forms: `C(a, b, c)` where n_children
+        // equals arity (bind each child to its payload slot), and
+        // `C((a, b, c))` where n_children == 1 is a wrapping Tuple
+        // pattern (bind the tuple to a synthesized tuple-of-payloads
+        // so its sub-patterns flow through the Tuple case).
+        if (payload && payload->size() == p->n_children) {
+          for (u32 i = 0; i < p->n_children; i++)
+            bind_pattern(p->children[i], (*payload)[i]);
+        } else if (payload && p->n_children == 1 && p->children[0] &&
+                   p->children[0]->kind == PatKind::Tuple &&
+                   p->children[0]->n_children == payload->size()) {
+          // Synthesise a Tuple Type over the payload so the nested
+          // Tuple pattern's children see concrete types.
+          Type *tup = make_simple(arena_, TypeKind::Tuple);
+          tup->n_children = u32(payload->size());
+          tup->children = arena_.copy_vec(*payload);
+          bind_pattern(p->children[0], tup);
+        } else {
+          for (u32 i = 0; i < p->n_children; i++)
+            bind_pattern(p->children[i], unknown());
+        }
+      }
       break;
     }
     case PatKind::BitsConcat:
