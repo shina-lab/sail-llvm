@@ -568,6 +568,20 @@ private:
     }
   };
 
+  // RAII helper that temporarily suppresses the entire expected-type
+  // stack — used by subexpressions whose type is independent of the
+  // outer context (concat children, width-arg to zero_extend/sign_extend)
+  // so a surrounding expectation doesn't widen nested BitsLits.
+  struct SuppressExpectedTy {
+    Builder *b;
+    std::vector<SType> saved;
+    SuppressExpectedTy(Builder *b_)
+        : b(b_), saved(std::move(b_->expected_ty_stack_)) {
+      b_->expected_ty_stack_.clear();
+    }
+    ~SuppressExpectedTy() { b->expected_ty_stack_ = std::move(saved); }
+  };
+
   // The original (user-declared) return type of the function being
   // lowered. While inside a may-throw function this is the unwrapped
   // T, not the wrapped {T, exn_tag} tuple — used by `throw`
@@ -5034,11 +5048,12 @@ private:
       // where `selector[15..3] @ 0b000` always returned 0
       // regardless of the selector.
       if (name == "@" && e->n_children == 2) {
-        auto saved_expected = std::move(expected_ty_stack_);
-        expected_ty_stack_.clear();
-        ValueId a = lower_expr(e->children[0]);
-        ValueId b = lower_expr(e->children[1]);
-        expected_ty_stack_ = std::move(saved_expected);
+        ValueId a, b;
+        {
+          SuppressExpectedTy _suppress(this);
+          a = lower_expr(e->children[0]);
+          b = lower_expr(e->children[1]);
+        }
         SType ta = value_ty_for(a);
         SType tb = value_ty_for(b);
         u32 wa = ta.k == SKind::FBits ? ta.width : 64;
@@ -5669,10 +5684,11 @@ private:
           if (exp.k == SKind::FBits && exp.width > 0)
             outer_expected_w = exp.width;
         }
-        auto saved_expected = std::move(expected_ty_stack_);
-        expected_ty_stack_.clear();
-        ValueId v = lower_expr(val_child);
-        expected_ty_stack_ = std::move(saved_expected);
+        ValueId v;
+        {
+          SuppressExpectedTy _suppress(this);
+          v = lower_expr(val_child);
+        }
         SType src_ty = sema_ty(val_child);
         bool preserve_literal_width =
             val_child && val_child->kind == ExprKind::BitsLit;
@@ -7823,21 +7839,21 @@ private:
             u32 bb_join = cur_->fresh_block();
             emit_cond_br(cond, bb_then, bb_else);
 
-            auto saved_locals = locals_;
+            ScopeSnapshot branch_scope(this);
             emit_label(bb_then);
             ValueId then_v = with_branch_lo_rhs(
                 then_lo, [&] { return lower_branch_slice(then_hi, then_lo, result_ty); });
             emit_store(slot, coerce(then_v, result_ty), result_ty);
             emit_br(bb_join);
 
-            locals_ = saved_locals;
+            branch_scope.reset();
             emit_label(bb_else);
             ValueId else_v = with_branch_lo_rhs(
                 else_lo, [&] { return lower_branch_slice(else_hi, else_lo, result_ty); });
             emit_store(slot, coerce(else_v, result_ty), result_ty);
             emit_br(bb_join);
 
-            locals_ = saved_locals;
+            branch_scope.reset();
             emit_label(bb_join);
             return emit_load(slot, result_ty);
           }
