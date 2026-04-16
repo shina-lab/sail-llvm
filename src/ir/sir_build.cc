@@ -306,44 +306,12 @@ public:
     for (FunDef *fd : prog_.functions) {
       if (!cache_->signature_is_concrete(fd))
         continue;
-      // When the global return type is Unknown (e.g. an implicit-clause
-      // function with no return annotation and no val spec), the cache
-      // would otherwise default the spec's ret to Unit. Pre-infer the
-      // return type from the body so the spec is cached with the right
-      // type before any call site looks it up.
-      SType ret_override = st(SKind::Unit);
-      auto git = prog_.globals.find(fd->name.id);
-      const Type *fnt = (git != prog_.globals.end()) ? git->second : nullptr;
-      // Pre-infer when the global return type is Unknown OR when
-      // it's a Tuple whose elements are Unknown — sema's body
-      // inference for `function f(...) = (rd, imm)` (where rd / imm
-      // are constructor-pattern bindings) propagates a `Tuple{?, ?}`
-      // back into the global, which lowers to {Unit, Unit} and
-      // pins the spec at the wrong shape unless we re-infer here
-      // with the constructor-pattern binding walker.
-      auto needs_reinfer = [](const Type *r) {
-        if (!r)
-          return true;
-        if (r->kind == TypeKind::Unknown)
-          return true;
-        if (r->kind == TypeKind::Tuple) {
-          for (u32 i = 0; i < r->n_children; i++)
-            if (!r->children[i] || r->children[i]->kind == TypeKind::Unknown)
-              return true;
-        }
-        if (r->kind == TypeKind::Bits && r->width == 0)
-          return true;
-        return false;
-      };
-      if (fnt && fnt->kind == TypeKind::Fn && needs_reinfer(fnt->result) &&
-          !fd->return_ty && fd->body) {
-        std::vector<SType> param_tys;
-        param_tys.reserve(fnt->n_children);
-        for (u32 i = 0; i < fnt->n_children; i++)
-          param_tys.push_back(lower_type_into(out_, fnt->children[i]));
-        ret_override = infer_body_return_type(fd->body, param_tys, fd);
-      }
-      cache_->enqueue_from_signature(fd, ret_override);
+      // Sema's check_fundef writes the body's inferred type back into
+      // fn->result for polymorphic-width returns (Bits(0), Tuples with
+      // Unknown/width-0 elements), so the spec cache sees a concrete
+      // return directly from the declared signature — no re-inference
+      // needed here.
+      cache_->enqueue_from_signature(fd);
     }
     cache_->drain([this](FunDef *fd, const std::vector<SType> &params,
                          SType ret, const std::string &mangled,

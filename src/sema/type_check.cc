@@ -1785,15 +1785,33 @@ private:
     if (fd->is_clause && fd->param_pat)
       bind_pattern(fd->param_pat, unknown());
     Type *body_t = check_expr(fd->body);
-    // If the function's declared return is Unknown but the body
-    // inferred something concrete, propagate the body type back into
-    // the function's globals entry. The SIR builder's spec-time return
-    // type lookup hits this via `decl_rt` and avoids re-walking the
-    // body itself. Don't overwrite an existing concrete declared
-    // return type — a real annotation always wins over body inference.
+    // If the function's declared return is Unknown OR polymorphic-width
+    // (Bits with width 0, or a Tuple with any Unknown/width-0 element)
+    // but the body inferred something more informative, propagate the
+    // body type back into the function's globals entry. The SIR
+    // builder's spec-time return type lookup hits this via `decl_rt`
+    // and avoids re-walking the body itself. Don't overwrite an
+    // existing fully-concrete declared return type — a real annotation
+    // always wins over body inference.
+    auto result_defers_to_body = [](const Type *r) {
+      if (!r || r->kind == TypeKind::Unknown || r->kind == TypeKind::Error)
+        return true;
+      if (r->kind == TypeKind::Bits && r->width == 0)
+        return true;
+      if (r->kind == TypeKind::Tuple) {
+        for (u32 i = 0; i < r->n_children; i++) {
+          const Type *c = r->children[i];
+          if (!c || c->kind == TypeKind::Unknown || c->kind == TypeKind::Error)
+            return true;
+          if (c->kind == TypeKind::Bits && c->width == 0)
+            return true;
+        }
+      }
+      return false;
+    };
     if (fn && fn->kind == TypeKind::Fn && body_t &&
-        is_concrete(body_t) &&
-        (!fn->result || !is_concrete(fn->result)) &&
+        is_concrete(body_t) && !result_defers_to_body(body_t) &&
+        result_defers_to_body(fn->result) &&
         !fd->return_ty) {
       fn->result = body_t;
     }
