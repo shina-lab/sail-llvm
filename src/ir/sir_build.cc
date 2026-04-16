@@ -1570,13 +1570,6 @@ private:
         *out = cit->second;
         return true;
       }
-      // Local immutable lets whose rhs folded to a compile-time int.
-      // Populated by the Let lowering when the rhs is foldable.
-      auto lit = local_const_int_.find(e->name.id);
-      if (lit != local_const_int_.end()) {
-        *out = lit->second;
-        return true;
-      }
       auto rhs_it = local_let_rhs_.find(e->name.id);
       if (rhs_it != local_let_rhs_.end())
         return eval_const_int_expr(rhs_it->second, out);
