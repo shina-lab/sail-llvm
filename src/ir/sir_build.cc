@@ -2247,6 +2247,123 @@ private:
     return refine_with_expected(sema_ty(lhs));
   }
 
+  Expr *low_slice_width_expr(Expr *hi, Expr *lo) {
+    if (!hi || !lo)
+      return nullptr;
+    if (lo->kind != ExprKind::IntLit || lo->int_val != 0)
+      return nullptr;
+    if (hi->kind != ExprKind::Call || hi->n_children != 2)
+      return nullptr;
+    if (interner_.str(hi->name) != "-")
+      return nullptr;
+    if (!hi->children[1] || hi->children[1]->kind != ExprKind::IntLit ||
+        hi->children[1]->int_val != 1)
+      return nullptr;
+    return hi->children[0];
+  }
+
+  bool expr_finite_int_values(Expr *e, std::vector<i64> *out) {
+    e = chase_local_let_rhs(e);
+    if (!e)
+      return false;
+    if (e->kind == ExprKind::Cast && e->value)
+      return expr_finite_int_values(e->value, out);
+    if (e->kind == ExprKind::IntLit) {
+      *out = {i64(e->int_val)};
+      return true;
+    }
+    if (e->kind == ExprKind::Var) {
+      auto it = int_var_set_.find(e->name.id);
+      if (it != int_var_set_.end() && !it->second.empty()) {
+        *out = it->second;
+        return true;
+      }
+      auto rhs_it = local_let_rhs_.find(e->name.id);
+      if (rhs_it != local_let_rhs_.end() && rhs_it->second)
+        return expr_finite_int_values(rhs_it->second, out);
+      return false;
+    }
+    if (e->kind == ExprKind::If && e->then_e && e->else_e) {
+      std::vector<i64> lhs, rhs;
+      if (!expr_finite_int_values(e->then_e, &lhs) ||
+          !expr_finite_int_values(e->else_e, &rhs))
+        return false;
+      lhs.insert(lhs.end(), rhs.begin(), rhs.end());
+      std::sort(lhs.begin(), lhs.end());
+      lhs.erase(std::unique(lhs.begin(), lhs.end()), lhs.end());
+      *out = std::move(lhs);
+      return true;
+    }
+    if (e->kind == ExprKind::Call) {
+      const TypeNode *sig = fn_sig_node(e->name.id);
+      const TypeNode *rt =
+          (sig && sig->kind == TypeNodeKind::Fn) ? sig->result : nullptr;
+      if (rt && rt->kind == TypeNodeKind::Named) {
+        auto ait = prog_.type_aliases.find(rt->name.id);
+        if (ait != prog_.type_aliases.end())
+          rt = ait->second;
+      }
+      if (rt && rt->kind == TypeNodeKind::Set && rt->set_vals && rt->n_set) {
+        out->assign(rt->set_vals, rt->set_vals + rt->n_set);
+        return true;
+      }
+      if (e->n_children == 2 && e->children[1] &&
+          e->children[1]->kind == ExprKind::IntLit) {
+        std::vector<i64> lhs;
+        if (expr_finite_int_values(e->children[0], &lhs) && !lhs.empty()) {
+          std::vector<i64> vals;
+          vals.reserve(lhs.size());
+          i64 rhs = i64(e->children[1]->int_val);
+          for (i64 v : lhs) {
+            i64 out_v = 0;
+            if (!apply_const_binop(interner_.str(e->name), v, rhs, &out_v))
+              return false;
+            vals.push_back(out_v);
+          }
+          std::sort(vals.begin(), vals.end());
+          vals.erase(std::unique(vals.begin(), vals.end()), vals.end());
+          *out = std::move(vals);
+          return true;
+        }
+      }
+      if (FunDef *fd = user_function(e->name.id);
+          fd && fd->n_params == 0 && fd->body) {
+        return expr_finite_int_values(fd->body, out);
+      }
+    }
+    i64 v = 0;
+    if (eval_const_int_expr(e, &v)) {
+      *out = {v};
+      return true;
+    }
+    return false;
+  }
+
+  // Recover the runtime width witness of an expression whose logical
+  // source type is bits(w), where w is a finite set of integer values.
+  // This keeps the width dependency available for setter-call lowering
+  // without teaching every downstream slice path about the syntax.
+  Expr *expr_bits_width_witness(Expr *e) {
+    e = chase_local_let_rhs(e);
+    if (!e)
+      return nullptr;
+    if (e->kind == ExprKind::Cast && e->value)
+      return expr_bits_width_witness(e->value);
+    if (e->kind == ExprKind::Index && e->idx_lo && e->idx_hi) {
+      if (Expr *w = low_slice_width_expr(e->idx_lo, e->idx_hi)) {
+        std::vector<i64> vals;
+        if (expr_finite_int_values(w, &vals) && !vals.empty())
+          return chase_local_let_rhs(w);
+      }
+    }
+    if (e->kind == ExprKind::Var) {
+      auto it = local_let_rhs_.find(e->name.id);
+      if (it != local_let_rhs_.end() && it->second)
+        return expr_bits_width_witness(it->second);
+    }
+    return nullptr;
+  }
+
   // Check whether `actual` (the type produced by a branch arm) has
   // more concrete element kinds or widths than `expected` (the sema-
   // inferred result tuple). Returns true when `expected` should be
@@ -5175,6 +5292,68 @@ private:
         // that depends on a polymorphic numeric variable, so calls
         // to plain (T -> U) functions don't get duplicated for free.
         if (callee_has_poly_param(callee_fd->name.id)) {
+          // Generic finite-int case split. If an argument is known to
+          // range over a small finite set, branch on its runtime value
+          // and recursively lower the call with that child replaced by
+          // the corresponding literal. This keeps width-polymorphic
+          // calls specialized at the call site even when sema erased
+          // the source-level set type to plain `int`.
+          for (u32 i = 0; i < e->n_children; i++) {
+            Expr *arg = e->children[i];
+            if (!arg)
+              continue;
+            if (arg->kind == ExprKind::If)
+              continue;
+            std::vector<i64> vals;
+            if (!expr_finite_int_values(arg, &vals) || vals.size() <= 1)
+              continue;
+            ValueId xv = lower_expr(arg);
+            xv = coerce(xv, st(SKind::FInt, kSailIntWidth));
+
+            Expr **mut_children = const_cast<Expr **>(e->children);
+            Expr *saved = mut_children[i];
+            std::vector<Expr> synth_lits(vals.size());
+            for (size_t k = 0; k < vals.size(); k++) {
+              synth_lits[k].kind = ExprKind::IntLit;
+              synth_lits[k].int_val = vals[k];
+            }
+
+            u32 bb_join = cur_->fresh_block();
+            ValueId slot = kInvalidValue;
+            SType result_ty = st(SKind::Unit);
+            for (size_t k = 0; k < vals.size(); k++) {
+              bool last = (k + 1 == vals.size());
+              u32 bb_match = cur_->fresh_block();
+              u32 bb_next = last ? bb_match : cur_->fresh_block();
+              if (!last) {
+                ValueId vlit = emit_const_int(vals[k], 64);
+                ValueId cmp = emit_bool_op(IKind::ICmpEq, xv, vlit);
+                emit_cond_br(cmp, bb_match, bb_next);
+              } else {
+                emit_br(bb_match);
+              }
+              emit_label(bb_match);
+              mut_children[i] = &synth_lits[k];
+              ValueId vk = lower_expr(e);
+              mut_children[i] = saved;
+              if (k == 0) {
+                result_ty = value_ty_for(vk);
+                if (result_ty.k != SKind::Unit)
+                  slot = emit_alloca(result_ty);
+              }
+              if (slot != kInvalidValue) {
+                vk = coerce(vk, result_ty);
+                emit_store(slot, vk, result_ty);
+              }
+              emit_br(bb_join);
+              if (!last)
+                emit_label(bb_next);
+            }
+            emit_label(bb_join);
+            if (slot != kInvalidValue)
+              return emit_load(slot, result_ty);
+            return kInvalidValue;
+          }
           for (u32 i = 0; i < e->n_children; i++) {
             Expr *arg = e->children[i];
             if (arg && arg->kind == ExprKind::If && arg->then_e &&
@@ -6441,6 +6620,28 @@ private:
     case ExprKind::Assign: {
       // LHS is e->body (set by parser); RHS is e->value.
       Expr *lhs = e->body;
+      if (lhs && lhs->kind == ExprKind::Call) {
+        if (Expr *width_e = expr_bits_width_witness(e->value)) {
+          u32 setter_root_id = lhs->name.id;
+          if (auto it = prog_.overload_set_of_alt.find(setter_root_id);
+              it != prog_.overload_set_of_alt.end()) {
+            setter_root_id = it->second;
+          }
+          u32 old_n = lhs->n_children;
+          Expr **new_args = new Expr *[old_n + 2];
+          new_args[0] = width_e;
+          for (u32 i = 0; i < old_n; i++)
+            new_args[i + 1] = lhs->children[i];
+          new_args[old_n + 1] = e->value;
+          Expr *call = new Expr();
+          call->kind = ExprKind::Call;
+          call->name = Symbol{setter_root_id};
+          call->n_children = old_n + 2;
+          call->children = new_args;
+          call->range = e->range;
+          return lower_expr(call);
+        }
+      }
       SType lhs_expected = assign_rhs_expected(lhs);
       ExpectedTyGuard _e(this, lhs_expected);
       ValueId rhs = lower_expr(e->value);
@@ -6758,22 +6959,16 @@ private:
         Symbol callee_name{resolve_overload(setter_root_id, lhs_arg_tys,
                                             /*extra_arity=*/1,
                                             /*require_unit_return=*/true)};
-        // Synthesize a new Expr* for the setter call. The Expr
-        // nodes leak (parser arena would be cleaner, but the SIR
-        // builder doesn't own one) — fine, lowering is one-shot.
-        static thread_local u64 setter_seq = 0;
-        Symbol rhs_sym =
-            interner_.intern(std::format("$setter_rhs_{}", ++setter_seq));
-        locals_[rhs_sym.id] = rhs;
+        // Synthesize a new Expr* for the setter call and keep the
+        // original RHS expression attached. This lets the call site
+        // continue to infer width-polymorphic arguments from context
+        // instead of freezing them into a temporary with a widened
+        // physical SIR type.
         u32 old_n = lhs->n_children;
         Expr **new_args = new Expr *[old_n + 1];
         for (u32 i = 0; i < old_n; i++)
           new_args[i] = lhs->children[i];
-        Expr *rhs_var = new Expr();
-        rhs_var->kind = ExprKind::Var;
-        rhs_var->name = rhs_sym;
-        rhs_var->range = lhs->range;
-        new_args[old_n] = rhs_var;
+        new_args[old_n] = e->value;
         Expr *call = new Expr();
         call->kind = ExprKind::Call;
         call->name = callee_name;
