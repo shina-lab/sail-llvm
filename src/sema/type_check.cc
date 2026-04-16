@@ -404,6 +404,51 @@ public:
         return false;
       return eval_const_expr(cond ? e->then_e : e->else_e, out_val);
     }
+    if (e->kind == ExprKind::Block) {
+      // `{ let x = a; expr }`-style constant block: fold each Let to
+      // a local const binding and evaluate the trailing expression
+      // under those bindings. Non-Let statements are skipped (they
+      // can't affect a pure const computation). Bindings revert on
+      // exit so an outer let_const_value isn't clobbered.
+      std::unordered_map<u32, i64> saved;
+      std::vector<u32> added;
+      bool ok = true;
+      for (u32 i = 0; i < e->n_children; i++) {
+        Expr *stmt = e->children[i];
+        if (!stmt) continue;
+        if (stmt->kind == ExprKind::Let && stmt->pat &&
+            stmt->pat->kind == PatKind::Var && stmt->pat->name.valid() &&
+            stmt->value) {
+          i64 v;
+          if (!eval_const_expr(stmt->value, &v)) { ok = false; break; }
+          u32 id = stmt->pat->name.id;
+          auto it = out_->let_const_value.find(id);
+          if (it != out_->let_const_value.end())
+            saved[id] = it->second;
+          added.push_back(id);
+          out_->let_const_value[id] = v;
+          continue;
+        }
+        // Trailing expression: evaluate and stop.
+        if (i + 1 == e->n_children) {
+          ok = eval_const_expr(stmt, out_val);
+          break;
+        }
+        // Intervening non-Let statement: can't constant-fold a block
+        // that has meaningful side effects. Bail.
+        ok = false;
+        break;
+      }
+      // Restore let_const_value to pre-block state so the block's
+      // local lets don't leak to callers.
+      for (u32 id : added) {
+        if (auto sit = saved.find(id); sit != saved.end())
+          out_->let_const_value[id] = sit->second;
+        else
+          out_->let_const_value.erase(id);
+      }
+      return ok;
+    }
     if (e->kind == ExprKind::Call) {
       std::string_view n = interner_.str(e->name);
       // sizeof(type_name) — look up the type alias const value.
