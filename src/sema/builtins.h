@@ -34,6 +34,19 @@ enum class BuiltinOp : u8 {
   ListTail,    // "tail", "list_tail"
   ListIsEmpty, // "is_empty", "list_is_empty"
   ListLength,  // "list_length", "length_list"
+
+  // String formatting and accessors. All produce or consume sail_string
+  // runtime values; most are thin wrappers over the sail_* C helpers.
+  StringOfBits,     // "string_of_bits", "BitStr", "bits_str"
+  StringOfInt,      // "string_of_int"
+  StringOfBool,    // "string_of_bool"
+  StringDecStr,    // "dec_str"
+  StringHexStr,    // "hex_str"
+  StringConcat,    // "concat_str", "string_append"
+  StringLength,    // "string_length"
+  StringStartswith, // "string_startswith"
+  StringDrop,      // "string_drop"
+  StringTake,      // "string_take"
 };
 
 // Map a Sail source name to the BuiltinOp it denotes. Returns

@@ -33,6 +33,21 @@ constexpr Row kBuiltins[] = {
     {"list_is_empty", BuiltinOp::ListIsEmpty},
     {"list_length", BuiltinOp::ListLength},
     {"length_list", BuiltinOp::ListLength},
+
+    // Strings
+    {"string_of_bits", BuiltinOp::StringOfBits},
+    {"BitStr", BuiltinOp::StringOfBits},
+    {"bits_str", BuiltinOp::StringOfBits},
+    {"string_of_int", BuiltinOp::StringOfInt},
+    {"string_of_bool", BuiltinOp::StringOfBool},
+    {"dec_str", BuiltinOp::StringDecStr},
+    {"hex_str", BuiltinOp::StringHexStr},
+    {"concat_str", BuiltinOp::StringConcat},
+    {"string_append", BuiltinOp::StringConcat},
+    {"string_length", BuiltinOp::StringLength},
+    {"string_startswith", BuiltinOp::StringStartswith},
+    {"string_drop", BuiltinOp::StringDrop},
+    {"string_take", BuiltinOp::StringTake},
 };
 
 // Built once on first call; lookup is O(1). Using a function-local

@@ -987,10 +987,23 @@ private:
       // overloads or runtime extern wrappers, so fn_global() comes
       // back nullptr and the walker can't recover the type from
       // anywhere else.
-      if (n == "dec_str" || n == "hex_str" || n == "string_of_int" ||
-          n == "string_of_bits" || n == "string_of_bool" || n == "BitStr" ||
-          n == "bits_str")
+      switch (lookup_builtin(n)) {
+      case BuiltinOp::StringOfBits:
+      case BuiltinOp::StringOfInt:
+      case BuiltinOp::StringOfBool:
+      case BuiltinOp::StringDecStr:
+      case BuiltinOp::StringHexStr:
+      case BuiltinOp::StringConcat:
+      case BuiltinOp::StringDrop:
+      case BuiltinOp::StringTake:
         return st(SKind::Str);
+      case BuiltinOp::StringLength:
+        return st(SKind::FInt, kSailIntWidth);
+      case BuiltinOp::StringStartswith:
+        return st(SKind::Bool);
+      default:
+        break;
+      }
       // zero_extend / sign_extend: the source-level wrappers take
       // `(width, value)`, while the underlying Sail builtins use
       // `(value, width)`. Inference returns FBits with the explicit
@@ -1052,11 +1065,6 @@ private:
       default:
         break;
       }
-      // Builtin string predicates / lengths.
-      if (n == "string_length")
-        return st(SKind::FInt, kSailIntWidth);
-      if (n == "string_startswith")
-        return st(SKind::Bool);
       // Bitvector concat `@`: result is FBits whose width is the sum
       // of the operand widths. Lets a clause body shaped `hi @ lo`
       // (where hi and lo are constructor-pattern bindings) report a
@@ -6557,28 +6565,43 @@ private:
         // sail_print_bits(zext_to_i64(val), width)
         auto [zarg, wval] = lower_bits_arg_zext_i128(e->children[0]);
         return emit_call("sail_print_bits", st(SKind::Unit), {zarg, wval});
-      } else if ((name == "string_of_bits" || name == "BitStr" ||
-                  name == "bits_str") &&
-                 e->n_children == 1) {
-        auto [zarg, wval] = lower_bits_arg_zext_i128(e->children[0]);
-        return emit_call("sail_string_of_bits", st(SKind::Str), {zarg, wval});
-      } else if (name == "dec_str" && e->n_children == 1) {
-        ValueId arg = lower_expr(e->children[0]);
-        arg = coerce(arg, st(SKind::FInt, kSailIntWidth));
-        return emit_call("sail_dec_str", st(SKind::Str), {arg});
-      } else if (name == "hex_str" && e->n_children == 1) {
-        ValueId arg = lower_expr(e->children[0]);
-        arg = coerce(arg, st(SKind::FInt, kSailIntWidth));
-        return emit_call("sail_hex_str", st(SKind::Str), {arg});
-      } else if ((name == "concat_str" || name == "string_append") &&
-                 e->n_children == 2) {
-        // Both Sail prelude aliases for string concatenation
-        // route through the runtime sail_string_concat helper.
-        ValueId a = lower_expr(e->children[0]);
-        ValueId b = lower_expr(e->children[1]);
-        return emit_call("sail_string_concat", st(SKind::Str), {a, b});
-      } else
+      } else {
+        switch (lookup_builtin(name)) {
+        case BuiltinOp::StringOfBits:
+          if (e->n_children == 1) {
+            auto [zarg, wval] = lower_bits_arg_zext_i128(e->children[0]);
+            return emit_call("sail_string_of_bits", st(SKind::Str),
+                             {zarg, wval});
+          }
+          break;
+        case BuiltinOp::StringDecStr:
+          if (e->n_children == 1) {
+            ValueId arg = lower_expr(e->children[0]);
+            arg = coerce(arg, st(SKind::FInt, kSailIntWidth));
+            return emit_call("sail_dec_str", st(SKind::Str), {arg});
+          }
+          break;
+        case BuiltinOp::StringHexStr:
+          if (e->n_children == 1) {
+            ValueId arg = lower_expr(e->children[0]);
+            arg = coerce(arg, st(SKind::FInt, kSailIntWidth));
+            return emit_call("sail_hex_str", st(SKind::Str), {arg});
+          }
+          break;
+        case BuiltinOp::StringConcat:
+          // Both Sail prelude aliases for string concatenation
+          // route through the runtime sail_string_concat helper.
+          if (e->n_children == 2) {
+            ValueId a = lower_expr(e->children[0]);
+            ValueId b = lower_expr(e->children[1]);
+            return emit_call("sail_string_concat", st(SKind::Str), {a, b});
+          }
+          break;
+        default:
+          break;
+        }
         callee = e->name;
+      }
 
       std::vector<ValueId> args;
       for (u32 i = 0; i < e->n_children; i++)
