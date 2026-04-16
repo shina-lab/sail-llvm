@@ -1009,22 +1009,11 @@ private:
         if (tb.k != SKind::Unit)
           return tb;
       }
-      // Unary `neg` (parser desugars `-IntLit` into `neg(IntLit)`):
-      // result type matches the operand. Without this an arm body
-      // shaped `-1` infers to Unit and a Match's widest-arm fallback
-      // can't pick the int return type.
-      if (n == "neg" && body->n_children == 1)
-        return infer_body_return_type(body->children[0], params, fd, depth + 1);
-      // Unary bitwise complement `~` / `not_vec`: result matches the
-      // operand type (FBits or Bool).
-      if ((n == "~" || n == "not_vec" || n == "not_bool") &&
-          body->n_children == 1)
-        return infer_body_return_type(body->children[0], params, fd, depth + 1);
-      // Bitvector→int casts always return i64. Without this a clause
-      // body shaped `unsigned(b)` (where b is a constructor-pattern
-      // binding rather than a function param) infers to Unit.
-      if (is_bits_to_int_cast(n))
-        return st(SKind::FInt, kSailIntWidth);
+      // Unary neg / ~ / not_vec / not_bool preserve the operand's
+      // type; unsigned / signed / sail_unsigned / sail_signed return
+      // int. Sema narrows both families in check_expr, so the fast
+      // path at the top of this function resolves them without
+      // reaching here.
       // Builtins that return a string. Same shape — they're prelude
       // overloads or runtime extern wrappers, so fn_global() comes
       // back nullptr and the walker can't recover the type from

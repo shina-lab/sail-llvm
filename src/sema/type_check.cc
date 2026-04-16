@@ -2570,6 +2570,26 @@ private:
           }
         }
       }
+      // Unary bit/bool ops that preserve the operand type, and the
+      // bits→int casts that always return int. sir_build's walker
+      // had explicit branches for each; replaced here so sema is
+      // authoritative.
+      if (e->name.valid() && e->n_children == 1 && !is_concrete(t)) {
+        std::string_view n = interner_.str(e->name);
+        // neg(x), ~x, not_vec(x), not_bool(x): result is operand type.
+        if (n == "neg" || n == "~" || n == "not_vec" || n == "not_bool") {
+          const Type *ct = e->children[0]
+                               ? static_cast<const Type *>(e->children[0]->type)
+                               : nullptr;
+          if (ct && is_concrete(ct))
+            t = const_cast<Type *>(ct);
+        }
+        // unsigned / signed / sail_unsigned / sail_signed: bits→int cast.
+        else if (n == "unsigned" || n == "signed" || n == "sail_unsigned" ||
+                 n == "sail_signed") {
+          t = int_t();
+        }
+      }
       break;
     }
     case ExprKind::Let: {
