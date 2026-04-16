@@ -6966,20 +6966,32 @@ private:
           // so subsequent uses (e.g. `to_bits(w, n)` or any other
           // const-int width context) can read it without re-walking
           // the rhs expression.
+          bool folded_lit = false;
+          i64 folded_lit_v = 0;
           {
-            i64 lit = 0;
-            if (eval_const_int_expr(e->value, &lit))
-              local_const_int_[pat->name.id] = lit;
+            if (eval_const_int_expr(e->value, &folded_lit_v)) {
+              local_const_int_[pat->name.id] = folded_lit_v;
+              folded_lit = true;
+            }
           }
           // Also remember the rhs Expr* so the slice handler can
           // chase a let-bound Var back to its underlying expression
           // (e.g. `let hi = pos + 7; b[hi..pos]`).
           local_let_rhs_[pat->name.id] = e->value;
-          if (!bind_set.empty()) {
+          // For an apostrophe-spelled let (`let 'w = 8` or
+          // `let 'os = opsize(pfx)` where opsize returns a Set),
+          // also record the binding under the typevar table so that
+          // `bits('w)` type annotations downstream resolve to the
+          // concrete width. Prefer the folded literal when we have
+          // it, otherwise fall back to the (single) Set value.
+          {
             std::string_view nm = interner_.str(Symbol{pat->name.id});
             if (!nm.empty() && nm[0] == '\'') {
-              typevar_bindings_[pat->name.id] =
-                  *std::max_element(bind_set.begin(), bind_set.end());
+              if (folded_lit)
+                typevar_bindings_[pat->name.id] = folded_lit_v;
+              else if (!bind_set.empty())
+                typevar_bindings_[pat->name.id] =
+                    *std::max_element(bind_set.begin(), bind_set.end());
             }
           }
           // Mirror an apostrophe-spelled `let 'n = ...` binding under
