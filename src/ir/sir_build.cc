@@ -3057,6 +3057,39 @@ private:
     return &it->second[size_t(tag)];
   }
 
+  // Recursively compare two Tuple-typed SSA values field-by-field,
+  // descending into nested tuples. Returns an i1. For `==` we AND a
+  // chain of ICmpEq; for `!=` we OR a chain of ICmpNe.
+  ValueId emit_struct_equal(ValueId a, SType ta, ValueId b, SType tb,
+                            bool is_eq) {
+    ValueId acc = kInvalidValue;
+    for (u32 i = 0; i < ta.n_elems; i++) {
+      SType ft_a = ta.elems[i];
+      SType ft_b = tb.elems[i];
+      ValueId fa = emit_tuple_field(a, i, ft_a);
+      ValueId fb = emit_tuple_field(b, i, ft_b);
+      ValueId cmp;
+      if (ft_a.k == SKind::Tuple && ft_b.k == SKind::Tuple &&
+          ft_a.n_elems == ft_b.n_elems && ft_a.n_elems > 0) {
+        cmp = emit_struct_equal(fa, ft_a, fb, ft_b, is_eq);
+      } else {
+        u32 fw = std::max(type_bit_width(ft_a), type_bit_width(ft_b));
+        SType fc = (ft_a.k == SKind::FBits || ft_b.k == SKind::FBits)
+                       ? st(SKind::FBits, fw)
+                       : st(SKind::FInt, fw);
+        fa = coerce(fa, fc);
+        fb = coerce(fb, fc);
+        cmp = emit_op(is_eq ? IKind::ICmpEq : IKind::ICmpNe,
+                      st(SKind::Bool), {fa, fb});
+      }
+      if (acc == kInvalidValue)
+        acc = cmp;
+      else
+        acc = emit_bool_op(is_eq ? IKind::And : IKind::Or, acc, cmp);
+    }
+    return acc;
+  }
+
   // Emit a TupleField extraction. Convenience wrapper that fills the
   // standard fields (kind / args / int_val / ty) — used wherever the
   // builder needs to project an element out of a tuple value.
@@ -4883,26 +4916,7 @@ private:
             tb.k == SKind::Tuple && ta.n_elems == tb.n_elems &&
             ta.n_elems > 0) {
           bool is_eq = (name == "==");
-          ValueId acc = kInvalidValue;
-          for (u32 i = 0; i < ta.n_elems; i++) {
-            ValueId fa = emit_tuple_field(a, i, ta.elems[i]);
-            ValueId fb = emit_tuple_field(b, i, tb.elems[i]);
-            SType ft_a = ta.elems[i];
-            SType ft_b = tb.elems[i];
-            u32 fw = std::max(type_bit_width(ft_a), type_bit_width(ft_b));
-            SType fc = (ft_a.k == SKind::FBits || ft_b.k == SKind::FBits)
-                           ? st(SKind::FBits, fw)
-                           : st(SKind::FInt, fw);
-            fa = coerce(fa, fc);
-            fb = coerce(fb, fc);
-            ValueId cmp = emit_op(is_eq ? IKind::ICmpEq : IKind::ICmpNe,
-                                  st(SKind::Bool), {fa, fb});
-            if (acc == kInvalidValue)
-              acc = cmp;
-            else
-              acc = emit_bool_op(is_eq ? IKind::And : IKind::Or, acc, cmp);
-          }
-          return acc;
+          return emit_struct_equal(a, ta, b, tb, is_eq);
         }
         // Coerce both operands to a common type. Pick the wider one
         // so we don't lose information.
