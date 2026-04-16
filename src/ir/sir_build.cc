@@ -3884,11 +3884,31 @@ private:
     u32 total = scrut_ty.width;
     std::vector<u32> widths(p->n_children, 0);
     u32 sum = 0;
+    u32 unknown_count = 0;
     for (u32 i = 0; i < p->n_children; i++) {
       widths[i] = concat_child_width(p->children[i]);
       if (widths[i] == 0)
+        unknown_count++;
+      else
+        sum += widths[i];
+    }
+    // If there are children with unknown widths but the known widths
+    // leave a non-negative remainder, distribute evenly among the
+    // unknowns. This covers the common `literal @ var` shape where
+    // the variable's width is the scrutinee residual.
+    if (unknown_count > 0) {
+      if (sum > total)
         return false;
-      sum += widths[i];
+      u32 remainder = total - sum;
+      if (remainder == 0 || remainder % unknown_count != 0)
+        return false;
+      u32 per_unknown = remainder / unknown_count;
+      for (u32 i = 0; i < p->n_children; i++) {
+        if (widths[i] == 0) {
+          widths[i] = per_unknown;
+          sum += per_unknown;
+        }
+      }
     }
     if (sum == 0 || sum > total)
       return false;
