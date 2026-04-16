@@ -2903,6 +2903,36 @@ private:
           t = bool_t();
         }
       }
+      // Binary arithmetic / bitwise / shift ops: result type matches
+      // the first operand. Sail registers these in kOps as Unknown, so
+      // the Fn branch above gave `t = unknown()`. Mirror sir_build's
+      // walker rule: pick the first concrete operand's type. Lets a
+      // clause body like `n * 10` (with n bound by a constructor
+      // pattern to int) narrow to int at sema time so the write-back
+      // propagates the return type.
+      if (e->name.valid() && e->n_children == 2 && !is_concrete(t)) {
+        std::string_view n = interner_.str(e->name);
+        constexpr std::string_view kArith[] = {
+            "+",  "-",   "*",   "/",   "%",  "&",   "|",
+            "^",  "<<",  ">>",  ">>>",
+        };
+        if (std::any_of(std::begin(kArith), std::end(kArith),
+                        [&](std::string_view k) { return k == n; })) {
+          const Type *ta = e->children[0]
+                               ? static_cast<const Type *>(e->children[0]->type)
+                               : nullptr;
+          if (ta && is_concrete(ta)) {
+            t = const_cast<Type *>(ta);
+          } else {
+            const Type *tb = e->children[1]
+                                 ? static_cast<const Type *>(
+                                       e->children[1]->type)
+                                 : nullptr;
+            if (tb && is_concrete(tb))
+              t = const_cast<Type *>(tb);
+          }
+        }
+      }
       // Unary bit/bool ops that preserve the operand type, and the
       // bits→int casts that always return int. sir_build's walker
       // had explicit branches for each; replaced here so sema is
