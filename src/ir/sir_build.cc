@@ -4981,13 +4981,7 @@ private:
                   fty = st(SKind::FInt, kSailIntWidth);
                 ValueId fa = emit_union_get_field(a, i64(t), u32(f), fty);
                 ValueId fb = emit_union_get_field(b, i64(t), u32(f), fty);
-                ValueId cmp;
-                if (fty.k == SKind::Tuple && fty.n_elems > 0) {
-                  cmp = emit_struct_equal(fa, fty, fb, fty, is_eq);
-                } else {
-                  cmp = emit_op(is_eq ? IKind::ICmpEq : IKind::ICmpNe,
-                                st(SKind::Bool), {fa, fb});
-                }
+                ValueId cmp = emit_value_equal(fa, fty, fb, fty, is_eq);
                 if (variant_eq == kInvalidValue)
                   variant_eq = cmp;
                 else
@@ -5021,12 +5015,26 @@ private:
         u32 wa = type_bit_width(ta);
         u32 wb = type_bit_width(tb);
         u32 w = std::max(wa, wb);
-        SType common = (ta.k == SKind::FBits || tb.k == SKind::FBits)
-                           ? st(SKind::FBits, w)
-                           : st(SKind::FInt, w);
+        bool bits_operands =
+            (ta.k == SKind::FBits || tb.k == SKind::FBits);
+        SType common = bits_operands ? st(SKind::FBits, w)
+                                     : st(SKind::FInt, w);
         a = coerce(a, common);
         b = coerce(b, common);
-        return emit_op(*cmp_k, st(SKind::Bool), {a, b});
+        // Bitvector ordering comparisons (bare `<`, `<=`, `>`, `>=`) in
+        // Sail are unsigned — the default signed map is for `int`. The
+        // user can still request signed semantics on bits via the
+        // explicit `<_s` / `<=_s` / ... spellings, which we leave
+        // alone.
+        IKind k = *cmp_k;
+        if (bits_operands &&
+            (name == "<" || name == "<=" || name == ">" || name == ">=")) {
+          if (k == IKind::ICmpSLt) k = IKind::ICmpULt;
+          else if (k == IKind::ICmpSLe) k = IKind::ICmpULe;
+          else if (k == IKind::ICmpSGt) k = IKind::ICmpUGt;
+          else if (k == IKind::ICmpSGe) k = IKind::ICmpUGe;
+        }
+        return emit_op(k, st(SKind::Bool), {a, b});
       }
       // Unary built-ins. When the program declares a user function
       // with the same name AND the call arg's sema type isn't an
