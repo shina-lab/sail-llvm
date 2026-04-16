@@ -221,9 +221,14 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
                            : (tn->kind == TypeNodeKind::Bit ? 1 : 0);
     // Fall back to folding the width_nexp through the program's
     // type-alias / int-constant map so `bits(xlen)` resolves when
-    // xlen is a `type xlen : Int = 32` alias.
-    if (w == 0 && tn->width_nexp)
-      (void)fold_nexp_via_aliases(tn->width_nexp, prog, &w);
+    // xlen is a `type xlen : Int = 32` alias. Write back to the
+    // TypeNode so downstream consumers (sir_build's TypeNode walkers)
+    // see the concrete width without re-folding.
+    if (w == 0 && tn->width_nexp) {
+      if (fold_nexp_via_aliases(tn->width_nexp, prog, &w) && w > 0 &&
+          w <= 4096)
+        const_cast<TypeNode *>(tn)->bits_width = w;
+    }
     t->width = w;
     return t;
   }
@@ -244,12 +249,21 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     // vector(N, T) — fixed-size array. We track the length and one
     // element type. Length comes from the literal nexp constant or
     // an alias-chased fold via fold_nexp_via_aliases. Otherwise
-    // default 0 (unknown).
+    // default 0 (unknown). Write the folded length back to the
+    // TypeNode's width_nexp so sir_build's TypeNode walk sees it as
+    // a plain Const.
     Type *t = make_simple(a, TypeKind::Vector);
     if (tn->width_nexp) {
       i64 len = 0;
-      if (fold_nexp_via_aliases(tn->width_nexp, prog, &len) && len > 0)
+      if (fold_nexp_via_aliases(tn->width_nexp, prog, &len) && len > 0) {
         t->width = len;
+        if (tn->width_nexp->kind != NExpKind::Const) {
+          NExp *folded = a.make<NExp>();
+          folded->kind = NExpKind::Const;
+          folded->int_val = len;
+          const_cast<TypeNode *>(tn)->width_nexp = folded;
+        }
+      }
     }
     set_single_elem_child(t, tn->elem, a, prog);
     return t;
@@ -1654,15 +1668,16 @@ private:
       type_names_.insert(d->name.id);
       // If the parser defaulted bf_width to 64 because the underlying
       // `bits(N)` wasn't a literal (e.g. `bits(xlen)` with
-      // `type xlen : Int = 32`), fold the stored TypeNode's width_nexp
-      // through the alias map now that sema has it populated.
+      // `type xlen : Int = 32`), lower the stored TypeNode now that
+      // the alias map is populated — lower_type_node folds the
+      // width_nexp and writes the concrete width back to tn so later
+      // consumers see it without re-folding.
       u32 bf_width = d->bf_width;
-      if (d->type && d->type->kind == TypeNodeKind::Bits &&
-          d->type->width_nexp) {
-        i64 w = 0;
-        if (fold_nexp_via_aliases(d->type->width_nexp, out_, &w) && w > 0 &&
-            w <= 4096)
-          bf_width = u32(w);
+      if (d->type) {
+        Type *bt = lower_type_node(d->type, arena_, out_);
+        if (bt && bt->kind == TypeKind::Bits && bt->width > 0 &&
+            bt->width <= 4096)
+          bf_width = u32(bt->width);
       }
       ElaboratedProgram::BitfieldInfo bi;
       bi.width = bf_width;
