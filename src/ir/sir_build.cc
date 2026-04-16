@@ -4752,6 +4752,13 @@ private:
         }
         return emit_const_int(lit->second);
       }
+      // Top-level let with a non-scalar initializer (tuple, struct,
+      // etc.): inline the stored rhs expression. Safe because
+      // top-level let rhs's are pure and can't reference mutables.
+      if (auto dit = prog_.let_decl_expr.find(e->name.id);
+          dit != prog_.let_decl_expr.end() && dit->second) {
+        return lower_expr(dit->second);
+      }
       // Enum variant in expression position: emit its tag value.
       if (const i64 *eval = enum_variant_value_for(e->name.id))
         return emit_const_int(*eval);

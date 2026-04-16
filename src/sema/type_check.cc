@@ -1293,6 +1293,11 @@ private:
         i64 v;
         if (eval_const_expr(d->expr, &v)) {
           out_->let_const_value[d->name.id] = v;
+        } else {
+          // Non-scalar initializer (tuple, struct, ...): keep the
+          // expression so the SIR builder can inline it at use sites
+          // that need the real value.
+          out_->let_decl_expr[d->name.id] = d->expr;
         }
       }
       break;

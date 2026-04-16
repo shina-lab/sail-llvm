@@ -122,6 +122,11 @@ struct ElaboratedProgram {
   // Width annotation for the same constants when they were declared
   // with a `bits(N)` type. 0 means int (no specific width).
   std::unordered_map<u32, u32> let_const_width;
+  // Top-level `let` initializer expression kept for non-scalar
+  // constants (tuples, structs, anything where we can't fold to a
+  // single int). The SIR builder inlines this RHS at each reference
+  // site so destructuring or field access sees the real value.
+  std::unordered_map<u32, Expr *> let_decl_expr;
   // Set of FunDef name ids whose body can let an exception escape to
   // the caller. Computed by sema after function bodies are checked.
   // A function may throw if its body contains a `throw` OR a call to
