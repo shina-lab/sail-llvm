@@ -2678,6 +2678,105 @@ private:
     return {explicit_n, explicit_n + implicit_n};
   }
 
+  // Source-level parameter span for a sema Fn Type. Mirrors the sir_build
+  // sema_param_span helper: a single Tuple child unwraps to its elements.
+  static std::pair<const Type *const *, u32> fn_param_span(const Type *fn) {
+    if (!fn || fn->kind != TypeKind::Fn)
+      return {nullptr, 0};
+    if (fn->n_children == 1 && fn->children[0] &&
+        fn->children[0]->kind == TypeKind::Tuple) {
+      const Type *t = fn->children[0];
+      return {t->children, t->n_children};
+    }
+    return {fn->children, fn->n_children};
+  }
+
+  // Does an argument of sema Type `arg` match an overload alternative's
+  // declared parameter Type `pt`? Used for resolving overload-set calls
+  // at check time. Permissive on Unknown/Implicit. Int vs Bits are
+  // distinct concrete kinds (so `add_int : int,int` does not match a
+  // `bits(N), bits(N)` call). Tuple/Union require struct identity.
+  bool overload_param_matches(const Type *arg, const Type *pt) {
+    if (!pt)
+      return false;
+    if (pt->kind == TypeKind::Unknown || pt->kind == TypeKind::Implicit)
+      return true;
+    if (!arg)
+      return true;
+    if (arg->kind == TypeKind::Unknown || arg->kind == TypeKind::Error)
+      return true;
+    // Implicit arg is compile-time int; matches any Int-kind param.
+    if (arg->kind == TypeKind::Implicit && pt->kind == TypeKind::Int)
+      return true;
+    if (pt->kind != arg->kind)
+      return false;
+    // Concrete Bits widths must match (e.g. `show_b8 : bits(8)` does
+    // not accept a bits(16) arg). Polymorphic-width Bits (width==0
+    // with nexp) is permissive — overloads rarely declare an alt
+    // against a typevar-width, so treat it as a wildcard.
+    if (pt->kind == TypeKind::Bits && pt->width > 0 && arg->width > 0 &&
+        pt->width != arg->width) {
+      return false;
+    }
+    if (pt->kind == TypeKind::Tuple && pt->struct_name_id != 0 &&
+        arg->struct_name_id != 0 &&
+        pt->struct_name_id != arg->struct_name_id) {
+      return false;
+    }
+    if (pt->kind == TypeKind::Union &&
+        pt->struct_name_id != arg->struct_name_id) {
+      return false;
+    }
+    return true;
+  }
+
+  // Pick the overload alternative whose declared signature matches the
+  // call's arg Types. Returns 0 on no match. Mirrors sir_build's
+  // `resolve_overload` at sema level but without the setter-shorthand
+  // variants (those stay in sir_build's Assign lowering).
+  u32 resolve_overload_call(u32 set_id,
+                            const std::vector<const Type *> &arg_types) {
+    auto oit = out_->overloads.find(set_id);
+    if (oit == out_->overloads.end() || oit->second.empty())
+      return 0;
+    const u32 want_arity = u32(arg_types.size());
+    for (u32 alt_id : oit->second) {
+      auto ait = out_->globals.find(alt_id);
+      if (ait == out_->globals.end() || !ait->second ||
+          ait->second->kind != TypeKind::Fn)
+        continue;
+      const Type *fn = ait->second;
+      auto [params, src_n] = fn_param_span(fn);
+      u32 implicit_n = 0;
+      for (u32 k = 0; k < src_n; k++) {
+        if (!params[k] || params[k]->kind != TypeKind::Implicit)
+          break;
+        implicit_n++;
+      }
+      // Nullary-unit-arg alt: `val foo : unit -> X` with f() call.
+      bool nullary_unit_alt = want_arity == 0 && (src_n - implicit_n) == 1 &&
+                              params[implicit_n] &&
+                              params[implicit_n]->kind == TypeKind::Unit;
+      bool elided = (src_n - implicit_n) == want_arity;
+      bool explicit_match = src_n == want_arity;
+      if (!elided && !explicit_match && !nullary_unit_alt)
+        continue;
+      bool all_match = true;
+      for (u32 ai = 0; ai < arg_types.size(); ai++) {
+        u32 pi = elided ? (implicit_n + ai) : ai;
+        if (pi >= src_n ||
+            !overload_param_matches(arg_types[ai], params[pi])) {
+          all_match = false;
+          break;
+        }
+      }
+      if (all_match)
+        return alt_id;
+    }
+    // Conservative fallback: first alt (same as sir_build's default).
+    return oit->second[0];
+  }
+
   Type *check_expr(Expr *e) {
     if (!e)
       return unknown();
@@ -2784,6 +2883,33 @@ private:
       }
       for (u32 i = 0; i < e->n_children; i++)
         check_expr(e->children[i]);
+      // Overload set resolution. When the callee name is an overload
+      // set (not in globals, in overloads), resolve to a concrete
+      // alternative at check time and rewrite Expr::name so sir_build
+      // sees a direct call. Skip in Assign-LHS position — the setter
+      // shorthand needs the rhs type for proper resolution and runs
+      // in sir_build's Assign handler.
+      if (e->name.valid() && in_assign_lhs_ == 0 &&
+          !out_->globals.contains(e->name.id) &&
+          out_->overloads.contains(e->name.id)) {
+        std::vector<const Type *> arg_types;
+        arg_types.reserve(e->n_children);
+        for (u32 i = 0; i < e->n_children; i++) {
+          const Type *at = e->children[i]
+                               ? static_cast<const Type *>(e->children[i]->type)
+                               : nullptr;
+          arg_types.push_back(at);
+        }
+        u32 resolved = resolve_overload_call(e->name.id, arg_types);
+        if (resolved && resolved != e->name.id) {
+          e->name = Symbol{resolved};
+          // Re-fetch the resolved callee's Fn type for the type
+          // decisions below.
+          auto it2 = out_->globals.find(e->name.id);
+          if (it2 != out_->globals.end())
+            fnt = it2->second;
+        }
+      }
       // Arity check against the source-level FunDef. Avoids the
       // lowered Fn type's two pitfalls: struct params lower to
       // Tuple{...} (looking like flat params), and val-spec
