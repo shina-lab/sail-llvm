@@ -364,6 +364,22 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
         return t;
       }
     }
+    // `int(N)` / `int('n)` — parses as App with one numeric-type-arg
+    // child. No alias/struct/union matched, so structurally: single
+    // numeric arg whose nexp carries the typevar. Lower to Int with
+    // the nexp preserved so consumers can resolve the typevar
+    // without consulting the raw TypeNode.
+    if (tn->n_children == 1 && tn->children[0]) {
+      const TypeNode *arg = tn->children[0];
+      if ((arg->kind == TypeNodeKind::IntLit ||
+           arg->kind == TypeNodeKind::Atom ||
+           arg->kind == TypeNodeKind::Range) &&
+          arg->width_nexp) {
+        Type *t = make_simple(a, TypeKind::Int);
+        t->nexp = arg->width_nexp;
+        return t;
+      }
+    }
     return make_simple(a, TypeKind::Unknown);
   }
   case TypeNodeKind::Implicit: {
