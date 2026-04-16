@@ -114,11 +114,40 @@ bool fold_nexp_via_aliases(const NExp *n, const ElaboratedProgram *prog,
   case NExpKind::App: {
     if (!prog || !n->name.valid())
       return false;
-    auto it = prog->let_const_value.find(n->name.id);
-    if (it == prog->let_const_value.end())
+    if (auto it = prog->let_const_value.find(n->name.id);
+        it != prog->let_const_value.end()) {
+      *out = it->second;
+      return true;
+    }
+    // Chase a type alias chain. `type xlen = word_size` has
+    // type_aliases[xlen] pointing at a Named TypeNode for
+    // word_size; if word_size has a concrete int value we can fold
+    // through it. Guard against cycles with a step cap.
+    u32 name_id = n->name.id;
+    for (int step = 0; step < 8; step++) {
+      auto ait = prog->type_aliases.find(name_id);
+      if (ait == prog->type_aliases.end() || !ait->second)
+        return false;
+      const TypeNode *body = ait->second;
+      // Resolve to a literal constant through another nexp.
+      if (body->width_nexp) {
+        return fold_nexp_via_aliases(body->width_nexp, prog, out);
+      }
+      // Alias body is another Named/App type — chase it.
+      if ((body->kind == TypeNodeKind::Named ||
+           body->kind == TypeNodeKind::App) &&
+          body->name.valid()) {
+        if (auto cit = prog->let_const_value.find(body->name.id);
+            cit != prog->let_const_value.end()) {
+          *out = cit->second;
+          return true;
+        }
+        name_id = body->name.id;
+        continue;
+      }
       return false;
-    *out = it->second;
-    return true;
+    }
+    return false;
   }
   case NExpKind::Add:
   case NExpKind::Sub:

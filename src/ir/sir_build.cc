@@ -2775,19 +2775,40 @@ private:
       // drains them). `bits(xlen)` where `xlen` is a top-level
       // `type xlen : Int = 32` lands here — resolve it through
       // let_const_value, the same place eval resolves a typevar-bound
-      // named type alias.
+      // named type alias. Also chase a type-alias chain so
+      // `type xlen = word_size; type word_size : Int = 32` works
+      // transitively.
       if (n->name.valid()) {
         if (auto cit = prog_.let_const_value.find(n->name.id);
             cit != prog_.let_const_value.end()) {
           *out = cit->second;
           return true;
         }
-        // Also try the typevar bindings (an outer `let 'n = 32`
-        // whose name happened to re-parse as App here).
         if (auto ti = typevar_bindings_.find(n->name.id);
             ti != typevar_bindings_.end()) {
           *out = ti->second;
           return true;
+        }
+        u32 name_id = n->name.id;
+        for (int step = 0; step < 8; step++) {
+          auto ait = prog_.type_aliases.find(name_id);
+          if (ait == prog_.type_aliases.end() || !ait->second)
+            return false;
+          const TypeNode *body = ait->second;
+          if (body->width_nexp)
+            return eval_nexp(body->width_nexp, out);
+          if ((body->kind == TypeNodeKind::Named ||
+               body->kind == TypeNodeKind::App) &&
+              body->name.valid()) {
+            if (auto cit = prog_.let_const_value.find(body->name.id);
+                cit != prog_.let_const_value.end()) {
+              *out = cit->second;
+              return true;
+            }
+            name_id = body->name.id;
+            continue;
+          }
+          return false;
         }
       }
       return false;
