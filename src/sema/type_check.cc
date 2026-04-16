@@ -404,6 +404,42 @@ public:
         return false;
       return eval_const_expr(cond ? e->then_e : e->else_e, out_val);
     }
+    if (e->kind == ExprKind::Match && e->body) {
+      // `match scrut { 0 => a, 1 => b, _ => c }` in a type-alias
+      // initializer: fold the scrutinee, then walk arms for a literal
+      // or wildcard match. Pattern Var binds the scrut under the name
+      // for the arm body's fold.
+      i64 scrut = 0;
+      if (!eval_const_expr(e->body, &scrut))
+        return false;
+      for (u32 i = 0; i < e->n_arms; i++) {
+        MatchArm *a = &e->arms[i];
+        Pattern *p = a->pat;
+        if (!p || !a->body) continue;
+        if (p->kind == PatKind::IntLit && i64(p->int_val) == scrut) {
+          return eval_const_expr(a->body, out_val);
+        }
+        if (p->kind == PatKind::Wildcard) {
+          return eval_const_expr(a->body, out_val);
+        }
+        if (p->kind == PatKind::Var && p->name.valid()) {
+          // Bind the pattern name and recurse; restore on exit.
+          u32 id = p->name.id;
+          auto it = out_->let_const_value.find(id);
+          std::optional<i64> saved;
+          if (it != out_->let_const_value.end())
+            saved = it->second;
+          out_->let_const_value[id] = scrut;
+          bool ok = eval_const_expr(a->body, out_val);
+          if (saved)
+            out_->let_const_value[id] = *saved;
+          else
+            out_->let_const_value.erase(id);
+          return ok;
+        }
+      }
+      return false;
+    }
     if (e->kind == ExprKind::Block) {
       // `{ let x = a; expr }`-style constant block: fold each Let to
       // a local const binding and evaluate the trailing expression
