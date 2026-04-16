@@ -398,6 +398,12 @@ public:
       // Type ascription doesn't change the integer value.
       return eval_const_expr(e->value, out_val);
     }
+    if (e->kind == ExprKind::If) {
+      i64 cond = 0;
+      if (!eval_const_expr(e->cond, &cond))
+        return false;
+      return eval_const_expr(cond ? e->then_e : e->else_e, out_val);
+    }
     if (e->kind == ExprKind::Call) {
       std::string_view n = interner_.str(e->name);
       // sizeof(type_name) — look up the type alias const value.
