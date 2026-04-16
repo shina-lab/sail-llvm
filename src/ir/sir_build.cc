@@ -347,8 +347,9 @@ public:
     }
     cache_->drain([this](FunDef *fd, const std::vector<SType> &params,
                          SType ret, const std::string &mangled,
-                         const std::vector<std::pair<u32, i64>> &const_args) {
-      build_specialization(fd, params, ret, mangled, const_args);
+                         const std::vector<std::pair<u32, i64>> &const_args,
+                         const std::vector<std::pair<u32, i64>> &tv_bindings) {
+      build_specialization(fd, params, ret, mangled, const_args, tv_bindings);
     });
     // Pre-classify the OCaml Sail C++ type for every `val`
     // declaration whose body isn't in the Sail source (user externs).
@@ -438,8 +439,9 @@ public:
     // references to the called spec's mangled name.
     cache_->drain([this](FunDef *fd, const std::vector<SType> &params,
                          SType ret, const std::string &mangled,
-                         const std::vector<std::pair<u32, i64>> &const_args) {
-      build_specialization(fd, params, ret, mangled, const_args);
+                         const std::vector<std::pair<u32, i64>> &const_args,
+                         const std::vector<std::pair<u32, i64>> &tv_bindings) {
+      build_specialization(fd, params, ret, mangled, const_args, tv_bindings);
     });
   }
 
@@ -1853,9 +1855,11 @@ private:
     return pick;
   }
 
-  void build_specialization(FunDef *fd, const std::vector<SType> &params,
-                            SType ret, const std::string &mangled,
-                            const std::vector<std::pair<u32, i64>> &const_args = {}) {
+  void build_specialization(
+      FunDef *fd, const std::vector<SType> &params, SType ret,
+      const std::string &mangled,
+      const std::vector<std::pair<u32, i64>> &const_args = {},
+      const std::vector<std::pair<u32, i64>> &tv_bindings = {}) {
     SFunction f;
     f.name = interner_.intern(mangled);
     f.param_tys = params;
@@ -1878,46 +1882,12 @@ private:
       }
     }
     reset_spec_state();
-    // Parse `$T<id>_<value>` suffixes from the mangled name and seed
-    // typevar_bindings_ from them. The call site appends these for
-    // calls whose body depends on a typevar via let annotations like
-    // `bits('os + 16)` (sail-x86 read_far_pointer) — without the
-    // pre-seed the body's eval_nexp can't fold those expressions.
-    {
-      size_t pos = 0;
-      while ((pos = mangled.find("$T", pos)) != std::string::npos) {
-        size_t id_start = pos + 2;
-        size_t under = mangled.find('_', id_start);
-        if (under == std::string::npos)
-          break;
-        // The id portion must be all digits to count as a `$T<id>_<val>`
-        // marker. Otherwise this is a struct/tuple mangle like
-        // `$Tn1312` and we should keep scanning.
-        bool digits = under > id_start;
-        for (size_t k = id_start; k < under && digits; k++)
-          if (mangled[k] < '0' || mangled[k] > '9')
-            digits = false;
-        if (!digits) {
-          pos = under + 1;
-          continue;
-        }
-        size_t val_start = under + 1;
-        size_t val_end = val_start;
-        if (val_end < mangled.size() && mangled[val_end] == '-')
-          val_end++;
-        while (val_end < mangled.size() && mangled[val_end] >= '0' &&
-               mangled[val_end] <= '9')
-          val_end++;
-        if (val_end == val_start) {
-          pos = val_start;
-          continue;
-        }
-        u32 id = (u32)std::stoul(mangled.substr(id_start, under - id_start));
-        i64 val = std::stoll(mangled.substr(val_start, val_end - val_start));
-        typevar_bindings_[id] = val;
-        pos = val_end;
-      }
-    }
+    // Seed typevar_bindings_ from the call-site-resolved bindings that
+    // the spec cache carried through the worklist. This is what lets
+    // the body's `bits('os + 16)` annotations and `d['os + 15 .. 'os]`
+    // slice indices (sail-x86 read_far_pointer) fold to concrete widths.
+    for (const auto &[id, val] : tv_bindings)
+      typevar_bindings_[id] = val;
     // Function-scope source location: use the FunDef's body range if
     // we have one. Falls back to invalid (no debug info attached) for
     // synthetic functions or specialisations of external decls.
@@ -6277,6 +6247,7 @@ private:
         std::string ret_suffix;
         SType lit_ret_ty = st(SKind::Unit);
         bool has_lit_ret = false;
+        std::vector<std::pair<u32, i64>> call_tv_bindings;
         {
           if (call_result_tn) {
             auto sig_pi = [&](u32 i) { return call_sig_pi(i); };
@@ -6513,10 +6484,10 @@ private:
               // all calls share one spec and the spec body folds
               // slice indices against the wrong width.
               if (!typevar_bindings_.empty()) {
-                std::vector<std::pair<u32, i64>> sorted(
-                    typevar_bindings_.begin(), typevar_bindings_.end());
-                std::sort(sorted.begin(), sorted.end());
-                for (auto &kv : sorted) {
+                call_tv_bindings.assign(typevar_bindings_.begin(),
+                                        typevar_bindings_.end());
+                std::sort(call_tv_bindings.begin(), call_tv_bindings.end());
+                for (auto &kv : call_tv_bindings) {
                   ret_suffix += "$T";
                   ret_suffix += std::to_string(kv.first);
                   ret_suffix += "_";
@@ -6614,7 +6585,8 @@ private:
           // {T, exn_tag}. Use its returned value so the local
           // matches what the eventual specialization actually returns.
           ret_ty = cache_->add(callee_fd, arg_tys, ret_ty, mangled, key,
-                               std::move(const_args));
+                               std::move(const_args),
+                               std::move(call_tv_bindings));
         }
         ValueId call_result = emit_call(mangled, ret_ty, std::move(args));
         FiniteWidthInfo call_width = expr_finite_bits_width(e);

@@ -76,13 +76,15 @@ public:
   // The caller should use the returned SType for the Call instruction.
   SType add(FunDef *fd, std::vector<SType> params, SType ret,
             std::string mangled, const std::string &key,
-            std::vector<std::pair<u32, i64>> const_args = {});
+            std::vector<std::pair<u32, i64>> const_args = {},
+            std::vector<std::pair<u32, i64>> typevar_bindings = {});
 
   // Drain the worklist by calling `build_one(fd, params, ret, mangled)`
   // for each pending spec. The body builder is responsible for the
   // actual SIR lowering of the function body.
   using BodyBuilder = std::function<void(
       FunDef *, const std::vector<SType> &, SType, const std::string &,
+      const std::vector<std::pair<u32, i64>> &,
       const std::vector<std::pair<u32, i64>> &)>;
   void drain(BodyBuilder build_one);
 
@@ -114,6 +116,11 @@ private:
     // body builder uses these to populate local_const_int_ so the
     // function body can case-split on the parameter's value.
     std::vector<std::pair<u32, i64>> const_args;
+    // Typevar bindings resolved at the call site (typevar name_id ->
+    // concrete value). Used to pre-seed typevar_bindings_ in the body
+    // builder so `bits('n)` annotations in the body fold to concrete
+    // widths. Replaces the earlier $T-suffix-parsing round trip.
+    std::vector<std::pair<u32, i64>> typevar_bindings;
   };
   std::vector<PendingSpec> spec_worklist_;
 
