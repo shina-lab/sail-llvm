@@ -604,6 +604,8 @@ private:
     }
     if (tn->kind == TypeNodeKind::Bool)
       return st(SKind::Bool);
+    if (tn->kind == TypeNodeKind::String)
+      return st(SKind::Str);
     if (tn->kind == TypeNodeKind::Int || tn->kind == TypeNodeKind::Atom ||
         tn->kind == TypeNodeKind::Range || tn->kind == TypeNodeKind::IntLit)
       return st(SKind::FInt, kSailIntWidth);
@@ -2801,6 +2803,8 @@ private:
     }
     if (tn->kind == TypeNodeKind::Bool)
       return st(SKind::Bool);
+    if (tn->kind == TypeNodeKind::String)
+      return st(SKind::Str);
     if (tn->kind == TypeNodeKind::Int || tn->kind == TypeNodeKind::Atom ||
         tn->kind == TypeNodeKind::Range || tn->kind == TypeNodeKind::IntLit)
       return st(SKind::FInt, kSailIntWidth);
