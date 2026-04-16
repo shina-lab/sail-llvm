@@ -4914,6 +4914,36 @@ private:
         // together a per-field ICmpEq (or OR together !=s for `!=`).
         SType ta = value_ty_for(a);
         SType tb = value_ty_for(b);
+        if ((name == "==" || name == "!=") && ta.k == SKind::Vector &&
+            tb.k == SKind::Vector && ta.width == tb.width && ta.width > 0 &&
+            ta.elems && tb.elems) {
+          bool is_eq = (name == "==");
+          SType ety = ta.elems[0];
+          ValueId acc = kInvalidValue;
+          for (u32 i = 0; i < ta.width; i++) {
+            ValueId idx = emit_const_int(i64(i), 64);
+            ValueId fa = emit_op(IKind::VecAccess, ety, {a, idx});
+            ValueId fb = emit_op(IKind::VecAccess, ety, {b, idx});
+            ValueId cmp;
+            if (ety.k == SKind::Tuple && ety.n_elems > 0) {
+              cmp = emit_struct_equal(fa, ety, fb, ety, is_eq);
+            } else {
+              u32 fw = type_bit_width(ety);
+              SType fc = (ety.k == SKind::FBits)
+                             ? st(SKind::FBits, fw)
+                             : st(SKind::FInt, fw);
+              fa = coerce(fa, fc);
+              fb = coerce(fb, fc);
+              cmp = emit_op(is_eq ? IKind::ICmpEq : IKind::ICmpNe,
+                            st(SKind::Bool), {fa, fb});
+            }
+            if (acc == kInvalidValue)
+              acc = cmp;
+            else
+              acc = emit_bool_op(is_eq ? IKind::And : IKind::Or, acc, cmp);
+          }
+          return acc;
+        }
         if ((name == "==" || name == "!=") && ta.k == SKind::List &&
             tb.k == SKind::List) {
           ValueId raw =
