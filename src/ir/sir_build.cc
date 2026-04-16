@@ -4872,12 +4872,20 @@ private:
                                  const std::vector<i64> &vals,
                                  u32 binding_name_id, bool bind_let_value,
                                  u32 alias_name_id = 0) -> ValueId {
+        // Snapshot every per-name cache so state introduced by one
+        // replica (a var, a local_let_rhs_ entry from a nested let)
+        // doesn't bleed into the next replica. Same pattern as the
+        // match-arm dispatcher.
         auto saved_locals = locals_;
+        auto saved_mutables = mutables_;
+        auto saved_local_let_rhs = local_let_rhs_;
         auto saved_int_var_set = int_var_set_;
         auto saved_local_const_int = local_const_int_;
         auto saved_typevar_bindings = typevar_bindings_;
         auto restore_env = [&]() {
           locals_ = saved_locals;
+          mutables_ = saved_mutables;
+          local_let_rhs_ = saved_local_let_rhs;
           int_var_set_ = saved_int_var_set;
           local_const_int_ = saved_local_const_int;
           typevar_bindings_ = saved_typevar_bindings;
