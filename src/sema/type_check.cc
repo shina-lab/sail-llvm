@@ -2324,9 +2324,19 @@ private:
     case ExprKind::UnitLit:
       t = unit_t();
       break;
-    case ExprKind::BitsLit:
-      t = bits_t(0);
+    case ExprKind::BitsLit: {
+      // The literal's width comes from its source spelling: `0xff` is
+      // 8 bits, `0b1010` is 4. Sema used to leave the type at Bits(0)
+      // and let sir_build re-parse at lowering time. Setting the
+      // concrete width here means downstream readers (arith
+      // narrowing, infer_body_return_type fast-path) see the right
+      // width directly. parse_bits_literal returns width 0 for
+      // malformed spellings; keep that as "unknown" to preserve the
+      // permissive behaviour in that case.
+      u32 w = parse_bits_literal(interner_.str(e->name)).width;
+      t = bits_t(w);
       break;
+    }
     case ExprKind::Var: {
       bool resolved = false;
       if (auto it = locals_.find(e->name.id); it != locals_.end()) {
