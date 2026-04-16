@@ -57,6 +57,15 @@ struct Type {
   // the parser arena (same life as the TypeNode it was lowered from).
   const i64 *set_vals = nullptr;
   u32 n_set = 0;
+  // Lowered App args for struct/union type applications like
+  // `Writemask('n)` or `option(bits(64))`. For structs, `children`
+  // holds the lowered FIELD types (with width substitution already
+  // applied); `app_args` holds the original App arg Types so
+  // consumers can still extract typevars from the arg nexps. For
+  // unions, `children` already holds the arg types, so `app_args`
+  // aliases `children` there.
+  Type *const *app_args = nullptr;
+  u32 n_app_args = 0;
 };
 
 } // namespace sail

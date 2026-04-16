@@ -347,6 +347,16 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
                                                app_width);
         t->children = kids;
         t->struct_name_id = tn->name.id;
+        // Preserve App args so consumers can extract typevars from
+        // `Writemask('nm)` even after clone_type_with_bits_width
+        // substituted the width into field types.
+        if (tn->n_children > 0) {
+          Type **args = a.make_array<Type *>(tn->n_children);
+          for (u32 i = 0; i < tn->n_children; i++)
+            args[i] = lower_type_node(tn->children[i], a, prog);
+          t->app_args = args;
+          t->n_app_args = tn->n_children;
+        }
         return t;
       }
       if (Type *t = resolve_struct_or_union(tn->name.id, a, prog)) {
@@ -360,6 +370,10 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
             args.push_back(lower_type_node(tn->children[i], a, prog));
           t->n_children = u32(args.size());
           t->children = a.copy_vec(args);
+          // app_args aliases children for unions: both point at the
+          // lowered arg Types. Keeps the walker interface uniform.
+          t->app_args = t->children;
+          t->n_app_args = t->n_children;
         }
         return t;
       }
