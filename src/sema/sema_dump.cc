@@ -30,6 +30,8 @@ const char *type_name(TypeKind k) {
     return "union";
   case TypeKind::List:
     return "list";
+  case TypeKind::Implicit:
+    return "implicit";
   case TypeKind::Unknown:
     return "?";
   case TypeKind::Error:

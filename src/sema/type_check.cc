@@ -346,8 +346,9 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     }
     return make_simple(a, TypeKind::Unknown);
   }
-  case TypeNodeKind::Var:
   case TypeNodeKind::Implicit:
+    return make_simple(a, TypeKind::Implicit);
+  case TypeNodeKind::Var:
     return make_simple(a, TypeKind::Unknown);
   }
   return make_simple(a, TypeKind::Unknown);
@@ -2505,6 +2506,14 @@ private:
       return true;
     if (a->kind == TypeKind::Error || b->kind == TypeKind::Error)
       return true;
+    // Implicit('n) is value-equivalent to Int — the typevar is just a
+    // compile-time tag the call site fills in.
+    auto normalize = [](TypeKind k) {
+      return k == TypeKind::Implicit ? TypeKind::Int : k;
+    };
+    if (normalize(a->kind) == normalize(b->kind) &&
+        (a->kind == TypeKind::Implicit || b->kind == TypeKind::Implicit))
+      return true;
     if (a->kind == b->kind) {
       switch (a->kind) {
       case TypeKind::Bits:
@@ -2570,6 +2579,8 @@ private:
       return "vector";
     case TypeKind::List:
       return "list";
+    case TypeKind::Implicit:
+      return "implicit";
     case TypeKind::Error:
       return "<error>";
     }

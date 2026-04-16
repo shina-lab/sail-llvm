@@ -18,9 +18,14 @@ enum class TypeKind : u8 {
   Bits, // fixed-width
   Tuple,
   Fn,
-  Vector, // fixed-size array of T (length in `width`)
-  Union,  // tagged union; struct_name_id identifies the UnionInfo
-  List,    // singly-linked list of T (children[0] = element type)
+  Vector,   // fixed-size array of T (length in `width`)
+  Union,    // tagged union; struct_name_id identifies the UnionInfo
+  List,     // singly-linked list of T (children[0] = element type)
+  Implicit, // `implicit('n)` param slot — distinct from Unknown so
+            // leading-implicit counting doesn't have to double-check
+            // against the raw TypeNode. Value-level behaviour is the
+            // same as Int (it's a compile-time int auto-filled from
+            // the call context).
   Unknown,
   Error, // diagnostic already emitted; suppresses cascading errors
 };

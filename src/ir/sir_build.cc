@@ -1700,33 +1700,21 @@ private:
   }
 
   // How many leading parameters of `name_id`'s declared signature are
-  // implicit (`implicit('n)`). Both representations have a vote — sema
-  // lowers Implicit to TypeKind::Unknown, so leading-Unknown counts; the
-  // original TypeNode also retains the explicit Implicit kind, so a
-  // leading run there counts too. Take the max of the two so neither
-  // representation can hide an implicit param.
+  // implicit (`implicit('n)`). Sema preserves these as TypeKind::Implicit
+  // so the count is a direct walk over the sema Fn type's children.
   u32 leading_implicit_count(u32 name_id) const {
-    u32 from_sema = 0;
-    if (const Type *fn = fn_global(name_id)) {
-      u32 src_n = sema_param_count(fn);
-      for (u32 k = 0; k < src_n; k++) {
-        const Type *t = sema_param_at(fn, k);
-        if (t && t->kind == TypeKind::Unknown)
-          from_sema++;
-        else
-          break;
-      }
+    const Type *fn = fn_global(name_id);
+    if (!fn)
+      return 0;
+    u32 src_n = sema_param_count(fn);
+    u32 n = 0;
+    for (u32 k = 0; k < src_n; k++) {
+      const Type *t = sema_param_at(fn, k);
+      if (!t || t->kind != TypeKind::Implicit)
+        break;
+      n++;
     }
-    u32 from_sig = 0;
-    if (const TypeNode *sig_tn = fn_sig_node(name_id)) {
-      for (u32 k = 0;; k++) {
-        const TypeNode *pk = sig_param_node(sig_tn, k);
-        if (!pk || pk->kind != TypeNodeKind::Implicit)
-          break;
-        from_sig++;
-      }
-    }
-    return std::max(from_sema, from_sig);
+    return n;
   }
 
   // Resolve a call to overload set `name_id` against the lowered SIR

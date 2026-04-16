@@ -77,7 +77,8 @@ bool SpecializationCache::signature_is_concrete(FunDef *fd) const {
   }
   const Type *fnt = it->second;
   for (u32 i = 0; i < fnt->n_children; i++) {
-    if (!fnt->children[i] || fnt->children[i]->kind == TypeKind::Unknown)
+    const Type *c = fnt->children[i];
+    if (!c || c->kind == TypeKind::Unknown || c->kind == TypeKind::Implicit)
       return false;
   }
   // Return type may be Unknown — we can default it to Unit and let body
