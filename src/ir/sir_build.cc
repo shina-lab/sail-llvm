@@ -6092,6 +6092,17 @@ private:
               // paired with a numeric-typevar param shape. sema lowers
               // int('n)/atom('n)/range('n) to TypeKind::Int with nexp
               // set, and implicit('n) to TypeKind::Implicit with nexp.
+              // sema's record_call_typevar_bindings precomputes the
+              // IntLit subcase (pre-seeded into call_ret_bindings
+              // above), but we re-run the loop here to also catch
+              // Var args whose values are only known at spec time:
+              //   * local_const_int_ — let-bound constants and
+              //     const_args from the spec key;
+              //   * single-value int_var_set_ entries (case-split
+              //     replicas);
+              //   * tick-prefixed 'os refs resolved against the
+              //     outer typevar_bindings_ (saved via
+              //     SuppressTypevarBindings).
               if (arg_e && (pt->kind == TypeKind::Int ||
                             pt->kind == TypeKind::Implicit) &&
                   pt->nexp) {
@@ -6106,9 +6117,6 @@ private:
                   is_const = true;
                 } else if (arg_e->kind == ExprKind::Var &&
                            arg_e->name.valid()) {
-                  // Check local_const_int_ for let-bound constants
-                  // and single-value int_var_set_ entries (from
-                  // case-split replicas).
                   auto ci = local_const_int_.find(arg_e->name.id);
                   if (ci != local_const_int_.end()) {
                     const_val = ci->second;
