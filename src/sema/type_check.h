@@ -115,13 +115,6 @@ struct ElaboratedProgram {
   // built-in operator lowering. Precomputed here because it's a
   // pure function of the sema tables.
   std::unordered_set<u32> overload_has_user_alt;
-  // ValSpec / FunDef name id -> the original TypeNode for the
-  // function's signature. Stored so the SIR builder can introspect
-  // implicit-numeric parameters (`implicit('n)`) — the lowered
-  // sema Type loses the typevar name, but the AST node still has
-  // it as `width_nexp`. Used by build_specialization to bind the
-  // implicit param to the typevar's concrete value at the spec.
-  std::unordered_map<u32, const TypeNode *> fn_signature_node;
   // Top-level `let` constants whose initializer is a simple integer
   // literal: name id -> value. Used by Var lowering to inline the
   // constant rather than emitting a load.

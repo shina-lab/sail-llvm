@@ -1599,52 +1599,6 @@ private:
     return false;
   }
 
-  // Source-level parameter span of a function-typed TypeNode,
-  // accounting for the parser's `(A, B) -> C` representation
-  // (`Fn{children=[Tuple{A,B}], result=C}` — exactly one Fn child
-  // that is itself a Tuple unwraps to that tuple's children).
-  // Returns {nullptr, 0} for null / non-Fn inputs.
-  struct SigParamSpan {
-    TypeNode *const *items;
-    u32 n;
-  };
-  static SigParamSpan sig_param_span(const TypeNode *fn_tn) {
-    if (!fn_tn || fn_tn->kind != TypeNodeKind::Fn)
-      return {nullptr, 0};
-    if (fn_tn->n_children == 1 && fn_tn->children[0] &&
-        fn_tn->children[0]->kind == TypeNodeKind::Tuple) {
-      const TypeNode *t = fn_tn->children[0];
-      return {t->children, t->n_children};
-    }
-    return {fn_tn->children, fn_tn->n_children};
-  }
-
-  // The i-th source-level parameter type from a function-signature
-  // TypeNode, or nullptr when `i` is out of range.
-  static const TypeNode *sig_param_node(const TypeNode *fn_tn, u32 i) {
-    SigParamSpan p = sig_param_span(fn_tn);
-    return i < p.n ? p.items[i] : nullptr;
-  }
-
-  // Number of source-level parameters of a function-typed TypeNode.
-  static u32 sig_param_count(const TypeNode *fn_tn) {
-    return sig_param_span(fn_tn).n;
-  }
-
-  // Number of leading `implicit('n)` parameters in a function-typed
-  // TypeNode. Used by call lowering to skip implicit-elide source
-  // params when matching call args to declared param positions.
-  static u32 sig_leading_implicit_count(const TypeNode *fn_tn) {
-    u32 n = 0;
-    while (true) {
-      const TypeNode *pk = sig_param_node(fn_tn, n);
-      if (!pk || pk->kind != TypeNodeKind::Implicit)
-        break;
-      n++;
-    }
-    return n;
-  }
-
   // True iff the callee identified by `name_id` has at least one
   // parameter that depends on a polymorphic numeric type variable —
   // either a `Bits('n)` (width = 0 with a symbolic nexp) or an
@@ -2263,15 +2217,12 @@ private:
       return true;
     }
     if (e->kind == ExprKind::Call) {
-      const TypeNode *sig = fn_sig_node(e->name.id);
-      const TypeNode *rt =
-          (sig && sig->kind == TypeNodeKind::Fn) ? sig->result : nullptr;
-      if (rt && rt->kind == TypeNodeKind::Named) {
-        auto ait = prog_.type_aliases.find(rt->name.id);
-        if (ait != prog_.type_aliases.end())
-          rt = ait->second;
-      }
-      if (rt && rt->kind == TypeNodeKind::Set && rt->set_vals && rt->n_set) {
+      // Callee whose declared return is a finite Int set (`{8,16,32,64}`
+      // or an alias to one) — sema lowered it to Int with set_vals
+      // preserved.
+      const Type *fn = fn_global(e->name.id);
+      const Type *rt = (fn && fn->kind == TypeKind::Fn) ? fn->result : nullptr;
+      if (rt && rt->kind == TypeKind::Int && rt->set_vals && rt->n_set > 0) {
         out->assign(rt->set_vals, rt->set_vals + rt->n_set);
         return true;
       }
@@ -2430,32 +2381,20 @@ private:
       }
     }
     if (e->kind == ExprKind::Call) {
-      const TypeNode *sig = fn_sig_node(e->name.id);
-      const TypeNode *rt =
-          (sig && sig->kind == TypeNodeKind::Fn) ? sig->result : nullptr;
-      if (rt && rt->kind == TypeNodeKind::Named) {
-        auto ait = prog_.type_aliases.find(rt->name.id);
-        if (ait != prog_.type_aliases.end())
-          rt = ait->second;
-      }
-      if (!(sig && sig->kind == TypeNodeKind::Fn && rt &&
-            rt->kind == TypeNodeKind::Bits && rt->width_nexp))
+      const Type *fn = fn_global(e->name.id);
+      const Type *rt = (fn && fn->kind == TypeKind::Fn) ? fn->result : nullptr;
+      if (!(rt && rt->kind == TypeKind::Bits && rt->nexp))
         return {};
       std::unordered_map<u32, FiniteWidthInfo> bindings;
       for (u32 i = 0; i < e->n_children; i++) {
-        const TypeNode *pt = sig_param_node(sig, i);
+        const Type *pt = sema_param_at(fn, i);
         Expr *arg = e->children[i];
         if (!pt || !arg)
           continue;
-        const NExp *param_nexp = nullptr;
-        if (pt->kind == TypeNodeKind::IntLit || pt->kind == TypeNodeKind::Atom ||
-            pt->kind == TypeNodeKind::Range || pt->kind == TypeNodeKind::Implicit) {
-          param_nexp = pt->width_nexp;
-        } else if (pt->kind == TypeNodeKind::App && pt->name.valid() &&
-                   interner_.str(pt->name) == "int" && pt->n_children > 0 &&
-                   pt->children[0]) {
-          param_nexp = pt->children[0]->width_nexp;
-        }
+        const NExp *param_nexp =
+            (pt->kind == TypeKind::Int || pt->kind == TypeKind::Implicit)
+                ? pt->nexp
+                : nullptr;
         if (!(param_nexp && param_nexp->kind == NExpKind::Var &&
               param_nexp->name.valid()))
           continue;
@@ -2468,7 +2407,7 @@ private:
           bindings[param_nexp->name.id] = std::move(arg_info);
       }
       FiniteWidthInfo ret_info;
-      if (finite_width_info_from_nexp(rt->width_nexp, bindings, &ret_info) &&
+      if (finite_width_info_from_nexp(rt->nexp, bindings, &ret_info) &&
           has_finite_width_info(ret_info)) {
         return ret_info;
       }
@@ -2973,16 +2912,6 @@ private:
     auto it = prog_.globals.find(name_id);
     if (it == prog_.globals.end() || !it->second ||
         it->second->kind != TypeKind::Fn)
-      return nullptr;
-    return it->second;
-  }
-
-  // Look up a name's val-spec TypeNode (the AST node sema preserved
-  // for polymorphic-bits / implicit-numeric introspection). Returns
-  // nullptr when the name has no signature node registered.
-  const TypeNode *fn_sig_node(u32 name_id) const {
-    auto it = prog_.fn_signature_node.find(name_id);
-    if (it == prog_.fn_signature_node.end())
       return nullptr;
     return it->second;
   }
@@ -4792,11 +4721,11 @@ private:
         if (!let_e->value || let_e->value->kind != ExprKind::Call)
           return false;
         // Form 1: let x = setty_call (only for Var patterns)
-        const TypeNode *sig_tn = fn_sig_node(let_e->value->name.id);
-        if (let_e->pat->kind == PatKind::Var && sig_tn &&
-            sig_tn->kind == TypeNodeKind::Fn && sig_tn->result) {
-          const TypeNode *rt = sig_tn->result;
-          if (rt->kind == TypeNodeKind::Set && rt->set_vals && rt->n_set > 0) {
+        const Type *sig_fn = fn_global(let_e->value->name.id);
+        if (let_e->pat->kind == PatKind::Var && sig_fn &&
+            sig_fn->kind == TypeKind::Fn && sig_fn->result) {
+          const Type *rt = sig_fn->result;
+          if (rt->kind == TypeKind::Int && rt->set_vals && rt->n_set > 0) {
             if (rt->n_set <= 1)
               return false;
             ValueId xv = lower_expr(let_e->value);
@@ -6558,9 +6487,10 @@ private:
         if (ret_ty.k == SKind::FBits && fnt->result &&
             fnt->result->kind == TypeKind::Bits && fnt->result->width == 0) {
           // Source 1: typevar bindings (e.g., inside phys_read$R80)
-          if (const TypeNode *sig = fn_sig_node(e->name.id);
-              sig && sig->kind == TypeNodeKind::Fn && sig->result) {
-            SType resolved = sty_from_typenode_or_unit(sig->result);
+          if (const Type *fn = fn_global(e->name.id);
+              fn && fn->kind == TypeKind::Fn && fn->result) {
+            SType resolved = sty_from_type_generic(
+                fn->result, [&](const NExp *n, i64 *o) { return eval_nexp(n, o); });
             if (resolved.k == SKind::FBits && resolved.width > 0)
               ret_ty = resolved;
           }
@@ -6660,14 +6590,15 @@ private:
       }
       // Capture refined-set int information for the bound name. Used
       // by Call lowering's case-split-on-bounded-set rewrite for
-      // patterns like `let os = opsize(pfx); fetch(os / 8)`. We read
-      // the set values straight off the callee's val spec TypeNode.
+      // patterns like `let os = opsize(pfx); fetch(os / 8)`. Read the
+      // set values straight off the callee's sema Type (Int with
+      // set_vals).
       std::vector<i64> bind_set = annotated_set;
       if (e->value && e->value->kind == ExprKind::Call) {
-        const TypeNode *sig_tn = fn_sig_node(e->value->name.id);
-        if (sig_tn && sig_tn->kind == TypeNodeKind::Fn && sig_tn->result) {
-          const TypeNode *rt = sig_tn->result;
-          if (rt->kind == TypeNodeKind::Set && rt->set_vals)
+        const Type *sig_fn = fn_global(e->value->name.id);
+        if (sig_fn && sig_fn->kind == TypeKind::Fn && sig_fn->result) {
+          const Type *rt = sig_fn->result;
+          if (rt->kind == TypeKind::Int && rt->set_vals && rt->n_set > 0)
             bind_set.assign(rt->set_vals, rt->set_vals + rt->n_set);
         }
       }

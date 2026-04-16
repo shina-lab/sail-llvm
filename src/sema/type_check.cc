@@ -1515,8 +1515,6 @@ private:
     case DeclKind::ValSpec: {
       Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
       out_->globals[d->name.id] = ty;
-      if (d->type)
-        out_->fn_signature_node[d->name.id] = d->type;
       // Record typevar Set constraints from the forall clause.
       if (d->n_tv_sets > 0) {
         auto &sets = out_->fn_typevar_sets[d->name.id];
@@ -2643,12 +2641,9 @@ private:
     return "<?>";
   }
 
-  // Source-level arity range for `fd`, returned as [min, max]. Walks
-  // the val spec TypeNode in fn_signature_node when present so the
-  // count reflects what the user actually wrote, not the lowered Fn
-  // type. The val-spec walk handles both shapes parse_type can
-  // produce: Fn{Tuple{T1,...,Tn}} (the typical `(A, B) -> C` form)
-  // and Fn{T1, T2, ...} (the flat form some dialects use).
+  // Source-level arity range for `fd`, returned as [min, max]. Reads
+  // the lossless sema Fn type from globals — Implicit params are a
+  // distinct TypeKind now, so counting them is a single linear walk.
   //
   // The min/max split exists because Sail accepts implicit('n) at
   // either the call site or the type checker — the same `phys_write`
@@ -2659,29 +2654,28 @@ private:
   // The arity check only fires when the call's arg count falls
   // outside [N, N+K] (after wrapping-tuple tolerance).
   std::pair<u32, u32> source_level_arity(const FunDef *fd, u32 name_id) {
-    auto sit = out_->fn_signature_node.find(name_id);
-    if (sit != out_->fn_signature_node.end() && sit->second &&
-        sit->second->kind == TypeNodeKind::Fn) {
-      const TypeNode *sig = sit->second;
-      const TypeNode *const *params = sig->children;
-      u32 n = sig->n_children;
-      if (n == 1 && params[0] && params[0]->kind == TypeNodeKind::Tuple) {
-        n = params[0]->n_children;
-        params = params[0]->children;
-      }
-      u32 explicit_n = 0;
-      u32 implicit_n = 0;
-      for (u32 i = 0; i < n; i++) {
-        if (!params[i])
-          continue;
-        if (params[i]->kind == TypeNodeKind::Implicit)
-          implicit_n++;
-        else
-          explicit_n++;
-      }
-      return {explicit_n, explicit_n + implicit_n};
+    auto git = out_->globals.find(name_id);
+    if (git == out_->globals.end() || !git->second ||
+        git->second->kind != TypeKind::Fn)
+      return {fd->n_params, fd->n_params};
+    const Type *fn = git->second;
+    const Type *const *params = fn->children;
+    u32 n = fn->n_children;
+    if (n == 1 && params[0] && params[0]->kind == TypeKind::Tuple) {
+      n = params[0]->n_children;
+      params = params[0]->children;
     }
-    return {fd->n_params, fd->n_params};
+    u32 explicit_n = 0;
+    u32 implicit_n = 0;
+    for (u32 i = 0; i < n; i++) {
+      if (!params[i])
+        continue;
+      if (params[i]->kind == TypeKind::Implicit)
+        implicit_n++;
+      else
+        explicit_n++;
+    }
+    return {explicit_n, explicit_n + implicit_n};
   }
 
   Type *check_expr(Expr *e) {
