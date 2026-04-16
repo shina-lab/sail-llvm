@@ -1592,30 +1592,25 @@ private:
 
   // True iff the callee identified by `name_id` has at least one
   // parameter that depends on a polymorphic numeric type variable —
-  // either a sema `Bits('n)` (with width = 0) or any TypeNode form
-  // that mentions a typevar in its width nexp / Implicit slot. Used
-  // by the case-split-on-bounded-set rewrite to skip plain (T -> U)
-  // callees, which gain nothing from being case-split.
+  // either a `Bits('n)` (width = 0 with a symbolic nexp) or an
+  // `Implicit('n)` param or an `Int` param whose value comes from a
+  // typevar. Used by the case-split-on-bounded-set rewrite to skip
+  // plain (T -> U) callees, which gain nothing from being case-split.
   bool callee_has_poly_param(u32 name_id) {
-    if (const Type *fnt = fn_global(name_id)) {
-      for (u32 ci = 0; ci < fnt->n_children; ci++) {
-        const Type *pt = fnt->children[ci];
-        if (pt && pt->kind == TypeKind::Bits && pt->width == 0)
-          return true;
-      }
-    }
-    if (const TypeNode *fn_tn = fn_sig_node(name_id)) {
-      for (u32 ci = 0;; ci++) {
-        const TypeNode *p = sig_param_node(fn_tn, ci);
-        if (!p)
-          break;
-        if (p->kind == TypeNodeKind::Implicit)
-          return true;
-        if ((p->kind == TypeNodeKind::IntLit || p->kind == TypeNodeKind::Atom ||
-             p->kind == TypeNodeKind::Range || p->kind == TypeNodeKind::Bits) &&
-            p->width_nexp && p->width_nexp->kind == NExpKind::Var)
-          return true;
-      }
+    const Type *fnt = fn_global(name_id);
+    if (!fnt)
+      return false;
+    for (u32 ci = 0; ci < sema_param_count(fnt); ci++) {
+      const Type *pt = sema_param_at(fnt, ci);
+      if (!pt)
+        continue;
+      if (pt->kind == TypeKind::Implicit)
+        return true;
+      if (pt->kind == TypeKind::Bits && pt->width == 0 && pt->nexp)
+        return true;
+      if (pt->kind == TypeKind::Int && pt->nexp &&
+          pt->nexp->kind == NExpKind::Var)
+        return true;
     }
     return false;
   }
