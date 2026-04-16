@@ -634,6 +634,10 @@ private:
       return BO::SDiv;
     case IKind::SRem:
       return BO::SRem;
+    case IKind::UDiv:
+      return BO::UDiv;
+    case IKind::URem:
+      return BO::URem;
     case IKind::Shl:
       return BO::Shl;
     case IKind::LShr:
@@ -1343,6 +1347,8 @@ private:
     case IKind::Mul:
     case IKind::SDiv:
     case IKind::SRem:
+    case IKind::UDiv:
+    case IKind::URem:
     case IKind::And:
     case IKind::Or:
     case IKind::Xor: {

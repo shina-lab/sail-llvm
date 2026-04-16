@@ -76,6 +76,8 @@ enum class IKind : u8 {
   Mul,
   SDiv,
   SRem,
+  UDiv,
+  URem,
   Shl,
   LShr,
   AShr,

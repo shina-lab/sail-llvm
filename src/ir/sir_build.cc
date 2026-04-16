@@ -4961,7 +4961,15 @@ private:
         // Coerce both operands to match rty so LLVM accepts the binop.
         a = coerce(a, rty);
         b = coerce(b, rty);
-        return emit_op(*arith_k, rty, {a, b});
+        // Bitvector division / modulo must be unsigned. The lookup
+        // table maps `/` and `%` to SDiv / SRem (for int), but Sail
+        // treats bitvectors as unsigned quantities.
+        IKind ak = *arith_k;
+        if (rty.k == SKind::FBits) {
+          if (ak == IKind::SDiv) ak = IKind::UDiv;
+          else if (ak == IKind::SRem) ak = IKind::URem;
+        }
+        return emit_op(ak, rty, {a, b});
       }
       if (auto cmp_k = lookup_cmp_op(name); cmp_k && e->n_children == 2) {
         // Comparisons return Bool, so the outer expected type rarely
@@ -5402,7 +5410,12 @@ private:
               rty = st(SKind::FInt, w);
             a = coerce(a, rty);
             b = coerce(b, is_shift ? st(SKind::FInt, wb) : rty);
-            return emit_op(*arith_k, rty, {a, b});
+            IKind ak = *arith_k;
+            if (rty.k == SKind::FBits) {
+              if (ak == IKind::SDiv) ak = IKind::UDiv;
+              else if (ak == IKind::SRem) ak = IKind::URem;
+            }
+            return emit_op(ak, rty, {a, b});
           }
           if (auto cmp_k = lookup_cmp_op(name);
               cmp_k && e->n_children == 2) {

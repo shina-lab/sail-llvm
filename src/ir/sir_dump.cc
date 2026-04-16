@@ -31,6 +31,10 @@ const char *kind_str(IKind k) {
     return "sdiv";
   case IKind::SRem:
     return "srem";
+  case IKind::UDiv:
+    return "udiv";
+  case IKind::URem:
+    return "urem";
   case IKind::Shl:
     return "shl";
   case IKind::LShr:
