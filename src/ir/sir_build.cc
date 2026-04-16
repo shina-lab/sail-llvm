@@ -392,53 +392,6 @@ public:
       out_->val_cpp_sigs[name_id] = std::move(sig);
     }
 
-    // Always emit `sail_register_init`. When no registers declared
-    // an initializer the function is an empty unit-returning stub,
-    // but the wrapper-emit pass downstream still wants the symbol
-    // on the SModule's function list so the generated C++ class
-    // gets a `zsail_register_init()` method users can call before
-    // `zmain()`. Without that the C++ class API would have to
-    // distinguish "this Sail program has init" from "this one
-    // doesn't" — leakier than just emitting an unconditional stub.
-    emit_register_init();
-    // Register init bodies call user functions (e.g.
-    // `register C : Counter = make_counter(100)`), which enqueues
-    // new specs — drain them now or the linker sees undefined
-    // references to the called spec's mangled name.
-    cache_->drain([this](FunDef *fd, const std::vector<SType> &params,
-                         SType ret, const std::string &mangled,
-                         const std::vector<std::pair<u32, i64>> &const_args,
-                         const std::vector<std::pair<u32, i64>> &tv_bindings) {
-      build_specialization(fd, params, ret, mangled, const_args, tv_bindings);
-    });
-  }
-
-  void emit_register_init() {
-    SFunction f;
-    f.name = interner_.intern("sail_register_init");
-    f.return_ty = st(SKind::Unit);
-    out_->functions.push_back(f);
-    cur_ = &out_->functions.back();
-    reset_spec_state();
-    cur_in_overload_id_ = 0;
-    for (const auto &kv : prog_.register_init) {
-      u32 reg_id = kv.first;
-      Expr *init = kv.second;
-      auto rty_it = prog_.registers.find(reg_id);
-      if (rty_it == prog_.registers.end())
-        continue;
-      SType rty = lower_type_into(out_, rty_it->second);
-      if (rty.k == SKind::Unit)
-        rty = st(SKind::FInt, kSailIntWidth);
-      ValueId v;
-      {
-        ExpectedTyGuard _e(this, rty);
-        v = lower_expr(init);
-      }
-      v = coerce(v, rty);
-      emit_reg_store(reg_id, rty, v);
-    }
-    emit_void(IKind::Ret, st(SKind::Unit), {});
   }
 
 private:

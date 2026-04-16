@@ -686,6 +686,17 @@ public:
         continue;
       check_fundef(fd);
     }
+    // Pass 2c: synthesise the `sail_register_init` function from
+    // every `register R : T = <init>` declaration's initializer. This
+    // was a special case in sir_build (emit_register_init) that walked
+    // register_init and emitted a hand-built function; moving it here
+    // means sir_build sees register init as just another FunDef and
+    // lowers it through the normal Call/Block/Assign path with no
+    // register-init-specific code path. An empty init list still
+    // produces the function (as an empty unit-returning stub) so
+    // downstream C++ wrapper emission can unconditionally call
+    // `zsail_register_init()`.
+    synthesize_register_init();
     // Pass 3: effect inference. Decide which functions can let an
     // exception escape upward to their caller, and stash the result
     // on `out_->may_throw_funcs` for the SIR builder.
@@ -695,6 +706,43 @@ public:
     for (const auto &kv : out_->overloads)
       for (u32 alt : kv.second)
         out_->overload_set_of_alt[alt] = kv.first;
+  }
+
+  // Build a synthetic FunDef named `sail_register_init` whose body is
+  // a Block of `<reg> = <init>` Assigns in declaration order. Sir_build
+  // then lowers it like any other function — it sees no special case.
+  void synthesize_register_init() {
+    Symbol init_name = interner_.intern("sail_register_init");
+    // Build the Block body: one Assign per entry in register_init,
+    // preserving declaration order. Each Assign has body = Var(reg),
+    // value = init expr — the same shape the parser produces for
+    // `R = expr` inside a function body.
+    std::vector<Expr *> stmts;
+    stmts.reserve(out_->register_init.size());
+    for (auto &[reg_id, init] : out_->register_init) {
+      Expr *lhs = make_expr(ExprKind::Var);
+      lhs->name = Symbol{reg_id};
+      Expr *a = make_expr(ExprKind::Assign);
+      a->body = lhs;
+      a->value = init;
+      a->name = Symbol{reg_id};
+      stmts.push_back(a);
+    }
+    Expr *body = make_expr(ExprKind::Block);
+    body->n_children = u32(stmts.size());
+    body->children = stmts.empty() ? nullptr : arena_.copy_vec(stmts);
+    FunDef *fd = arena_.make<FunDef>();
+    fd->name = init_name;
+    fd->n_params = 0;
+    fd->params = nullptr;
+    fd->body = body;
+    fd->return_ty = nullptr;
+    fd->is_clause = false;
+    out_->globals[init_name.id] = make_fn(arena_, {}, unit_t());
+    out_->functions.push_back(fd);
+    out_->funcs_by_name[init_name.id] = fd;
+    // Type-check the body so sir_build can read elaborated types.
+    check_fundef(fd);
   }
 
   // Walk an expression and collect (1) whether it has a directly visible
