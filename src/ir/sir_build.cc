@@ -432,6 +432,15 @@ public:
     // distinguish "this Sail program has init" from "this one
     // doesn't" — leakier than just emitting an unconditional stub.
     emit_register_init();
+    // Register init bodies call user functions (e.g.
+    // `register C : Counter = make_counter(100)`), which enqueues
+    // new specs — drain them now or the linker sees undefined
+    // references to the called spec's mangled name.
+    cache_->drain([this](FunDef *fd, const std::vector<SType> &params,
+                         SType ret, const std::string &mangled,
+                         const std::vector<std::pair<u32, i64>> &const_args) {
+      build_specialization(fd, params, ret, mangled, const_args);
+    });
   }
 
   void emit_register_init() {
