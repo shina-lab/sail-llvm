@@ -60,14 +60,38 @@ static void render_i128_hex(unsigned __int128 val, int hex_digits, char *buf) {
   }
 }
 
+/* Render an unsigned __int128 into `buf` as `width` binary digits
+ * (zero-padded), followed by a NUL. Caller must ensure buf has room
+ * for width + 1 bytes. width is clamped to 128. */
+static void render_i128_bin(unsigned __int128 val, int width, char *buf) {
+  if (width > 128) width = 128;
+  buf[width] = '\0';
+  for (int i = width - 1; i >= 0; i--) {
+    buf[i] = (char)('0' + (int)(val & 1u));
+    val >>= 1;
+  }
+}
+
 const char *sail_string_of_bits(unsigned __int128 val, int width) {
-  /* Match sail_print_bits format: 0xNN with width-padded hex digits. */
-  int hex_digits = (width + 3) / 4;
-  if (hex_digits > 32) hex_digits = 32;
-  char *out = (char *)malloc((size_t)hex_digits + 3);
+  /* Sail formats bitvectors in hex (0x...) when the width is a
+   * multiple of 4, else binary (0b...). Widths that don't fit the
+   * hex-digit boundary can't be padded with zero-nibble digits
+   * without adding phantom bits, so upstream falls back to binary. */
+  if (width > 0 && (width % 4) == 0) {
+    int hex_digits = width / 4;
+    if (hex_digits > 32) hex_digits = 32;
+    char *out = (char *)malloc((size_t)hex_digits + 3);
+    out[0] = '0';
+    out[1] = 'x';
+    render_i128_hex(val, hex_digits, out + 2);
+    return out;
+  }
+  int w = width > 0 ? width : 1;
+  if (w > 128) w = 128;
+  char *out = (char *)malloc((size_t)w + 3);
   out[0] = '0';
-  out[1] = 'x';
-  render_i128_hex(val, hex_digits, out + 2);
+  out[1] = 'b';
+  render_i128_bin(val, w, out + 2);
   return out;
 }
 
@@ -276,11 +300,21 @@ void sail_print_int(__int128 n) {
 }
 
 void sail_print_bits(unsigned __int128 val, int width) {
-  /* Sail prints bitvectors as 0xNN (hex) with width-padded digits. */
-  int hex_digits = (width + 3) / 4;
-  char buf[33];
-  render_i128_hex(val, hex_digits, buf);
-  printf("0x%s\n", buf);
+  /* Mirror sail_string_of_bits: hex (0x...) for widths that are a
+   * multiple of 4, binary (0b...) otherwise. */
+  if (width > 0 && (width % 4) == 0) {
+    int hex_digits = width / 4;
+    if (hex_digits > 32) hex_digits = 32;
+    char buf[33];
+    render_i128_hex(val, hex_digits, buf);
+    printf("0x%s\n", buf);
+    return;
+  }
+  int w = width > 0 ? width : 1;
+  if (w > 128) w = 128;
+  char buf[129];
+  render_i128_bin(val, w, buf);
+  printf("0b%s\n", buf);
 }
 
 void sail_exit(int code) {
