@@ -3051,18 +3051,34 @@ private:
   };
   std::unordered_map<u32, MutableSlot> mutables_;
 
-  // RAII snapshot of locals_ and mutables_. Restores both on
-  // destruction so a Block-scoped binding doesn't leak past the
-  // block's end on any exit path.
+  // RAII snapshot of locals_ and mutables_ plus all per-name analysis
+  // caches that a let-binding populates (rhs expr, folded constant,
+  // refined int set, typevar binding). Without these, an inner-scope
+  // let shadows the outer locals_ on exit correctly but leaves behind
+  // its analysis entries — a later read of the outer name through
+  // e.g. the slice handler then resolves `b[pos+3..pos]` against the
+  // stale inner rhs and reports the wrong bit range.
   struct ScopeSnapshot {
     Builder *b;
     std::unordered_map<u32, ValueId> saved_locals;
     std::unordered_map<u32, MutableSlot> saved_mutables;
+    std::unordered_map<u32, Expr *> saved_local_let_rhs;
+    std::unordered_map<u32, i64> saved_local_const_int;
+    std::unordered_map<u32, std::vector<i64>> saved_int_var_set;
+    std::unordered_map<u32, i64> saved_typevar_bindings;
     explicit ScopeSnapshot(Builder *b_)
-        : b(b_), saved_locals(b_->locals_), saved_mutables(b_->mutables_) {}
+        : b(b_), saved_locals(b_->locals_), saved_mutables(b_->mutables_),
+          saved_local_let_rhs(b_->local_let_rhs_),
+          saved_local_const_int(b_->local_const_int_),
+          saved_int_var_set(b_->int_var_set_),
+          saved_typevar_bindings(b_->typevar_bindings_) {}
     ~ScopeSnapshot() {
       b->locals_ = std::move(saved_locals);
       b->mutables_ = std::move(saved_mutables);
+      b->local_let_rhs_ = std::move(saved_local_let_rhs);
+      b->local_const_int_ = std::move(saved_local_const_int);
+      b->int_var_set_ = std::move(saved_int_var_set);
+      b->typevar_bindings_ = std::move(saved_typevar_bindings);
     }
   };
 
@@ -6777,17 +6793,14 @@ private:
       // bool_val is set by the parser to mark `var` (mutable) bindings.
       bool is_var = e->bool_val;
       // `let x = v in body` form: the binding is only visible inside
-      // `body`, so snapshot-and-restore the scope maps around the
-      // whole expression. The statement form (inside a Block) has a
-      // null `body` field and relies on the outer block's
-      // ScopeSnapshot to bound the binding's lifetime.
+      // `body`, so use ScopeSnapshot to scope every per-name cache
+      // (locals, mutables, folded rhs, const-int, int-set, typevar).
+      // The statement form (inside a Block) has a null `body` field
+      // and relies on the outer block's ScopeSnapshot instead.
       bool is_let_in = (e->body != nullptr);
-      std::unordered_map<u32, ValueId> saved_locals_letin;
-      std::unordered_map<u32, MutableSlot> saved_mutables_letin;
-      if (is_let_in) {
-        saved_locals_letin = locals_;
-        saved_mutables_letin = mutables_;
-      }
+      std::optional<ScopeSnapshot> let_in_scope;
+      if (is_let_in)
+        let_in_scope.emplace(this);
       // Unwrap a Typed pattern (`var x : T = e`) into the inner Var
       // and remember the annotated type so the var slot has the
       // declared SIR type instead of the initializer's inferred type.
@@ -6953,14 +6966,9 @@ private:
         SType vty = value_ty_for(v);
         bind_pattern_locals(e->pat, v, vty);
       }
-      if (e->body) {
-        ValueId r = lower_expr(e->body);
-        if (is_let_in) {
-          locals_ = std::move(saved_locals_letin);
-          mutables_ = std::move(saved_mutables_letin);
-        }
-        return r;
-      }
+      if (e->body)
+        return lower_expr(e->body);
+      // let_in_scope destructor restores the caches on return.
       return kInvalidValue;
     }
     case ExprKind::Return: {
