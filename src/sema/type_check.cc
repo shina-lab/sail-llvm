@@ -183,9 +183,8 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
       if (ait != prog->type_aliases.end()) {
         return lower_type_node(ait->second, a, prog);
       }
-      if (Type *t = resolve_struct_or_union(tn->name.id, a, prog)) {
+      if (Type *t = resolve_struct_or_union(tn->name.id, a, prog))
         return t;
-      }
       // Could be an enum: lower as Int, but preserve the enum name
       // id on struct_name_id so downstream passes (e.g. the wrapper
       // emitter) can distinguish enum-typed Ints from plain Ints.
@@ -232,6 +231,17 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
         return t;
       }
       if (Type *t = resolve_struct_or_union(tn->name.id, a, prog)) {
+        // Preserve applied type arguments on union types so sema can
+        // recover builtin-prelude payload types (e.g. option(bits(64))
+        // -> Some(v : bits(64))) when binding constructor patterns.
+        if (t->kind == TypeKind::Union && tn->n_children > 0) {
+          std::vector<Type *> args;
+          args.reserve(tn->n_children);
+          for (u32 i = 0; i < tn->n_children; i++)
+            args.push_back(lower_type_node(tn->children[i], a, prog));
+          t->n_children = u32(args.size());
+          t->children = a.copy_vec(args);
+        }
         return t;
       }
     }
@@ -1748,9 +1758,11 @@ private:
       // the constructor doesn't resolve to a known union variant.
       {
         const std::vector<Type *> *payload = nullptr;
+        const ElaboratedProgram::UnionVariantRef *variant_ref = nullptr;
         if (p->name.valid()) {
           auto rit = out_->union_variant_ref.find(p->name.id);
           if (rit != out_->union_variant_ref.end()) {
+            variant_ref = &rit->second;
             auto uit = out_->unions.find(rit->second.union_id);
             if (uit != out_->unions.end() &&
                 size_t(rit->second.tag) < uit->second.variants.size()) {
@@ -1764,8 +1776,27 @@ private:
         // pattern (bind the tuple to a synthesized tuple-of-payloads
         // so its sub-patterns flow through the Tuple case).
         if (payload && payload->size() == p->n_children) {
-          for (u32 i = 0; i < p->n_children; i++)
-            bind_pattern(p->children[i], (*payload)[i]);
+          Symbol option_sym = interner_.intern("option");
+          Symbol result_sym = interner_.intern("result");
+          for (u32 i = 0; i < p->n_children; i++) {
+            Type *pt = (*payload)[i];
+            // Builtin polymorphic unions (option/result) keep a concrete
+            // union scrutinee type with applied type args on t->children.
+            // Use those args to recover the payload type instead of the
+            // registry's int placeholder.
+            if (variant_ref && t && t->kind == TypeKind::Union &&
+                t->struct_name_id == variant_ref->union_id &&
+                t->n_children > 0) {
+              if (variant_ref->union_id == option_sym.id &&
+                  t->n_children >= 1 && variant_ref->tag == 1 && i == 0) {
+                pt = t->children[0];
+              } else if (variant_ref->union_id == result_sym.id &&
+                         t->n_children >= 2 && i == 0) {
+                pt = t->children[variant_ref->tag == 0 ? 0 : 1];
+              }
+            }
+            bind_pattern(p->children[i], pt);
+          }
         } else if (payload && p->n_children == 1 && p->children[0] &&
                    p->children[0]->kind == PatKind::Tuple &&
                    p->children[0]->n_children == payload->size()) {
@@ -2506,8 +2537,12 @@ private:
               ptypes = fnt->children[0]->children;
               n_ptypes = fnt->children[0]->n_children;
             }
-            u32 offset = (n_ptypes > e->n_children)
-                             ? n_ptypes - e->n_children : 0;
+            u32 visible_ptypes = n_ptypes;
+            if (in_assign_lhs_ > 0 && visible_ptypes > 0)
+              visible_ptypes--;
+            u32 offset =
+                (visible_ptypes > e->n_children) ? visible_ptypes - e->n_children
+                                                 : 0;
             for (u32 i = 0; i < e->n_children; i++) {
               u32 pi = i + offset;
               if (pi >= n_ptypes) break;
