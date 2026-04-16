@@ -98,6 +98,52 @@ Type *clone_type_with_bits_width(Type *src, Arena &a, i64 bits_width) {
 Type *lower_type_node(const TypeNode *tn, Arena &a,
                       const ElaboratedProgram *prog = nullptr);
 
+// Fold a bit-width NExp to a concrete integer using the program's
+// let_const_value map (populated from top-level `type X : Int = 32`
+// aliases). Returns false if the nexp references something we can't
+// resolve. Used by the Bits/Vector cases of lower_type_node so a
+// `bits(xlen)` return type lowers to bits(32), not bits(0).
+bool fold_nexp_via_aliases(const NExp *n, const ElaboratedProgram *prog,
+                           i64 *out) {
+  if (!n) return false;
+  switch (n->kind) {
+  case NExpKind::Const:
+    *out = n->int_val;
+    return true;
+  case NExpKind::Var:
+  case NExpKind::App: {
+    if (!prog || !n->name.valid())
+      return false;
+    auto it = prog->let_const_value.find(n->name.id);
+    if (it == prog->let_const_value.end())
+      return false;
+    *out = it->second;
+    return true;
+  }
+  case NExpKind::Add:
+  case NExpKind::Sub:
+  case NExpKind::Mul: {
+    i64 a_v, b_v;
+    if (!fold_nexp_via_aliases(n->l, prog, &a_v) ||
+        !fold_nexp_via_aliases(n->r, prog, &b_v))
+      return false;
+    *out = (n->kind == NExpKind::Add)   ? a_v + b_v
+           : (n->kind == NExpKind::Sub) ? a_v - b_v
+                                        : a_v * b_v;
+    return true;
+  }
+  case NExpKind::Neg: {
+    i64 a_v;
+    if (!fold_nexp_via_aliases(n->l, prog, &a_v))
+      return false;
+    *out = -a_v;
+    return true;
+  }
+  default:
+    return false;
+  }
+}
+
 // Allocate an arena array of Type* and lower each child TypeNode into
 // it. Shared by the Tuple and Fn cases of lower_type_node.
 Type **lower_children(TypeNode *const *src, u32 n, Arena &a,
@@ -142,8 +188,14 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
   case TypeNodeKind::Bits:
   case TypeNodeKind::Bit: {
     Type *t = make_simple(a, TypeKind::Bits);
-    t->width = tn->bits_width ? tn->bits_width
-                              : (tn->kind == TypeNodeKind::Bit ? 1 : 0);
+    i64 w = tn->bits_width ? tn->bits_width
+                           : (tn->kind == TypeNodeKind::Bit ? 1 : 0);
+    // Fall back to folding the width_nexp through the program's
+    // type-alias / int-constant map so `bits(xlen)` resolves when
+    // xlen is a `type xlen : Int = 32` alias.
+    if (w == 0 && tn->width_nexp)
+      (void)fold_nexp_via_aliases(tn->width_nexp, prog, &w);
+    t->width = w;
     return t;
   }
   case TypeNodeKind::Tuple: {
