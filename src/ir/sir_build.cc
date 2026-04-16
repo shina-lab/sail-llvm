@@ -3103,6 +3103,18 @@ private:
     }
   };
 
+  // Drop any per-name compile-time-analysis entries for `name_id`.
+  // Called from every rebind site (pattern Var/As, let/var, foreach
+  // iter) so a stale outer let's folded constant / refined set /
+  // typevar binding can't bleed into a subsequent slice or width
+  // fold under the same name.
+  void clear_analysis_caches(u32 name_id) {
+    local_let_rhs_.erase(name_id);
+    local_const_int_.erase(name_id);
+    int_var_set_.erase(name_id);
+    typevar_bindings_.erase(name_id);
+  }
+
   // Look up the SIR type of a previously-emitted ValueId. We walk the
   // current function's instruction list backward — fine because most
   // operands are recently produced. Phase 4 will track this in a map.
@@ -4508,15 +4520,9 @@ private:
         // Pattern-introduced bindings must shadow any outer mutable
         // var with the same name — otherwise `var x; match e {(x,_)=>x}`
         // reads the outer var's slot instead of the pattern's value.
-        // The analysis caches (const-fold, let-rhs, int-set, typevar)
-        // must also clear so a slice like `b[x+3..x]` doesn't evaluate
-        // `x` against the stale outer rhs / folded constant.
         // dispatch_match_arms restores everything on arm exit.
         mutables_.erase(p->name.id);
-        local_let_rhs_.erase(p->name.id);
-        local_const_int_.erase(p->name.id);
-        int_var_set_.erase(p->name.id);
-        typevar_bindings_.erase(p->name.id);
+        clear_analysis_caches(p->name.id);
         locals_[p->name.id] = scrut;
       }
       return;
@@ -4670,10 +4676,7 @@ private:
         bind_pattern_locals(p->inner, scrut, scrut_ty);
       if (p->name.valid()) {
         mutables_.erase(p->name.id);
-        local_let_rhs_.erase(p->name.id);
-        local_const_int_.erase(p->name.id);
-        int_var_set_.erase(p->name.id);
-        typevar_bindings_.erase(p->name.id);
+        clear_analysis_caches(p->name.id);
         locals_[p->name.id] = scrut;
       }
     }
@@ -6927,10 +6930,7 @@ private:
           // Clear analysis caches so a preceding outer let's folded
           // constant for the same name doesn't bleed into slice
           // evaluation of this mutable. The var is runtime-valued.
-          local_let_rhs_.erase(pat->name.id);
-          local_const_int_.erase(pat->name.id);
-          int_var_set_.erase(pat->name.id);
-          typevar_bindings_.erase(pat->name.id);
+          clear_analysis_caches(pat->name.id);
           mutables_[pat->name.id] = {slot, vty};
           locals_[pat->name.id] = slot;
         } else {
@@ -6946,6 +6946,10 @@ private:
           // caches so an outer let's folded constant / refined set /
           // typevar binding doesn't bleed through into this inner
           // let's uses (we repopulate below when still applicable).
+          // local_let_rhs_ is overwritten (not cleared) below since
+          // eval_const_int_expr's recursion guard relies on the entry
+          // being continuously present while folding a self-referential
+          // shadow like `let lo = lo + 1`.
           // ScopeSnapshot restores everything on block exit.
           mutables_.erase(pat->name.id);
           int_var_set_.erase(pat->name.id);
@@ -8222,10 +8226,7 @@ private:
         loop_scope.emplace(this);
         mutables_[e->iter_name.id] = {slot, ity};
         locals_.erase(e->iter_name.id);
-        local_let_rhs_.erase(e->iter_name.id);
-        local_const_int_.erase(e->iter_name.id);
-        int_var_set_.erase(e->iter_name.id);
-        typevar_bindings_.erase(e->iter_name.id);
+        clear_analysis_caches(e->iter_name.id);
       }
       lower_expr(e->body);
       // Increment / decrement.
