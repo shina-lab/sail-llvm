@@ -6871,6 +6871,11 @@ private:
           if (annotated_ty.k != SKind::Unit) {
             v = coerce(v, annotated_ty);
           }
+          // Shadow any outer mutable binding with the same name so
+          // that `var Y; { let Y = 99; Y }` reads 99 inside the block,
+          // not the outer slot. ScopeSnapshot restores both maps on
+          // block exit.
+          mutables_.erase(pat->name.id);
           locals_[pat->name.id] = v;
           if (!bind_set.empty())
             int_var_set_[pat->name.id] = bind_set;
