@@ -3059,6 +3059,41 @@ private:
     return &it->second[size_t(tag)];
   }
 
+  // Compare two SSA values of the same Sail type, descending into
+  // aggregate structure (tuples, vectors). Returns an i1. For `==` we
+  // AND a chain of ICmpEq; for `!=` we OR a chain of ICmpNe.
+  ValueId emit_value_equal(ValueId a, SType ta, ValueId b, SType tb,
+                           bool is_eq) {
+    if (ta.k == SKind::Tuple && tb.k == SKind::Tuple &&
+        ta.n_elems == tb.n_elems && ta.n_elems > 0) {
+      return emit_struct_equal(a, ta, b, tb, is_eq);
+    }
+    if (ta.k == SKind::Vector && tb.k == SKind::Vector &&
+        ta.width == tb.width && ta.width > 0 && ta.elems && tb.elems) {
+      SType ety = ta.elems[0];
+      ValueId acc = kInvalidValue;
+      for (u32 i = 0; i < ta.width; i++) {
+        ValueId idx = emit_const_int(i64(i), 64);
+        ValueId fa = emit_op(IKind::VecAccess, ety, {a, idx});
+        ValueId fb = emit_op(IKind::VecAccess, ety, {b, idx});
+        ValueId cmp = emit_value_equal(fa, ety, fb, ety, is_eq);
+        if (acc == kInvalidValue)
+          acc = cmp;
+        else
+          acc = emit_bool_op(is_eq ? IKind::And : IKind::Or, acc, cmp);
+      }
+      return acc;
+    }
+    u32 fw = std::max(type_bit_width(ta), type_bit_width(tb));
+    SType fc = (ta.k == SKind::FBits || tb.k == SKind::FBits)
+                   ? st(SKind::FBits, fw)
+                   : st(SKind::FInt, fw);
+    a = coerce(a, fc);
+    b = coerce(b, fc);
+    return emit_op(is_eq ? IKind::ICmpEq : IKind::ICmpNe, st(SKind::Bool),
+                   {a, b});
+  }
+
   // Recursively compare two Tuple-typed SSA values field-by-field,
   // descending into nested tuples. Returns an i1. For `==` we AND a
   // chain of ICmpEq; for `!=` we OR a chain of ICmpNe.
@@ -3070,20 +3105,7 @@ private:
       SType ft_b = tb.elems[i];
       ValueId fa = emit_tuple_field(a, i, ft_a);
       ValueId fb = emit_tuple_field(b, i, ft_b);
-      ValueId cmp;
-      if (ft_a.k == SKind::Tuple && ft_b.k == SKind::Tuple &&
-          ft_a.n_elems == ft_b.n_elems && ft_a.n_elems > 0) {
-        cmp = emit_struct_equal(fa, ft_a, fb, ft_b, is_eq);
-      } else {
-        u32 fw = std::max(type_bit_width(ft_a), type_bit_width(ft_b));
-        SType fc = (ft_a.k == SKind::FBits || ft_b.k == SKind::FBits)
-                       ? st(SKind::FBits, fw)
-                       : st(SKind::FInt, fw);
-        fa = coerce(fa, fc);
-        fb = coerce(fb, fc);
-        cmp = emit_op(is_eq ? IKind::ICmpEq : IKind::ICmpNe,
-                      st(SKind::Bool), {fa, fb});
-      }
+      ValueId cmp = emit_value_equal(fa, ft_a, fb, ft_b, is_eq);
       if (acc == kInvalidValue)
         acc = cmp;
       else
