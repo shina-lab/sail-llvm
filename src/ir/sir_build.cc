@@ -3081,6 +3081,54 @@ private:
       locals_.erase(name_id);
   }
 
+  // Immutable let binding: install `name = value` and populate the
+  // compile-time analysis caches from `rhs_expr` and `bind_set` so
+  // downstream slice folds, width evaluations and case-splits can
+  // see through the let without re-walking the rhs. Clears 3 outer
+  // caches (not local_let_rhs_; it gets overwritten below and
+  // eval_const_int_expr's recursion guard relies on it staying
+  // continuously present during a self-referential shadow like
+  // `let lo = lo + 1`). Apostrophe-spelled names (`let 'n = ...`)
+  // also land in typevar_bindings_ and are mirrored under the bare
+  // alias `n` — sail-x86 references both spellings interchangeably.
+  void bind_immutable_let(Symbol name, ValueId v, Expr *rhs_expr,
+                          const std::vector<i64> &bind_set) {
+    u32 name_id = name.id;
+    // Shadow outer mutable + stale 3-cache state.
+    mutables_.erase(name_id);
+    int_var_set_.erase(name_id);
+    local_const_int_.erase(name_id);
+    typevar_bindings_.erase(name_id);
+    locals_[name_id] = v;
+    if (!bind_set.empty())
+      int_var_set_[name_id] = bind_set;
+    // Cache rhs fold result if available.
+    bool folded_lit = false;
+    i64 folded_lit_v = 0;
+    if (eval_const_int_expr(rhs_expr, &folded_lit_v)) {
+      local_const_int_[name_id] = folded_lit_v;
+      folded_lit = true;
+    }
+    local_let_rhs_[name_id] = rhs_expr;
+    // Apostrophe-spelled: record under typevar_bindings_ so
+    // `bits('n)` annotations fold.
+    std::string_view nm = interner_.str(name);
+    if (!nm.empty() && nm[0] == '\'') {
+      if (folded_lit)
+        typevar_bindings_[name_id] = folded_lit_v;
+      else if (!bind_set.empty())
+        typevar_bindings_[name_id] =
+            *std::max_element(bind_set.begin(), bind_set.end());
+    }
+    // Mirror under the bare alias (`'os` -> `os`) for uses of the
+    // non-apostrophe spelling.
+    if (Symbol bare = bare_alias_for_typevar_name(name); bare.valid()) {
+      locals_[bare.id] = v;
+      if (!bind_set.empty())
+        int_var_set_[bare.id] = bind_set;
+    }
+  }
+
   // Look up the SIR type of a previously-emitted ValueId. We walk the
   // current function's instruction list backward — fine because most
   // operands are recently produced. Phase 4 will track this in a map.
@@ -6842,71 +6890,9 @@ private:
           // Immutable let. If there's a type annotation, coerce the
           // value to the declared type so subsequent reads see the
           // right SIR width.
-          if (annotated_ty.k != SKind::Unit) {
+          if (annotated_ty.k != SKind::Unit)
             v = coerce(v, annotated_ty);
-          }
-          // Shadow any outer mutable binding with the same name so
-          // that `var Y; { let Y = 99; Y }` reads 99 inside the block,
-          // not the outer slot. Also clear the per-name analysis
-          // caches so an outer let's folded constant / refined set /
-          // typevar binding doesn't bleed through into this inner
-          // let's uses (we repopulate below when still applicable).
-          // local_let_rhs_ is overwritten (not cleared) below since
-          // eval_const_int_expr's recursion guard relies on the entry
-          // being continuously present while folding a self-referential
-          // shadow like `let lo = lo + 1`.
-          // ScopeSnapshot restores everything on block exit.
-          mutables_.erase(pat->name.id);
-          int_var_set_.erase(pat->name.id);
-          local_const_int_.erase(pat->name.id);
-          typevar_bindings_.erase(pat->name.id);
-          locals_[pat->name.id] = v;
-          if (!bind_set.empty())
-            int_var_set_[pat->name.id] = bind_set;
-          // Stash the constant integer value of the rhs if it folds,
-          // so subsequent uses (e.g. `to_bits(w, n)` or any other
-          // const-int width context) can read it without re-walking
-          // the rhs expression.
-          bool folded_lit = false;
-          i64 folded_lit_v = 0;
-          {
-            if (eval_const_int_expr(e->value, &folded_lit_v)) {
-              local_const_int_[pat->name.id] = folded_lit_v;
-              folded_lit = true;
-            }
-          }
-          // Also remember the rhs Expr* so the slice handler can
-          // chase a let-bound Var back to its underlying expression
-          // (e.g. `let hi = pos + 7; b[hi..pos]`).
-          local_let_rhs_[pat->name.id] = e->value;
-          // For an apostrophe-spelled let (`let 'w = 8` or
-          // `let 'os = opsize(pfx)` where opsize returns a Set),
-          // also record the binding under the typevar table so that
-          // `bits('w)` type annotations downstream resolve to the
-          // concrete width. Prefer the folded literal when we have
-          // it, otherwise fall back to the (single) Set value.
-          {
-            std::string_view nm = interner_.str(Symbol{pat->name.id});
-            if (!nm.empty() && nm[0] == '\'') {
-              if (folded_lit)
-                typevar_bindings_[pat->name.id] = folded_lit_v;
-              else if (!bind_set.empty())
-                typevar_bindings_[pat->name.id] =
-                    *std::max_element(bind_set.begin(), bind_set.end());
-            }
-          }
-          // Mirror an apostrophe-spelled `let 'n = ...` binding under
-          // the bare `n` name. Sail-x86 references the same value as
-          // either `'os` or `os` interchangeably (e.g. inside the
-          // 0x6B IMUL dispatch: `let 'os = opsize(pfx); v(os, src)`),
-          // and the bare-name lookup would otherwise fall through to
-          // a degraded zero.
-          if (Symbol bare = bare_alias_for_typevar_name(pat->name);
-              bare.valid()) {
-            locals_[bare.id] = v;
-            if (!bind_set.empty())
-              int_var_set_[bare.id] = bind_set;
-          }
+          bind_immutable_let(pat->name, v, e->value, bind_set);
         }
       } else if (e->pat && e->pat->kind == PatKind::Tuple) {
         // let (a, b, ...) = e — extract each element by index.
