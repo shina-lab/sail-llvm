@@ -10,6 +10,10 @@
 #
 # Args (set with -D): SAILC, SRC, OUTDIR, RT_INCLUDE, RT_LIB,
 #                     CLASS_NAME, NAMESPACE.
+# Optional: HARNESS — path to a user-supplied C++ main instead of the
+# default one generated here. Tests whose generated class exposes an
+# unresolved extern use this to supply an out-of-line definition that
+# completes the class.
 
 include(${CMAKE_CURRENT_LIST_DIR}/extract_expect.cmake)
 extract_expect(${SRC} EXPECT)
@@ -28,11 +32,15 @@ if(NOT rc EQUAL 0)
   message(FATAL_ERROR "sailc --cpp failed (rc=${rc})")
 endif()
 
-# Tiny C++ main: instantiate the generated class and invoke its
-# `zmain()` method (the OCaml-Sail-mangled name for Sail's `main`).
-# Every Sail e2e program has a top-level main, so the same harness
-# works across the corpus without per-test customisation.
-file(WRITE ${OUTDIR}/test_main.cpp "
+if(HARNESS)
+  set(_main_src ${HARNESS})
+else()
+  # Tiny default C++ main: instantiate the generated class and invoke
+  # its `zmain()` method (the OCaml-Sail-mangled name for Sail's
+  # `main`). Every Sail e2e program has a top-level main, so the same
+  # harness works across the corpus without per-test customisation.
+  set(_main_src ${OUTDIR}/test_main.cpp)
+  file(WRITE ${_main_src} "
 #include \"${CLASS_NAME}.h\"
 int main() {
   ${NAMESPACE}::${CLASS_NAME} m;
@@ -45,12 +53,13 @@ int main() {
   return 0;
 }
 ")
+endif()
 
 execute_process(
   COMMAND clang++ -std=c++23 -O0
                   -I${OUTDIR}
                   -I${RT_INCLUDE}
-                  ${OUTDIR}/test_main.cpp
+                  ${_main_src}
                   ${_base}.o
                   ${RT_LIB}
                   -o ${OUTDIR}/test_bin

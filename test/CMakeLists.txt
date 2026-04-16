@@ -66,17 +66,18 @@ function(add_official_e2e_test name)
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_official_e2e.cmake)
 endfunction()
 
-function(add_official_cpp_harness_test name extra_cpp)
+function(add_official_cpp_harness_test name)
+  cmake_parse_arguments(arg "" "EXTRA_CPP;PRESERVE" "" ${ARGN})
   add_test(NAME official_e2e_${name}
     COMMAND ${CMAKE_COMMAND}
       -DSAIL=${SAIL_OFFICIAL}
       -DSAIL_LIB=${SAIL_OFFICIAL_LIB_DIR}
       -DPython3_EXECUTABLE=${Python3_EXECUTABLE}
       -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/${name}.sail
-      -DEXTRA_C=${CMAKE_CURRENT_SOURCE_DIR}/e2e/${extra_cpp}
+      -DEXTRA_C=${CMAKE_CURRENT_SOURCE_DIR}/e2e/${arg_EXTRA_CPP}
       -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/e2e/official_${name}
       -DOUTPUT_PREFIX=${name}
-      -DPRESERVE=${name}
+      -DPRESERVE=${arg_PRESERVE}
       -DCLASS_NAME=Model
       -DNAMESPACE=model
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_official_cpp_harness_e2e.cmake)
@@ -146,7 +147,16 @@ endforeach()
 # of comparing stdout against an // EXPECT: block.
 add_e2e_test(struct_call EXTRA_C struct_call.c RUNNER run_c_harness.cmake)
 add_e2e_test(may_throw_alias EXTRA_C may_throw_alias.cpp RUNNER run_c_harness.cmake)
-add_e2e_test(lbits_byval_callsite_o2 EXTRA_C lbits_byval_callsite_o2_impl.c RUNNER run_extern_e2e_o2.cmake)
+add_test(NAME e2e_lbits_byval_callsite_o2
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DRT=$<TARGET_FILE:sail_llvm_rt>
+    -DRT_INCLUDE=${CMAKE_SOURCE_DIR}/runtime/sail_llvm_rt/include
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/lbits_byval_callsite_o2.sail
+    -DEXTRA_C=${CMAKE_CURRENT_SOURCE_DIR}/e2e/lbits_byval_callsite_o2_impl.c
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/e2e/lbits_byval_callsite_o2
+    -DOPT_LEVEL=2
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_extern_e2e.cmake)
 if(SAIL_ENABLE_OFFICIAL_E2E AND SAIL_OFFICIAL)
   add_test(NAME official_e2e_struct_call
     COMMAND ${CMAKE_COMMAND}
@@ -156,22 +166,12 @@ if(SAIL_ENABLE_OFFICIAL_E2E AND SAIL_OFFICIAL)
       -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/struct_call.sail
       -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/e2e/official_struct_call
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_official_struct_call.cmake)
-  add_test(NAME official_e2e_base_name_alias_collision
-    COMMAND ${CMAKE_COMMAND}
-      -DSAIL=${SAIL_OFFICIAL}
-      -DSAIL_LIB=${SAIL_OFFICIAL_LIB_DIR}
-      -DPython3_EXECUTABLE=${Python3_EXECUTABLE}
-      -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/base_name_alias_collision.sail
-      -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/e2e/official_base_name_alias_collision
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_official_base_name_alias_collision.cmake)
-  add_test(NAME official_e2e_may_throw_alias
-    COMMAND ${CMAKE_COMMAND}
-      -DSAIL=${SAIL_OFFICIAL}
-      -DSAIL_LIB=${SAIL_OFFICIAL_LIB_DIR}
-      -DPython3_EXECUTABLE=${Python3_EXECUTABLE}
-      -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/may_throw_alias.sail
-      -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/e2e/official_may_throw_alias
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/run_official_may_throw_alias.cmake)
+  add_official_cpp_harness_test(base_name_alias_collision
+    EXTRA_CPP base_name_alias_collision_impl_official.cpp
+    PRESERVE choose)
+  add_official_cpp_harness_test(may_throw_alias
+    EXTRA_CPP may_throw_alias_impl_official.cpp
+    PRESERVE translate)
 endif()
 
 # SIR source-location plumbing test: invokes sailc --dump-sir -v on a
@@ -312,4 +312,5 @@ add_test(NAME class_api_extern_option_bits64
     -DRT_LIB=$<TARGET_FILE:sail_llvm_rt>
     -DCLASS_NAME=Model_extern_option_bits64
     -DNAMESPACE=sail_test::extern_option_bits64
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_class_api_extern_option_e2e.cmake)
+    -DHARNESS=${CMAKE_CURRENT_SOURCE_DIR}/e2e/extern_option_bits64_harness.cpp
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_class_api_e2e.cmake)
