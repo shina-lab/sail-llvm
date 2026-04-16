@@ -5139,14 +5139,38 @@ private:
       // we do correctly produce a Bool result and avoid the
       // user-function call path that would otherwise mangle the
       // operator name into a symbol.
+      // `&` and `|` on two bool operands resolve through the Sail
+      // prelude overloads (and_bool / or_bool) which are documented
+      // as short-circuiting. Treat them the same as `&&` / `||` when
+      // the lowered lhs is bool. (Bitwise `&` / `|` on FBits / FInt
+      // still goes through the arith path below.) `&&` / `||` always
+      // short-circuit regardless of operand type; for `&` and `|`
+      // we peek at the lowered lhs value's type before committing.
+      bool is_short_bool_op = false;
+      bool short_circuit_is_and = false;
+      ValueId peeked_lhs = kInvalidValue;
       if ((name == "&&" || name == "||") && e->n_children == 2) {
+        is_short_bool_op = true;
+        short_circuit_is_and = (name == "&&");
+      } else if ((name == "&" || name == "|") && e->n_children == 2) {
+        peeked_lhs = lower_expr(e->children[0]);
+        SType lt = value_ty_for(peeked_lhs);
+        if (lt.k == SKind::Bool) {
+          is_short_bool_op = true;
+          short_circuit_is_and = (name == "&");
+        }
+      }
+      if (is_short_bool_op) {
         // Short-circuit evaluation: the right-hand side only runs
         // when the left-hand side can't decide the result. Without
         // this, side effects on the rhs fire even for `true || _`
         // or `false && _`, which breaks sail-x86 helpers like
         // `if rm == 4 && fetch_sib() then ...`.
-        bool is_and = (name == "&&");
-        ValueId a = coerce(lower_expr(e->children[0]), st(SKind::Bool));
+        bool is_and = short_circuit_is_and;
+        ValueId lhs_val = (peeked_lhs != kInvalidValue)
+                              ? peeked_lhs
+                              : lower_expr(e->children[0]);
+        ValueId a = coerce(lhs_val, st(SKind::Bool));
         ValueId slot = emit_alloca(st(SKind::Bool));
         u32 bb_eval_rhs = cur_->fresh_block();
         u32 bb_skip = cur_->fresh_block();
