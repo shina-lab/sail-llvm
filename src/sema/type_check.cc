@@ -481,6 +481,30 @@ public:
         }
       }
     }
+    // Pass 2b: check any merged-clause FunDef whose body hasn't been
+    // visited yet. Pass 2 iterates source decls, which still point at
+    // the original individual clause FunDefs even after merge_clauses
+    // replaced them in out_->functions with a synthetic merger whose
+    // body is a Match. That merger never gets a check_expr walk in
+    // pass 2, so its body-level Expr.type stays unset and the global
+    // fn->result stays Unknown — forcing sir_build to re-infer the
+    // return type itself. Run check_fundef here for any function in
+    // out_->functions whose registered fn->result is still non-concrete:
+    // the second walk is idempotent for already-checked source FunDefs
+    // (cheap), and catches the synthetic clause-merged bodies that
+    // pass 2 missed.
+    for (FunDef *fd : out_->functions) {
+      if (!fd || !fd->body)
+        continue;
+      auto it = out_->globals.find(fd->name.id);
+      if (it == out_->globals.end() || !it->second ||
+          it->second->kind != TypeKind::Fn)
+        continue;
+      const Type *r = it->second->result;
+      if (r && is_concrete(r))
+        continue;
+      check_fundef(fd);
+    }
     // Pass 3: effect inference. Decide which functions can let an
     // exception escape upward to their caller, and stash the result
     // on `out_->may_throw_funcs` for the SIR builder.
