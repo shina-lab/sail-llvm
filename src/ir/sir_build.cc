@@ -1063,8 +1063,9 @@ private:
       // Bitvector concat `a @ b` is narrowed to Bits(wa + wb) by sema
       // when both operand types are concrete; picked up by this
       // function's top-of-body fast-path on Expr.type.
-      if (lookup_cmp_op(n))
-        return st(SKind::Bool);
+      // Comparison operators always return Bool; sema stamps that on
+      // Expr.type in check_expr's Call case, so the fast path above
+      // handles them without reaching this switch.
       // Look up declared return type.
       if (const Type *fnt = fn_global(body->name.id))
         return lower_type_into(out_, fnt->result);

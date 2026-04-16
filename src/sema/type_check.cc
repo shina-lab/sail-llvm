@@ -2580,6 +2580,22 @@ private:
           }
         }
       }
+      // Comparison operators (`== != < <= > >= <_s <=_s ...`): sema
+      // has these in kOps as Unknown, so `t` fell through above.
+      // Always return Bool. Picked up by the infer_body_return_type
+      // fast-path so the walker's `lookup_cmp_op` branch becomes
+      // cold.
+      if (e->name.valid() && e->n_children == 2 && !is_concrete(t)) {
+        std::string_view n = interner_.str(e->name);
+        constexpr std::string_view kCmp[] = {
+            "==",   "!=",   "<",    "<=",   ">",    ">=",   "<_s",
+            "<=_s", ">_s",  ">=_s", "<_u",  "<=_u", ">_u",  ">=_u",
+        };
+        if (std::any_of(std::begin(kCmp), std::end(kCmp),
+                        [&](std::string_view k) { return k == n; })) {
+          t = bool_t();
+        }
+      }
       // Unary bit/bool ops that preserve the operand type, and the
       // bits→int casts that always return int. sir_build's walker
       // had explicit branches for each; replaced here so sema is
