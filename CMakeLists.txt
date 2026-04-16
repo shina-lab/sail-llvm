@@ -30,6 +30,7 @@ add_executable(sailc
   src/ast/lexer.cc
   src/ast/parser.cc
   src/ast/ast_dump.cc
+  src/ast/canonicalize.cc
   src/sema/builtins.cc
   src/sema/type_check.cc
   src/sema/sema_dump.cc

@@ -24,6 +24,7 @@
 #include <string>
 #include <unordered_set>
 
+#include "ast/canonicalize.h"
 #include "support/bits_lit.h"
 #include "support/const_binop.h"
 #include "support/edit_distance.h"
@@ -908,172 +909,38 @@ public:
     }
   }
 
-  // Group consecutive FunDefs by name when any of them originated
-  // from `function clause ...`, and replace the group with a single
-  // synthetic FunDef whose body is a match over the parameter tuple.
-  // Later passes (and sir_build) see one function per name; each
-  // clause becomes a match arm.
+  // Merge `function clause` groups into synthetic match-body FunDefs.
+  // The AST rewrite itself lives in `ast/canonicalize.cc` — a pure
+  // post-parse operation that makes no type decisions. Here we
+  // additionally register each merged function's Fn type in globals
+  // if no pre-existing val-spec Fn type is there.
   void merge_clauses() {
     if (out_->functions.empty())
       return;
-    // Group by name (order-insensitive: clauses need not be contiguous
-    // in source — a val spec, or unrelated decls, may sit between
-    // them). We still preserve the order of clauses within a group as
-    // they appeared in source so match dispatch follows author intent.
-    std::unordered_map<u32, std::vector<size_t>> groups;
-    std::vector<u32> order;
-    bool any_clauses = false;
-    for (size_t i = 0; i < out_->functions.size(); i++) {
-      FunDef *fd = out_->functions[i];
-      if (fd->is_clause)
-        any_clauses = true;
-      auto &idxs = groups[fd->name.id];
-      if (idxs.empty())
-        order.push_back(fd->name.id);
-      idxs.push_back(i);
+    std::vector<FunDef *> merged =
+        sail::merge_clauses(out_->functions, arena_, interner_);
+    if (merged.size() == out_->functions.size() &&
+        std::equal(merged.begin(), merged.end(), out_->functions.begin())) {
+      return; // no clauses → no rewrite
     }
-    if (!any_clauses)
-      return;
-    std::vector<FunDef *> merged;
-    merged.reserve(out_->functions.size());
-    for (u32 nid : order) {
-      const std::vector<size_t> &idxs = groups[nid];
-      // Find the first clause in this group, which we'll use for the
-      // merged function's arity. A lone non-clause FunDef stays as-is.
-      // A mix of clause and non-clause with the same name shouldn't
-      // happen in well-formed Sail, but if it does we merge anyway —
-      // all clause bodies become match arms and any non-clause body
-      // is kept as the fallback (last arm).
-      auto fit = std::find_if(idxs.begin(), idxs.end(), [&](size_t i) {
-        return out_->functions[i]->is_clause;
-      });
-      if (fit == idxs.end()) {
-        merged.push_back(out_->functions[idxs[0]]);
+    // Register Fn types for functions that were newly synthesised by
+    // the canonicalize pass (those whose name_id isn't already a
+    // fully-concrete Fn entry from a val spec). Same rule as before.
+    for (FunDef *mf : merged) {
+      auto git = out_->globals.find(mf->name.id);
+      if (git != out_->globals.end() && git->second &&
+          git->second->kind == TypeKind::Fn)
         continue;
-      }
-      FunDef *first = out_->functions[*fit];
-      u32 arity = first->n_params;
-      // Build synthetic params. Pull types from the first clause that
-      // has any, and the return type likewise.
-      Param **ps = arity ? arena_.make_array<Param *>(arity) : nullptr;
-      for (u32 k = 0; k < arity; k++) {
-        Param *p = arena_.make<Param>();
-        std::string nm = "__clause_arg_" + std::to_string(k);
-        Symbol s = interner_.intern(nm);
-        p->name = s;
-        // Seed type annotation from the first clause that has one.
-        for (size_t i : idxs) {
-          FunDef *c = out_->functions[i];
-          if (k < c->n_params && c->params[k]->ty) {
-            p->ty = c->params[k]->ty;
-            break;
-          }
-        }
-        ps[k] = p;
-      }
-      // Scrutinee: single Var when arity == 1, else a tuple of Vars.
-      auto make_var = [&](Symbol name) {
-        Expr *v = make_expr(ExprKind::Var);
-        v->name = name;
-        return v;
-      };
-      Expr *scrut = nullptr;
-      if (arity == 1) {
-        scrut = make_var(ps[0]->name);
-      } else {
-        Expr *tup = make_expr(ExprKind::Tuple);
-        Expr **kids = arena_.make_array<Expr *>(arity);
-        for (u32 k = 0; k < arity; k++)
-          kids[k] = make_var(ps[k]->name);
-        tup->children = kids;
-        tup->n_children = arity;
-        scrut = tup;
-      }
-      // Build match arms. For clauses, use param_pat. For any
-      // non-clause FunDef with the same name (which happens when
-      // the user wrote `function f(0) = ... function f(n) = ...`
-      // without the `clause` keyword), build a pattern from the
-      // original parameter names so the body's references to those
-      // names still resolve. A single-parameter non-clause function
-      // becomes a Var arm; a multi-parameter one becomes a Tuple of
-      // Vars. If the param has no name (anonymous), fall back to a
-      // Wildcard.
-      auto wildcard = [&] { return make_pattern(PatKind::Wildcard); };
-      auto var_pat = [&](Symbol name) {
-        Pattern *p = make_pattern(PatKind::Var);
-        p->name = name;
-        return p;
-      };
-      std::vector<MatchArm> arm_vec;
-      for (size_t i : idxs) {
-        FunDef *c = out_->functions[i];
-        MatchArm a;
-        if (c->is_clause && c->param_pat) {
-          a.pat = c->param_pat;
-        } else if (c->n_params == 1 && c->params &&
-                   c->params[0]->name.valid()) {
-          a.pat = var_pat(c->params[0]->name);
-        } else if (c->n_params > 1) {
-          Pattern *tp = make_pattern(PatKind::Tuple);
-          tp->n_children = c->n_params;
-          Pattern **kids = arena_.make_array<Pattern *>(c->n_params);
-          for (u32 k = 0; k < c->n_params; k++) {
-            kids[k] = c->params[k]->name.valid() ? var_pat(c->params[k]->name)
-                                                 : wildcard();
-          }
-          tp->children = kids;
-          a.pat = tp;
-        } else {
-          a.pat = wildcard();
-        }
-        a.body = c->body;
-        // Thread `function clause f(pat) if guard = body` through to
-        // the synthetic match arm.
-        if (c->is_clause && c->clause_guard)
-          a.guard = c->clause_guard;
-        arm_vec.push_back(a);
-      }
-      MatchArm *arms = arena_.copy_vec(arm_vec);
-
-      Expr *m = make_expr(ExprKind::Match);
-      m->body = scrut;
-      m->arms = arms;
-      m->n_arms = u32(arm_vec.size());
-
-      // Return type: first clause with an explicit return_ty wins,
-      // else fall back to any existing ValSpec in globals.
-      TypeNode *ret_ty = nullptr;
-      for (size_t i : idxs) {
-        FunDef *c = out_->functions[i];
-        if (c->return_ty) {
-          ret_ty = c->return_ty;
-          break;
-        }
-      }
-
-      FunDef *mf = arena_.make<FunDef>();
-      mf->name = first->name;
-      mf->n_params = arity;
-      mf->params = ps;
-      mf->return_ty = ret_ty;
-      mf->body = m;
-      mf->is_clause = false;
-      merged.push_back(mf);
-
-      // Re-register the merged function type. Only overwrite the
-      // globals entry if it isn't already a real Fn — a prior val
-      // spec's Fn type is authoritative for call-site resolution.
       std::vector<Type *> ptypes;
-      for (u32 k = 0; k < arity; k++)
-        ptypes.push_back(ps[k]->ty ? lower_type_node(ps[k]->ty, arena_, out_)
-                                   : unknown());
-      Type *rt = ret_ty ? lower_type_node(ret_ty, arena_, out_) : unknown();
-      Type *fn_t = make_fn(arena_, ptypes, rt);
-      auto git = out_->globals.find(first->name.id);
-      if (git == out_->globals.end() || !git->second ||
-          git->second->kind != TypeKind::Fn) {
-        out_->globals[first->name.id] = fn_t;
+      for (u32 k = 0; k < mf->n_params; k++) {
+        ptypes.push_back(mf->params[k]->ty
+                             ? lower_type_node(mf->params[k]->ty, arena_, out_)
+                             : unknown());
       }
+      Type *rt = mf->return_ty
+                     ? lower_type_node(mf->return_ty, arena_, out_)
+                     : unknown();
+      out_->globals[mf->name.id] = make_fn(arena_, ptypes, rt);
     }
     out_->functions = std::move(merged);
   }
