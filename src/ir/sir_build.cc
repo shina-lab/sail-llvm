@@ -290,7 +290,8 @@ public:
     // the constructor's children. Sized to the maximum-arity variant
     // we need to handle in sail-x86 (Fault and VMExit are both 2-ary).
     for (const char *nm :
-         {"__exn_arg0", "__exn_arg1", "__exn_arg2", "__exn_arg3"}) {
+         {"__exn_arg0", "__exn_arg1", "__exn_arg2", "__exn_arg3",
+          "__exn_arg4", "__exn_arg5", "__exn_arg6", "__exn_arg7"}) {
       SModule::Register r;
       r.name = interner_.intern(nm);
       r.ty = st(SKind::FInt, 64);
