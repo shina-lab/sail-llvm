@@ -584,6 +584,20 @@ private:
     ~SuppressExpectedTy() { b->expected_ty_stack_ = std::move(saved); }
   };
 
+  // RAII helper that temporarily empties typevar_bindings_ — used by
+  // the Call return-type evaluator, which needs a clean scope to
+  // accumulate call-site-resolved bindings before serialising them
+  // into the spec key and passing them to the callee.
+  struct SuppressTypevarBindings {
+    Builder *b;
+    std::unordered_map<u32, i64> saved;
+    SuppressTypevarBindings(Builder *b_)
+        : b(b_), saved(std::move(b_->typevar_bindings_)) {
+      b_->typevar_bindings_.clear();
+    }
+    ~SuppressTypevarBindings() { b->typevar_bindings_ = std::move(saved); }
+  };
+
   // The original (user-declared) return type of the function being
   // lowered. While inside a may-throw function this is the unwrapped
   // T, not the wrapped {T, exn_tag} tuple — used by `throw`
@@ -6258,8 +6272,7 @@ private:
         {
           if (call_result_tn) {
             auto sig_pi = [&](u32 i) { return call_sig_pi(i); };
-            std::unordered_map<u32, i64> saved = typevar_bindings_;
-            typevar_bindings_.clear();
+            SuppressTypevarBindings _suppress_tv(this);
             std::unordered_map<u32, i64> call_ret_bindings;
             bool any_bound = false;
             // Count source params (including implicits) so we can
@@ -6318,8 +6331,8 @@ private:
                   if (!is_const) {
                     std::string_view raw = interner_.str(arg_e->name);
                     if (!raw.empty() && raw[0] == '\'') {
-                      auto it = saved.find(arg_e->name.id);
-                      if (it != saved.end()) {
+                      auto it = _suppress_tv.saved.find(arg_e->name.id);
+                      if (it != _suppress_tv.saved.end()) {
                         const_val = it->second;
                         is_const = true;
                       }
@@ -6502,7 +6515,7 @@ private:
                 }
               }
             }
-            typevar_bindings_ = std::move(saved);
+            // typevar_bindings_ restored automatically by _suppress_tv dtor.
           }
         }
         // Append constant arg values to the spec key so each
