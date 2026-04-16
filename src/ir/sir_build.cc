@@ -449,11 +449,7 @@ public:
     f.return_ty = st(SKind::Unit);
     out_->functions.push_back(f);
     cur_ = &out_->functions.back();
-    locals_.clear();
-    mutables_.clear();
-    typevar_bindings_.clear();
-    value_ty_.clear();
-    value_width_.clear();
+    reset_spec_state();
     cur_in_overload_id_ = 0;
     for (const auto &kv : prog_.register_init) {
       u32 reg_id = kv.first;
@@ -476,6 +472,20 @@ public:
   }
 
 private:
+  // Wipe every per-spec cache before entering a fresh function body
+  // (either a user spec or the synthesised sail_register_init). Kept
+  // as one helper so new caches only need to be cleared in one place.
+  void reset_spec_state() {
+    locals_.clear();
+    mutables_.clear();
+    typevar_bindings_.clear();
+    int_var_set_.clear();
+    local_const_int_.clear();
+    local_let_rhs_.clear();
+    value_ty_.clear();
+    value_width_.clear();
+  }
+
   const ElaboratedProgram &prog_;
   Interner &interner_;
   DiagEngine &diag_;
@@ -1853,14 +1863,7 @@ private:
         }
       }
     }
-    locals_.clear();
-    mutables_.clear();
-    typevar_bindings_.clear();
-    int_var_set_.clear();
-    local_const_int_.clear();
-    local_let_rhs_.clear();
-    value_ty_.clear();
-    value_width_.clear();
+    reset_spec_state();
     // Parse `$T<id>_<value>` suffixes from the mangled name and seed
     // typevar_bindings_ from them. The call site appends these for
     // calls whose body depends on a typevar via let annotations like
