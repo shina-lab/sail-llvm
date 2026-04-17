@@ -948,17 +948,17 @@ private:
     // lines into the generated header. The offsets vector runs
     // parallel to module_.registers (same index order); the size
     // mirrors what __sail_state_size() returns at runtime.
-    module_.state_layout.size = size;
+    cpp_abi_->state_layout.size = size;
     size_t n = module_.registers.size();
-    module_.state_layout.field_offsets.assign(n, 0);
-    module_.state_layout.field_sizes.assign(n, 0);
-    module_.state_layout.field_aligns.assign(n, 0);
+    cpp_abi_->state_layout.field_offsets.assign(n, 0);
+    cpp_abi_->state_layout.field_sizes.assign(n, 0);
+    cpp_abi_->state_layout.field_aligns.assign(n, 0);
     for (size_t i = 0; i < n; i++) {
-      module_.state_layout.field_offsets[i] = sl->getElementOffset(unsigned(i));
+      cpp_abi_->state_layout.field_offsets[i] = sl->getElementOffset(unsigned(i));
       llvm::Type *ft = state_struct_ty_->getElementType(unsigned(i));
-      module_.state_layout.field_sizes[i] =
+      cpp_abi_->state_layout.field_sizes[i] =
           dl.getTypeAllocSize(ft).getFixedValue();
-      module_.state_layout.field_aligns[i] = dl.getABITypeAlign(ft).value();
+      cpp_abi_->state_layout.field_aligns[i] = dl.getABITypeAlign(ft).value();
     }
   }
 
@@ -1097,8 +1097,8 @@ private:
     // this callee is a user extern (not sailc-compiled) because
     // declare_functions() pre-populated fn_table_ with every Sail
     // function, and we already checked fn_table_ above.
-    auto sig_it = module_.val_cpp_sigs.find(call.callee.id);
-    if (sig_it != module_.val_cpp_sigs.end()) {
+    auto sig_it = cpp_abi_->val_cpp_sigs.find(call.callee.id);
+    if (sig_it != cpp_abi_->val_cpp_sigs.end()) {
       // Walk the val's non-unit params and override the matching
       // call-site param types. Skip val params classified as Unit
       // (elided by sailc at call sites).
@@ -1107,7 +1107,7 @@ private:
       size_t ci = 0; // call-site param index
       for (size_t vi = 0; vi < val_ptys.size() && ci < param_tys.size(); vi++) {
         if (vi < val_kinds.size() &&
-            val_kinds[vi] == SModule::SailCppKind::Unit)
+            val_kinds[vi] == CppAbiMetadata::SailCppKind::Unit)
           continue; // elided unit — skip
         param_tys[ci] = val_ptys[vi];
         ci++;
@@ -1117,14 +1117,14 @@ private:
       // When the val spec classifies the return as Lbits (polymorphic
       // or wide bitvector), use LBits so the sret mechanism handles
       // it naturally. The caller converts LBits→FBits at the call site.
-      if (sig_it->second.ret == SModule::SailCppKind::Lbits)
+      if (sig_it->second.ret == CppAbiMetadata::SailCppKind::Lbits)
         ret_ty = st(SKind::LBits);
       // Similarly, override parameter types classified as Lbits.
       ci = 0;
       for (size_t vi = 0; vi < val_kinds.size() && ci < param_tys.size(); vi++) {
-        if (val_kinds[vi] == SModule::SailCppKind::Unit)
+        if (val_kinds[vi] == CppAbiMetadata::SailCppKind::Unit)
           continue;
-        if (val_kinds[vi] == SModule::SailCppKind::Lbits)
+        if (val_kinds[vi] == CppAbiMetadata::SailCppKind::Lbits)
           param_tys[ci] = st(SKind::LBits);
         ci++;
       }
@@ -1135,17 +1135,17 @@ private:
 
     // Only record one entry per extern symbol.
     bool found = false;
-    for (const auto &existing : module_.user_externs) {
+    for (const auto &existing : cpp_abi_->user_externs) {
       if (existing.symbol == callee) { found = true; break; }
     }
     if (!found) {
-      SModule::UserExtern ue;
+      CppAbiMetadata::UserExtern ue;
       ue.symbol = callee;
       ue.raw_name = std::string(interner_.str(call.callee));
       ue.name_id = call.callee.id;
       ue.params = param_tys;
       ue.ret = ret_ty;
-      module_.user_externs.push_back(std::move(ue));
+      cpp_abi_->user_externs.push_back(std::move(ue));
     }
     return fn;
   }

@@ -27,12 +27,11 @@ struct EmittedModule {
 // DISubprogram / DILocation) so generated objects can be inspected with
 // addr2line, gdb, ASan, etc.
 //
-// `module` is taken by mutable reference because the lowering pass
-// records the LLVM-computed byte layout of %ModelState back onto
-// `module.state_layout`, which the wrapper-emit pass downstream
-// uses to stamp matching `static_assert(offsetof / sizeof)` lines
-// into the generated C++ header. `cpp_abi` receives wrapper-only
-// layout details such as tagged-union payload storage size.
+// `module` is taken by mutable reference because lowering still fills
+// executable IR-side caches such as union storage types. `cpp_abi`
+// receives wrapper-only layout metadata like tagged-union payload
+// storage size and the LLVM-computed %ModelState byte layout that
+// cpp_emit uses for C++ `static_assert(offsetof / sizeof)` checks.
 EmittedModule emit_llvm(SModule &module, Interner &interner,
                         const SourceManager &sm, CppAbiMetadata *cpp_abi);
 

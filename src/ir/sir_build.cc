@@ -383,35 +383,35 @@ public:
     // declarations with the exact OCaml Sail calling convention
     // (sail_int for ints, lbits for polymorphic bits, out-pointer
     // for wide/polymorphic returns).
-    auto classify_sail_type = [&](const Type *t) -> SModule::SailCppKind {
+    auto classify_sail_type = [&](const Type *t) -> CppAbiMetadata::SailCppKind {
       if (!t)
-        return SModule::SailCppKind::Other;
+        return CppAbiMetadata::SailCppKind::Other;
       switch (t->kind) {
       case TypeKind::Int:
         // Check if this Int actually originated from an enum.
         // sema resolves enum types to Int, so we cross-check
         // against the known enum name table.
         if (t->struct_name_id && prog_.enums.contains(t->struct_name_id))
-          return SModule::SailCppKind::Enum;
-        return SModule::SailCppKind::SailInt;
+          return CppAbiMetadata::SailCppKind::Enum;
+        return CppAbiMetadata::SailCppKind::SailInt;
       case TypeKind::Bool:
-        return SModule::SailCppKind::Bool;
+        return CppAbiMetadata::SailCppKind::Bool;
       case TypeKind::Unit:
-        return SModule::SailCppKind::Unit;
+        return CppAbiMetadata::SailCppKind::Unit;
       case TypeKind::String:
-        return SModule::SailCppKind::Str;
+        return CppAbiMetadata::SailCppKind::Str;
       case TypeKind::Bits:
         if (t->width == 0 || t->width > 64)
-          return SModule::SailCppKind::Lbits;
-        return SModule::SailCppKind::Fbits;
+          return CppAbiMetadata::SailCppKind::Lbits;
+        return CppAbiMetadata::SailCppKind::Fbits;
       case TypeKind::Tuple:
         if (t->struct_name_id)
-          return SModule::SailCppKind::Struct;
-        return SModule::SailCppKind::Other;
+          return CppAbiMetadata::SailCppKind::Struct;
+        return CppAbiMetadata::SailCppKind::Other;
       case TypeKind::Union:
-        return SModule::SailCppKind::Union;
+        return CppAbiMetadata::SailCppKind::Union;
       default:
-        return SModule::SailCppKind::Other;
+        return CppAbiMetadata::SailCppKind::Other;
       }
     };
 
@@ -425,7 +425,7 @@ public:
     for (const auto &[name_id, fnt] : prog_.globals) {
       if (!fnt || fnt->kind != TypeKind::Fn)
         continue;
-      SModule::SailCppSig sig;
+      CppAbiMetadata::SailCppSig sig;
       sig.ret = classify_sail_type(fnt->result);
       sig.ret_name_id = fnt->result ? fnt->result->struct_name_id : 0;
       sig.ret_sir_type = lower_type_into(out_, fnt->result);
@@ -447,7 +447,7 @@ public:
         for (u32 i = 0; i < fnt->n_children; i++)
           add_param(fnt->children[i]);
       }
-      out_->val_cpp_sigs[name_id] = std::move(sig);
+      cpp_abi_->val_cpp_sigs[name_id] = std::move(sig);
     }
 
   }
