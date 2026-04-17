@@ -4968,9 +4968,11 @@ private:
       bool is_short_bool_op = false;
       bool short_circuit_is_and = false;
       ValueId peeked_lhs = kInvalidValue;
-      if ((name == "&&" || name == "||") && e->n_children == 2) {
+      if ((name == "&&" || name == "||" ||
+           name == "and_bool" || name == "or_bool") &&
+          e->n_children == 2) {
         is_short_bool_op = true;
-        short_circuit_is_and = (name == "&&");
+        short_circuit_is_and = (name == "&&" || name == "and_bool");
       } else if ((name == "&" || name == "|") && e->n_children == 2) {
         peeked_lhs = lower_expr(e->children[0]);
         SType lt = value_ty_for(peeked_lhs);
