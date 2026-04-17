@@ -137,6 +137,7 @@ public:
     add_extern("sail_assert", st(SKind::Unit),
                {st(SKind::FInt, 32), st(SKind::Str)});
     add_extern("internal_error", st(SKind::FInt, kSailIntWidth), {st(SKind::Str)});
+    add_extern("unreachable", st(SKind::FInt, kSailIntWidth), {});
     add_extern("abs_int", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
     add_extern("min", st(SKind::FInt, kSailIntWidth),
                {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});

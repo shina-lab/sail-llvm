@@ -63,6 +63,7 @@ void sail_assert(int cond, const char *msg);
  * specs" cases. Bare-named so the SIR Call lowering's fall-through
  * resolves it without a per-name routing entry. */
 __int128 internal_error(const char *msg);
+__int128 unreachable(void);
 
 /* Sail prelude `min(a, b)` / `max(a, b)` over int. */
 __int128 min(__int128 a, __int128 b);

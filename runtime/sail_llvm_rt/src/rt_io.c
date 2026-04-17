@@ -216,6 +216,15 @@ __int128 internal_error(const char *msg) {
   abort();
 }
 
+/* Sail prelude `unreachable()`. Nullary "this branch can't fire"
+ * marker — in well-formed specs it never runs, but if it does we
+ * abort with a diagnostic. Return type is polymorphic in upstream;
+ * __int128 covers the common int / bits slots at the ABI level. */
+__int128 unreachable(void) {
+  fputs("sail: unreachable code reached\n", stderr);
+  abort();
+}
+
 /* Integer min / max / abs. The Sail prelude exposes these as
  * bare-named builtins; sema gives them precise int-int signatures
  * so the SIR Call lowering picks the right return type. Marked
