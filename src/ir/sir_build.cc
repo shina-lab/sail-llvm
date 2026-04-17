@@ -208,6 +208,12 @@ public:
     add_extern("set_slice_int", st(SKind::FInt, kSailIntWidth),
                {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth),
                 st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("sail_popcount_i", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("count_leading_zeros_i", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("count_trailing_zeros_i", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
     add_extern("negate", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
     add_extern("pow2", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
     // Sail prelude named int arithmetic / shift / division / modulo
@@ -4859,6 +4865,23 @@ private:
         ValueId shifted =
             emit_op(IKind::Shl, st(SKind::FBits, wr), {za_v, shamt});
         return emit_op(IKind::Or, st(SKind::FBits, wr), {shifted, zb_v});
+      }
+      // Bit-count builtins: sail_popcount / count_leading_zeros /
+      // count_trailing_zeros. The Sail signature is unary on bits('n)
+      // but the runtime needs the width to interpret clz/ctz; pick
+      // the width up from the operand's SIR type and append it as a
+      // synthesised second argument, routing to the `_i` helper.
+      if ((name == "sail_popcount" || name == "count_leading_zeros" ||
+           name == "count_trailing_zeros") &&
+          e->n_children == 1) {
+        ValueId v = lower_expr(e->children[0]);
+        SType vt = value_ty_for(v);
+        u32 w = vt.k == SKind::FBits ? vt.width : 64;
+        ValueId v_ext = coerce(v, st(SKind::FInt, kSailIntWidth));
+        ValueId width = emit_const_int(i64(w), kSailIntWidth);
+        std::string callee = std::string(name) + "_i";
+        return emit_call(callee, st(SKind::FInt, kSailIntWidth),
+                         {v_ext, width});
       }
       // replicate_bits(v, n): stack n copies of v into a bits(w*n)
       // result. The prelude types this as `(bits('n), int('m)) ->

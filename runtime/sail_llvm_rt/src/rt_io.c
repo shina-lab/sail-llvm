@@ -324,6 +324,44 @@ __int128 get_slice_int(__int128 len, __int128 n, __int128 start) {
   return (__int128)un;
 }
 
+/* Popcount / clz / ctz over a masked __int128 value. The Sail names
+ * are unary (`sail_popcount(bv)`) but the runtime needs the width to
+ * interpret clz/ctz correctly, so the SIR builder synthesises the
+ * width argument from the operand's FBits type and routes the call
+ * to these `_i`-suffixed helpers. */
+__int128 sail_popcount_i(__int128 v, __int128 width) {
+  (void)width;
+  unsigned __int128 uv = (unsigned __int128)v;
+  int count = 0;
+  while (uv) { count += (int)(uv & 1u); uv >>= 1; }
+  return (__int128)count;
+}
+__int128 count_leading_zeros_i(__int128 v, __int128 width) {
+  if (width <= 0) return 0;
+  if (width > 128) width = 128;
+  unsigned __int128 uv = (unsigned __int128)v;
+  /* Mask off bits above `width` so they don't count as leading. */
+  if (width < 128) {
+    unsigned __int128 mask = ((unsigned __int128)1 << (int)width) - 1;
+    uv &= mask;
+  }
+  int count = 0;
+  for (int i = (int)width - 1; i >= 0; i--) {
+    if (uv & ((unsigned __int128)1 << i)) break;
+    count++;
+  }
+  return (__int128)count;
+}
+__int128 count_trailing_zeros_i(__int128 v, __int128 width) {
+  if (width <= 0) return 0;
+  if (width > 128) width = 128;
+  unsigned __int128 uv = (unsigned __int128)v;
+  if (uv == 0) return width;
+  int count = 0;
+  while ((uv & 1u) == 0) { uv >>= 1; count++; }
+  return (__int128)count;
+}
+
 /* Sail `set_slice_int(len, val, start, slice)`: splice `len` low
  * bits of `slice` into `val` starting at bit position `start`.
  * Matches upstream's GMP `set_slice_int` bit-by-bit semantics. */
