@@ -141,6 +141,12 @@ public:
     overload_has_user_alt_ = prog_.overload_has_user_alt;
     overload_set_of_alt_ = prog_.overload_set_of_alt;
     call_typevar_bindings_ = prog_.call_typevar_bindings;
+    for (const auto &[expr, ty] : prog_.expr_types)
+      expr_types_[expr] = ty;
+    for (const auto &[pat, ty] : prog_.pattern_types)
+      pattern_types_[pat] = ty;
+    fn_typevar_sets_ = prog_.fn_typevar_sets;
+    bitfield_mk_ = prog_.bitfield_mk;
     // Externs the runtime always provides.
     // Runtime builtins. Every name here goes into fn_table_ via
     // declare_externs, preventing lazy_declare_callee from treating
@@ -316,6 +322,7 @@ public:
     bitfield_fields_ = prog_.bitfield_field;
     enum_variant_values_ = prog_.enum_variant_value;
     for (const auto &kv : prog_.enums) {
+      enum_ids_.insert(kv.first);
       const EnumInfo &ei = kv.second;
       auto &slot = cpp_abi_->enum_info[kv.first];
       slot.clear();
@@ -429,7 +436,7 @@ public:
         // Check if this Int actually originated from an enum.
         // sema resolves enum types to Int, so we cross-check
         // against the known enum name table.
-        if (t->struct_name_id && prog_.enums.contains(t->struct_name_id))
+        if (t->struct_name_id && enum_ids_.contains(t->struct_name_id))
           return CppAbiMetadata::SailCppKind::Enum;
         return CppAbiMetadata::SailCppKind::SailInt;
       case TypeKind::Bool:
@@ -512,8 +519,8 @@ private:
   const Type *expr_ty(const Expr *e) const {
     if (!e)
       return nullptr;
-    auto it = prog_.expr_types.find(e);
-    if (it != prog_.expr_types.end())
+    auto it = expr_types_.find(e);
+    if (it != expr_types_.end())
       return it->second;
     return nullptr;
   }
@@ -521,8 +528,8 @@ private:
   const Type *pattern_ty(const Pattern *p) const {
     if (!p)
       return nullptr;
-    auto it = prog_.pattern_types.find(p);
-    if (it != prog_.pattern_types.end())
+    auto it = pattern_types_.find(p);
+    if (it != pattern_types_.end())
       return it->second;
     return nullptr;
   }
@@ -557,6 +564,12 @@ private:
   std::unordered_map<u32, u32> overload_set_of_alt_;
   std::unordered_map<const Expr *, std::vector<std::pair<u32, i64>>>
       call_typevar_bindings_;
+  std::unordered_map<const Expr *, const Type *> expr_types_;
+  std::unordered_map<const Pattern *, const Type *> pattern_types_;
+  std::unordered_map<u32, std::unordered_map<u32, std::vector<i64>>>
+      fn_typevar_sets_;
+  std::unordered_map<u32, u32> bitfield_mk_;
+  std::unordered_set<u32> enum_ids_;
 
   // Monomorphisation engine. Owns the spec cache, the worklist, the
   // mangling helpers, and `signature_is_concrete`. Held by unique_ptr
@@ -2064,8 +2077,8 @@ private:
             // Set (`forall 'os, 'os in {16, 32, 64}`). If so, use
             // that set so the case-split rewrite fires on uses of
             // this parameter.
-            auto fi = prog_.fn_typevar_sets.find(fd->name.id);
-            if (fi != prog_.fn_typevar_sets.end()) {
+            auto fi = fn_typevar_sets_.find(fd->name.id);
+            if (fi != fn_typevar_sets_.end()) {
               auto si = fi->second.find(tv_id);
               if (si != fi->second.end() && si->second.size() > 1) {
                 int_var_set_[nm] = si->second;
@@ -5630,7 +5643,7 @@ private:
       // Mk_<bitfield>: synthetic constructor that just wraps a bits
       // value. Identity at SIR level — the bitfield IS its underlying
       // bits(N) representation.
-      if (prog_.bitfield_mk.contains(e->name.id) && e->n_children == 1) {
+      if (bitfield_mk_.contains(e->name.id) && e->n_children == 1) {
         return lower_expr(e->children[0]);
       }
       // to_bits(N, v) — convert an int to a fixed-width bitvector.
