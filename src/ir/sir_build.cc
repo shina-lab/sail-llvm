@@ -299,6 +299,8 @@ public:
     // position). The wrapper-emit pass uses this to declare a
     // matching C++ enum so hand-written code can name variants
     // (`zSome`, `zNone`, ...) instead of literal tag integers.
+    bitfield_fields_ = prog_.bitfield_field;
+    enum_variant_values_ = prog_.enum_variant_value;
     for (const auto &kv : prog_.enums) {
       const EnumInfo &ei = kv.second;
       auto &slot = cpp_abi_->enum_info[kv.first];
@@ -307,8 +309,8 @@ public:
       for (Symbol vname : ei.variants) {
         CppAbiMetadata::EnumVariantInfo v;
         v.name = vname;
-        auto vit = prog_.enum_variant_value.find(vname.id);
-        v.tag = (vit != prog_.enum_variant_value.end()) ? vit->second : 0;
+        auto vit = enum_variant_values_.find(vname.id);
+        v.tag = (vit != enum_variant_values_.end()) ? vit->second : 0;
         slot.push_back(v);
       }
     }
@@ -523,6 +525,9 @@ private:
   SModule *out_;
   CppAbiMetadata *cpp_abi_;
   std::unordered_map<u32, LoweredStructInfo> lowered_structs_;
+  std::unordered_map<u32, ElaboratedProgram::BitfieldFieldRange>
+      bitfield_fields_;
+  std::unordered_map<u32, i64> enum_variant_values_;
 
   // Monomorphisation engine. Owns the spec cache, the worklist, the
   // mangling helpers, and `signature_is_concrete`. Held by unique_ptr
@@ -3045,8 +3050,8 @@ private:
   // isn't a bitfield field.
   const ElaboratedProgram::BitfieldFieldRange *
   bitfield_field(u32 name_id) const {
-    auto it = prog_.bitfield_field.find(name_id);
-    if (it == prog_.bitfield_field.end())
+    auto it = bitfield_fields_.find(name_id);
+    if (it == bitfield_fields_.end())
       return nullptr;
     return &it->second;
   }
@@ -3055,8 +3060,8 @@ private:
   // value, or nullptr if the name isn't an enum variant. Pointer
   // (instead of std::optional) keeps the call sites terse.
   const i64 *enum_variant_value_for(u32 name_id) const {
-    auto it = prog_.enum_variant_value.find(name_id);
-    if (it == prog_.enum_variant_value.end())
+    auto it = enum_variant_values_.find(name_id);
+    if (it == enum_variant_values_.end())
       return nullptr;
     return &it->second;
   }
