@@ -5336,7 +5336,14 @@ private:
       if (name == "neg" && e->n_children == 1 &&
           (!user_function(e->name.id) || sema_arg_is_numeric(e->children[0]))) {
         ValueId x = lower_expr(e->children[0]);
-        return emit_op(IKind::Neg, st(SKind::FInt, kSailIntWidth), {x});
+        // Preserve the operand's SIR type: `neg` on bits('n) is
+        // two's-complement negation at width 'n, not a widen-to-i128
+        // followed by a truncate that drops the sign correction.
+        SType xt = value_ty_for(x);
+        SType rty = (xt.k == SKind::FBits || xt.k == SKind::FInt)
+                        ? xt
+                        : st(SKind::FInt, kSailIntWidth);
+        return emit_op(IKind::Neg, rty, {x});
       }
       if ((name == "not" || name == "not_bool") && e->n_children == 1 &&
           (!user_function(e->name.id) || sema_arg_is_numeric(e->children[0]))) {
