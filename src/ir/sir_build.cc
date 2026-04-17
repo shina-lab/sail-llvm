@@ -5537,6 +5537,12 @@ private:
       // bits(1). Inlined at the SIR level so we don't need a runtime
       // helper. bool_bit(true) = 0b1, bool_bit(false) = 0b0;
       // bit_bool(0b1) = true, bit_bool(0b0) = false.
+      // num_of_bool: bool -> int({0, 1}).
+      if (name == "num_of_bool" && e->n_children == 1) {
+        ValueId v = lower_expr(e->children[0]);
+        v = coerce(v, st(SKind::Bool));
+        return emit_op(IKind::ZExt, st(SKind::FInt, kSailIntWidth), {v});
+      }
       if ((name == "bool_bit" || name == "bool_to_bit" ||
            name == "bool_to_bits") && e->n_children == 1) {
         ValueId v = lower_expr(e->children[0]);
