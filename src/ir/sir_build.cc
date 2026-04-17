@@ -4794,6 +4794,34 @@ private:
             emit_op(IKind::Shl, st(SKind::FBits, wr), {za_v, shamt});
         return emit_op(IKind::Or, st(SKind::FBits, wr), {shifted, zb_v});
       }
+      // replicate_bits(v, n): stack n copies of v into a bits(w*n)
+      // result. The prelude types this as `(bits('n), int('m)) ->
+      // bits('n * 'm)`, so 'm has to be statically known — we read
+      // it from the second operand's constant value. Lower as a
+      // small unrolled OR-tree: shift copies of v (zero-extended to
+      // the result width) into their final positions and OR them.
+      if (name == "replicate_bits" && e->n_children == 2) {
+        ValueId v = lower_expr(e->children[0]);
+        SType vt = value_ty_for(v);
+        u32 w = vt.k == SKind::FBits ? vt.width : 64;
+        i64 n = 0;
+        if (!eval_const_int_expr(e->children[1], &n) || n <= 0) {
+          diag_.error(e->range.begin,
+                      "replicate_bits: repeat count must be a positive "
+                      "constant (got {})", n);
+          return emit_const_bits(0, w);
+        }
+        u32 wr = w * u32(n);
+        SType rty = st(SKind::FBits, wr);
+        ValueId v_ext = emit_op(IKind::ZExt, rty, {v});
+        ValueId result = v_ext;
+        for (i64 i = 1; i < n; i++) {
+          ValueId shamt = emit_const_int(i * i64(w), wr);
+          ValueId shifted = emit_op(IKind::Shl, rty, {v_ext, shamt});
+          result = emit_op(IKind::Or, rty, {result, shifted});
+        }
+        return result;
+      }
       // vector_update(vec, index, value) — update a single bit/element.
       if (name == "vector_update" && e->n_children == 3) {
         // Bitfield update: the parser synthesises vector_update for the
