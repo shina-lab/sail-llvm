@@ -4882,6 +4882,29 @@ private:
         IKind cmp_k = (name == "eq_string") ? IKind::ICmpNe : IKind::ICmpEq;
         return emit_bool_op(cmp_k, raw, zero);
       }
+      // slice(v, start, len): extract `len` bits of v starting at
+      // position `start`. Upstream signature is `(bits('m), int('o),
+      // int('n)) -> bits('n)`, so `len` has to be a compile-time
+      // constant for us to know the result width. Lower as LShr by
+      // start, then Trunc to `len` bits.
+      if (name == "slice" && e->n_children == 3) {
+        ValueId v = lower_expr(e->children[0]);
+        ValueId start = lower_expr(e->children[1]);
+        SType vt = value_ty_for(v);
+        u32 src_w = vt.k == SKind::FBits ? vt.width : 64;
+        i64 len = 0;
+        if (!eval_const_int_expr(e->children[2], &len) || len <= 0) {
+          diag_.error(e->range.begin,
+                      "slice: length must be a positive constant (got {})",
+                      len);
+          return v;
+        }
+        if (u32(len) > src_w) len = i64(src_w);
+        ValueId start_c = coerce(start, st(SKind::FBits, src_w));
+        ValueId shifted =
+            emit_op(IKind::LShr, st(SKind::FBits, src_w), {v, start_c});
+        return emit_op(IKind::Trunc, st(SKind::FBits, u32(len)), {shifted});
+      }
       // Bit-count builtins: sail_popcount / count_leading_zeros /
       // count_trailing_zeros. The Sail signature is unary on bits('n)
       // but the runtime needs the width to interpret clz/ctz; pick
