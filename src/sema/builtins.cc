@@ -38,6 +38,7 @@ constexpr Row kBuiltins[] = {
     {"string_of_bits", BuiltinOp::StringOfBits},
     {"BitStr", BuiltinOp::StringOfBits},
     {"bits_str", BuiltinOp::StringOfBits},
+    {"hex_bits_str", BuiltinOp::StringOfBits},
     {"string_of_int", BuiltinOp::StringOfInt},
     {"string_of_bool", BuiltinOp::StringOfBool},
     {"dec_str", BuiltinOp::StringDecStr},
