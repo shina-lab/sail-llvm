@@ -460,7 +460,7 @@ private:
     auto it = prog_.expr_types.find(e);
     if (it != prog_.expr_types.end())
       return it->second;
-    return static_cast<const Type *>(e->type);
+    return nullptr;
   }
 
   const Type *pattern_ty(const Pattern *p) const {
@@ -469,7 +469,7 @@ private:
     auto it = prog_.pattern_types.find(p);
     if (it != prog_.pattern_types.end())
       return it->second;
-    return static_cast<const Type *>(p->type);
+    return nullptr;
   }
 
   const ElaboratedProgram &prog_;

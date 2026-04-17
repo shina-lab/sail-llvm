@@ -942,6 +942,15 @@ private:
   const ConfigStore &config_;
   ElaboratedProgram *out_;
 
+  const Type *expr_ty(const Expr *e) const {
+    if (!e)
+      return nullptr;
+    auto it = out_->expr_types.find(e);
+    if (it != out_->expr_types.end())
+      return it->second;
+    return nullptr;
+  }
+
   std::unordered_map<u32, Type *> locals_;
   // Type names (struct, union, enum, alias). Same id-space as values
   // would be technically wrong in Sail but is fine for permissive
@@ -2825,7 +2834,7 @@ private:
         }
       }
       // Source 2: concrete-width arg Type matched against param Type.
-      const Type *at = static_cast<const Type *>(e->children[i]->type);
+      const Type *at = expr_ty(e->children[i]);
       if (at) {
         walk_call_tv_bindings(pt, at, [&](u32 id, i64 val) {
           if (!bindings.contains(id))
@@ -2991,9 +3000,7 @@ private:
         std::vector<const Type *> arg_types;
         arg_types.reserve(e->n_children);
         for (u32 i = 0; i < e->n_children; i++) {
-          const Type *at = e->children[i]
-                               ? static_cast<const Type *>(e->children[i]->type)
-                               : nullptr;
+          const Type *at = expr_ty(e->children[i]);
           arg_types.push_back(at);
         }
         u32 resolved = resolve_overload_call(e->name.id, arg_types);
@@ -3040,18 +3047,15 @@ private:
             // arity — happens when the caller passes a tuple-typed
             // variable (`let p : (int,int) = ...; f(p)`) rather than
             // an inline tuple literal.
+            const Type *arg0_ty = expr_ty(e->children[0]);
             bool wrapped_tuple_match =
                 got == 1 && e->children[0] &&
                 ((e->children[0]->kind == ExprKind::Tuple &&
                   e->children[0]->n_children >= arity_min &&
                   e->children[0]->n_children <= arity_max) ||
-                 (e->children[0]->type &&
-                  static_cast<const Type *>(e->children[0]->type)->kind ==
-                      TypeKind::Tuple &&
-                  static_cast<const Type *>(e->children[0]->type)->n_children >=
-                      arity_min &&
-                  static_cast<const Type *>(e->children[0]->type)->n_children <=
-                      arity_max));
+                 (arg0_ty && arg0_ty->kind == TypeKind::Tuple &&
+                  arg0_ty->n_children >= arity_min &&
+                  arg0_ty->n_children <= arity_max));
             if (!wrapped_tuple_match) {
               if (arity_min == arity_max) {
                 diag_.error(e->range.begin,
@@ -3116,9 +3120,7 @@ private:
               u32 pi = i + offset;
               if (pi >= n_ptypes) break;
               const Type *pt = ptypes[pi];
-              const Type *at = e->children[i]
-                  ? static_cast<const Type *>(e->children[i]->type)
-                  : nullptr;
+              const Type *at = expr_ty(e->children[i]);
               if (pt && at && is_concrete(pt) && is_concrete(at) &&
                   !types_compatible(pt, at)) {
                 diag_.error(e->children[i]->range.begin,
@@ -3235,12 +3237,8 @@ private:
            (t->kind == TypeKind::Bits && t->width == 0))) {
         std::string_view n = interner_.str(e->name);
         if (n == "@") {
-          const Type *ta = e->children[0]
-                               ? static_cast<const Type *>(e->children[0]->type)
-                               : nullptr;
-          const Type *tb = e->children[1]
-                               ? static_cast<const Type *>(e->children[1]->type)
-                               : nullptr;
+          const Type *ta = expr_ty(e->children[0]);
+          const Type *tb = expr_ty(e->children[1]);
           if (ta && tb && ta->kind == TypeKind::Bits &&
               tb->kind == TypeKind::Bits && ta->width > 0 && tb->width > 0) {
             t = bits_t(ta->width + tb->width);
@@ -3287,9 +3285,7 @@ private:
           // when both operand widths are concrete). When lhs is
           // non-concrete, leave `t` alone and let sir_build's walker
           // fall through to lookup_arith_op at lowering time.
-          const Type *ta = e->children[0]
-                               ? static_cast<const Type *>(e->children[0]->type)
-                               : nullptr;
+          const Type *ta = expr_ty(e->children[0]);
           if (ta && is_concrete(ta))
             t = const_cast<Type *>(ta);
         }
@@ -3302,9 +3298,7 @@ private:
         std::string_view n = interner_.str(e->name);
         // neg(x), ~x, not_vec(x), not_bool(x): result is operand type.
         if (n == "neg" || n == "~" || n == "not_vec" || n == "not_bool") {
-          const Type *ct = e->children[0]
-                               ? static_cast<const Type *>(e->children[0]->type)
-                               : nullptr;
+          const Type *ct = expr_ty(e->children[0]);
           if (ct && is_concrete(ct))
             t = const_cast<Type *>(ct);
         }
