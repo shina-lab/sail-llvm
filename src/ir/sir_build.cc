@@ -171,9 +171,18 @@ public:
                {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
     add_extern("negate", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
     add_extern("pow2", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
-    add_extern("quot_round_zero", st(SKind::FInt, kSailIntWidth),
+    // Sail prelude int division / modulo builtins. `/` and `%` are
+    // lowered intrinsically above, but the named `tdiv_int` /
+    // `tmod_int` from `arith.sail` and `ediv_int` / `emod_int` from
+    // `smt.sail` route through runtime helpers so the sema-level
+    // known-names list has matching link-time targets.
+    add_extern("tdiv_int", st(SKind::FInt, kSailIntWidth),
                {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
-    add_extern("rem_round_zero", st(SKind::FInt, kSailIntWidth),
+    add_extern("tmod_int", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("ediv_int", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("emod_int", st(SKind::FInt, kSailIntWidth),
                {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
     add_extern("sail_zeros", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
     add_extern("sail_ones", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});

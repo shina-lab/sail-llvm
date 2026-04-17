@@ -244,13 +244,44 @@ __int128 pow2(__int128 n) {
   if (n < 0 || n >= 127) return 0;
   return (__int128)1 << (int)n;
 }
-__int128 quot_round_zero(__int128 a, __int128 b) {
+/* Sail `tdiv_int` / `tmod_int`: truncating-toward-zero division and
+ * the corresponding remainder (sign follows the dividend). These are
+ * what LLVM `sdiv` / `srem` compute, so the body is just `a / b` /
+ * `a % b` on `__int128`. A divide-by-zero guard returns 0 to match
+ * the prior helpers and keep well-typed Sail programs from crashing
+ * on constructed edge cases. */
+__int128 tdiv_int(__int128 a, __int128 b) {
   if (b == 0) return 0;
   return a / b;
 }
-__int128 rem_round_zero(__int128 a, __int128 b) {
+__int128 tmod_int(__int128 a, __int128 b) {
   if (b == 0) return 0;
   return a % b;
+}
+/* Sail `ediv_int` / `emod_int`: Euclidean division. The quotient is
+ * `floor(a/b)` when `b > 0` and `ceil(a/b)` when `b < 0`; the
+ * remainder is always in `[0, |b|)`. Upstream Sail uses GMP's
+ * `mpz_fdiv_q` / `mpz_cdiv_q` here; we emulate that by adjusting the
+ * truncated quotient when the truncated remainder carries the
+ * dividend's sign. */
+__int128 ediv_int(__int128 a, __int128 b) {
+  if (b == 0) return 0;
+  __int128 q = a / b;
+  __int128 r = a - q * b;
+  if (r < 0) {
+    if (b > 0) q -= 1;
+    else q += 1;
+  }
+  return q;
+}
+__int128 emod_int(__int128 a, __int128 b) {
+  if (b == 0) return 0;
+  __int128 r = a % b;
+  if (r < 0) {
+    if (b > 0) r += b;
+    else r -= b;
+  }
+  return r;
 }
 __int128 get_slice_int(__int128 len, __int128 n, __int128 start) {
   int l = (int)len, s = (int)start;
