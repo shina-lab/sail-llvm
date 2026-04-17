@@ -187,10 +187,6 @@ struct SModule {
     std::vector<SType> params;
   };
   std::vector<Extern> externs;
-  // Sail functions whose bodies may throw. Copied from sema so later
-  // codegen stages can distinguish internal may-throw wrappers
-  // `{T, exn_tag}` from ordinary user tuples.
-  std::unordered_set<u32> may_throw_funcs;
   // Global registers — emitted as `@name = global <ty> zeroinitializer`.
   struct Register {
     Symbol name;

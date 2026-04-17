@@ -43,6 +43,7 @@ struct CppAbiMetadata {
   std::unordered_map<u32, std::vector<std::vector<SType>>> union_info;
   std::unordered_map<u32, std::vector<Symbol>> union_variant_names;
   std::unordered_map<u32, u64> union_payload_size;
+  std::unordered_set<u32> may_throw_funcs;
 
   // OCaml Sail C++ type classification for a single value (param or
   // return). Used by the wrapper emitter to generate method
