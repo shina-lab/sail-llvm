@@ -4882,6 +4882,40 @@ private:
         }
         return result;
       }
+      // set_slice(base_width, slice_width, base, start, slice): splice
+      // `slice` into `base` at bit `start`. The first two args are the
+      // implicit / type-level widths sema inserts ahead of the value
+      // args; we derive both widths from the value operands' SIR
+      // types and ignore the leading width args. Lower as a bit-mask
+      // merge entirely within `base`'s width.
+      if (name == "set_slice" && e->n_children == 5) {
+        ValueId base = lower_expr(e->children[2]);
+        ValueId start = lower_expr(e->children[3]);
+        ValueId slice = lower_expr(e->children[4]);
+        SType base_ty = value_ty_for(base);
+        SType slice_ty = value_ty_for(slice);
+        u32 wb = base_ty.k == SKind::FBits ? base_ty.width : 64;
+        u32 ws = slice_ty.k == SKind::FBits ? slice_ty.width : 64;
+        SType rty = st(SKind::FBits, wb);
+        ValueId slice_ext = emit_op(IKind::ZExt, rty, {slice});
+        ValueId start_c = coerce(start, rty);
+        // mask_low = (1 << ws) - 1, fitting in wb bits.
+        ValueId one = emit_const_bits(1, wb);
+        ValueId ws_c = emit_const_int(i64(ws), wb);
+        ValueId mask_low_plus_1 = emit_op(IKind::Shl, rty, {one, ws_c});
+        ValueId mask_low =
+            emit_op(IKind::Sub, rty, {mask_low_plus_1, one});
+        // Guard against ws >= wb (1 << wb undefined): when ws == wb the
+        // full base is the slice, so the mask is all-ones.
+        if (ws >= wb) mask_low = emit_const_bits(-1, wb);
+        ValueId mask = emit_op(IKind::Shl, rty, {mask_low, start_c});
+        ValueId not_mask = emit_op(IKind::Xor, rty,
+                                   {mask, emit_const_bits(-1, wb)});
+        ValueId cleared = emit_op(IKind::And, rty, {base, not_mask});
+        ValueId shifted = emit_op(IKind::Shl, rty, {slice_ext, start_c});
+        ValueId inserted = emit_op(IKind::And, rty, {shifted, mask});
+        return emit_op(IKind::Or, rty, {cleared, inserted});
+      }
       // vector_update(vec, index, value) — update a single bit/element.
       if (name == "vector_update" && e->n_children == 3) {
         // Bitfield update: the parser synthesises vector_update for the
