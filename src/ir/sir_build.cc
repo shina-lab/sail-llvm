@@ -4991,6 +4991,27 @@ private:
         ValueId inserted = emit_op(IKind::And, rty, {shifted, mask});
         return emit_op(IKind::Or, rty, {cleared, inserted});
       }
+      // vector_access(vec, index) — named form of `vec[index]`. sema
+      // lists it as a builtin; the surface subscript syntax is handled
+      // in ExprKind::Index but a direct call needs its own lowering.
+      if (name == "vector_access" && e->n_children == 2) {
+        ValueId vec = lower_expr(e->children[0]);
+        ValueId idx = lower_expr(e->children[1]);
+        SType vty = value_ty_for(vec);
+        if (vty.k == SKind::Vector) {
+          SType ety = (vty.n_elems > 0 && vty.elems)
+                          ? vty.elems[0]
+                          : st(SKind::FInt, kSailIntWidth);
+          return emit_op(IKind::VecAccess, ety, {vec, idx});
+        }
+        if (vty.k == SKind::FBits) {
+          // Single-bit access on a bitvector: (v >> i) & 1.
+          idx = coerce(idx, vty);
+          ValueId shifted = emit_op(IKind::LShr, vty, {vec, idx});
+          return emit_op(IKind::Trunc, st(SKind::FBits, 1), {shifted});
+        }
+        return vec;
+      }
       // vector_update(vec, index, value) — update a single bit/element.
       if (name == "vector_update" && e->n_children == 3) {
         // Bitfield update: the parser synthesises vector_update for the
