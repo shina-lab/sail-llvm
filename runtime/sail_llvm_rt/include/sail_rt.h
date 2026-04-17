@@ -30,6 +30,7 @@ __int128 tmod_int(__int128 a, __int128 b);
 __int128 ediv_int(__int128 a, __int128 b);
 __int128 emod_int(__int128 a, __int128 b);
 __int128 get_slice_int(__int128 len, __int128 n, __int128 start);
+__int128 set_slice_int(__int128 len, __int128 val, __int128 start, __int128 slice);
 const char *sail_dec_str(__int128 n);
 const char *sail_hex_str(__int128 n);
 const char *sail_string_of_bits(unsigned __int128 val, int width);

@@ -203,6 +203,9 @@ public:
     // `call void` for what should be a value-returning helper.
     add_extern("get_slice_int", st(SKind::FInt, kSailIntWidth),
                {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("set_slice_int", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth),
+                st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
     add_extern("negate", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
     add_extern("pow2", st(SKind::FInt, kSailIntWidth), {st(SKind::FInt, kSailIntWidth)});
     // Sail prelude named int arithmetic / shift / division / modulo

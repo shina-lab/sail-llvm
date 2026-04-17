@@ -321,6 +321,23 @@ __int128 get_slice_int(__int128 len, __int128 n, __int128 start) {
   return (__int128)un;
 }
 
+/* Sail `set_slice_int(len, val, start, slice)`: splice `len` low
+ * bits of `slice` into `val` starting at bit position `start`.
+ * Matches upstream's GMP `set_slice_int` bit-by-bit semantics. */
+__int128 set_slice_int(__int128 len, __int128 val, __int128 start,
+                       __int128 slice) {
+  if (len <= 0 || start < 0 || start >= 128) return val;
+  int l = (int)len;
+  int s = (int)start;
+  if (l > 128 - s) l = 128 - s;
+  unsigned __int128 mask_at_zero =
+      (l >= 128) ? ~(unsigned __int128)0
+                 : (((unsigned __int128)1 << l) - 1);
+  unsigned __int128 mask = mask_at_zero << s;
+  unsigned __int128 slice_low = (unsigned __int128)slice & mask_at_zero;
+  return (__int128)(((unsigned __int128)val & ~mask) | (slice_low << s));
+}
+
 const char *sail_string_concat(const char *a, const char *b) {
   size_t la = strlen(a), lb = strlen(b);
   char *out = (char *)malloc(la + lb + 1);
