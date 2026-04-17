@@ -4573,11 +4573,16 @@ private:
       if (auto *uvr = union_variant_for(e->name.id); uvr && uvr->arity == 0) {
         return emit_union_make(uvr->union_id, uvr->tag, {});
       }
-      // Sail bit literals: bitone = 1, bitzero = 0.
+      // Sail bit literals: bitone = 1, bitzero = 0. The sema type is
+      // bits(1), so lower as FBits(1). Using the default FInt(64) here
+      // silently broke sign_extend(bit): the extend path dispatches on
+      // SKind::FBits, so an FInt-typed `bitone` would fall through as
+      // a 64-bit identity value and `blend(a, b, bitone)` would OR in
+      // just the LSB of `b` instead of all of `b`.
       {
         std::string_view nm = interner_.str(e->name);
-        if (nm == "bitone") return emit_const_int(1);
-        if (nm == "bitzero") return emit_const_int(0);
+        if (nm == "bitone") return emit_const_bits(1, 1);
+        if (nm == "bitzero") return emit_const_bits(0, 1);
       }
       // Type variable in expression position (`'n`, `'eb`, ...).
       // If the current spec bound this typevar to a width, return
