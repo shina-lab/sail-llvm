@@ -49,6 +49,17 @@ constexpr OpEntry kArithOps[] = {
     {"and_vec", IKind::And},  {"or_vec", IKind::Or},
     {"xor_vec", IKind::Xor},  {"add_vec", IKind::Add},
     {"sub_vec", IKind::Sub},  {"mult_vec", IKind::Mul},
+    // Bitvector shifts: logical left / right and arithmetic right.
+    // Upstream exposes these under several names; route every one to
+    // the same LLVM op so direct calls work regardless of which
+    // spelling a model happens to use.
+    {"shl_bits", IKind::Shl},              {"shr_bits", IKind::LShr},
+    {"shiftl", IKind::Shl},                {"shiftr", IKind::LShr},
+    {"sail_shiftl", IKind::Shl},           {"sail_shiftr", IKind::LShr},
+    {"sail_shiftleft", IKind::Shl},        {"sail_shiftright", IKind::LShr},
+    {"sail_arith_shiftr", IKind::AShr},    {"sail_arith_shiftright", IKind::AShr},
+    {"shift_bits_left", IKind::Shl},       {"shift_bits_right", IKind::LShr},
+    {"shift_bits_right_arith", IKind::AShr},
 };
 
 // Several Sail spellings can share an LLVM predicate
@@ -5013,7 +5024,11 @@ private:
         u32 wa = type_bit_width(ta);
         u32 wb = type_bit_width(tb);
         SType rty;
-        bool is_shift = (name == "<<" || name == ">>" || name == ">>>");
+        // Recognise every shift spelling (operator form and the named
+        // prelude aliases from kArithOps) through the op kind, so the
+        // lhs-width-wins rty rule below fires uniformly.
+        bool is_shift = (*arith_k == IKind::Shl || *arith_k == IKind::LShr ||
+                         *arith_k == IKind::AShr);
         // Result type follows the LHS for shifts and any mixed-kind
         // operation: the LHS dictates the kind (FBits / FInt) and
         // the RHS is coerced to match. This preserves modular wrap
@@ -5527,7 +5542,11 @@ private:
             u32 wb = type_bit_width(tb);
             u32 w = std::max(wa, wb);
             if (w == 0) w = 64;
-            bool is_shift = (name == "<<" || name == ">>" || name == ">>>");
+            // Recognise every shift spelling (operator form and the named
+        // prelude aliases from kArithOps) through the op kind, so the
+        // lhs-width-wins rty rule below fires uniformly.
+        bool is_shift = (*arith_k == IKind::Shl || *arith_k == IKind::LShr ||
+                         *arith_k == IKind::AShr);
             SType rty;
             if (is_shift)
               rty = ta;
