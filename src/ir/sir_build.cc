@@ -180,6 +180,7 @@ public:
                {st(SKind::Str), st(SKind::Str)});
     add_extern("sail_dec_str", st(SKind::Str), {st(SKind::FInt, kSailIntWidth)});
     add_extern("sail_hex_str", st(SKind::Str), {st(SKind::FInt, kSailIntWidth)});
+    add_extern("hex_str_upper", st(SKind::Str), {st(SKind::FInt, kSailIntWidth)});
     add_extern("sail_string_eq", st(SKind::FInt, 32),
                {st(SKind::Str), st(SKind::Str)});
     add_extern("sail_string_of_bits", st(SKind::Str),

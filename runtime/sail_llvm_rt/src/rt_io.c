@@ -95,18 +95,21 @@ const char *sail_string_of_bits(unsigned __int128 val, int width) {
   return out;
 }
 
-const char *sail_hex_str(__int128 n) {
-  /* Sail's hex_str prints "0x" prefix and lowercase hex with no padding. */
+static const char *hex_str_impl(__int128 n, int upper) {
+  /* Sail's hex_str prints a "0x" prefix and case-selectable hex with
+   * no zero-padding. Shared by both sail_hex_str (lowercase) and
+   * hex_str_upper (uppercase). */
   int neg = 0;
   unsigned __int128 u;
   if (n < 0) { neg = 1; u = (unsigned __int128)(-(n + 1)) + 1u; }
   else u = (unsigned __int128)n;
   char digits[33];
   int len = 0;
+  char alpha = upper ? 'A' : 'a';
   if (u == 0) digits[len++] = '0';
   while (u) {
     unsigned d = (unsigned)(u & 0xf);
-    digits[len++] = d < 10 ? (char)('0' + d) : (char)('a' + d - 10);
+    digits[len++] = d < 10 ? (char)('0' + d) : (char)(alpha + d - 10);
     u >>= 4;
   }
   size_t total = (size_t)len + 2 + (neg ? 1 : 0);
@@ -119,6 +122,9 @@ const char *sail_hex_str(__int128 n) {
   out[p] = 0;
   return out;
 }
+
+const char *sail_hex_str(__int128 n) { return hex_str_impl(n, 0); }
+const char *hex_str_upper(__int128 n) { return hex_str_impl(n, 1); }
 
 int sail_string_eq(const char *a, const char *b) {
   if (a == b) return 1;

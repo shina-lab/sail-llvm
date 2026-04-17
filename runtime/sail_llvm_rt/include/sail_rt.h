@@ -38,6 +38,7 @@ __int128 count_leading_zeros_i(__int128 v, __int128 width);
 __int128 count_trailing_zeros_i(__int128 v, __int128 width);
 const char *sail_dec_str(__int128 n);
 const char *sail_hex_str(__int128 n);
+const char *hex_str_upper(__int128 n);
 const char *sail_string_of_bits(unsigned __int128 val, int width);
 
 /* Bare-named Sail prelude builtins that real specs call directly.
