@@ -236,15 +236,14 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
                            : (tn->kind == TypeNodeKind::Bit ? 1 : 0);
     // Fall back to folding the width_nexp through the program's
     // type-alias / int-constant map so `bits(xlen)` resolves when
-    // xlen is a `type xlen : Int = 32` alias. Write back to the
-    // TypeNode so downstream consumers see the concrete width without
-    // re-folding.
+    // xlen is a `type xlen : Int = 32` alias.
     if (w == 0 && tn->width_nexp) {
       if (fold_nexp_via_aliases(tn->width_nexp, prog, &w) && w > 0 &&
           w <= 4096)
-        const_cast<TypeNode *>(tn)->bits_width = w;
+        t->width = w;
     }
-    t->width = w;
+    if (t->width == 0)
+      t->width = w;
     // Unresolved symbolic width (`bits('n)`, `bits('n + 16)`): carry
     // the nexp on the Type so sir_build can evaluate it at spec time
     // with call-site typevar bindings. nullptr when the width folded
@@ -270,21 +269,12 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     // vector(N, T) — fixed-size array. We track the length and one
     // element type. Length comes from the literal nexp constant or
     // an alias-chased fold via fold_nexp_via_aliases. Otherwise
-    // default 0 (unknown). Write the folded length back to the
-    // TypeNode's width_nexp so sir_build's TypeNode walk sees it as
-    // a plain Const.
+    // default 0 (unknown).
     Type *t = make_simple(a, TypeKind::Vector);
     if (tn->width_nexp) {
       i64 len = 0;
-      if (fold_nexp_via_aliases(tn->width_nexp, prog, &len) && len > 0) {
+      if (fold_nexp_via_aliases(tn->width_nexp, prog, &len) && len > 0)
         t->width = len;
-        if (tn->width_nexp->kind != NExpKind::Const) {
-          NExp *folded = a.make<NExp>();
-          folded->kind = NExpKind::Const;
-          folded->int_val = len;
-          const_cast<TypeNode *>(tn)->width_nexp = folded;
-        }
-      }
     }
     set_single_elem_child(t, tn->elem, a, prog);
     return t;
@@ -1504,9 +1494,8 @@ private:
       Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
       out_->globals[d->name.id] = ty;
       // Record the declared bits width if the annotation is bits(N).
-      if (d->type && d->type->kind == TypeNodeKind::Bits &&
-          d->type->bits_width > 0 && d->name.valid()) {
-        out_->let_const_width[d->name.id] = u32(d->type->bits_width);
+      if (ty && ty->kind == TypeKind::Bits && ty->width > 0 && d->name.valid()) {
+        out_->let_const_width[d->name.id] = u32(ty->width);
       }
       // Try to evaluate the initializer as a compile-time integer
       // constant so the SIR builder can inline references.
@@ -1686,9 +1675,8 @@ private:
       // If the parser defaulted bf_width to 64 because the underlying
       // `bits(N)` wasn't a literal (e.g. `bits(xlen)` with
       // `type xlen : Int = 32`), lower the stored TypeNode now that
-      // the alias map is populated — lower_type_node folds the
-      // width_nexp and writes the concrete width back to tn so later
-      // consumers see it without re-folding.
+      // the alias map is populated and read the folded width from the
+      // semantic Type instead of mutating the parse tree.
       u32 bf_width = d->bf_width;
       if (d->type) {
         Type *bt = lower_type_node(d->type, arena_, out_);

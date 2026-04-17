@@ -3761,11 +3761,15 @@ private:
     case PatKind::BitsLit:
       return bits_lit_width(p->name);
     case PatKind::Typed: {
-      if (p->ty && (p->ty->kind == TypeNodeKind::Bits ||
-                    p->ty->kind == TypeNodeKind::Bit)) {
-        if (p->ty->bits_width > 0)
-          return u32(p->ty->bits_width);
-        if (p->ty->kind == TypeNodeKind::Bit)
+      const Type *annot = nullptr;
+      if (p->inner)
+        annot = static_cast<const Type *>(p->inner->type);
+      if (!annot)
+        annot = static_cast<const Type *>(p->type);
+      if (annot && annot->kind == TypeKind::Bits) {
+        if (annot->width > 0)
+          return u32(annot->width);
+        if (annot->width == 1)
           return 1;
       }
       return concat_child_width(p->inner);
