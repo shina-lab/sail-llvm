@@ -292,8 +292,6 @@ public:
         name_slot.push_back(v.name);
       }
     }
-    out_->newtype_union_ids = prog_.newtype_unions;
-
     // Mirror the same eager pull for Sail enum types. Each entry
     // in `prog_.enums` becomes a cpp_abi enum_info slot keyed by the
     // enum name id; the values come from `enum_variant_value`
@@ -6216,7 +6214,7 @@ private:
               expected_param_tys[i].k == SKind::Union &&
               expected_param_tys[i].struct_name_id == vt.struct_name_id;
           if (vt.k == SKind::Union && !callee_expects_same_union &&
-              out_->newtype_union_ids.contains(vt.struct_name_id)) {
+              prog_.newtype_unions.contains(vt.struct_name_id)) {
             auto uit = out_->union_info.find(vt.struct_name_id);
             if (uit != out_->union_info.end() &&
                 uit->second.size() == 1 &&     // single variant

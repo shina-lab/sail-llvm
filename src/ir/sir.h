@@ -232,8 +232,6 @@ struct SModule {
   // type, and consumed by codegen to compute the storage size and
   // bitcast targets for UnionMake / UnionGetField.
   std::unordered_map<u32, std::vector<std::vector<SType>>> union_info;
-  // Union IDs created from `newtype` (transparent single-variant wrappers).
-  std::unordered_set<u32> newtype_union_ids;
 
   SType make_union_ty(u32 union_name_id) {
     SType t;
