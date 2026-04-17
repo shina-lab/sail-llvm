@@ -268,22 +268,26 @@ public:
     // types, register types, codegen) can look up variant payload
     // STypes by union name id without re-walking the sema layer.
     // Pre-populate per-union payload types and variant names in a
-    // single pass. union_info carries the SIR-lowered payload types;
-    // cpp_abi_->union_variant_names carries the parallel variant name
-    // table the wrapper pass uses to declare named C++ variant fields.
+    // single pass. out_->union_info carries IR/lowering payload types;
+    // cpp_abi_->union_info + union_variant_names carry the parallel
+    // wrapper-facing description used by cpp_emit.
     for (const auto &kv : prog_.unions) {
       const UnionInfo &ui = kv.second;
       auto &slot = out_->union_info[kv.first];
+      auto &abi_slot = cpp_abi_->union_info[kv.first];
       auto &name_slot = cpp_abi_->union_variant_names[kv.first];
       slot.clear();
+      abi_slot.clear();
       name_slot.clear();
       slot.reserve(ui.variants.size());
+      abi_slot.reserve(ui.variants.size());
       name_slot.reserve(ui.variants.size());
       for (const UnionVariantInfo &v : ui.variants) {
         std::vector<SType> payload;
         payload.reserve(v.payload_types.size());
         for (const Type *pt : v.payload_types)
           payload.push_back(lower_type_into(out_, pt));
+        abi_slot.push_back(payload);
         slot.push_back(std::move(payload));
         name_slot.push_back(v.name);
       }

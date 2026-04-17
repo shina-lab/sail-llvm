@@ -186,12 +186,12 @@ bool cpp_type_for(const SType &t, const SModule *mod,
     return false;
   case SKind::Union:
     // Named tagged union resolves to the C++ struct emitted from
-    // mod.union_info — the storage shape mirrors LLVM's
+    // cpp_abi.union_info — the storage shape mirrors LLVM's
     // `{ i64 tag, [N x i8] payload }` byte-for-byte. Anonymous /
     // unregistered unions fall through to the sentinel.
-    if (t.struct_name_id != 0 && mod && interner) {
-      auto it = mod->union_info.find(t.struct_name_id);
-      if (it != mod->union_info.end()) {
+    if (t.struct_name_id != 0 && cpp_abi && interner) {
+      auto it = cpp_abi->union_info.find(t.struct_name_id);
+      if (it != cpp_abi->union_info.end()) {
         *out = zencode(interner->str(Symbol{t.struct_name_id}));
         return true;
       }
@@ -580,7 +580,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   // MUST go before, because struct fields may reference them by
   // value, e.g. `zoption zseg_override` inside zPrefixes).
   std::unordered_set<u32> unions_needing_structs;
-  for (const auto &[uid, variants] : mod.union_info) {
+  for (const auto &[uid, variants] : cpp_abi.union_info) {
     for (const auto &payload : variants) {
       for (const auto &pt : payload) {
         if (pt.k == SKind::Tuple && pt.struct_name_id != 0 &&
@@ -660,9 +660,9 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   };
 
   // Phase 1: emit unions that DON'T reference struct types.
-  if (!mod.union_info.empty()) {
+  if (!cpp_abi.union_info.empty()) {
     os << "// Sail tagged-union types (phase 1: no struct deps).\n";
-    for (const auto &[uid, variants] : mod.union_info) {
+    for (const auto &[uid, variants] : cpp_abi.union_info) {
       if (unions_needing_structs.contains(uid))
         continue;
       emit_union_def(uid, variants);
@@ -727,9 +727,9 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
 
   // Phase 2: emit unions that DO reference struct types (now that
   // structs are fully defined above).
-  if (!mod.union_info.empty()) {
+  if (!cpp_abi.union_info.empty()) {
     bool any = false;
-    for (const auto &[uid, variants] : mod.union_info) {
+    for (const auto &[uid, variants] : cpp_abi.union_info) {
       if (!unions_needing_structs.contains(uid))
         continue;
       if (!any) {
@@ -752,12 +752,12 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   // corpus. A proper solution would replicate OCaml Sail's full
   // `string_of_ctyp` type encoding; that can come later as the
   // test corpus demands it.
-  if (!mod.union_info.empty()) {
+  if (!cpp_abi.union_info.empty()) {
     os << "// OCaml Sail parameterized type name compatibility.\n";
     os << "// OCaml Sail mangles `option<b>` as `zoptionzIbzK`.\n";
     os << "// We emit empty derived structs so `struct zoptionzIbzK`\n";
     os << "// is a valid type with the same layout as our `zoption`.\n";
-    for (const auto &[uid, _variants] : mod.union_info) {
+    for (const auto &[uid, _variants] : cpp_abi.union_info) {
       std::string base = zencode(interner.str(Symbol{uid}));
       for (const char *abbrev : {"b", "i"}) {
         os << "struct " << base << "zI" << abbrev << "zK : " << base
@@ -1154,7 +1154,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
           }
         }
         auto nit = cpp_abi.union_variant_names.find(exn_uid);
-        auto uit = mod.union_info.find(exn_uid);
+        auto uit = cpp_abi.union_info.find(exn_uid);
         os << "  auto " << base << "(" << e->param_decl << ") {\n";
         os << "    auto __ret = " << e->full_name << "(" << e->arg_pass << ");\n";
         os << "    if (__ret.ztup1 != 0) {\n";
@@ -1163,7 +1163,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         os << "        int64_t __tag = __ret.ztup1 - 1;\n";
         os << "        current_exception->kind = __tag;\n";
         if (nit != cpp_abi.union_variant_names.end() &&
-            uit != mod.union_info.end()) {
+            uit != cpp_abi.union_info.end()) {
           const auto &vnames = nit->second;
           const auto &variants = uit->second;
           os << "        switch (__tag) {\n";

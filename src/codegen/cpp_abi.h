@@ -37,6 +37,10 @@ struct CppAbiMetadata {
   };
   std::unordered_map<u32, std::vector<EnumVariantInfo>> enum_info;
 
+  // Wrapper-facing union payload types, parallel to union_variant_names.
+  // This is separate from SModule::union_info so cpp_emit does not need
+  // to depend on core IR/lowering tables directly.
+  std::unordered_map<u32, std::vector<std::vector<SType>>> union_info;
   std::unordered_map<u32, std::vector<Symbol>> union_variant_names;
   std::unordered_map<u32, u64> union_payload_size;
 
