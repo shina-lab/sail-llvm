@@ -19,6 +19,8 @@ __int128 sail_zeros(__int128 width);
 __int128 sail_ones(__int128 width);
 __int128 negate(__int128 n);
 __int128 pow2(__int128 n);
+__int128 shl_int(__int128 a, __int128 b);
+__int128 shr_int(__int128 a, __int128 b);
 __int128 tdiv_int(__int128 a, __int128 b);
 __int128 tmod_int(__int128 a, __int128 b);
 __int128 ediv_int(__int128 a, __int128 b);

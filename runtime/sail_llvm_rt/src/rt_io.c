@@ -244,6 +244,21 @@ __int128 pow2(__int128 n) {
   if (n < 0 || n >= 127) return 0;
   return (__int128)1 << (int)n;
 }
+/* Sail `shl_int` / `shr_int`: arithmetic left and right shifts on
+ * the `int` type. The shift amount is also an `int` (i128); we
+ * clamp negative amounts to zero because C `<<` / `>>` with a
+ * negative RHS is undefined. Amounts >= 128 saturate to 0 (logical
+ * shift) or -1 / 0 (arithmetic shift right). */
+__int128 shl_int(__int128 a, __int128 b) {
+  if (b <= 0) return a;
+  if (b >= 128) return 0;
+  return a << (int)b;
+}
+__int128 shr_int(__int128 a, __int128 b) {
+  if (b <= 0) return a;
+  if (b >= 128) return a < 0 ? -1 : 0;
+  return a >> (int)b;
+}
 /* Sail `tdiv_int` / `tmod_int`: truncating-toward-zero division and
  * the corresponding remainder (sign follows the dividend). These are
  * what LLVM `sdiv` / `srem` compute, so the body is just `a / b` /
