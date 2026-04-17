@@ -300,6 +300,21 @@ __int128 tmod_int(__int128 a, __int128 b) {
   if (b == 0) return 0;
   return a % b;
 }
+/* Legacy names — sail-x86's `model/prelude.sail` `val quot_round_zero`
+ * directive references these; keep them live so models that still
+ * spell the builtin this way link cleanly. */
+__int128 quot_round_zero(__int128 a, __int128 b) {
+  return tdiv_int(a, b);
+}
+__int128 rem_round_zero(__int128 a, __int128 b) {
+  return tmod_int(a, b);
+}
+__int128 quot_positive_round_zero(__int128 a, __int128 b) {
+  return tdiv_int(a, b);
+}
+__int128 rem_positive_round_zero(__int128 a, __int128 b) {
+  return tmod_int(a, b);
+}
 /* Sail `ediv_int` / `emod_int`: Euclidean division. The quotient is
  * `floor(a/b)` when `b > 0` and `ceil(a/b)` when `b < 0`; the
  * remainder is always in `[0, |b|)`. Upstream Sail uses GMP's

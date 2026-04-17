@@ -241,6 +241,17 @@ public:
                {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
     add_extern("shr_int", st(SKind::FInt, kSailIntWidth),
                {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    // Legacy names from sail-x86's prelude.sail `val quot_round_zero`
+    // declarations — alias to tdiv_int / tmod_int so older models that
+    // spell the builtin this way link cleanly.
+    add_extern("quot_round_zero", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("rem_round_zero", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("quot_positive_round_zero", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("rem_positive_round_zero", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
     add_extern("tdiv_int", st(SKind::FInt, kSailIntWidth),
                {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
     add_extern("tmod_int", st(SKind::FInt, kSailIntWidth),
