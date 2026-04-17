@@ -215,6 +215,10 @@ public:
     // `smt.sail`) route through runtime helpers so the sema-level
     // known-names list has matching link-time targets for direct
     // calls like `add_int(a, b)`.
+    add_extern("min_int", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
+    add_extern("max_int", st(SKind::FInt, kSailIntWidth),
+               {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
     add_extern("add_int", st(SKind::FInt, kSailIntWidth),
                {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, kSailIntWidth)});
     add_extern("sub_int", st(SKind::FInt, kSailIntWidth),

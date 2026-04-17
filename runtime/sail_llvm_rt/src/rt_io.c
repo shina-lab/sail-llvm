@@ -244,6 +244,9 @@ __int128 pow2(__int128 n) {
   if (n < 0 || n >= 127) return 0;
   return (__int128)1 << (int)n;
 }
+/* Sail `min_int` / `max_int`: bare-named twin of `min` / `max`. */
+__int128 min_int(__int128 a, __int128 b) { return a < b ? a : b; }
+__int128 max_int(__int128 a, __int128 b) { return a > b ? a : b; }
 /* Sail `add_int` / `sub_int` / `mult_int` / `neg_int`: the bare-named
  * arithmetic builtins from `arith.sail`. `+`, `-`, `*`, and unary `-`
  * all lower to these via the prelude's overload set; in sailc we

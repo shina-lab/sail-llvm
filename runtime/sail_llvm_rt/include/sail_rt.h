@@ -19,6 +19,8 @@ __int128 sail_zeros(__int128 width);
 __int128 sail_ones(__int128 width);
 __int128 negate(__int128 n);
 __int128 pow2(__int128 n);
+__int128 min_int(__int128 a, __int128 b);
+__int128 max_int(__int128 a, __int128 b);
 __int128 add_int(__int128 a, __int128 b);
 __int128 sub_int(__int128 a, __int128 b);
 __int128 mult_int(__int128 a, __int128 b);
