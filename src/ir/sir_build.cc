@@ -4867,6 +4867,20 @@ private:
             emit_op(IKind::Shl, st(SKind::FBits, wr), {za_v, shamt});
         return emit_op(IKind::Or, st(SKind::FBits, wr), {shifted, zb_v});
       }
+      // `eq_string` / `neq_string`: prelude-named string equality.
+      // Lower directly to `sail_string_eq` rather than threading
+      // through the generic cmp handler, since the kCmpOps entries
+      // would emit an ICmp on string pointers (wrong for char* eq).
+      if ((name == "eq_string" || name == "neq_string") &&
+          e->n_children == 2) {
+        ValueId a = lower_expr(e->children[0]);
+        ValueId b = lower_expr(e->children[1]);
+        ValueId raw =
+            emit_call("sail_string_eq", st(SKind::FInt, 32), {a, b});
+        ValueId zero = emit_const_int(0, 32);
+        IKind cmp_k = (name == "eq_string") ? IKind::ICmpNe : IKind::ICmpEq;
+        return emit_bool_op(cmp_k, raw, zero);
+      }
       // Bit-count builtins: sail_popcount / count_leading_zeros /
       // count_trailing_zeros. The Sail signature is unary on bits('n)
       // but the runtime needs the width to interpret clz/ctz; pick
