@@ -538,101 +538,6 @@ private:
   std::vector<std::unique_ptr<Expr>> scratch_exprs_;
   std::vector<std::unique_ptr<Expr *[]>> scratch_children_;
 
-  // Translate a (possibly null) TypeNode into the SIR SType for the
-  // common shapes used by let/var annotations in clause bodies. Used
-  // by the body-inference Block walker so an explicit `var b :
-  // bits(8) = ...` carries through to the binding type. Returns Unit
-  // for shapes the inference walker doesn't model.
-  // TypeNode -> SType walker. Parameterized on `Resolve`, a callable
-  // (const NExp *, i64 *) -> bool that folds a width/length nexp.
-  // Callers pass either eval_nexp (reading this builder's per-spec
-  // typevar/fold state) or a lambda keyed on an explicit bindings
-  // map — all cases share this one walker.
-  template <typename Resolve>
-  SType sty_from_typenode_generic(const TypeNode *tn, Resolve &&resolve) {
-    if (!tn)
-      return st(SKind::Unit);
-    if (tn->kind == TypeNodeKind::Bits) {
-      i64 w = 0;
-      if (tn->bits_width > 0)
-        w = tn->bits_width;
-      else if (tn->width_nexp)
-        (void)resolve(tn->width_nexp, &w);
-      if (w > 0 && w <= 4096)
-        return st(SKind::FBits, u32(w));
-      // Match sema->SIR lowering's historical default for unresolved
-      // bit widths. This keeps tuple expected types usable even when
-      // a child is `bits('n)` and the current local context hasn't
-      // resolved `'n` to one concrete width.
-      return st(SKind::FBits, 64);
-    }
-    if (tn->kind == TypeNodeKind::Bool)
-      return st(SKind::Bool);
-    if (tn->kind == TypeNodeKind::String)
-      return st(SKind::Str);
-    if (tn->kind == TypeNodeKind::Int || tn->kind == TypeNodeKind::Atom ||
-        tn->kind == TypeNodeKind::Range || tn->kind == TypeNodeKind::IntLit)
-      return st(SKind::FInt, kSailIntWidth);
-    if (tn->kind == TypeNodeKind::Tuple && tn->n_children > 0) {
-      std::vector<SType> elems;
-      elems.reserve(tn->n_children);
-      for (u32 i = 0; i < tn->n_children; i++)
-        elems.push_back(sty_from_typenode_generic(tn->children[i], resolve));
-      return out_->make_tuple_ty(std::move(elems));
-    }
-    if (tn->kind == TypeNodeKind::Vector) {
-      i64 length = 0;
-      if (tn->width_nexp)
-        (void)resolve(tn->width_nexp, &length);
-      if (length > 0 && length <= 4096) {
-        SType elem = tn->elem ? sty_from_typenode_generic(tn->elem, resolve)
-                              : st(SKind::FInt, kSailIntWidth);
-        return out_->make_vector_ty(elem, u32(length));
-      }
-    }
-    if (tn->kind == TypeNodeKind::Named && tn->name.valid()) {
-      if (const StructInfo *si = struct_info(tn->name.id))
-        return lower_struct_info_to_tuple(*si, tn->name.id);
-      if (prog_.unions.contains(tn->name.id))
-        return out_->make_union_ty(tn->name.id);
-      auto ait = prog_.type_aliases.find(tn->name.id);
-      if (ait != prog_.type_aliases.end() && ait->second)
-        return sty_from_typenode_generic(ait->second, resolve);
-    }
-    if (tn->kind == TypeNodeKind::App && tn->name.valid()) {
-      if (const StructInfo *si = struct_info(tn->name.id)) {
-        std::vector<SType> elems;
-        elems.reserve(si->field_types.size());
-        i64 app_width = 0;
-        if (tn->n_children > 0 && tn->children[0] &&
-            tn->children[0]->width_nexp) {
-          (void)resolve(tn->children[0]->width_nexp, &app_width);
-        }
-        for (const Type *ft : si->field_types) {
-          SType et = lower_type_into(out_, ft);
-          if (app_width > 0 && et.k == SKind::FBits && et.width == 64)
-            et.width = u32(app_width);
-          elems.push_back(et);
-        }
-        SType tt = out_->make_tuple_ty(elems);
-        tt.struct_name_id = tn->name.id;
-        return tt;
-      }
-      if (prog_.unions.contains(tn->name.id))
-        return out_->make_union_ty(tn->name.id);
-      auto ait = prog_.type_aliases.find(tn->name.id);
-      if (ait != prog_.type_aliases.end() && ait->second)
-        return sty_from_typenode_generic(ait->second, resolve);
-    }
-    return st(SKind::Unit);
-  }
-
-  SType sty_from_typenode_or_unit(const TypeNode *tn) {
-    return sty_from_typenode_generic(tn, [&](const NExp *n, i64 *o) {
-      return eval_nexp(n, o);
-    });
-  }
-
   // Type-based walker: lowers a sema Type to SType, resolving any
   // symbolic nexp (width_nexp etc.) via `resolve`. With step D's
   // lossless Type, consumers that previously needed the raw TypeNode
@@ -726,6 +631,11 @@ private:
     case PatKind::As:
       if (pat->name.valid())
         infer_local_binds_[pat->name.id] = my_ty;
+      bind_pattern_for_inference(pat->inner, my_ty);
+      break;
+    case PatKind::Typed:
+      // Typed wrappers carry the user annotation on the inner binding;
+      // recurse so local return-type inference sees the bound name.
       bind_pattern_for_inference(pat->inner, my_ty);
       break;
     case PatKind::Tuple:
@@ -840,28 +750,32 @@ private:
           // Prefer the let/var's explicit type annotation when one is
           // present — `var b : bits(8) = 0x00` should bind b at
           // FBits(8) regardless of the rhs literal's default width.
-          SType rhs = sty_from_typenode_or_unit(stmt->ty);
+          Pattern *bind_pat = stmt->pat;
+          if (bind_pat && bind_pat->kind == PatKind::Typed && bind_pat->inner)
+            bind_pat = bind_pat->inner;
+          const Type *pat_ty =
+              bind_pat ? static_cast<const Type *>(bind_pat->type) : nullptr;
+          SType rhs = (pat_ty && pat_ty->kind != TypeKind::Unknown &&
+                       pat_ty->kind != TypeKind::Error)
+                          ? sty_from_type_generic(
+                                pat_ty, [&](const NExp *n, i64 *o) {
+                                  return eval_nexp(n, o);
+                                })
+                          : st(SKind::Unit);
           if (rhs.k == SKind::Unit)
             rhs = infer_body_return_type(stmt->value, params, fd, depth + 1);
-          bind_pattern_for_inference(stmt->pat, rhs);
+          bind_pattern_for_inference(bind_pat, rhs);
         }
       }
       return infer_body_return_type(body->children[body->n_children - 1],
                                     params, fd, depth + 1);
     }
     case ExprKind::Cast: {
-      // `(e : ty)` — the target type is in `body->ty` (a TypeNode).
-      // For the common Bits / Bool / Int casts the helper reads the
-      // annotation directly, so a clause body shaped `(0b0001 : bits(4))
-      // @ rd @ imm` can carry an FBits 4 type for the literal even when
-      // sema didn't annotate the inner expression. Anything the helper
-      // can't model collapses to Unit and we fall back to inferring the
-      // inner expression's type.
-      if (body->ty) {
-        SType ty = sty_from_typenode_or_unit(body->ty);
-        if (ty.k != SKind::Unit)
-          return ty;
-      }
+      // Sema already lowered the cast target into body->type.
+      if (body->type)
+        return sty_from_type_generic(
+            static_cast<const Type *>(body->type),
+            [&](const NExp *n, i64 *o) { return eval_nexp(n, o); });
       return infer_body_return_type(body->value, params, fd, depth + 1);
     }
     case ExprKind::Tuple: {
@@ -999,19 +913,11 @@ private:
       return st(SKind::Unit);
     }
     case ExprKind::StructLit: {
-      // Resolve the struct id from sema's elaborated type if present;
-      // otherwise match the literal's field set against the registered
-      // structs (parser-clause-merged functions arrive here without a
-      // sema annotation on the body).
       if (body->type) {
         const Type *eat = static_cast<const Type *>(body->type);
         if (eat->kind == TypeKind::Tuple && eat->struct_name_id != 0)
           return lower_type_into(out_, eat);
       }
-      u32 sid = 0;
-      if (const StructInfo *si =
-              find_struct_by_field_set(body->n_fields, body->fields, &sid))
-        return lower_struct_info_to_tuple(*si, sid);
       return st(SKind::Unit);
     }
     case ExprKind::Call: {
@@ -2645,13 +2551,6 @@ private:
     }, out);
   }
 
-  SType sty_from_typenode_with_bindings_or_unit(
-      const TypeNode *tn, const std::unordered_map<u32, i64> &bindings) {
-    return sty_from_typenode_generic(tn, [&](const NExp *n, i64 *o) {
-      return eval_nexp_with_bindings(n, bindings, o);
-    });
-  }
-
   // Walk a sema Type paired with its matched SIR shape, calling
   // `record(tv_id, value)` for every typevar resolution. Reads typevar nexp / app_args directly from
   // the lossless Type so callers don't have to go through the raw
@@ -2955,32 +2854,6 @@ private:
     }
     SType tt = out_->make_tuple_ty(std::move(elem_tys));
     return emit_op(IKind::MakeTuple, tt, std::move(vals));
-  }
-
-  // Identify a struct by matching the literal's field-name set against
-  // every registered struct: a candidate matches if its declared field
-  // count equals `n_fields` and every supplied field name appears in
-  // its field_index. Returns the StructInfo and stashes its name id in
-  // *out_id on a hit, nullptr otherwise. Used by both StructLit body
-  // inference and the StructLit lowering's "no sema annotation" fallback
-  // — both need the same field-set lookup when sema didn't pin the
-  // struct identity from the surrounding context.
-  const StructInfo *find_struct_by_field_set(u32 n_fields,
-                                             const StructFieldInit *fields,
-                                             u32 *out_id) const {
-    for (const auto &kv : prog_.structs) {
-      const StructInfo &cand = kv.second;
-      if (cand.field_names.size() != n_fields)
-        continue;
-      if (std::all_of(fields, fields + n_fields, [&](const StructFieldInit &f) {
-            return cand.field_index.contains(f.name.id);
-          })) {
-        if (out_id)
-          *out_id = kv.first;
-        return &cand;
-      }
-    }
-    return nullptr;
   }
 
   // Build a struct'd Tuple SType from a StructInfo + its name id.
@@ -4708,18 +4581,23 @@ private:
         // type annotation. Case-split regardless of the RHS form.
         // This handles `let os : {16, 32, 64} = if ... then ... else
         // opsize(pfx)` where the RHS is an If, not a Call.
-        if (let_e->pat->kind == PatKind::Var && let_e->ty &&
-            let_e->ty->kind == TypeNodeKind::Set && let_e->ty->set_vals &&
-            let_e->ty->n_set > 0) {
-          if (let_e->ty->n_set <= 1)
+        Pattern *bind_pat = let_e->pat;
+        if (bind_pat && bind_pat->kind == PatKind::Typed && bind_pat->inner)
+          bind_pat = bind_pat->inner;
+        const Type *bind_ty =
+            bind_pat ? static_cast<const Type *>(bind_pat->type) : nullptr;
+        if (bind_pat && bind_pat->kind == PatKind::Var && bind_ty &&
+            bind_ty->kind == TypeKind::Int && bind_ty->set_vals &&
+            bind_ty->n_set > 0) {
+          if (bind_ty->n_set <= 1)
             return false;
           ValueId xv = lower_expr(let_e->value);
           xv = coerce(xv, st(SKind::FInt, kSailIntWidth));
-          std::vector<i64> vals(let_e->ty->set_vals,
-                                let_e->ty->set_vals + let_e->ty->n_set);
-          Symbol alias = bare_alias_for_typevar_name(let_e->pat->name);
+          std::vector<i64> vals(bind_ty->set_vals,
+                                bind_ty->set_vals + bind_ty->n_set);
+          Symbol alias = bare_alias_for_typevar_name(bind_pat->name);
           replication_result = run_replication(
-              i + 1, let_e->pat->name.id, xv, vals, let_e->pat->name.id,
+              i + 1, bind_pat->name.id, xv, vals, bind_pat->name.id,
               /*bind_let_value=*/true, alias.id);
           return true;
         }
@@ -4727,7 +4605,7 @@ private:
           return false;
         // Form 1: let x = setty_call (only for Var patterns)
         const Type *sig_fn = fn_global(let_e->value->name.id);
-        if (let_e->pat->kind == PatKind::Var && sig_fn &&
+        if (bind_pat && bind_pat->kind == PatKind::Var && sig_fn &&
             sig_fn->kind == TypeKind::Fn && sig_fn->result) {
           const Type *rt = sig_fn->result;
           if (rt->kind == TypeKind::Int && rt->set_vals && rt->n_set > 0) {
@@ -4739,9 +4617,9 @@ private:
             // If the let pattern uses an apostrophe-spelled name
             // (`let 'os = ...`), also bind the bare alias `os` so
             // both spellings resolve in the body.
-            Symbol alias = bare_alias_for_typevar_name(let_e->pat->name);
+            Symbol alias = bare_alias_for_typevar_name(bind_pat->name);
             replication_result = run_replication(
-                i + 1, let_e->pat->name.id, xv, vals, let_e->pat->name.id,
+                i + 1, bind_pat->name.id, xv, vals, bind_pat->name.id,
                 /*bind_let_value=*/true, alias.id);
             return true;
           }
@@ -6589,27 +6467,26 @@ private:
       if (is_let_in)
         let_in_scope.emplace(this);
       // Unwrap a Typed pattern (`var x : T = e`) into the inner Var
-      // and remember the annotated type so the var slot has the
-      // declared SIR type instead of the initializer's inferred type.
+      // and read the effective binding type from sema's Pattern.type,
+      // which already reflects the let annotation when present.
       Pattern *pat = e->pat;
-      // The parser stores `var x : T = e`'s type annotation in the
-      // Let expr's `ty` field (not in the pattern). sty_from_typenode
-      // handles every shape (Bits/Int/Bool/Tuple/Vector/Named/App)
-      // uniformly — including width-nexp folding for `let dec :
-      // bits('n + 1) = ...` where 'n was bound by
-      // build_specialization. Set-typed annotations fall through to
-      // Unit (the refined set is captured separately in bind_set
-      // below).
-      const TypeNode *let_ty = e->ty;
-      SType annotated_ty = let_ty && let_ty->kind != TypeNodeKind::Set
-                               ? sty_from_typenode_or_unit(let_ty)
-                               : st(SKind::Unit);
       if (pat && pat->kind == PatKind::Typed && pat->inner) {
         pat = pat->inner;
       }
+      const Type *pat_ty = pat ? static_cast<const Type *>(pat->type) : nullptr;
+      SType annotated_ty =
+          (pat_ty && pat_ty->kind != TypeKind::Unknown &&
+           pat_ty->kind != TypeKind::Error &&
+           !(pat_ty->kind == TypeKind::Int && pat_ty->set_vals &&
+             pat_ty->n_set > 0))
+              ? sty_from_type_generic(pat_ty, [&](const NExp *n, i64 *o) {
+                  return eval_nexp(n, o);
+                })
+              : st(SKind::Unit);
       std::vector<i64> annotated_set;
-      if (let_ty && let_ty->kind == TypeNodeKind::Set && let_ty->set_vals)
-        annotated_set.assign(let_ty->set_vals, let_ty->set_vals + let_ty->n_set);
+      if (pat_ty && pat_ty->kind == TypeKind::Int && pat_ty->set_vals &&
+          pat_ty->n_set > 0)
+        annotated_set.assign(pat_ty->set_vals, pat_ty->set_vals + pat_ty->n_set);
       // Push the annotated type as expected so a literal initializer
       // (e.g. 0xff for bits(8)) gets coerced to the declared width
       // instead of inheriting whatever the literal's default width is.
@@ -7138,45 +7015,15 @@ private:
       return emit_op(IKind::VecLit, vt, vals);
     }
     case ExprKind::StructLit: {
-      // Identify the struct so we can lay fields out in declaration
-      // order. Prefer the surrounding expected type (it carries the
-      // most precise call-site information), then sema's elaborated
-      // `e->type`, then fall back to a fresh field-set walk. Sema's
-      // StructLit case picks the FIRST matching struct from its
-      // unordered_map iteration, so when two distinct structs share
-      // the same field name set (e.g. `struct OneOuter = { mid :
-      // OneInner }` and `struct DeepOuter = { mid : Mid3 }`) sema
-      // can pick the wrong one. The expected_ty_stack_ entry pushed
-      // by the surrounding call/let resolves the ambiguity to the
-      // type the context actually wants.
+      // Sema owns struct-literal identity. By the time we lower a
+      // StructLit, `e->type` must already be the named struct tuple.
       u32 struct_id = 0;
-      if (!expected_ty_stack_.empty() &&
-          expected_ty_stack_.back().k == SKind::Tuple &&
-          expected_ty_stack_.back().struct_name_id != 0) {
-        u32 cand = expected_ty_stack_.back().struct_name_id;
-        if (const StructInfo *cs = struct_info(cand);
-            cs && cs->field_names.size() == e->n_fields) {
-          bool all_in =
-              std::all_of(e->fields, e->fields + e->n_fields,
-                          [&](const StructFieldInit &f) {
-                            return cs->field_index.contains(f.name.id);
-                          });
-          if (all_in)
-            struct_id = cand;
-        }
-      }
-      if (!struct_id && e->type) {
+      if (e->type) {
         const Type *eat = static_cast<const Type *>(e->type);
         if (eat->kind == TypeKind::Tuple && eat->struct_name_id != 0)
           struct_id = eat->struct_name_id;
       }
       const StructInfo *si = struct_id ? struct_info(struct_id) : nullptr;
-      // Fallback: identify the struct by its field set. Sema usually
-      // already did this, but top-level register inits and similar
-      // contexts where sema doesn't walk the expression body still
-      // arrive here unannotated.
-      if (!si)
-        si = find_struct_by_field_set(e->n_fields, e->fields, &struct_id);
       if (!si) {
         // Fall back: build an anonymous tuple in source order.
         return build_anonymous_tuple(e->n_fields,

@@ -975,6 +975,10 @@ private:
   // don't get flagged as one arg short. Use a counter rather than a
   // bool so nested assigns DTRT.
   u32 in_assign_lhs_ = 0;
+  // Semantic expected-type context for the expression currently being
+  // checked. Used to resolve ambiguous struct literals at sema time
+  // instead of letting SIR re-derive them from lowering context.
+  std::vector<Type *> expected_type_stack_;
   // Current function context for "in function 'X'" diagnostic notes.
   Symbol current_fn_name_;
   SourceLoc current_fn_loc_;
@@ -1009,6 +1013,63 @@ private:
     Type *t = make_simple(arena_, TypeKind::Bits);
     t->width = w;
     return t;
+  }
+
+  Type *current_expected_type() const {
+    return expected_type_stack_.empty() ? nullptr : expected_type_stack_.back();
+  }
+
+  struct ExpectedTypeScope {
+    Sema *tc;
+    bool pushed = false;
+    ExpectedTypeScope(Sema *tc_, Type *ty) : tc(tc_) {
+      if (is_concrete(ty) && ty->kind != TypeKind::Error) {
+        tc->expected_type_stack_.push_back(ty);
+        pushed = true;
+      }
+    }
+    ~ExpectedTypeScope() {
+      if (pushed)
+        tc->expected_type_stack_.pop_back();
+    }
+  };
+
+  bool struct_contains_all_fields(const StructInfo &si, Expr *e) const {
+    if (!e || e->n_fields != si.field_names.size())
+      return false;
+    return std::all_of(e->fields, e->fields + e->n_fields,
+                       [&](const StructFieldInit &f) {
+                         return si.field_index.contains(f.name.id);
+                       });
+  }
+
+  Type *resolve_struct_literal_type(Expr *e) {
+    if (!e)
+      return nullptr;
+    Type *expected = current_expected_type();
+    if (expected && expected->kind == TypeKind::Tuple &&
+        expected->struct_name_id != 0) {
+      auto sit = out_->structs.find(expected->struct_name_id);
+      if (sit != out_->structs.end() && struct_contains_all_fields(sit->second, e))
+        return expected;
+    }
+
+    Type *match = nullptr;
+    u32 match_id = 0;
+    for (const auto &kv : out_->structs) {
+      if (!struct_contains_all_fields(kv.second, e))
+        continue;
+      if (match) {
+        diag_.error(e->range.begin,
+                    "ambiguous struct literal matches both '{}' and '{}'",
+                    interner_.str(Symbol{match_id}),
+                    interner_.str(Symbol{kv.first}));
+        return error_t();
+      }
+      match_id = kv.first;
+      match = lower_struct_as_tuple(kv.second, kv.first, arena_);
+    }
+    return match;
   }
 
   void install_builtins() {
@@ -1763,6 +1824,9 @@ private:
     // nothing and the unknown-name check fires falsely.
     if (fd->is_clause && fd->param_pat)
       bind_pattern(fd->param_pat, unknown());
+    Type *declared_ret =
+        (fn && fn->kind == TypeKind::Fn) ? fn->result : nullptr;
+    ExpectedTypeScope expected_ret(this, declared_ret);
     Type *body_t = check_expr(fd->body);
     // If the function's declared return is Unknown OR polymorphic-width
     // (Bits with width 0, or a Tuple with any Unknown/width-0 element)
@@ -2890,8 +2954,39 @@ private:
         out_->globals[e->name.id] = unknown();
         t = unknown();
       }
-      for (u32 i = 0; i < e->n_children; i++)
+      // Re-check args under their declared parameter types so struct
+      // literals resolve in sema using the callee signature rather than
+      // by whatever lowering context happens to see them later.
+      for (u32 i = 0; i < e->n_children; i++) {
+        Type *param_ty = nullptr;
+        if (fnt && fnt->kind == TypeKind::Fn) {
+          const Type *const *ptypes = fnt->children;
+          u32 n_ptypes = fnt->n_children;
+          if (e->name.valid()) {
+            auto fit = out_->funcs_by_name.find(e->name.id);
+            if (fit != out_->funcs_by_name.end()) {
+              const FunDef *fd = fit->second;
+              if (n_ptypes == 1 && fnt->children[0] &&
+                  fnt->children[0]->kind == TypeKind::Tuple &&
+                  fnt->children[0]->struct_name_id == 0 && fd->n_params > 1) {
+                ptypes = fnt->children[0]->children;
+                n_ptypes = fnt->children[0]->n_children;
+              }
+            }
+          }
+          u32 visible_ptypes = n_ptypes;
+          if (in_assign_lhs_ > 0 && visible_ptypes > 0)
+            visible_ptypes--;
+          u32 offset = (visible_ptypes > e->n_children)
+                           ? visible_ptypes - e->n_children
+                           : 0;
+          u32 pi = i + offset;
+          if (pi < n_ptypes)
+            param_ty = const_cast<Type *>(ptypes[pi]);
+        }
+        ExpectedTypeScope expected_arg(this, param_ty);
         check_expr(e->children[i]);
+      }
       // Overload set resolution. When the callee name is an overload
       // set (not in globals, in overloads), resolve to a concrete
       // alternative at check time and rewrite Expr::name so sir_build
@@ -3232,6 +3327,8 @@ private:
       break;
     }
     case ExprKind::Let: {
+      Type *ann = e->ty ? lower_type_node(e->ty, arena_, out_) : nullptr;
+      ExpectedTypeScope expected_value(this, ann);
       Type *vt = check_expr(e->value);
       // `let x : T = value` — the parser stashes T on e->ty rather
       // than wrapping the pattern in a Typed node. Flag when both
@@ -3248,7 +3345,6 @@ private:
       // were a source of false positives — leave Call results
       // permissive and rely on the call-arity / unknown-function
       // checks for the typo cases.
-      Type *ann = e->ty ? lower_type_node(e->ty, arena_, out_) : nullptr;
       if (is_concrete(ann) && is_concrete(vt) && e->value &&
           e->value->kind != ExprKind::Call &&
           vt->kind != TypeKind::Unit && // skip when value defaulted to unit
@@ -3286,8 +3382,14 @@ private:
     case ExprKind::If: {
       Type *ct = check_expr(e->cond);
       check_bool_context(e->cond, ct, "if condition");
+      Type *expected_branch = current_expected_type();
+      ExpectedTypeScope expected_then(this, expected_branch);
       Type *ta = check_expr(e->then_e);
-      Type *tb = e->else_e ? check_expr(e->else_e) : nullptr;
+      Type *tb = nullptr;
+      if (e->else_e) {
+        ExpectedTypeScope expected_else(this, expected_branch);
+        tb = check_expr(e->else_e);
+      }
       // Warn when if-then has no else and the then-branch produces a
       // non-unit value — the result is silently unit when the condition
       // is false, which is almost always a bug.
@@ -3345,8 +3447,10 @@ private:
       t = unit_t();
       break;
     case ExprKind::Return:
-      if (e->value)
+      if (e->value) {
+        ExpectedTypeScope expected_ret(this, current_expected_type());
         check_expr(e->value);
+      }
       t = unit_t();
       break;
     case ExprKind::Throw:
@@ -3392,7 +3496,11 @@ private:
           bind_pattern(a->pat, scrut_t);
         if (a->guard)
           check_bool_context(a->guard, check_expr(a->guard), "match arm guard");
-        Type *arm_t = a->body ? check_expr(a->body) : nullptr;
+        Type *arm_t = nullptr;
+        if (a->body) {
+          ExpectedTypeScope expected_arm(this, current_expected_type());
+          arm_t = check_expr(a->body);
+        }
         locals_ = saved_locals;
         if (!arm_t || !is_concrete(arm_t))
           continue;
@@ -3425,34 +3533,39 @@ private:
           t = error_t();
         }
       }
-      // Walk every field value and remember its inferred type so the
-      // post-resolution loop below can compare it to the struct's
-      // declared field type.
-      std::vector<Type *> field_value_types(e->n_fields, nullptr);
-      for (u32 i = 0; i < e->n_fields; i++)
-        field_value_types[i] = check_expr(e->fields[i].value);
-      // StructUpdate: take the base's struct identity directly. For
-      // a fresh StructLit identify the struct by its field-name set —
-      // mirrors the SIR builder's StructLit lowering at sir_build.cc.
+      // StructUpdate: take the base's struct identity directly. Fresh
+      // struct literals resolve here in sema from the current expected
+      // type when available, otherwise by an exact field-set match.
       Type *st_t = nullptr;
       if (base_t && base_t->kind == TypeKind::Tuple &&
           base_t->struct_name_id != 0) {
         st_t = base_t;
       } else {
-        for (const auto &kv : out_->structs) {
-          const StructInfo &cand = kv.second;
-          if (cand.field_names.size() != e->n_fields)
-            continue;
-          bool all_in =
-              std::all_of(e->fields, e->fields + e->n_fields,
-                          [&](const StructFieldInit &f) {
-                            return cand.field_index.contains(f.name.id);
-                          });
-          if (all_in) {
-            st_t = lower_struct_as_tuple(cand, kv.first, arena_);
-            break;
-          }
+        st_t = resolve_struct_literal_type(e);
+      }
+      // Walk every field value and remember its inferred type so the
+      // post-resolution loop below can compare it to the struct's
+      // declared field type. Once the struct identity is known, push
+      // each field's declared type as the semantic context so nested
+      // struct literals resolve here too.
+      std::vector<Type *> field_value_types(e->n_fields, nullptr);
+      const StructInfo *si_for_values =
+          (st_t && st_t->kind == TypeKind::Tuple && st_t->struct_name_id != 0)
+              ? [&]() -> const StructInfo * {
+                  auto it = out_->structs.find(st_t->struct_name_id);
+                  return it == out_->structs.end() ? nullptr : &it->second;
+                }()
+              : nullptr;
+      for (u32 i = 0; i < e->n_fields; i++) {
+        Type *field_expected = nullptr;
+        if (si_for_values && e->fields[i].name.valid()) {
+          auto fi = si_for_values->field_index.find(e->fields[i].name.id);
+          if (fi != si_for_values->field_index.end() &&
+              fi->second < si_for_values->field_types.size())
+            field_expected = si_for_values->field_types[fi->second];
         }
+        ExpectedTypeScope expected_field(this, field_expected);
+        field_value_types[i] = check_expr(e->fields[i].value);
       }
       // For a `{ base with f = v, ... }` update we know the struct
       // identity from the base's struct_name_id, so any field name in
