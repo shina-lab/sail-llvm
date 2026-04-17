@@ -4919,7 +4919,8 @@ private:
       // Arguments are (v, hi, lo); both bounds must be compile-time
       // constants so we can pick the result width. LShr by lo then
       // Trunc to hi-lo+1 bits.
-      if ((name == "vector_subrange" || name == "subrange_bits") &&
+      if ((name == "vector_subrange" || name == "subrange_bits" ||
+           name == "subrange") &&
           e->n_children == 3) {
         ValueId v = lower_expr(e->children[0]);
         SType vt = value_ty_for(v);
