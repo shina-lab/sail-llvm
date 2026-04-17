@@ -704,6 +704,18 @@ private:
     }
   }
 
+  SType pattern_annotated_ty_or_unit(Pattern *pat) {
+    if (!pat)
+      return st(SKind::Unit);
+    const Type *annot = static_cast<const Type *>(pat->type);
+    if (!annot || annot->kind == TypeKind::Unknown ||
+        annot->kind == TypeKind::Error)
+      return st(SKind::Unit);
+    return sty_from_type_generic(annot, [&](const NExp *n, i64 *o) {
+      return eval_nexp(n, o);
+    });
+  }
+
   // Side-band global register ids for exception constructor arguments.
   // Populated in `build()` from the same `out_->registers` table that
   // holds Sail registers, so codegen emits one i64 global per id.
@@ -4247,33 +4259,16 @@ private:
       // against the i64-tag payload.
       if (auto *uvr = union_variant_for(p->name.id);
           uvr && is_int_like(scrut_ty.k)) {
-        // Look up the variant's declared field types from sema so the
-        // loaded values retain their original Sail types (e.g.
-        // bits(32) instead of int(64)). Without this, a bits(32)
-        // exception payload gets widened to int(64) and downstream
-        // implicit width parameters resolve to 64 instead of 32.
-        std::vector<SType> field_tys;
-        {
-          auto ui = prog_.unions.find(uvr->union_id);
-          if (ui != prog_.unions.end() &&
-              (u32)uvr->tag < ui->second.variants.size()) {
-            auto &pt = ui->second.variants[uvr->tag].payload_types;
-            for (auto *t : pt)
-              field_tys.push_back(lower_type_into(out_, t));
-          }
-        }
-        // Flatten Tuple sub-patterns: `Err2((a, b))` has 1 child
-        // (the Tuple pattern), but the corresponding __exn_arg stores
-        // are flat — one per tuple element. Expand the Tuple children.
-        // Similarly, a Tuple-typed (struct) payload was flattened into
-        // consecutive exn_args by the throw side; reconstruct the
-        // Tuple value on the catch side so the user pattern can
-        // access its fields.
+        // The throw side stores payload fields into flat __exn_arg<i>
+        // slots. Consume sema's Pattern.type annotations here instead
+        // of reaching back into the union registry to rediscover the
+        // payload types during lowering.
         u32 arg_idx = 0;
         for (u32 i = 0; i < p->n_children; i++) {
           Pattern *c = p->children[i];
-          SType fty = (i < field_tys.size()) ? field_tys[i]
-                                             : st(SKind::FInt, 64);
+          SType fty = pattern_annotated_ty_or_unit(c);
+          if (fty.k == SKind::Unit)
+            fty = st(SKind::FInt, 64);
           if (c && c->kind == PatKind::Tuple) {
             for (u32 j = 0; j < c->n_children; j++) {
               if (arg_idx >= exn_arg_ids_.size()) break;
