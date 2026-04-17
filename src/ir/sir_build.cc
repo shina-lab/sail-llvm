@@ -4789,6 +4789,12 @@ private:
     }
     case ExprKind::Call: {
       std::string_view name = interner_.str(e->name);
+      // Normalise polymorphic-equality spellings to the operator
+      // form so every special case below (string / list / tuple /
+      // union structural equality) applies without duplication. The
+      // upstream prelude defines `eq_anything` / `sail_eq` as
+      // overloads of `==`.
+      if (name == "eq_anything" || name == "sail_eq") name = "==";
       // list(int) builtins. Routed to runtime helpers; the SIR
       // sees lists as opaque pointers (SKind::List). Element type
       // isn't tracked — non-int element types ride through the
