@@ -2974,43 +2974,6 @@ private:
     return lower_type_into(out_, annot);
   }
 
-  // Runtime extern declarations can have an ABI return type that is
-  // wider than the call's semantic result (e.g. get_slice_int returns
-  // i128 at the ABI boundary but sema narrows the call to bits(N)).
-  // Look up that ABI type by callee name so Call lowering can consume
-  // sema's Expr.type as the semantic source of truth and only consult
-  // the extern table for the actual LLVM call signature.
-  SType extern_ret_ty(u32 name_id) const {
-    for (const auto &ext : out_->externs) {
-      if (ext.name.id == name_id)
-        return ext.ret;
-    }
-    return st(SKind::Unit);
-  }
-
-  // Resolve the semantic result type of a call from sema-owned facts.
-  // For non-polymorphic calls, Expr.type is already authoritative. For
-  // `bits('n)`/tuple-returning val specs, sema also recorded the
-  // call-site typevar bindings, so we can concretize the declared
-  // result shape here without falling back to lowering-time expected
-  // types or re-deriving bindings from SIR values.
-  SType call_semantic_ret_ty(const Expr *e) {
-    SType ty = sema_ty(e);
-    if (!e)
-      return ty;
-    const Type *fnt = fn_global(e->name.id);
-    if (!fnt || !fnt->result)
-      return ty;
-    auto it = call_typevar_bindings_.find(e);
-    if (it == call_typevar_bindings_.end() || it->second.empty())
-      return ty;
-    std::unordered_map<u32, i64> bindings;
-    for (const auto &[id, val] : it->second)
-      bindings[id] = val;
-    SType resolved = sty_from_type_with_bindings_or_unit(fnt->result, bindings);
-    return resolved.k != SKind::Unit ? resolved : ty;
-  }
-
   // Look up a register's declared type and lower it through the
   // sema-Type → SIR-SType bridge. Returns Unit when the name isn't a
   // register. Wraps the four sites that did the same prog_.registers
@@ -6856,19 +6819,79 @@ private:
       std::vector<ValueId> args;
       for (u32 i = 0; i < e->n_children; i++)
         args.push_back(lower_expr(e->children[i]));
-      // Sema owns the call's semantic result type. Lowering should only
-      // consult the extern table for ABI mismatches where the runtime
-      // declaration intentionally differs from the semantic result.
-      SType semantic_ty = call_semantic_ret_ty(e);
-      SType abi_ret = extern_ret_ty(e->name.id);
-      if (abi_ret.k != SKind::Unit) {
-        ValueId call_result = emit_call(callee, abi_ret, std::move(args));
+      // Prefer the callee's declared signature for the result type;
+      // fall back to sema's inferred expression type. The signature is
+      // authoritative because sema's permissive elaborator may not have
+      // resolved every operator/builtin. Use lower_type_into so tuple
+      // returns get a proper SType::Tuple instead of degrading to Unit.
+      SType ret_ty = st(SKind::Unit);
+      if (const Type *fnt = fn_global(e->name.id)) {
+        ret_ty = lower_type_into(out_, fnt->result);
+        // If the return type is polymorphic bits (width defaulted to
+        // 64), resolve the actual width. Try two sources:
+        // 1. TypeNode signature + typevar bindings (specialized calls)
+        // 2. Expected type from the caller's let annotation
+        if (ret_ty.k == SKind::FBits && fnt->result &&
+            fnt->result->kind == TypeKind::Bits && fnt->result->width == 0) {
+          // Source 1: typevar bindings (e.g., inside phys_read$R80)
+          if (const Type *fn = fn_global(e->name.id);
+              fn && fn->kind == TypeKind::Fn && fn->result) {
+            SType resolved = sty_from_type_generic(
+                fn->result, [&](const NExp *n, i64 *o) { return eval_nexp(n, o); });
+            if (resolved.k == SKind::FBits && resolved.width > 0)
+              ret_ty = resolved;
+          }
+          // Source 2: expected type (e.g., let d : bits(80) = foo(...))
+          if (ret_ty.k == SKind::FBits && ret_ty.width <= 64 &&
+              !expected_ty_stack_.empty()) {
+            const SType &expected = expected_ty_stack_.back();
+            if (expected.k == SKind::FBits && expected.width > ret_ty.width)
+              ret_ty = expected;
+          }
+        }
+      } else {
+        ret_ty = sema_ty(e);
+      }
+      // Runtime externs have a fixed ABI return type (e.g. sail_int /
+      // i128 for bit-vector helpers). When the callee is in the extern
+      // table, its declared ret dominates: the call itself has to match
+      // the LLVM declaration, regardless of what sema might have
+      // narrowed the semantic result to (see the extend / truncate /
+      // get_slice_int / to_bits family — sema narrows these to Bits(N),
+      // but the runtime function still returns i128).
+      //
+      // Pre-existing motivation for this lookup: compiler-builtin
+      // externs like `pow2` aren't in prog_.globals and their call
+      // expressions may have e->type unset — without consulting the
+      // extern table the ret_ty would fall through as Unit and
+      // value_ty_for() would downstream-coerce the result to zero.
+      // That silently broke `quotient >= pow2(os)` in sail-x86's
+      // exec_div / exec_idiv path.
+      bool have_extern_ret = false;
+      SType extern_ret = st(SKind::Unit);
+      for (const auto &ext : out_->externs) {
+        if (ext.name.id == e->name.id) {
+          extern_ret = ext.ret;
+          have_extern_ret = true;
+          break;
+        }
+      }
+      if (have_extern_ret) {
+        // Remember sema's semantic type so we can coerce the result
+        // down to it after calling the extern at its ABI type.
+        SType semantic_ty = ret_ty;
+        ret_ty = extern_ret;
+        ValueId call_result = emit_call(callee, ret_ty, std::move(args));
+        // Coerce only when sema narrowed the semantic type below the
+        // extern's ABI (e.g. i128 → b8 for get_slice_int(8, n, 0)).
         if (semantic_ty.k != SKind::Unit &&
-            (semantic_ty.k != abi_ret.k || semantic_ty.width != abi_ret.width))
+            (semantic_ty.k != extern_ret.k ||
+             semantic_ty.width != extern_ret.width)) {
           return coerce(call_result, semantic_ty);
+        }
         return call_result;
       }
-      return emit_call(callee, semantic_ty, std::move(args));
+      return emit_call(callee, ret_ty, std::move(args));
     }
     case ExprKind::Let: {
       // bool_val is set by the parser to mark `var` (mutable) bindings.
