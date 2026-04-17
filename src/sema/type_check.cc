@@ -1883,13 +1883,10 @@ private:
   void bind_pattern(Pattern *p, Type *t) {
     if (!p)
       return;
-    // Annotate the pattern with its elaborated type so downstream
-    // stages (sir_build) can read it directly instead of re-deriving.
-    // Unknown here is a deliberate non-answer — same convention as
-    // Expr.type.
+    // Unknown here is a deliberate non-answer; downstream passes read
+    // the authoritative annotation from ElaboratedProgram.
     Type *annot = t ? t : unknown();
     out_->pattern_types[p] = annot;
-    p->type = annot;
     switch (p->kind) {
     case PatKind::Var:
     case PatKind::As:
@@ -2012,9 +2009,10 @@ private:
       // Bind children with the variant's payload types when available.
       // Previously we defaulted to Unknown here, forcing sir_build's
       // pattern-inference helper to re-derive child types from the
-      // scrutinee's SIR shape. With typed children here, downstream
-      // reads of Pattern.type Just Work. Keeps Unknown as fallback when
-      // the constructor doesn't resolve to a known union variant.
+      // scrutinee's SIR shape. With typed children recorded here in
+      // ElaboratedProgram, downstream passes can consume them
+      // directly. Keeps Unknown as fallback when the constructor
+      // doesn't resolve to a known union variant.
       {
         const std::vector<Type *> *payload = nullptr;
         const ElaboratedProgram::UnionVariantRef *variant_ref = nullptr;
@@ -3772,7 +3770,6 @@ private:
     }
     }
     out_->expr_types[e] = t;
-    e->type = t;
     return t;
   }
 };

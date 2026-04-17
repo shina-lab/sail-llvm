@@ -117,14 +117,10 @@ struct Pattern {
   TypeNode *ty = nullptr;           // Typed
   StructPatField *fields = nullptr; // Struct
   u32 n_fields = 0;
-  // Filled in by sema — the elaborated type of the value this pattern
-  // binds. Mirrors the matching `Expr.type` field: sir_build's
-  // pattern-binding helpers read this instead of reconstructing it
-  // from the scrutinee. Null when sema hasn't annotated the pattern
-  // (leaves sir_build to fall back to its own derivation, preserving
-  // current behavior until every site is migrated). Opaque void* to
-  // keep ast.h free of a sema/type.h dependency; downstream consumers
-  // reinterpret as `const sail::Type *`.
+  // Legacy sema annotation slot. Semantic pattern types now live in
+  // ElaboratedProgram::pattern_types; this field remains only as a
+  // migration-time compatibility placeholder. Opaque void* keeps
+  // ast.h free of a sema/type.h dependency.
   void *type = nullptr;
 };
 
@@ -200,7 +196,9 @@ struct Expr {
   Expr *iter_hi = nullptr;
   Expr *iter_step = nullptr;
   bool iter_downto = false;
-  // Filled in by sema:
+  // Legacy sema annotation slot. Semantic expression types now live in
+  // ElaboratedProgram::expr_types; this field remains only as a
+  // migration-time compatibility placeholder.
   void *type = nullptr;
 };
 
