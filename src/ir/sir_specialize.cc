@@ -67,11 +67,15 @@ SType lower_type_into(SModule *out, const Type *t) {
 SpecializationCache::SpecializationCache(const ElaboratedProgram &prog,
                                          Interner &interner,
                                          SModule *out_module)
-    : prog_(prog), interner_(interner), out_module_(out_module) {}
+    : prog_(prog), interner_(interner), out_module_(out_module),
+      may_throw_funcs_(prog.may_throw_funcs) {
+  for (const auto &[name_id, ty] : prog.globals)
+    globals_[name_id] = ty;
+}
 
 bool SpecializationCache::signature_is_concrete(FunDef *fd) const {
-  auto it = prog_.globals.find(fd->name.id);
-  if (it == prog_.globals.end() || !it->second ||
+  auto it = globals_.find(fd->name.id);
+  if (it == globals_.end() || !it->second ||
       it->second->kind != TypeKind::Fn) {
     return false;
   }
@@ -91,8 +95,8 @@ void SpecializationCache::enqueue_from_signature(FunDef *fd,
                                                  SType ret_override) {
   std::vector<SType> params;
   SType ret = st(SKind::Unit);
-  auto it = prog_.globals.find(fd->name.id);
-  if (it != prog_.globals.end() && it->second &&
+  auto it = globals_.find(fd->name.id);
+  if (it != globals_.end() && it->second &&
       it->second->kind == TypeKind::Fn) {
     const Type *fnt = it->second;
     for (u32 i = 0; i < fnt->n_children; i++) {
@@ -288,7 +292,7 @@ SType SpecializationCache::add(FunDef *fd, std::vector<SType> params, SType ret,
   // element tuple fits in two registers on x86-64, avoiding a struct-
   // return ABI mismatch between LLVM first-class aggregates (returned
   // in RAX+RDX) and C structs > 16 bytes (returned via sret).
-  if (prog_.may_throw_funcs.contains(fd->name.id)) {
+  if (may_throw_funcs_.contains(fd->name.id)) {
     SType value_ty = ret;
     if (value_ty.k == SKind::Unit)
       value_ty = st(SKind::FInt, 64);

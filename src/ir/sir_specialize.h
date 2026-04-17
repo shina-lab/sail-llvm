@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "ir/sir.h"
@@ -97,6 +98,8 @@ private:
   const ElaboratedProgram &prog_;
   Interner &interner_;
   SModule *out_module_;
+  std::unordered_map<u32, const Type *> globals_;
+  std::unordered_set<u32> may_throw_funcs_;
 
   // Spec key (`spec_key()` output) -> mangled callee name.
   std::unordered_map<std::string, std::string> spec_cache_;
