@@ -4889,6 +4889,21 @@ private:
         IKind cmp_k = (name == "eq_string") ? IKind::ICmpNe : IKind::ICmpEq;
         return emit_bool_op(cmp_k, raw, zero);
       }
+      // sail_mask(len, v): zero-extend v to `len` bits if v is narrower,
+      // else truncate v to `len` bits. Upstream defines it as
+      //   `if len <= length(v) then truncate(v, len) else zero_extend(v, len)`
+      // which lowers to a single coerce at the SIR level.
+      if (name == "sail_mask" && e->n_children == 2) {
+        i64 len = 0;
+        if (!eval_const_int_expr(e->children[0], &len) || len <= 0) {
+          diag_.error(e->range.begin,
+                      "sail_mask: length must be a positive constant "
+                      "(got {})", len);
+          return lower_expr(e->children[1]);
+        }
+        ValueId v = lower_expr(e->children[1]);
+        return coerce(v, st(SKind::FBits, u32(len)));
+      }
       // vector_subrange / subrange_bits: named form of `v[hi..lo]`.
       // Arguments are (v, hi, lo); both bounds must be compile-time
       // constants so we can pick the result width. LShr by lo then
