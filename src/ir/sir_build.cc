@@ -126,7 +126,21 @@ public:
         cache_(std::make_unique<SpecializationCache>(prog, interner, out)) {}
 
   void build() {
-    cpp_abi_->may_throw_funcs = prog_.may_throw_funcs;
+    may_throw_funcs_ = prog_.may_throw_funcs;
+    cpp_abi_->may_throw_funcs = may_throw_funcs_;
+    globals_.clear();
+    for (const auto &[name_id, ty] : prog_.globals)
+      globals_[name_id] = ty;
+    union_variants_ = prog_.union_variant_ref;
+    overload_sets_ = prog_.overloads;
+    user_functions_ = prog_.funcs_by_name;
+    let_const_values_ = prog_.let_const_value;
+    let_const_widths_ = prog_.let_const_width;
+    let_decl_exprs_ = prog_.let_decl_expr;
+    newtype_unions_ = prog_.newtype_unions;
+    overload_has_user_alt_ = prog_.overload_has_user_alt;
+    overload_set_of_alt_ = prog_.overload_set_of_alt;
+    call_typevar_bindings_ = prog_.call_typevar_bindings;
     // Externs the runtime always provides.
     // Runtime builtins. Every name here goes into fn_table_ via
     // declare_externs, preventing lazy_declare_callee from treating
@@ -354,9 +368,10 @@ public:
                          interner_.str(Symbol{b.first});
                 });
       for (const auto &kv : sorted_regs) {
+        register_tys_[kv.first] = lower_type_into(out_, kv.second);
         SModule::Register r;
         r.name = Symbol{kv.first};
-        r.ty = lower_type_into(out_, kv.second);
+        r.ty = register_tys_[kv.first];
         out_->registers.push_back(r);
       }
     }
@@ -445,7 +460,7 @@ public:
     // to restore elided unit params (sailc drops unit params from
     // SIR but OCaml Sail keeps them, so hand-written code that
     // calls `model.zstep(UNIT)` needs the param to exist).
-    for (const auto &[name_id, fnt] : prog_.globals) {
+    for (const auto &[name_id, fnt] : globals_) {
       if (!fnt || fnt->kind != TypeKind::Fn)
         continue;
       CppAbiMetadata::ExternAbi abi;
@@ -528,6 +543,20 @@ private:
   std::unordered_map<u32, ElaboratedProgram::BitfieldFieldRange>
       bitfield_fields_;
   std::unordered_map<u32, i64> enum_variant_values_;
+  std::unordered_map<u32, SType> register_tys_;
+  std::unordered_map<u32, const Type *> globals_;
+  std::unordered_map<u32, ElaboratedProgram::UnionVariantRef> union_variants_;
+  std::unordered_map<u32, std::vector<u32>> overload_sets_;
+  std::unordered_map<u32, FunDef *> user_functions_;
+  std::unordered_map<u32, i64> let_const_values_;
+  std::unordered_map<u32, u32> let_const_widths_;
+  std::unordered_map<u32, Expr *> let_decl_exprs_;
+  std::unordered_set<u32> may_throw_funcs_;
+  std::unordered_set<u32> newtype_unions_;
+  std::unordered_set<u32> overload_has_user_alt_;
+  std::unordered_map<u32, u32> overload_set_of_alt_;
+  std::unordered_map<const Expr *, std::vector<std::pair<u32, i64>>>
+      call_typevar_bindings_;
 
   // Monomorphisation engine. Owns the spec cache, the worklist, the
   // mangling helpers, and `signature_is_concrete`. Held by unique_ptr
@@ -1617,8 +1646,8 @@ private:
       // sema's let_const_value map. The IR builder uses this for
       // inlining other contexts; reuse it here so width-arg uses of
       // a constant let fold like an IntLit.
-      auto cit = prog_.let_const_value.find(e->name.id);
-      if (cit != prog_.let_const_value.end()) {
+      auto cit = let_const_values_.find(e->name.id);
+      if (cit != let_const_values_.end()) {
         *out = cit->second;
         return true;
       }
@@ -1862,8 +1891,8 @@ private:
     // the set's name id so the binop dispatch keeps the built-in
     // lowering for the operator (otherwise the body would recurse
     // back through the overload).
-    if (auto it = prog_.overload_set_of_alt.find(fd->name.id);
-        it != prog_.overload_set_of_alt.end())
+    if (auto it = overload_set_of_alt_.find(fd->name.id);
+        it != overload_set_of_alt_.end())
       cur_in_overload_id_ = it->second;
     else
       cur_in_overload_id_ = 0;
@@ -1902,7 +1931,7 @@ private:
     // 'n implicit param should be 64 in the bits(64)-return spec.
     if (sig_fn && sig_fn->result) {
       SType raw_ret = ret;
-      if (prog_.may_throw_funcs.contains(fd->name.id) &&
+      if (may_throw_funcs_.contains(fd->name.id) &&
           ret.k == SKind::Tuple && ret.n_elems == 2) {
         raw_ret = ret.elems[0];
       }
@@ -2072,7 +2101,7 @@ private:
     // If this function may throw, its return type was wrapped to
     // {T, exn_tag} by enqueue_spec. Save the unwrapped (user) T for
     // body lowering and for the success-return tuple.
-    bool may_throw = prog_.may_throw_funcs.contains(fd->name.id);
+    bool may_throw = may_throw_funcs_.contains(fd->name.id);
     SType user_ret_ty = cur_->return_ty;
     exn_landing_stack_.clear();
     if (may_throw && cur_->return_ty.k == SKind::Tuple &&
@@ -2959,8 +2988,8 @@ private:
     const Type *fnt = fn_global(e->name.id);
     if (!fnt || !fnt->result)
       return ty;
-    auto it = prog_.call_typevar_bindings.find(e);
-    if (it == prog_.call_typevar_bindings.end() || it->second.empty())
+    auto it = call_typevar_bindings_.find(e);
+    if (it == call_typevar_bindings_.end() || it->second.empty())
       return ty;
     std::unordered_map<u32, i64> bindings;
     for (const auto &[id, val] : it->second)
@@ -2974,10 +3003,10 @@ private:
   // register. Wraps the four sites that did the same prog_.registers
   // lookup + lower_type_into pair inline.
   SType register_ty(u32 reg_id) {
-    auto it = prog_.registers.find(reg_id);
-    if (it == prog_.registers.end())
+    auto it = register_tys_.find(reg_id);
+    if (it == register_tys_.end())
       return st(SKind::Unit);
-    return lower_type_into(out_, it->second);
+    return it->second;
   }
 
   // Look up a name in the global scope; return its sema Fn type if it
@@ -2985,8 +3014,8 @@ private:
   //   prog_.globals.find(...) ... ->second ... TypeKind::Fn
   // chain that several call sites repeat.
   const Type *fn_global(u32 name_id) const {
-    auto it = prog_.globals.find(name_id);
-    if (it == prog_.globals.end() || !it->second ||
+    auto it = globals_.find(name_id);
+    if (it == globals_.end() || !it->second ||
         it->second->kind != TypeKind::Fn)
       return nullptr;
     return it->second;
@@ -2997,8 +3026,8 @@ private:
   // nullptr if the name isn't a union variant.
   const ElaboratedProgram::UnionVariantRef *
   union_variant_for(u32 name_id) const {
-    auto it = prog_.union_variant_ref.find(name_id);
-    if (it == prog_.union_variant_ref.end())
+    auto it = union_variants_.find(name_id);
+    if (it == union_variants_.end())
       return nullptr;
     return &it->second;
   }
@@ -3070,8 +3099,8 @@ private:
   // alternative function name ids registered for it, or nullptr if
   // the name isn't an overload.
   const std::vector<u32> *overload_set(u32 name_id) const {
-    auto it = prog_.overloads.find(name_id);
-    if (it == prog_.overloads.end())
+    auto it = overload_sets_.find(name_id);
+    if (it == overload_sets_.end())
       return nullptr;
     return &it->second;
   }
@@ -3080,8 +3109,8 @@ private:
   // or nullptr. Wraps the prog_.funcs_by_name map so call sites
   // don't have to iterator-juggle.
   FunDef *user_function(u32 name_id) const {
-    auto it = prog_.funcs_by_name.find(name_id);
-    if (it == prog_.funcs_by_name.end())
+    auto it = user_functions_.find(name_id);
+    if (it == user_functions_.end())
       return nullptr;
     return it->second;
   }
@@ -3892,10 +3921,10 @@ private:
   bool is_mapping_pattern(Symbol name) {
     if (!name.valid())
       return false;
-    if (!prog_.globals.contains(name.id))
+    if (!globals_.contains(name.id))
       return false;
     Symbol bs = mapping_backwards_name(name);
-    return prog_.globals.contains(bs.id);
+    return globals_.contains(bs.id);
   }
 
   // SIR type of the lhs (forward result type) of a mapping. Used to
@@ -3903,8 +3932,8 @@ private:
   // SType after calling the backwards companion.
   SType mapping_backwards_return_ty(Symbol name) {
     Symbol bs = mapping_backwards_name(name);
-    auto it = prog_.globals.find(bs.id);
-    if (it == prog_.globals.end() || !it->second ||
+    auto it = globals_.find(bs.id);
+    if (it == globals_.end() || !it->second ||
         it->second->kind != TypeKind::Fn)
       return st(SKind::FInt, kSailIntWidth);
     return lower_type_into(out_, it->second->result);
@@ -4570,7 +4599,7 @@ private:
       if (it != locals_.end())
         return it->second;
       // Register read: load from the global @<reg>.
-      if (prog_.registers.contains(e->name.id)) {
+      if (register_tys_.contains(e->name.id)) {
         // Registers whose declared type is Unit (unknown / vector /
         // unsupported) get a placeholder i64 layout — see the
         // emitter's matching fallback for global declarations.
@@ -4582,10 +4611,10 @@ private:
       // Top-level let constant: inline the value. If the constant
       // was declared with a bits(N) annotation, emit a fixed-width
       // FBits constant so subsequent uses see the right type.
-      auto lit = prog_.let_const_value.find(e->name.id);
-      if (lit != prog_.let_const_value.end()) {
-        auto wit = prog_.let_const_width.find(e->name.id);
-        if (wit != prog_.let_const_width.end() && wit->second > 0) {
+      auto lit = let_const_values_.find(e->name.id);
+      if (lit != let_const_values_.end()) {
+        auto wit = let_const_widths_.find(e->name.id);
+        if (wit != let_const_widths_.end() && wit->second > 0) {
           return emit_const_bits(lit->second, wit->second);
         }
         return emit_const_int(lit->second);
@@ -4593,8 +4622,8 @@ private:
       // Top-level let with a non-scalar initializer (tuple, struct,
       // etc.): inline the stored rhs expression. Safe because
       // top-level let rhs's are pure and can't reference mutables.
-      if (auto dit = prog_.let_decl_expr.find(e->name.id);
-          dit != prog_.let_decl_expr.end() && dit->second) {
+      if (auto dit = let_decl_exprs_.find(e->name.id);
+          dit != let_decl_exprs_.end() && dit->second) {
         return lower_expr(dit->second);
       }
       // Enum variant in expression position: emit its tag value.
@@ -5213,7 +5242,7 @@ private:
       // set. The has-user-alt flag is precomputed in build().
       bool dispatch_via_overload = false;
       if (e->n_children == 2 && cur_in_overload_id_ != e->name.id) {
-        dispatch_via_overload = prog_.overload_has_user_alt.contains(e->name.id);
+        dispatch_via_overload = overload_has_user_alt_.contains(e->name.id);
       }
       // Logical and / or (Sail's &&, ||): lower as bool binops.
       // We don't yet implement true short-circuit evaluation, but
@@ -6230,7 +6259,7 @@ private:
               expected_param_tys[i].k == SKind::Union &&
               expected_param_tys[i].struct_name_id == vt.struct_name_id;
           if (vt.k == SKind::Union && !callee_expects_same_union &&
-              prog_.newtype_unions.contains(vt.struct_name_id)) {
+              newtype_unions_.contains(vt.struct_name_id)) {
             auto uit = out_->union_info.find(vt.struct_name_id);
             if (uit != out_->union_info.end() &&
                 uit->second.size() == 1 &&     // single variant
@@ -6258,10 +6287,10 @@ private:
             auto lit = locals_.find(arg->name.id);
             if (lit != locals_.end())
               return value_ty_for(lit->second);
-            if (prog_.registers.contains(arg->name.id))
+            if (register_tys_.contains(arg->name.id))
               return register_ty(arg->name.id);
-            auto wit = prog_.let_const_width.find(arg->name.id);
-            if (wit != prog_.let_const_width.end() && wit->second > 0)
+            auto wit = let_const_widths_.find(arg->name.id);
+            if (wit != let_const_widths_.end() && wit->second > 0)
               return st(SKind::FBits, wit->second);
           }
           return st(SKind::Unit);
@@ -6385,8 +6414,8 @@ private:
             // (local_const_int_, int_var_set_, typevar bindings from
             // the outer spec, post-lowering arg SIR widths).
             {
-              auto sit = prog_.call_typevar_bindings.find(e);
-              if (sit != prog_.call_typevar_bindings.end()) {
+              auto sit = call_typevar_bindings_.find(e);
+              if (sit != call_typevar_bindings_.end()) {
                 for (auto &[id, val] : sit->second) {
                   typevar_bindings_[id] = val;
                   call_ret_bindings[id] = val;
@@ -6740,7 +6769,7 @@ private:
         // the exn_tag field: 0 = success, >0 = exception (tag+1).
         // On exception, subtract 1 to recover the raw tag and
         // propagate it.
-        if (prog_.may_throw_funcs.contains(callee_fd->name.id) &&
+        if (may_throw_funcs_.contains(callee_fd->name.id) &&
             ret_ty.k == SKind::Tuple && ret_ty.n_elems == 2) {
           SType user_ty = ret_ty.elems[0];
           ValueId value = emit_tuple_field(call_result, 0, user_ty);
@@ -6930,7 +6959,7 @@ private:
       // means a *successful* return, so wrap X in {X, 0} the same
       // way build_specialization's success path does.
       bool may_throw =
-          cur_fd_ && prog_.may_throw_funcs.count(cur_fd_->name.id) != 0;
+          cur_fd_ && may_throw_funcs_.count(cur_fd_->name.id) != 0;
       if (may_throw && cur_->return_ty.k == SKind::Tuple &&
           cur_->return_ty.n_elems == 2) {
         ValueId vv;
@@ -6973,8 +7002,8 @@ private:
           lhs_arg_tys.push_back(value_ty_for(av));
         }
         u32 setter_root_id = lhs->name.id;
-        if (auto it = prog_.overload_set_of_alt.find(setter_root_id);
-            it != prog_.overload_set_of_alt.end()) {
+        if (auto it = overload_set_of_alt_.find(setter_root_id);
+            it != overload_set_of_alt_.end()) {
           setter_root_id = it->second;
         }
         FiniteWidthInfo rhs_width = expr_finite_bits_width(e->value);
@@ -7077,7 +7106,7 @@ private:
         auto mit = mutables_.find(lhs->name.id);
         if (mit != mutables_.end()) {
           emit_store(mit->second.slot, rhs, mit->second.ty);
-        } else if (prog_.registers.contains(lhs->name.id)) {
+        } else if (register_tys_.contains(lhs->name.id)) {
           // Register write: emit RegStore instruction. Coerce the
           // value to the register's declared type. If the value is
           // Unit (couldn't infer a real type), substitute a zero of
