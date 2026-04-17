@@ -287,7 +287,8 @@ int run_driver(const DriverOptions &opts) {
 
   // ---- Build SIR ----
   SModule module;
-  build_sir(prog, interner, diag, opts.config, &module);
+  CppAbiMetadata cpp_abi;
+  build_sir(prog, interner, diag, opts.config, &module, &cpp_abi);
   if (report_if_errors(diag))
     return 1;
 
@@ -300,7 +301,7 @@ int run_driver(const DriverOptions &opts) {
 
   // In wrapper mode, user externs take a state pointer so the
   // ---- Build llvm::Module from SIR ----
-  EmittedModule emitted = emit_llvm(module, interner, sm);
+  EmittedModule emitted = emit_llvm(module, interner, sm, &cpp_abi);
   llvm::Module *mod = emitted.mod.get();
 
   // Determine output path.
@@ -491,7 +492,8 @@ int run_driver(const DriverOptions &opts) {
     cpp_opts.header_includes = opts.cpp_header_includes;
 
     if (int rc = write_file_or_err(hdr_dest,
-                                   emit_cpp_header(module, interner, cpp_opts)))
+                                   emit_cpp_header(module, interner, cpp_abi,
+                                                   cpp_opts)))
       return rc;
     return 0;
   }

@@ -3,6 +3,7 @@
 
 #include <memory>
 
+#include "codegen/cpp_abi.h"
 #include "ir/sir.h"
 #include "support/intern.h"
 #include "support/source_manager.h"
@@ -30,9 +31,10 @@ struct EmittedModule {
 // records the LLVM-computed byte layout of %ModelState back onto
 // `module.state_layout`, which the wrapper-emit pass downstream
 // uses to stamp matching `static_assert(offsetof / sizeof)` lines
-// into the generated C++ header.
+// into the generated C++ header. `cpp_abi` receives wrapper-only
+// layout details such as tagged-union payload storage size.
 EmittedModule emit_llvm(SModule &module, Interner &interner,
-                        const SourceManager &sm);
+                        const SourceManager &sm, CppAbiMetadata *cpp_abi);
 
 } // namespace sail
 

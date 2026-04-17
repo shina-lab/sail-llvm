@@ -120,9 +120,9 @@ bool is_bits_to_int_cast(std::string_view n) {
 class Builder {
 public:
   Builder(const ElaboratedProgram &prog, Interner &interner, DiagEngine &diag,
-          const ConfigStore &config, SModule *out)
+          const ConfigStore &config, SModule *out, CppAbiMetadata *cpp_abi)
       : prog_(prog), interner_(interner), diag_(diag), config_(config),
-        out_(out),
+        out_(out), cpp_abi_(cpp_abi),
         cache_(std::make_unique<SpecializationCache>(prog, interner, out)) {}
 
   void build() {
@@ -256,12 +256,12 @@ public:
     // STypes by union name id without re-walking the sema layer.
     // Pre-populate per-union payload types and variant names in a
     // single pass. union_info carries the SIR-lowered payload types;
-    // union_variant_names carries the parallel variant name table
-    // the wrapper pass uses to declare named C++ variant fields.
+    // cpp_abi_->union_variant_names carries the parallel variant name
+    // table the wrapper pass uses to declare named C++ variant fields.
     for (const auto &kv : prog_.unions) {
       const UnionInfo &ui = kv.second;
       auto &slot = out_->union_info[kv.first];
-      auto &name_slot = out_->union_variant_names[kv.first];
+      auto &name_slot = cpp_abi_->union_variant_names[kv.first];
       slot.clear();
       name_slot.clear();
       slot.reserve(ui.variants.size());
@@ -278,7 +278,7 @@ public:
     out_->newtype_union_ids = prog_.newtype_unions;
 
     // Mirror the same eager pull for Sail enum types. Each entry
-    // in `prog_.enums` becomes an `enum_info` slot keyed by the
+    // in `prog_.enums` becomes a cpp_abi enum_info slot keyed by the
     // enum name id; the values come from `enum_variant_value`
     // (the integer tag substituted for each variant in expression
     // position). The wrapper-emit pass uses this to declare a
@@ -286,11 +286,11 @@ public:
     // (`zSome`, `zNone`, ...) instead of literal tag integers.
     for (const auto &kv : prog_.enums) {
       const EnumInfo &ei = kv.second;
-      auto &slot = out_->enum_info[kv.first];
+      auto &slot = cpp_abi_->enum_info[kv.first];
       slot.clear();
       slot.reserve(ei.variants.size());
       for (Symbol vname : ei.variants) {
-        SModule::EnumVariantInfo v;
+        CppAbiMetadata::EnumVariantInfo v;
         v.name = vname;
         auto vit = prog_.enum_variant_value.find(vname.id);
         v.tag = (vit != prog_.enum_variant_value.end()) ? vit->second : 0;
@@ -299,7 +299,7 @@ public:
     }
 
     // Mirror the same eager pull for Sail record types. Each
-    // entry in `prog_.structs` becomes a `struct_info` slot keyed
+    // entry in `prog_.structs` becomes a cpp_abi struct_info slot keyed
     // by the same struct name id, with field names and lowered
     // SIR types in declaration order. Downstream consumers
     // (notably the wrapper-emit pass that declares matching C++
@@ -307,11 +307,11 @@ public:
     // to re-walk sema's Type tree.
     for (const auto &kv : prog_.structs) {
       const StructInfo &si = kv.second;
-      auto &slot = out_->struct_info[kv.first];
+      auto &slot = cpp_abi_->struct_info[kv.first];
       slot.clear();
       slot.reserve(si.field_names.size());
       for (size_t i = 0; i < si.field_names.size(); i++) {
-        SModule::StructFieldInfo f;
+        CppAbiMetadata::StructFieldInfo f;
         f.name = si.field_names[i];
         f.type = lower_type_into(out_, si.field_types[i]);
         slot.push_back(std::move(f));
@@ -489,6 +489,7 @@ private:
   DiagEngine &diag_;
   const ConfigStore &config_;
   SModule *out_;
+  CppAbiMetadata *cpp_abi_;
 
   // Monomorphisation engine. Owns the spec cache, the worklist, the
   // mangling helpers, and `signature_is_concrete`. Held by unique_ptr
@@ -8005,8 +8006,9 @@ private:
 } // namespace
 
 void build_sir(const ElaboratedProgram &prog, Interner &interner,
-               DiagEngine &diag, const ConfigStore &config, SModule *out) {
-  Builder b(prog, interner, diag, config, out);
+               DiagEngine &diag, const ConfigStore &config, SModule *out,
+               CppAbiMetadata *cpp_abi) {
+  Builder b(prog, interner, diag, config, out, cpp_abi);
   b.build();
 }
 

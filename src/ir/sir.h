@@ -321,46 +321,6 @@ struct SModule {
   // Union IDs created from `newtype` (transparent single-variant wrappers).
   std::unordered_set<u32> newtype_union_ids;
 
-  // Per-struct field info for Sail record types. Keyed by struct
-  // name id (matches SType::struct_name_id when k == Tuple and the
-  // tuple originated from a named Sail `struct X = { ... }`). Each
-  // entry lists the struct's fields in declaration order — name
-  // and SIR type. Populated by the SIR builder when lowering a
-  // type that references the struct, consumed by the wrapper-emit
-  // pass (codegen/cpp_emit.cc) to declare matching C++ structs in
-  // the generated header.
-  struct StructFieldInfo {
-    Symbol name;
-    SType type;
-  };
-  std::unordered_map<u32, std::vector<StructFieldInfo>> struct_info;
-
-  // Sail enum types. Keyed by enum name id; the value is the
-  // ordered variant list (name + integer tag). The wrapper pass
-  // emits a matching C++ `enum` declaration with these tag
-  // constants, so user code that already targets OCaml Sail's
-  // header (which uses the same names) keeps compiling against
-  // the sailc-built wrapper.
-  struct EnumVariantInfo {
-    Symbol name;
-    i64 tag = 0;
-  };
-  std::unordered_map<u32, std::vector<EnumVariantInfo>> enum_info;
-
-  // Per-union variant naming. Parallel to `union_info`'s payload
-  // type vectors: index N of `union_variant_names[union_id]` is
-  // the variant at tag N. The wrapper pass uses this to emit
-  // named variant fields inside the C++ tagged-union type so
-  // hand-written extern code can write
-  // `rop->variants.zSomezIbzK = ...` exactly the way it would
-  // against the OCaml Sail backend.
-  std::unordered_map<u32, std::vector<Symbol>> union_variant_names;
-
-  // Per-union LLVM-computed payload byte size. Stamped by
-  // codegen/lower.cc::union_storage_type so the wrapper pass can
-  // size the C++ tagged-union storage byte-for-byte the same way.
-  std::unordered_map<u32, u64> union_payload_size;
-
   SType make_union_ty(u32 union_name_id) {
     SType t;
     t.k = SKind::Union;

@@ -45,8 +45,9 @@ using sail::zencode;
 
 class Lowerer {
 public:
-  Lowerer(SModule &m, Interner &i, const SourceManager &sm)
-      : module_(m), interner_(i), sm_(sm),
+  Lowerer(SModule &m, Interner &i, const SourceManager &sm,
+          CppAbiMetadata *cpp_abi)
+      : module_(m), interner_(i), sm_(sm), cpp_abi_(cpp_abi),
         ctx_(std::make_unique<llvm::LLVMContext>()),
         mod_(std::make_unique<llvm::Module>("sail", *ctx_)) {}
 
@@ -129,6 +130,7 @@ private:
   SModule &module_;
   Interner &interner_;
   const SourceManager &sm_;
+  CppAbiMetadata *cpp_abi_;
   std::unique_ptr<llvm::LLVMContext> ctx_;
   std::unique_ptr<llvm::Module> mod_;
   // DWARF debug-info state. dib_ is constructed at the top of run().
@@ -446,7 +448,7 @@ private:
     // byte the same way. The two surfaces have to agree on the
     // payload buffer width or the .o would scribble past the
     // end when storing a wide variant.
-    module_.union_payload_size[union_name_id] = max_bytes;
+    cpp_abi_->union_payload_size[union_name_id] = max_bytes;
     return st_ty;
   }
 
@@ -1853,8 +1855,8 @@ private:
 } // namespace
 
 EmittedModule emit_llvm(SModule &module, Interner &interner,
-                        const SourceManager &sm) {
-  Lowerer l(module, interner, sm);
+                        const SourceManager &sm, CppAbiMetadata *cpp_abi) {
+  Lowerer l(module, interner, sm, cpp_abi);
   return l.run();
 }
 

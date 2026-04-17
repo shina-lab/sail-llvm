@@ -15,6 +15,7 @@
 
 #include <string>
 
+#include "codegen/cpp_abi.h"
 #include "ir/sir.h"
 #include "support/intern.h"
 
@@ -41,6 +42,7 @@ struct CppEmitOptions {
 // Render the C++ header text. The result is a self-contained
 // translation unit suitable for `#include` from user code.
 std::string emit_cpp_header(const SModule &mod, const Interner &interner,
+                            const CppAbiMetadata &cpp_abi,
                             const CppEmitOptions &opts);
 
 } // namespace sail
