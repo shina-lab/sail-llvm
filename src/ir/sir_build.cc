@@ -427,7 +427,7 @@ public:
       }
     };
 
-    // Populate val_cpp_sigs for ALL val declarations — both user
+    // Populate wrapper ABI metadata for ALL val declarations — both user
     // externs AND Sail-defined functions. The wrapper emitter needs
     // the Sail-level type info for all methods: user externs use it
     // for the method signature, and Sail-defined functions use it
@@ -437,6 +437,9 @@ public:
     for (const auto &[name_id, fnt] : prog_.globals) {
       if (!fnt || fnt->kind != TypeKind::Fn)
         continue;
+      CppAbiMetadata::ExternAbi abi;
+      abi.name_id = name_id;
+      abi.raw_name = std::string(interner_.str(Symbol{name_id}));
       CppAbiMetadata::SailCppSig sig;
       sig.ret = classify_sail_type(fnt->result);
       sig.ret_name_id = fnt->result ? fnt->result->struct_name_id : 0;
@@ -459,7 +462,8 @@ public:
         for (u32 i = 0; i < fnt->n_children; i++)
           add_param(fnt->children[i]);
       }
-      cpp_abi_->val_cpp_sigs[name_id] = std::move(sig);
+      abi.sail_sig = std::move(sig);
+      cpp_abi_->externs[name_id] = std::move(abi);
     }
 
   }

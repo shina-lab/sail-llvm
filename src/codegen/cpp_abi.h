@@ -56,9 +56,7 @@ struct CppAbiMetadata {
     Other,   // everything else
   };
 
-  // Per-val-declaration OCaml Sail C++ type signature for functions
-  // whose body is NOT in the Sail source (user externs). Keyed by
-  // function name id.
+  // OCaml Sail C++ wrapper signature for one callable symbol.
   struct SailCppSig {
     SailCppKind ret = SailCppKind::Other;
     u32 ret_name_id = 0;
@@ -67,17 +65,22 @@ struct CppAbiMetadata {
     std::vector<u32> param_name_ids;
     std::vector<SType> param_sir_types;
   };
-  std::unordered_map<u32, SailCppSig> val_cpp_sigs;
 
-  // User-provided extern declarations discovered during LLVM lowering.
-  struct UserExtern {
-    std::string symbol;
-    std::string raw_name;
+  // Complete wrapper/native ABI description for one `val` declaration.
+  // `sail_sig` is always populated from sema. `native_*` are filled in
+  // once lowering sees a real call edge to the user-provided extern and
+  // declares the object-file symbol.
+  struct ExternAbi {
     u32 name_id = 0;
-    std::vector<SType> params;
-    SType ret;
+    std::string raw_name;
+    SailCppSig sail_sig;
+    std::string native_symbol;
+    std::vector<SType> native_params;
+    SType native_ret;
+
+    bool has_native_symbol() const { return !native_symbol.empty(); }
   };
-  std::vector<UserExtern> user_externs;
+  std::unordered_map<u32, ExternAbi> externs;
 };
 
 } // namespace sail

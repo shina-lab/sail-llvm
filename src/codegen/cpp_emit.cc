@@ -252,8 +252,11 @@ void scan_anon_tuples(const SModule &mod, const CppAbiMetadata &cpp_abi,
   };
   for (const auto &fn : mod.functions)
     scan(fn.return_ty, fn.param_tys);
-  for (const auto &ue : cpp_abi.user_externs)
-    scan(ue.ret, ue.params);
+  for (const auto &[_, ext] : cpp_abi.externs) {
+    scan(ext.sail_sig.ret_sir_type, ext.sail_sig.param_sir_types);
+    if (ext.has_native_symbol())
+      scan(ext.native_ret, ext.native_params);
+  }
 }
 
 // Render a single ModelState field declaration as
@@ -1009,13 +1012,13 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     std::string param_list;
     render_param_list(params, /*state_qual=*/"", &param_list, &mod, &cpp_abi,
                       &interner, &anon_tuples);
-    // Check if the val declaration has unit params that sailc
+    // Check if the stored Sail signature has unit params that sailc
     // elided from the SIR. If so, append them as defaults so
     // both `m.zstep()` and `m.zstep(UNIT)` compile.
-    auto vit = cpp_abi.val_cpp_sigs.find(name_id);
-    if (vit != cpp_abi.val_cpp_sigs.end()) {
+    auto vit = cpp_abi.externs.find(name_id);
+    if (vit != cpp_abi.externs.end()) {
       size_t sir_params = params.size();
-      const auto &val_kinds = vit->second.params;
+      const auto &val_kinds = vit->second.sail_sig.params;
       size_t val_non_unit = 0;
       for (auto k : val_kinds)
         if (k != CppAbiMetadata::SailCppKind::Unit)
@@ -1210,7 +1213,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   // modification. Only populated when --cpp mode
   // is active.
   // Also declare methods for val declarations that have Sail-level
-  // type sigs (in val_cpp_sigs) but weren't discovered by
+  // type sigs in cpp_abi.externs but weren't discovered by
   // lazy_declare_callee — these are hand-written methods called
   // by other hand-written methods, not by the .o. Without this,
   // functions like `z__f32_compare` (called from hand-written
@@ -1219,12 +1222,12 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   std::unordered_set<u32> already_declared;
   for (const auto &fn : mod.functions)
     already_declared.insert(fn.name.id);
-  // Also mark user_externs (declared from val_cpp_sigs) and
+  // Also mark extern ABI records and
   // val declarations whose BASE name matches a Sail-defined
   // function (to prevent duplicates: the module_.functions loop
-  // declares via the specialized name but val_cpp_sigs uses
+  // declares via the specialized name but the extern ABI uses
   // the base name).
-  for (const auto &[vid, sig] : cpp_abi.val_cpp_sigs) {
+  for (const auto &[vid, ext] : cpp_abi.externs) {
     // If any module_.function's unspecialized name matches this
     // val id, the function was already declared above.
     for (const auto &fn : mod.functions) {
@@ -1241,9 +1244,10 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       }
     }
   }
-  for (const auto &[name_id, sig] : cpp_abi.val_cpp_sigs) {
+  for (const auto &[name_id, ext] : cpp_abi.externs) {
     if (already_declared.contains(name_id))
       continue;
+    const auto &sig = ext.sail_sig;
     bool has_rop = ocaml_sail_needs_out_ptr(sig.ret);
     std::string ret_cpp;
     if (has_rop) {
@@ -1285,58 +1289,49 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   // The user defines them as member methods on the C++ class:
   // `<ret> Class::z<name>(args...)`. We bridge the two here:
   // emit `extern "C" __attribute__((weak)) <ret> <sym>(...) { ... }`
-  // for each entry in cpp_abi.user_externs. Marked `weak` so the
+  // for each discovered extern ABI entry. Marked `weak` so the
   // function is always emitted (not DCE'd like `inline` would be)
   // but multiple TUs including this header don't cause duplicate
   // definition errors.
-  if (!cpp_abi.user_externs.empty()) {
+  bool have_native_externs = false;
+  for (const auto &[_, ext] : cpp_abi.externs) {
+    if (ext.has_native_symbol()) {
+      have_native_externs = true;
+      break;
+    }
+  }
+  if (have_native_externs) {
     os << "struct OcamlUnionBuf { int64_t kind; uint8_t payload[256]; };\n\n";
     os << "} // namespace " << opts.ns << "\n\n";
     os << "// Reverse trampolines: .o native types <-> OCaml Sail C++ types.\n";
     os << "extern \"C\" {\n";
-    for (const auto &ue : cpp_abi.user_externs) {
+    for (const auto &[_, ext] : cpp_abi.externs) {
+      if (!ext.has_native_symbol())
+        continue;
+      const auto &ue = ext;
       std::string native_ret;
-      if (!cpp_type_for(ue.ret, &mod, &cpp_abi, &interner, &native_ret,
+      if (!cpp_type_for(ue.native_ret, &mod, &cpp_abi, &interner, &native_ret,
                         &anon_tuples))
         continue;
       std::string native_params;
-      if (!render_param_list(ue.params, state_qual, &native_params, &mod,
+      if (!render_param_list(ue.native_params, state_qual, &native_params, &mod,
                              &cpp_abi, &interner, &anon_tuples))
         continue;
 
-      auto sig_it = cpp_abi.val_cpp_sigs.find(ue.name_id);
+      const auto &sig = ue.sail_sig;
+      auto ret_kind = sig.ret;
+      u32 ret_name_id2 = sig.ret_name_id;
+      const auto &param_kinds = sig.params;
 
-      auto ret_kind = CppAbiMetadata::SailCppKind::Other;
-      u32 ret_name_id2 = 0;
-      std::vector<CppAbiMetadata::SailCppKind> param_kinds;
-      if (sig_it != cpp_abi.val_cpp_sigs.end()) {
-        ret_kind = sig_it->second.ret;
-        ret_name_id2 = sig_it->second.ret_name_id;
-        param_kinds = sig_it->second.params;
-      } else {
-        ret_kind = (ue.ret.k == SKind::FInt)  ? CppAbiMetadata::SailCppKind::SailInt
-                   : (ue.ret.k == SKind::LBits) ? CppAbiMetadata::SailCppKind::Lbits
-                   : (ue.ret.k == SKind::FBits && ue.ret.width > 64)
-                       ? CppAbiMetadata::SailCppKind::Lbits
-                       : CppAbiMetadata::SailCppKind::Fbits;
-        for (const auto &p : ue.params)
-          param_kinds.push_back(
-              (p.k == SKind::FInt)    ? CppAbiMetadata::SailCppKind::SailInt
-              : (p.k == SKind::LBits) ? CppAbiMetadata::SailCppKind::Lbits
-              : (p.k == SKind::FBits && p.width > 64)
-                  ? CppAbiMetadata::SailCppKind::Lbits
-                  : CppAbiMetadata::SailCppKind::Fbits);
-      }
-
-      std::string fwd = zencode(ue.raw_name);
+      std::string fwd = ue.native_symbol;
       std::string method = zencode(ue.raw_name);
       bool has_rop = ocaml_sail_needs_out_ptr(ret_kind);
 
       // Union returns are > 16 bytes ({i64, i128}), so LLVM uses
       // sret (hidden first pointer). Emit the trampoline with
       // matching sret signature so the calling conventions agree.
-      bool use_sret = (ue.ret.k == SKind::Union) ||
-                      (ue.ret.k == SKind::Tuple && ue.ret.n_elems > 2);
+      bool use_sret = (ue.native_ret.k == SKind::Union) ||
+                      (ue.native_ret.k == SKind::Tuple && ue.native_ret.n_elems > 2);
       if (use_sret) {
         os << "__attribute__((weak)) void " << fwd << "("
            << native_ret << " *__sret, " << native_params << ") {\n";
@@ -1362,8 +1357,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         }
       }
       std::vector<u32> sail_param_name_ids;
-      if (sig_it != cpp_abi.val_cpp_sigs.end())
-        sail_param_name_ids = sig_it->second.param_name_ids;
+      sail_param_name_ids = sig.param_name_ids;
       size_t sir_idx = 0;
       for (size_t si = 0; si < param_kinds.size(); si++) {
         if (!method_args.empty())
@@ -1374,26 +1368,26 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         if (pk == CppAbiMetadata::SailCppKind::Unit) {
           method_args += "UNIT";
         } else if (pk == CppAbiMetadata::SailCppKind::SailInt &&
-                   sir_idx < ue.params.size()) {
+                   sir_idx < ue.native_params.size()) {
           method_args += "&arg" + std::to_string(sir_idx++);
         } else if (pk == CppAbiMetadata::SailCppKind::Lbits &&
-                   sir_idx < ue.params.size()) {
+                   sir_idx < ue.native_params.size()) {
           method_args += "arg" + std::to_string(sir_idx);
           sir_idx++;
         } else if (pk == CppAbiMetadata::SailCppKind::Enum &&
-                   sir_idx < ue.params.size()) {
+                   sir_idx < ue.native_params.size()) {
           std::string enum_name =
               pk_name ? ("enum " + zencode(interner.str(Symbol{pk_name})))
                       : "int64_t";
           method_args += "static_cast<" + enum_name + ">(arg" +
                          std::to_string(sir_idx++) + ")";
-        } else if (sir_idx < ue.params.size()) {
+        } else if (sir_idx < ue.native_params.size()) {
           method_args += "arg" + std::to_string(sir_idx++);
         } else {
           method_args += "UNIT";
         }
       }
-      for (; sir_idx < ue.params.size(); sir_idx++) {
+      for (; sir_idx < ue.native_params.size(); sir_idx++) {
         if (!method_args.empty())
           method_args += ", ";
         method_args += "arg" + std::to_string(sir_idx);

@@ -1093,17 +1093,18 @@ private:
       param_tys.push_back(sty_for(a));
     SType ret_ty = call.ty;
 
-    // Override types from val_cpp_sigs for user externs. We know
+    // Override types from the stored Sail wrapper signature for user externs. We know
     // this callee is a user extern (not sailc-compiled) because
     // declare_functions() pre-populated fn_table_ with every Sail
     // function, and we already checked fn_table_ above.
-    auto sig_it = cpp_abi_->val_cpp_sigs.find(call.callee.id);
-    if (sig_it != cpp_abi_->val_cpp_sigs.end()) {
+    auto abi_it = cpp_abi_->externs.find(call.callee.id);
+    if (abi_it != cpp_abi_->externs.end()) {
+      const auto &sail_sig = abi_it->second.sail_sig;
       // Walk the val's non-unit params and override the matching
       // call-site param types. Skip val params classified as Unit
       // (elided by sailc at call sites).
-      const auto &val_ptys = sig_it->second.param_sir_types;
-      const auto &val_kinds = sig_it->second.params;
+      const auto &val_ptys = sail_sig.param_sir_types;
+      const auto &val_kinds = sail_sig.params;
       size_t ci = 0; // call-site param index
       for (size_t vi = 0; vi < val_ptys.size() && ci < param_tys.size(); vi++) {
         if (vi < val_kinds.size() &&
@@ -1113,11 +1114,11 @@ private:
         ci++;
       }
       // Also override the return type.
-      ret_ty = sig_it->second.ret_sir_type;
+      ret_ty = sail_sig.ret_sir_type;
       // When the val spec classifies the return as Lbits (polymorphic
       // or wide bitvector), use LBits so the sret mechanism handles
       // it naturally. The caller converts LBits→FBits at the call site.
-      if (sig_it->second.ret == CppAbiMetadata::SailCppKind::Lbits)
+      if (sail_sig.ret == CppAbiMetadata::SailCppKind::Lbits)
         ret_ty = st(SKind::LBits);
       // Similarly, override parameter types classified as Lbits.
       ci = 0;
@@ -1133,20 +1134,13 @@ private:
     auto *fn = declare_fn(callee, param_tys, ret_ty, /*with_state=*/true,
                           /*c_abi_boundary=*/true);
 
-    // Only record one entry per extern symbol.
-    bool found = false;
-    for (const auto &existing : cpp_abi_->user_externs) {
-      if (existing.symbol == callee) { found = true; break; }
-    }
-    if (!found) {
-      CppAbiMetadata::UserExtern ue;
-      ue.symbol = callee;
-      ue.raw_name = std::string(interner_.str(call.callee));
-      ue.name_id = call.callee.id;
-      ue.params = param_tys;
-      ue.ret = ret_ty;
-      cpp_abi_->user_externs.push_back(std::move(ue));
-    }
+    auto &abi = cpp_abi_->externs[call.callee.id];
+    abi.name_id = call.callee.id;
+    if (abi.raw_name.empty())
+      abi.raw_name = std::string(interner_.str(call.callee));
+    abi.native_symbol = callee;
+    abi.native_params = param_tys;
+    abi.native_ret = ret_ty;
     return fn;
   }
 
