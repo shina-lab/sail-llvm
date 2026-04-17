@@ -4801,6 +4801,12 @@ private:
       // handler below picks them up without a parallel lowering.
       if (name == "bitvector_concat" || name == "append" ||
           name == "concat_vec") name = "@";
+      // riscv-sail-style shortforms for the extension / truncation
+      // builtins. The existing handlers understand the long names;
+      // rewrite the input so they catch the short ones too.
+      if (name == "extz") name = "zero_extend";
+      if (name == "exts") name = "sign_extend";
+      if (name == "trunc") name = "truncate";
       // list(int) builtins. Routed to runtime helpers; the SIR
       // sees lists as opaque pointers (SKind::List). Element type
       // isn't tracked — non-int element types ride through the
