@@ -4796,6 +4796,11 @@ private:
       // upstream prelude defines `eq_anything` / `sail_eq` as
       // overloads of `==`.
       if (name == "eq_anything" || name == "sail_eq") name = "==";
+      // Likewise: `bitvector_concat` / `append` / `concat_vec` are
+      // prelude spellings of the `@` operator. Rewrite so the @
+      // handler below picks them up without a parallel lowering.
+      if (name == "bitvector_concat" || name == "append" ||
+          name == "concat_vec") name = "@";
       // list(int) builtins. Routed to runtime helpers; the SIR
       // sees lists as opaque pointers (SKind::List). Element type
       // isn't tracked — non-int element types ride through the
