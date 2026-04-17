@@ -323,12 +323,19 @@ public:
     for (const auto &kv : prog_.structs) {
       const StructInfo &si = kv.second;
       auto &slot = cpp_abi_->struct_info[kv.first];
+      auto &lowered = lowered_structs_[kv.first];
       slot.clear();
       slot.reserve(si.field_names.size());
+      lowered.field_names = si.field_names;
+      lowered.field_types.clear();
+      lowered.field_types.reserve(si.field_types.size());
+      lowered.field_index = si.field_index;
       for (size_t i = 0; i < si.field_names.size(); i++) {
+        SType lowered_ty = lower_type_into(out_, si.field_types[i]);
+        lowered.field_types.push_back(lowered_ty);
         CppAbiMetadata::StructFieldInfo f;
         f.name = si.field_names[i];
-        f.type = lower_type_into(out_, si.field_types[i]);
+        f.type = lowered_ty;
         slot.push_back(std::move(f));
       }
     }
@@ -503,12 +510,19 @@ private:
     return nullptr;
   }
 
+  struct LoweredStructInfo {
+    std::vector<Symbol> field_names;
+    std::vector<SType> field_types;
+    std::unordered_map<u32, u32> field_index;
+  };
+
   const ElaboratedProgram &prog_;
   Interner &interner_;
   DiagEngine &diag_;
   const ConfigStore &config_;
   SModule *out_;
   CppAbiMetadata *cpp_abi_;
+  std::unordered_map<u32, LoweredStructInfo> lowered_structs_;
 
   // Monomorphisation engine. Owns the spec cache, the worklist, the
   // mangling helpers, and `signature_is_concrete`. Held by unique_ptr
@@ -997,7 +1011,7 @@ private:
       // field by index.
       SType rt = infer_body_return_type(body->value, params, fd, depth + 1);
       if (rt.k == SKind::Tuple && rt.struct_name_id != 0) {
-        if (const StructInfo *si = struct_info(rt.struct_name_id)) {
+        if (const LoweredStructInfo *si = struct_info(rt.struct_name_id)) {
           auto fi = si->field_index.find(body->name.id);
           if (fi != si->field_index.end() && fi->second < rt.n_elems)
             return rt.elems[fi->second];
@@ -2984,10 +2998,10 @@ private:
     return &it->second;
   }
 
-  // Look up a struct by id; nullptr if it isn't registered.
-  const StructInfo *struct_info(u32 struct_id) const {
-    auto it = prog_.structs.find(struct_id);
-    if (it == prog_.structs.end())
+  // Look up lowered struct metadata by id; nullptr if it isn't registered.
+  const LoweredStructInfo *struct_info(u32 struct_id) const {
+    auto it = lowered_structs_.find(struct_id);
+    if (it == lowered_structs_.end())
       return nullptr;
     return &it->second;
   }
@@ -3014,19 +3028,15 @@ private:
     return emit_op(IKind::MakeTuple, tt, std::move(vals));
   }
 
-  // Build a struct'd Tuple SType from a StructInfo + its name id.
-  // Lowers each field type via lower_type_into and stamps the result
+  // Build a struct'd Tuple SType from lowered struct metadata + its name id.
+  // Reuses precomputed field STypes and stamps the result
   // with the originating struct name so call sites can recognise it
   // as a named struct rather than an anonymous tuple. Used by every
   // place that wants to materialise a struct's SType from its
   // declaration metadata (StructLit body inference, let-annotation
   // expected types).
-  SType lower_struct_info_to_tuple(const StructInfo &si, u32 name_id) {
-    std::vector<SType> elems;
-    elems.reserve(si.field_types.size());
-    for (const Type *ft : si.field_types)
-      elems.push_back(lower_type_into(out_, ft));
-    SType s = out_->make_tuple_ty(std::move(elems));
+  SType lower_struct_info_to_tuple(const LoweredStructInfo &si, u32 name_id) {
+    SType s = out_->make_tuple_ty(si.field_types);
     s.struct_name_id = name_id;
     return s;
   }
@@ -3594,7 +3604,8 @@ private:
   // or more slots and emit a new MakeTuple. Callers must have
   // already validated `struct_ty.k == SKind::Tuple` and resolved
   // `si` from struct_ty.struct_name_id.
-  void explode_struct_fields(ValueId v, SType struct_ty, const StructInfo &si,
+  void explode_struct_fields(ValueId v, SType struct_ty,
+                             const LoweredStructInfo &si,
                              std::vector<ValueId> *vals,
                              std::vector<SType> *elem_tys) {
     vals->assign(si.field_names.size(), kInvalidValue);
@@ -3638,10 +3649,10 @@ private:
       if (parent_ty.k != SKind::Tuple || parent_ty.struct_name_id == 0) {
         return kInvalidValue;
       }
-      const StructInfo *si_p = struct_info(parent_ty.struct_name_id);
+      const LoweredStructInfo *si_p = struct_info(parent_ty.struct_name_id);
       if (!si_p)
         return kInvalidValue;
-      const StructInfo &si = *si_p;
+      const LoweredStructInfo &si = *si_p;
       auto fi = si.field_index.find(lhs->name.id);
       if (fi == si.field_index.end())
         return kInvalidValue;
@@ -3974,7 +3985,7 @@ private:
                               Visit visit) {
     if (scrut_ty.k != SKind::Tuple || scrut_ty.struct_name_id == 0)
       return;
-    const StructInfo *si = struct_info(scrut_ty.struct_name_id);
+    const LoweredStructInfo *si = struct_info(scrut_ty.struct_name_id);
     if (!si)
       return;
     for (u32 i = 0; i < p->n_fields; i++) {
@@ -7380,7 +7391,7 @@ private:
         if (eat->kind == TypeKind::Tuple && eat->struct_name_id != 0)
           struct_id = eat->struct_name_id;
       }
-      const StructInfo *si = struct_id ? struct_info(struct_id) : nullptr;
+      const LoweredStructInfo *si = struct_id ? struct_info(struct_id) : nullptr;
       if (!si) {
         // Fall back: build an anonymous tuple in source order.
         return build_anonymous_tuple(e->n_fields,
@@ -7398,7 +7409,7 @@ private:
           continue;
         u32 fidx = it->second;
         SType expected = (fidx < si->field_types.size())
-                             ? lower_type_into(out_, si->field_types[fidx])
+                             ? si->field_types[fidx]
                              : st(SKind::Unit);
         ExpectedTyGuard _e(this, expected);
         vals[fidx] = lower_expr(e->fields[i].value);
@@ -7407,7 +7418,7 @@ private:
       // type so insertvalue gets matching widths.
       std::vector<SType> elem_tys;
       for (size_t i = 0; i < si->field_types.size(); i++) {
-        SType etyp = lower_type_into(out_, si->field_types[i]);
+        SType etyp = si->field_types[i];
         if (etyp.k == SKind::Unit)
           etyp = st(SKind::FInt, kSailIntWidth);
         elem_tys.push_back(etyp);
@@ -7557,10 +7568,10 @@ private:
       SType bt = value_ty_for(base);
       if (bt.k != SKind::Tuple || bt.struct_name_id == 0)
         return base;
-      const StructInfo *si_p = struct_info(bt.struct_name_id);
+      const LoweredStructInfo *si_p = struct_info(bt.struct_name_id);
       if (!si_p)
         return base;
-      const StructInfo &si = *si_p;
+      const LoweredStructInfo &si = *si_p;
       // Extract every field, override the named ones.
       std::vector<ValueId> vals;
       std::vector<SType> elem_tys;
@@ -7602,10 +7613,10 @@ private:
         // when sema couldn't infer the receiver type.
         return emit_const_int(0);
       }
-      const StructInfo *si_p = struct_info(vt.struct_name_id);
+      const LoweredStructInfo *si_p = struct_info(vt.struct_name_id);
       if (!si_p)
         return emit_const_int(0);
-      const StructInfo &si = *si_p;
+      const LoweredStructInfo &si = *si_p;
       auto fit = si.field_index.find(e->name.id);
       if (fit == si.field_index.end()) {
         // Field not registered for this struct (could be a union or
