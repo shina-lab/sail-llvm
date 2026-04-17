@@ -5077,17 +5077,45 @@ private:
         }
         return emit_op(IKind::VecUpdate, vty, {vec, idx, val});
       }
-      // vector_update_subrange(vec, hi, lo, value) — update a bit range.
-      if (name == "vector_update_subrange" && e->n_children == 4) {
+      // vector_update_subrange(vec, hi, lo, value) — splice `value`
+      // into `vec` at bit range [hi..lo]. Also handles the prelude
+      // alias `update_subrange_bits`. Both bounds need to be
+      // compile-time constants so we know the slice width for the
+      // mask; fall back to a no-op (returning the base) otherwise.
+      if ((name == "vector_update_subrange" ||
+           name == "update_subrange_bits") &&
+          e->n_children == 4) {
         ValueId vec = lower_expr(e->children[0]);
-        ValueId hi = lower_expr(e->children[1]);
-        ValueId lo = lower_expr(e->children[2]);
         ValueId val = lower_expr(e->children[3]);
         SType vty = value_ty_for(vec);
-        // Desugar to: (vec & ~(mask << lo)) | ((val & mask) << lo)
-        // For simplicity, call the runtime helper.
-        return emit_call("vector_update_subrange", vty,
-                         {vec, hi, lo, val});
+        if (vty.k != SKind::FBits) return vec;
+        i64 hi = -1, lo = -1;
+        if (!eval_const_int_expr(e->children[1], &hi) ||
+            !eval_const_int_expr(e->children[2], &lo) ||
+            hi < lo || lo < 0) {
+          diag_.error(e->range.begin,
+                      "update_subrange: bounds must be non-negative "
+                      "constants with hi >= lo (got {}..{})", hi, lo);
+          return vec;
+        }
+        u32 wb = vty.width;
+        u32 ws = u32(hi - lo + 1);
+        if (ws > wb) ws = wb;
+        ValueId val_ext = coerce(val, vty);
+        // mask_low = (1 << ws) - 1 (masking val to ws bits)
+        unsigned __int128 mask_low_bits =
+            (ws >= 128) ? ~(unsigned __int128)0
+                        : ((unsigned __int128)1 << ws) - 1;
+        ValueId mask_low =
+            emit_const_bits((i64)(__int128)mask_low_bits, wb);
+        ValueId lo_c = emit_const_int(lo, wb);
+        ValueId mask = emit_op(IKind::Shl, vty, {mask_low, lo_c});
+        ValueId not_mask =
+            emit_op(IKind::Xor, vty, {mask, emit_const_bits(-1, wb)});
+        ValueId cleared = emit_op(IKind::And, vty, {vec, not_mask});
+        ValueId val_low = emit_op(IKind::And, vty, {val_ext, mask_low});
+        ValueId shifted = emit_op(IKind::Shl, vty, {val_low, lo_c});
+        return emit_op(IKind::Or, vty, {cleared, shifted});
       }
       // __config("path.key") — look up a compile-time value supplied via
       // `-D path=value` on the command line. A program that references
