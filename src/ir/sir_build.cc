@@ -46,6 +46,10 @@ constexpr OpEntry kArithOps[] = {
     {"add_bits", IKind::Add}, {"sub_bits", IKind::Sub},
     {"and_bits", IKind::And}, {"or_bits", IKind::Or},
     {"xor_bits", IKind::Xor},
+    // Mixed bits/int variants — the arith path already picks the
+    // bits type for mixed operands (modular wrap at width) so no
+    // special handling is needed beyond the lookup alias.
+    {"add_bits_int", IKind::Add}, {"sub_bits_int", IKind::Sub},
     {"and_vec", IKind::And},  {"or_vec", IKind::Or},
     {"xor_vec", IKind::Xor},  {"add_vec", IKind::Add},
     {"sub_vec", IKind::Sub},  {"mult_vec", IKind::Mul},
