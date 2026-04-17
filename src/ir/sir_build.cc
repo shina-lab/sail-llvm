@@ -40,6 +40,15 @@ constexpr OpEntry kArithOps[] = {
     {"/", IKind::SDiv},  {"%", IKind::SRem},   {"&", IKind::And},
     {"|", IKind::Or},    {"^", IKind::Xor},    {"<<", IKind::Shl},
     {">>", IKind::LShr}, {">>>", IKind::AShr},
+    // Bare-named bitvector builtins from the Sail prelude's overload
+    // set. Every one has identical semantics to its operator form
+    // above, so alias rather than adding a parallel lowering path.
+    {"add_bits", IKind::Add}, {"sub_bits", IKind::Sub},
+    {"and_bits", IKind::And}, {"or_bits", IKind::Or},
+    {"xor_bits", IKind::Xor},
+    {"and_vec", IKind::And},  {"or_vec", IKind::Or},
+    {"xor_vec", IKind::Xor},  {"add_vec", IKind::Add},
+    {"sub_vec", IKind::Sub},  {"mult_vec", IKind::Mul},
 };
 
 // Several Sail spellings can share an LLVM predicate
@@ -52,6 +61,16 @@ constexpr OpEntry kCmpOps[] = {
     {">_s", IKind::ICmpSGt}, {">=_s", IKind::ICmpSGe},
     {"<_u", IKind::ICmpULt}, {"<=_u", IKind::ICmpULe},
     {">_u", IKind::ICmpUGt}, {">=_u", IKind::ICmpUGe},
+    // Bare-named comparison builtins. The `_bits` family is unsigned
+    // (bitvectors are compared as unsigned quantities in Sail); the
+    // `_int` / `_bool` family follows the signed defaults above.
+    {"eq_bits", IKind::ICmpEq},   {"neq_bits", IKind::ICmpNe},
+    {"lt_bits", IKind::ICmpULt},  {"lteq_bits", IKind::ICmpULe},
+    {"gt_bits", IKind::ICmpUGt},  {"gteq_bits", IKind::ICmpUGe},
+    {"eq_int", IKind::ICmpEq},    {"neq_int", IKind::ICmpNe},
+    {"lt_int", IKind::ICmpSLt},   {"lteq_int", IKind::ICmpSLe},
+    {"gt_int", IKind::ICmpSGt},   {"gteq_int", IKind::ICmpSGe},
+    {"eq_bool", IKind::ICmpEq},   {"neq_bool", IKind::ICmpNe},
 };
 
 template <size_t N>
