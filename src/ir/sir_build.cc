@@ -111,8 +111,10 @@ std::optional<IKind> lookup_cmp_op(std::string_view name) {
 // walker (which falls through to Unit without it) and by the Call
 // case in lower_expr (which dispatches to the cast emit).
 bool is_bits_to_int_cast(std::string_view n) {
+  // `int_of_bits` is the Sail prelude alias for `unsigned` — same
+  // ZExt-to-int lowering, just a different spelling.
   return n == "unsigned" || n == "signed" || n == "sail_unsigned" ||
-         n == "sail_signed";
+         n == "sail_signed" || n == "int_of_bits";
 }
 
 class Builder {
@@ -5388,7 +5390,8 @@ private:
       // The first arg is the width: an IntLit, a Var pointing at a
       // top-level let constant, OR an expression the constant
       // evaluator can fold (handles `let WIDTH = 16` and similar).
-      if ((name == "to_bits" || name == "to_bits_truncate") &&
+      if ((name == "to_bits" || name == "to_bits_truncate" ||
+           name == "bits_of_int") &&
           e->n_children >= 1) {
         i64 w_val = -1;
         Expr *val_child = nullptr;
