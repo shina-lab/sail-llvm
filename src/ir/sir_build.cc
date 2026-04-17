@@ -4889,6 +4889,31 @@ private:
         IKind cmp_k = (name == "eq_string") ? IKind::ICmpNe : IKind::ICmpEq;
         return emit_bool_op(cmp_k, raw, zero);
       }
+      // vector_subrange / subrange_bits: named form of `v[hi..lo]`.
+      // Arguments are (v, hi, lo); both bounds must be compile-time
+      // constants so we can pick the result width. LShr by lo then
+      // Trunc to hi-lo+1 bits.
+      if ((name == "vector_subrange" || name == "subrange_bits") &&
+          e->n_children == 3) {
+        ValueId v = lower_expr(e->children[0]);
+        SType vt = value_ty_for(v);
+        u32 src_w = vt.k == SKind::FBits ? vt.width : 64;
+        i64 hi = -1, lo = -1;
+        if (!eval_const_int_expr(e->children[1], &hi) ||
+            !eval_const_int_expr(e->children[2], &lo) ||
+            hi < lo || lo < 0) {
+          diag_.error(e->range.begin,
+                      "subrange: bounds must be non-negative constants "
+                      "with hi >= lo (got {}..{})", hi, lo);
+          return v;
+        }
+        u32 w = u32(hi - lo + 1);
+        if (w > src_w) w = src_w;
+        ValueId shamt = emit_const_int(lo, src_w);
+        ValueId shifted =
+            emit_op(IKind::LShr, st(SKind::FBits, src_w), {v, shamt});
+        return emit_op(IKind::Trunc, st(SKind::FBits, w), {shifted});
+      }
       // slice(v, start, len): extract `len` bits of v starting at
       // position `start`. Upstream signature is `(bits('m), int('o),
       // int('n)) -> bits('n)`, so `len` has to be a compile-time
