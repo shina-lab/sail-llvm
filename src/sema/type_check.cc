@@ -1878,7 +1878,9 @@ private:
     // stages (sir_build) can read it directly instead of re-deriving.
     // Unknown here is a deliberate non-answer — same convention as
     // Expr.type.
-    p->type = t ? t : unknown();
+    Type *annot = t ? t : unknown();
+    out_->pattern_types[p] = annot;
+    p->type = annot;
     switch (p->kind) {
     case PatKind::Var:
     case PatKind::As:
@@ -3775,6 +3777,7 @@ private:
       break;
     }
     }
+    out_->expr_types[e] = t;
     e->type = t;
     return t;
   }

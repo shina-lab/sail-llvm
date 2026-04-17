@@ -451,6 +451,24 @@ private:
     value_width_.clear();
   }
 
+  const Type *expr_ty(const Expr *e) const {
+    if (!e)
+      return nullptr;
+    auto it = prog_.expr_types.find(e);
+    if (it != prog_.expr_types.end())
+      return it->second;
+    return static_cast<const Type *>(e->type);
+  }
+
+  const Type *pattern_ty(const Pattern *p) const {
+    if (!p)
+      return nullptr;
+    auto it = prog_.pattern_types.find(p);
+    if (it != prog_.pattern_types.end())
+      return it->second;
+    return static_cast<const Type *>(p->type);
+  }
+
   const ElaboratedProgram &prog_;
   Interner &interner_;
   DiagEngine &diag_;
@@ -675,7 +693,7 @@ private:
     // guesses. scrut_ty is only used as a fallback when sema left the
     // pattern un-annotated (Unknown/null), and for Tuple recursion
     // when the scrutinee shape itself has to drive child lookup.
-    const Type *annot = static_cast<const Type *>(pat->type);
+    const Type *annot = pattern_ty(pat);
     SType my_ty = (annot && annot->kind != TypeKind::Unknown &&
                    annot->kind != TypeKind::Error)
                       ? lower_type_into(out_, annot)
@@ -722,7 +740,7 @@ private:
   SType pattern_annotated_ty_or_unit(Pattern *pat) {
     if (!pat)
       return st(SKind::Unit);
-    const Type *annot = static_cast<const Type *>(pat->type);
+    const Type *annot = pattern_ty(pat);
     if (!annot || annot->kind == TypeKind::Unknown ||
         annot->kind == TypeKind::Error)
       return st(SKind::Unit);
@@ -759,7 +777,7 @@ private:
     // Unknown→Unit, so a lowered SType hides the "don't know" cases
     // the walker recovers. Shape matches the `needs_reinfer` predicate
     // used at the spec-cache enqueue site.
-    if (const Type *annot = static_cast<const Type *>(body->type);
+    if (const Type *annot = expr_ty(body);
         annot && annot->kind != TypeKind::Unknown &&
         annot->kind != TypeKind::Error) {
       bool width_poly = (annot->kind == TypeKind::Bits && annot->width == 0);
@@ -822,8 +840,7 @@ private:
           Pattern *bind_pat = stmt->pat;
           if (bind_pat && bind_pat->kind == PatKind::Typed && bind_pat->inner)
             bind_pat = bind_pat->inner;
-          const Type *pat_ty =
-              bind_pat ? static_cast<const Type *>(bind_pat->type) : nullptr;
+          const Type *pat_ty = bind_pat ? pattern_ty(bind_pat) : nullptr;
           SType rhs = (pat_ty && pat_ty->kind != TypeKind::Unknown &&
                        pat_ty->kind != TypeKind::Error)
                           ? sty_from_type_generic(
@@ -841,10 +858,10 @@ private:
     }
     case ExprKind::Cast: {
       // Sema already lowered the cast target into body->type.
-      if (body->type)
-        return sty_from_type_generic(
-            static_cast<const Type *>(body->type),
-            [&](const NExp *n, i64 *o) { return eval_nexp(n, o); });
+      if (const Type *bt = expr_ty(body))
+        return sty_from_type_generic(bt, [&](const NExp *n, i64 *o) {
+          return eval_nexp(n, o);
+        });
       return infer_body_return_type(body->value, params, fd, depth + 1);
     }
     case ExprKind::Tuple: {
@@ -982,8 +999,7 @@ private:
       return st(SKind::Unit);
     }
     case ExprKind::StructLit: {
-      if (body->type) {
-        const Type *eat = static_cast<const Type *>(body->type);
+      if (const Type *eat = expr_ty(body)) {
         if (eat->kind == TypeKind::Tuple && eat->struct_name_id != 0)
           return lower_type_into(out_, eat);
       }
@@ -2856,9 +2872,10 @@ private:
   // sites that mix it with their own fallback logic don't have to
   // restate the cast.
   SType sema_ty(const Expr *e) {
-    if (!e || !e->type)
+    const Type *annot = expr_ty(e);
+    if (!annot)
       return st(SKind::Unit);
-    return lower_type_into(out_, static_cast<const Type *>(e->type));
+    return lower_type_into(out_, annot);
   }
 
   // Runtime extern declarations can have an ABI return type that is
@@ -3860,9 +3877,9 @@ private:
     case PatKind::Typed: {
       const Type *annot = nullptr;
       if (p->inner)
-        annot = static_cast<const Type *>(p->inner->type);
+        annot = pattern_ty(p->inner);
       if (!annot)
-        annot = static_cast<const Type *>(p->type);
+        annot = pattern_ty(p);
       if (annot && annot->kind == TypeKind::Bits) {
         if (annot->width > 0)
           return u32(annot->width);
@@ -4677,8 +4694,7 @@ private:
         Pattern *bind_pat = let_e->pat;
         if (bind_pat && bind_pat->kind == PatKind::Typed && bind_pat->inner)
           bind_pat = bind_pat->inner;
-        const Type *bind_ty =
-            bind_pat ? static_cast<const Type *>(bind_pat->type) : nullptr;
+        const Type *bind_ty = bind_pat ? pattern_ty(bind_pat) : nullptr;
         if (bind_pat && bind_pat->kind == PatKind::Var && bind_ty &&
             bind_ty->kind == TypeKind::Int && bind_ty->set_vals &&
             bind_ty->n_set > 0) {
@@ -5245,9 +5261,9 @@ private:
       // unary minus into `neg(n)` and the builtin still wins because
       // the arg's sema type IS int.
       auto sema_arg_is_numeric = [&](Expr *arg) {
-        if (!arg || !arg->type)
+        const Type *t = arg ? expr_ty(arg) : nullptr;
+        if (!t)
           return true; // unknown -> assume numeric, keep builtin
-        const Type *t = static_cast<const Type *>(arg->type);
         return t->kind == TypeKind::Int || t->kind == TypeKind::Bits;
       };
       if (name == "neg" && e->n_children == 1 &&
@@ -5664,11 +5680,12 @@ private:
       // never match a string scrutinee). Detect the kind mismatch and
       // redirect to the synthesised `<name>_backwards` companion.
       if (FunDef *fwd = user_function(resolved_id);
-          fwd && e->n_children == 1 && e->children[0] && e->children[0]->type) {
+          fwd && e->n_children == 1 && e->children[0] &&
+          expr_ty(e->children[0])) {
         Symbol back_sym = mapping_backwards_name(fwd->name);
         if (back_sym.valid() && user_function(back_sym.id)) {
           const Type *fwd_t = fn_global(fwd->name.id);
-          const Type *arg_t = static_cast<const Type *>(e->children[0]->type);
+          const Type *arg_t = expr_ty(e->children[0]);
           if (fwd_t && fwd_t->kind == TypeKind::Fn && fwd_t->n_children == 1 &&
               fwd_t->children[0] && arg_t &&
               fwd_t->children[0]->kind != TypeKind::Unknown &&
@@ -6383,8 +6400,7 @@ private:
           bool decl_concrete = decl_rt && !type_has_default(decl_rt);
           // The sema-stored expression type is also concrete only if
           // it isn't a polymorphic-width Bits or a Tuple of Unknowns.
-          const Type *sema_t =
-              e->type ? static_cast<const Type *>(e->type) : nullptr;
+          const Type *sema_t = expr_ty(e);
           bool sema_concrete = sema_t && sema_t->kind != TypeKind::Unknown &&
                                !type_has_default(sema_t);
           if (decl_concrete) {
@@ -6544,7 +6560,7 @@ private:
       if (pat && pat->kind == PatKind::Typed && pat->inner) {
         pat = pat->inner;
       }
-      const Type *pat_ty = pat ? static_cast<const Type *>(pat->type) : nullptr;
+      const Type *pat_ty = pat ? pattern_ty(pat) : nullptr;
       SType annotated_ty =
           (pat_ty && pat_ty->kind != TypeKind::Unknown &&
            pat_ty->kind != TypeKind::Error &&
@@ -7089,8 +7105,7 @@ private:
       // Sema owns struct-literal identity. By the time we lower a
       // StructLit, `e->type` must already be the named struct tuple.
       u32 struct_id = 0;
-      if (e->type) {
-        const Type *eat = static_cast<const Type *>(e->type);
+      if (const Type *eat = expr_ty(e)) {
         if (eat->kind == TypeKind::Tuple && eat->struct_name_id != 0)
           struct_id = eat->struct_name_id;
       }

@@ -45,6 +45,13 @@ struct UnionInfo {
 };
 
 struct ElaboratedProgram {
+  // Sema-owned elaborated types for expressions and patterns. These are
+  // keyed by AST node identity and let downstream passes consume
+  // semantic facts without relying on parse-owned `Expr.type` /
+  // `Pattern.type` fields. During migration, sema still mirrors these
+  // onto the AST nodes for compatibility.
+  std::unordered_map<const Expr *, Type *> expr_types;
+  std::unordered_map<const Pattern *, Type *> pattern_types;
   // function name -> Type* (Fn type)
   std::unordered_map<u32, Type *> globals;
   // function name -> FunDef* (for codegen iteration)
