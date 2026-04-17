@@ -3069,8 +3069,17 @@ private:
       // first alternative's declared return type as the call's type
       // so a clause body that forwards an overloaded call's result
       // (`function read_memref_val(os, m) = read_mem(m)`) narrows
-      // through here instead of bottoming out at Unknown.
-      if (!is_concrete(t) && e->name.valid()) {
+      // through here instead of bottoming out at Unknown. Guarded
+      // with `!globals.contains(name)` to match the same split as
+      // the overload-rewrite at line 2903: operator names (`-`, `+`,
+      // ...) live in both globals (via kOps) and overloads, and their
+      // alternatives disagree on return type (int-sub returns int,
+      // bits-sub returns bits). For those, sir_build's inline
+      // arithmetic fallback picks the right alt by arg type —
+      // adopting a first-alt return here would mistype `level - 1`
+      // as `bits`, flagging valid callers (paging.sail:108, 279).
+      if (!is_concrete(t) && e->name.valid() &&
+          !out_->globals.contains(e->name.id)) {
         auto oit = out_->overloads.find(e->name.id);
         if (oit != out_->overloads.end()) {
           for (u32 alt_id : oit->second) {
@@ -3184,19 +3193,20 @@ private:
         };
         if (std::any_of(std::begin(kArith), std::end(kArith),
                         [&](std::string_view k) { return k == n; })) {
+          // Only use the first operand. For shifts the return type
+          // follows the shifted value (lhs), never the shift count
+          // (rhs): `bits('m) << int('n) -> bits('m)`. Falling back to
+          // the rhs when the lhs isn't concrete would mistype a
+          // `(a @ b) << (cnt % 'eb)` as int, since `a @ b` can land
+          // here as Unknown (the @ narrowing at line 3148 only fires
+          // when both operand widths are concrete). When lhs is
+          // non-concrete, leave `t` alone and let sir_build's walker
+          // fall through to lookup_arith_op at lowering time.
           const Type *ta = e->children[0]
                                ? static_cast<const Type *>(e->children[0]->type)
                                : nullptr;
-          if (ta && is_concrete(ta)) {
+          if (ta && is_concrete(ta))
             t = const_cast<Type *>(ta);
-          } else {
-            const Type *tb = e->children[1]
-                                 ? static_cast<const Type *>(
-                                       e->children[1]->type)
-                                 : nullptr;
-            if (tb && is_concrete(tb))
-              t = const_cast<Type *>(tb);
-          }
         }
       }
       // Unary bit/bool ops that preserve the operand type, and the
