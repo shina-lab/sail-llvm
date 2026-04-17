@@ -126,27 +126,27 @@ public:
         cache_(std::make_unique<SpecializationCache>(prog, interner, out)) {}
 
   void build() {
-    may_throw_funcs_ = prog_.may_throw_funcs;
+    may_throw_funcs_ = prog_.facts.may_throw_funcs;
     cpp_abi_->may_throw_funcs = may_throw_funcs_;
     globals_.clear();
-    for (const auto &[name_id, ty] : prog_.globals)
+    for (const auto &[name_id, ty] : prog_.facts.globals)
       globals_[name_id] = ty;
-    union_variants_ = prog_.union_variant_ref;
-    overload_sets_ = prog_.overloads;
-    user_functions_ = prog_.funcs_by_name;
-    let_const_values_ = prog_.let_const_value;
-    let_const_widths_ = prog_.let_const_width;
-    let_decl_exprs_ = prog_.let_decl_expr;
-    newtype_unions_ = prog_.newtype_unions;
-    overload_has_user_alt_ = prog_.overload_has_user_alt;
-    overload_set_of_alt_ = prog_.overload_set_of_alt;
-    call_typevar_bindings_ = prog_.call_typevar_bindings;
-    for (const auto &[expr, ty] : prog_.expr_types)
+    union_variants_ = prog_.facts.union_variant_ref;
+    overload_sets_ = prog_.facts.overloads;
+    user_functions_ = prog_.facts.funcs_by_name;
+    let_const_values_ = prog_.facts.let_const_value;
+    let_const_widths_ = prog_.facts.let_const_width;
+    let_decl_exprs_ = prog_.facts.let_decl_expr;
+    newtype_unions_ = prog_.facts.newtype_unions;
+    overload_has_user_alt_ = prog_.facts.overload_has_user_alt;
+    overload_set_of_alt_ = prog_.facts.overload_set_of_alt;
+    call_typevar_bindings_ = prog_.facts.call_typevar_bindings;
+    for (const auto &[expr, ty] : prog_.facts.expr_types)
       expr_types_[expr] = ty;
-    for (const auto &[pat, ty] : prog_.pattern_types)
+    for (const auto &[pat, ty] : prog_.facts.pattern_types)
       pattern_types_[pat] = ty;
-    fn_typevar_sets_ = prog_.fn_typevar_sets;
-    bitfield_mk_ = prog_.bitfield_mk;
+    fn_typevar_sets_ = prog_.facts.fn_typevar_sets;
+    bitfield_mk_ = prog_.facts.bitfield_mk;
     // Externs the runtime always provides.
     // Runtime builtins. Every name here goes into fn_table_ via
     // declare_externs, preventing lazy_declare_callee from treating
@@ -319,8 +319,8 @@ public:
     // position). The wrapper-emit pass uses this to declare a
     // matching C++ enum so hand-written code can name variants
     // (`zSome`, `zNone`, ...) instead of literal tag integers.
-    bitfield_fields_ = prog_.bitfield_field;
-    enum_variant_values_ = prog_.enum_variant_value;
+    bitfield_fields_ = prog_.facts.bitfield_field;
+    enum_variant_values_ = prog_.facts.enum_variant_value;
     for (const auto &kv : prog_.enums) {
       enum_ids_.insert(kv.first);
       const EnumInfo &ei = kv.second;
@@ -364,11 +364,11 @@ public:
     }
 
     // Emit a global per register. Sort by name so the ModelState
-    // layout is deterministic across compilations (prog_.registers
+    // layout is deterministic across compilations (prog_.facts.registers
     // is an unordered_map whose iteration order varies).
     {
-      std::vector<std::pair<u32, Type *>> sorted_regs(prog_.registers.begin(),
-                                                      prog_.registers.end());
+      std::vector<std::pair<u32, Type *>> sorted_regs(prog_.facts.registers.begin(),
+                                                      prog_.facts.registers.end());
       std::sort(sorted_regs.begin(), sorted_regs.end(),
                 [&](const auto &a, const auto &b) {
                   return interner_.str(Symbol{a.first}) <
@@ -547,12 +547,12 @@ private:
   SModule *out_;
   CppAbiMetadata *cpp_abi_;
   std::unordered_map<u32, LoweredStructInfo> lowered_structs_;
-  std::unordered_map<u32, ElaboratedProgram::BitfieldFieldRange>
+  std::unordered_map<u32, ElaboratedProgram::SemaFacts::BitfieldFieldRange>
       bitfield_fields_;
   std::unordered_map<u32, i64> enum_variant_values_;
   std::unordered_map<u32, SType> register_tys_;
   std::unordered_map<u32, const Type *> globals_;
-  std::unordered_map<u32, ElaboratedProgram::UnionVariantRef> union_variants_;
+  std::unordered_map<u32, ElaboratedProgram::SemaFacts::UnionVariantRef> union_variants_;
   std::unordered_map<u32, std::vector<u32>> overload_sets_;
   std::unordered_map<u32, FunDef *> user_functions_;
   std::unordered_map<u32, i64> let_const_values_;
@@ -2976,7 +2976,7 @@ private:
 
   // Look up a register's declared type and lower it through the
   // sema-Type → SIR-SType bridge. Returns Unit when the name isn't a
-  // register. Wraps the four sites that did the same prog_.registers
+  // register. Wraps the four sites that did the same prog_.facts.registers
   // lookup + lower_type_into pair inline.
   SType register_ty(u32 reg_id) {
     auto it = register_tys_.find(reg_id);
@@ -2987,7 +2987,7 @@ private:
 
   // Look up a name in the global scope; return its sema Fn type if it
   // is one, otherwise nullptr. Wraps the
-  //   prog_.globals.find(...) ... ->second ... TypeKind::Fn
+  //   prog_.facts.globals.find(...) ... ->second ... TypeKind::Fn
   // chain that several call sites repeat.
   const Type *fn_global(u32 name_id) const {
     auto it = globals_.find(name_id);
@@ -3000,7 +3000,7 @@ private:
   // Look up a name as a union variant constructor. Returns the
   // (union_id, tag, arity) record sema registered for it, or
   // nullptr if the name isn't a union variant.
-  const ElaboratedProgram::UnionVariantRef *
+  const ElaboratedProgram::SemaFacts::UnionVariantRef *
   union_variant_for(u32 name_id) const {
     auto it = union_variants_.find(name_id);
     if (it == union_variants_.end())
@@ -3053,7 +3053,7 @@ private:
 
   // Look up a bitfield field accessor by name; nullptr if the name
   // isn't a bitfield field.
-  const ElaboratedProgram::BitfieldFieldRange *
+  const ElaboratedProgram::SemaFacts::BitfieldFieldRange *
   bitfield_field(u32 name_id) const {
     auto it = bitfield_fields_.find(name_id);
     if (it == bitfield_fields_.end())
@@ -3082,7 +3082,7 @@ private:
   }
 
   // Look up a user-defined function by name id. Returns the FunDef *
-  // or nullptr. Wraps the prog_.funcs_by_name map so call sites
+  // or nullptr. Wraps the prog_.facts.funcs_by_name map so call sites
   // don't have to iterator-juggle.
   FunDef *user_function(u32 name_id) const {
     auto it = user_functions_.find(name_id);
@@ -3960,7 +3960,7 @@ private:
   // underlying storage is a plain integer / pointer slot.
   template <typename Visit>
   void walk_union_payload_fields(Pattern *p,
-                                 const ElaboratedProgram::UnionVariantRef &uvr,
+                                 const ElaboratedProgram::SemaFacts::UnionVariantRef &uvr,
                                  ValueId scrut, Visit visit) {
     const std::vector<SType> *payload =
         union_variant_payload(uvr.union_id, uvr.tag);
@@ -6861,7 +6861,7 @@ private:
       // but the runtime function still returns i128).
       //
       // Pre-existing motivation for this lookup: compiler-builtin
-      // externs like `pow2` aren't in prog_.globals and their call
+      // externs like `pow2` aren't in prog_.facts.globals and their call
       // expressions may have e->type unset — without consulting the
       // extern table the ret_ty would fall through as Unit and
       // value_ty_for() would downstream-coerce the result to zero.

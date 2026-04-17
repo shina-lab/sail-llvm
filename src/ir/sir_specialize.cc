@@ -68,8 +68,8 @@ SpecializationCache::SpecializationCache(const ElaboratedProgram &prog,
                                          Interner &interner,
                                          SModule *out_module)
     : prog_(prog), interner_(interner), out_module_(out_module),
-      may_throw_funcs_(prog.may_throw_funcs) {
-  for (const auto &[name_id, ty] : prog.globals)
+      may_throw_funcs_(prog.facts.may_throw_funcs) {
+  for (const auto &[name_id, ty] : prog.facts.globals)
     globals_[name_id] = ty;
 }
 

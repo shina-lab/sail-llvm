@@ -135,7 +135,7 @@ void dump_typed_section(std::string &out, const char *header, const char *kw,
 std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
   std::string out;
 
-  dump_typed_section(out, "; --- globals ---\n", "", prog.globals, interner);
+  dump_typed_section(out, "; --- globals ---\n", "", prog.facts.globals, interner);
 
   out += "\n; --- structs ---\n";
   for (auto &kv : sorted_view(prog.structs, interner)) {
@@ -191,18 +191,18 @@ std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
     out += " }\n";
   }
 
-  dump_typed_section(out, "\n; --- registers ---\n", "register", prog.registers,
+  dump_typed_section(out, "\n; --- registers ---\n", "register", prog.facts.registers,
                      interner);
 
   out += "\n; --- type aliases ---\n";
-  for (auto &kv : sorted_view(prog.type_aliases, interner)) {
+  for (auto &kv : sorted_view(prog.facts.type_aliases, interner)) {
     out += "type ";
     out += kv.first;
     out += " = (TypeNode)\n";
   }
 
   out += "\n; --- overloads ---\n";
-  for (auto &kv : sorted_view(prog.overloads, interner)) {
+  for (auto &kv : sorted_view(prog.facts.overloads, interner)) {
     out += "overload ";
     out += kv.first;
     out += " { ";
@@ -216,7 +216,7 @@ std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
   }
 
   out += "\n; --- bitfields ---\n";
-  for (auto &kv : sorted_view(prog.bitfields, interner)) {
+  for (auto &kv : sorted_view(prog.facts.bitfields, interner)) {
     const auto &bi = *kv.second;
     out += "bitfield ";
     out += kv.first;
@@ -234,7 +234,7 @@ std::string sema_dump(const ElaboratedProgram &prog, const Interner &interner) {
   }
 
   out += "\n; --- let constants ---\n";
-  for (auto &kv : sorted_view(prog.let_const_value, interner)) {
+  for (auto &kv : sorted_view(prog.facts.let_const_value, interner)) {
     out += "let ";
     out += kv.first;
     out += std::format(" = {}\n", *kv.second);

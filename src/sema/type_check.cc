@@ -115,8 +115,8 @@ bool fold_nexp_via_aliases(const NExp *n, const ElaboratedProgram *prog,
   case NExpKind::App: {
     if (!prog || !n->name.valid())
       return false;
-    if (auto it = prog->let_const_value.find(n->name.id);
-        it != prog->let_const_value.end()) {
+    if (auto it = prog->facts.let_const_value.find(n->name.id);
+        it != prog->facts.let_const_value.end()) {
       *out = it->second;
       return true;
     }
@@ -126,8 +126,8 @@ bool fold_nexp_via_aliases(const NExp *n, const ElaboratedProgram *prog,
     // through it. Guard against cycles with a step cap.
     u32 name_id = n->name.id;
     for (int step = 0; step < 8; step++) {
-      auto ait = prog->type_aliases.find(name_id);
-      if (ait == prog->type_aliases.end() || !ait->second)
+      auto ait = prog->facts.type_aliases.find(name_id);
+      if (ait == prog->facts.type_aliases.end() || !ait->second)
         return false;
       const TypeNode *body = ait->second;
       // Resolve to a literal constant through another nexp.
@@ -138,8 +138,8 @@ bool fold_nexp_via_aliases(const NExp *n, const ElaboratedProgram *prog,
       if ((body->kind == TypeNodeKind::Named ||
            body->kind == TypeNodeKind::App) &&
           body->name.valid()) {
-        if (auto cit = prog->let_const_value.find(body->name.id);
-            cit != prog->let_const_value.end()) {
+        if (auto cit = prog->facts.let_const_value.find(body->name.id);
+            cit != prog->facts.let_const_value.end()) {
           *out = cit->second;
           return true;
         }
@@ -289,8 +289,8 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     // first (so `type qword = bits(64)` expands), then structs/unions/
     // enums. If nothing matches, fall through to Unknown.
     if (prog && tn->name.valid()) {
-      auto ait = prog->type_aliases.find(tn->name.id);
-      if (ait != prog->type_aliases.end()) {
+      auto ait = prog->facts.type_aliases.find(tn->name.id);
+      if (ait != prog->facts.type_aliases.end()) {
         return lower_type_node(ait->second, a, prog);
       }
       if (Type *t = resolve_struct_or_union(tn->name.id, a, prog))
@@ -313,8 +313,8 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     // alias (e.g. `type MemoryOpResult('a) = result('a, ExceptionType)`)
     // and expand it. Then resolve as struct/union.
     if (prog && tn->name.valid()) {
-      auto ait = prog->type_aliases.find(tn->name.id);
-      if (ait != prog->type_aliases.end()) {
+      auto ait = prog->facts.type_aliases.find(tn->name.id);
+      if (ait != prog->facts.type_aliases.end()) {
         // Expand the type alias. The alias body might reference type
         // parameters which we don't substitute, but the base name
         // (e.g. `result`) will resolve correctly.
@@ -439,7 +439,7 @@ public:
 
   // Internal worker: also consults `local`, an inner-scope binding
   // table populated by `match` pattern Vars and Block lets. Avoids
-  // the mutate-out_->let_const_value-and-restore pattern; each
+  // the mutate-out_->facts.let_const_value-and-restore pattern; each
   // inner scope just chains into a temporary local map.
   bool eval_const_expr_in(const Expr *e,
                           const std::unordered_map<u32, i64> &local,
@@ -463,8 +463,8 @@ public:
         *out_val = it->second;
         return true;
       }
-      auto it = out_->let_const_value.find(e->name.id);
-      if (it == out_->let_const_value.end())
+      auto it = out_->facts.let_const_value.find(e->name.id);
+      if (it == out_->facts.let_const_value.end())
         return false;
       *out_val = it->second;
       return true;
@@ -686,7 +686,7 @@ public:
     // FunDef for arity checks. Used to live in pass 4 because the SIR
     // builder was the only consumer; lifting it earlier costs nothing.
     for (FunDef *fd : out_->functions)
-      out_->funcs_by_name[fd->name.id] = fd;
+      out_->facts.funcs_by_name[fd->name.id] = fd;
     // Pass 2: check function bodies (permissively).
     for (const File &f : files) {
       for (u32 i = 0; i < f.n_decls; i++) {
@@ -722,8 +722,8 @@ public:
     for (FunDef *fd : out_->functions) {
       if (!fd || !fd->body)
         continue;
-      auto it = out_->globals.find(fd->name.id);
-      if (it == out_->globals.end() || !it->second ||
+      auto it = out_->facts.globals.find(fd->name.id);
+      if (it == out_->facts.globals.end() || !it->second ||
           it->second->kind != TypeKind::Fn)
         continue;
       const Type *r = it->second->result;
@@ -744,21 +744,21 @@ public:
     synthesize_register_init();
     // Pass 3: effect inference. Decide which functions can let an
     // exception escape upward to their caller, and stash the result
-    // on `out_->may_throw_funcs` for the SIR builder.
+    // on `out_->facts.may_throw_funcs` for the SIR builder.
     compute_may_throw();
     // Pass 4: build the overload-of-alt reverse map. funcs_by_name
     // moved up to pass 1d above.
-    for (const auto &kv : out_->overloads)
+    for (const auto &kv : out_->facts.overloads)
       for (u32 alt : kv.second)
-        out_->overload_set_of_alt[alt] = kv.first;
+        out_->facts.overload_set_of_alt[alt] = kv.first;
     // Pass 4b: flag overload sets that have at least one user-defined
     // alternative. Used by sir_build's operator dispatch to decide
     // whether to route through the overload set or fall through to
     // the built-in operator lowering.
-    for (const auto &kv : out_->overloads) {
+    for (const auto &kv : out_->facts.overloads) {
       for (u32 alt : kv.second) {
-        if (out_->funcs_by_name.contains(alt)) {
-          out_->overload_has_user_alt.insert(kv.first);
+        if (out_->facts.funcs_by_name.contains(alt)) {
+          out_->facts.overload_has_user_alt.insert(kv.first);
           break;
         }
       }
@@ -775,8 +775,8 @@ public:
     // value = init expr — the same shape the parser produces for
     // `R = expr` inside a function body.
     std::vector<Expr *> stmts;
-    stmts.reserve(out_->register_init.size());
-    for (auto &[reg_id, init] : out_->register_init) {
+    stmts.reserve(out_->facts.register_init.size());
+    for (auto &[reg_id, init] : out_->facts.register_init) {
       Expr *lhs = make_expr(ExprKind::Var);
       lhs->name = Symbol{reg_id};
       Expr *a = make_expr(ExprKind::Assign);
@@ -795,9 +795,9 @@ public:
     fd->body = body;
     fd->return_ty = nullptr;
     fd->is_clause = false;
-    out_->globals[init_name.id] = make_fn(arena_, {}, unit_t());
+    out_->facts.globals[init_name.id] = make_fn(arena_, {}, unit_t());
     out_->functions.push_back(fd);
-    out_->funcs_by_name[init_name.id] = fd;
+    out_->facts.funcs_by_name[init_name.id] = fd;
     // Type-check the body so sir_build can read elaborated types.
     check_fundef(fd);
   }
@@ -861,7 +861,7 @@ public:
     };
     std::unordered_map<u32, Info> info;
     info.reserve(out_->functions.size());
-    auto &may_throw = out_->may_throw_funcs;
+    auto &may_throw = out_->facts.may_throw_funcs;
     for (FunDef *fd : out_->functions) {
       Info &i = info[fd->name.id];
       walk_throws_collect(fd->body, i.direct, i.calls);
@@ -876,8 +876,8 @@ public:
     auto callee_may_throw = [&](u32 callee) -> bool {
       if (may_throw.contains(callee))
         return true;
-      auto oit = out_->overloads.find(callee);
-      if (oit != out_->overloads.end()) {
+      auto oit = out_->facts.overloads.find(callee);
+      if (oit != out_->facts.overloads.end()) {
         for (u32 alt : oit->second)
           if (may_throw.contains(alt))
             return true;
@@ -917,8 +917,8 @@ public:
     // the canonicalize pass (those whose name_id isn't already a
     // fully-concrete Fn entry from a val spec). Same rule as before.
     for (FunDef *mf : merged) {
-      auto git = out_->globals.find(mf->name.id);
-      if (git != out_->globals.end() && git->second &&
+      auto git = out_->facts.globals.find(mf->name.id);
+      if (git != out_->facts.globals.end() && git->second &&
           git->second->kind == TypeKind::Fn)
         continue;
       std::vector<Type *> ptypes;
@@ -930,7 +930,7 @@ public:
       Type *rt = mf->return_ty
                      ? lower_type_node(mf->return_ty, arena_, out_)
                      : unknown();
-      out_->globals[mf->name.id] = make_fn(arena_, ptypes, rt);
+      out_->facts.globals[mf->name.id] = make_fn(arena_, ptypes, rt);
     }
     out_->functions = std::move(merged);
   }
@@ -945,8 +945,8 @@ private:
   const Type *expr_ty(const Expr *e) const {
     if (!e)
       return nullptr;
-    auto it = out_->expr_types.find(e);
-    if (it != out_->expr_types.end())
+    auto it = out_->facts.expr_types.find(e);
+    if (it != out_->facts.expr_types.end())
       return it->second;
     return nullptr;
   }
@@ -984,7 +984,7 @@ private:
 
   void declare(const char *name, Type *ty) {
     Symbol s = interner_.intern(name);
-    out_->globals[s.id] = ty;
+    out_->facts.globals[s.id] = ty;
   }
 
   // Check for a duplicate definition in a per-decl-kind location map.
@@ -1411,8 +1411,8 @@ private:
       some_v.payload_types.push_back(make_simple(arena_, TypeKind::Int));
       info.variants.push_back(some_v);
       out_->unions[opt_name.id] = std::move(info);
-      out_->union_variant_ref[none_n.id] = {opt_name.id, 0, 0};
-      out_->union_variant_ref[some_n.id] = {opt_name.id, 1, 1};
+      out_->facts.union_variant_ref[none_n.id] = {opt_name.id, 0, 0};
+      out_->facts.union_variant_ref[some_n.id] = {opt_name.id, 1, 1};
     }
     // Inject the prelude `result` union:
     //   union result ('a, 'b) = { Ok : 'a, Err : 'b }
@@ -1432,8 +1432,8 @@ private:
       err_v.payload_types.push_back(make_simple(arena_, TypeKind::Int));
       info.variants.push_back(err_v);
       out_->unions[res_name.id] = std::move(info);
-      out_->union_variant_ref[ok_n.id] = {res_name.id, 0, 1};
-      out_->union_variant_ref[err_n.id] = {res_name.id, 1, 1};
+      out_->facts.union_variant_ref[ok_n.id] = {res_name.id, 0, 1};
+      out_->facts.union_variant_ref[err_n.id] = {res_name.id, 1, 1};
     }
   }
 
@@ -1441,10 +1441,10 @@ private:
     switch (d->kind) {
     case DeclKind::ValSpec: {
       Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
-      out_->globals[d->name.id] = ty;
+      out_->facts.globals[d->name.id] = ty;
       // Record typevar Set constraints from the forall clause.
       if (d->n_tv_sets > 0) {
-        auto &sets = out_->fn_typevar_sets[d->name.id];
+        auto &sets = out_->facts.fn_typevar_sets[d->name.id];
         for (u32 i = 0; i < d->n_tv_sets; i++) {
           u32 tv_id = d->tv_set_names[i].id;
           u32 off = d->tv_set_offsets[i];
@@ -1480,16 +1480,16 @@ private:
       // registered val spec with a real Fn type wins (it carries
       // explicit param/return annotations the FunDef header typically
       // lacks).
-      auto it = out_->globals.find(fd->name.id);
-      bool have_fn_spec = it != out_->globals.end() && it->second &&
+      auto it = out_->facts.globals.find(fd->name.id);
+      bool have_fn_spec = it != out_->facts.globals.end() && it->second &&
                           it->second->kind == TypeKind::Fn;
       if (!have_fn_spec)
-        out_->globals[fd->name.id] = make_fn(arena_, params, ret);
+        out_->facts.globals[fd->name.id] = make_fn(arena_, params, ret);
       out_->functions.push_back(fd);
       break;
     }
     case DeclKind::Let: {
-      // Top-level lets share out_->globals with functions, registers,
+      // Top-level lets share out_->facts.globals with functions, registers,
       // val specs, and builtins, so we can't use that map alone for
       // dedup. Track let names in their own set instead. A second
       // top-level `let x = ...` would silently overwrite the first
@@ -1501,22 +1501,22 @@ private:
           break;
       }
       Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
-      out_->globals[d->name.id] = ty;
+      out_->facts.globals[d->name.id] = ty;
       // Record the declared bits width if the annotation is bits(N).
       if (ty && ty->kind == TypeKind::Bits && ty->width > 0 && d->name.valid()) {
-        out_->let_const_width[d->name.id] = u32(ty->width);
+        out_->facts.let_const_width[d->name.id] = u32(ty->width);
       }
       // Try to evaluate the initializer as a compile-time integer
       // constant so the SIR builder can inline references.
       if (d->expr && d->name.valid()) {
         i64 v;
         if (eval_const_expr(d->expr, &v)) {
-          out_->let_const_value[d->name.id] = v;
+          out_->facts.let_const_value[d->name.id] = v;
         } else {
           // Non-scalar initializer (tuple, struct, ...): keep the
           // expression so the SIR builder can inline it at use sites
           // that need the real value.
-          out_->let_decl_expr[d->name.id] = d->expr;
+          out_->facts.let_decl_expr[d->name.id] = d->expr;
         }
       }
       break;
@@ -1531,23 +1531,23 @@ private:
           break;
       }
       type_names_.insert(d->name.id);
-      out_->globals[d->name.id] = unknown();
+      out_->facts.globals[d->name.id] = unknown();
       // Register the alias so lower_type_node can expand it.
       if (d->type)
-        out_->type_aliases[d->name.id] = d->type;
+        out_->facts.type_aliases[d->name.id] = d->type;
       // For config-derived type aliases (type X : Int = config ...),
       // evaluate the expression and store as a compile-time constant
       // so sizeof(X) and let X = sizeof(X) resolve correctly.
       if (d->expr && d->name.valid()) {
         i64 v;
         if (eval_const_expr(d->expr, &v)) {
-          out_->let_const_value[d->name.id] = v;
+          out_->facts.let_const_value[d->name.id] = v;
         }
       }
       break;
     case DeclKind::StructDef: {
       type_names_.insert(d->name.id);
-      out_->globals[d->name.id] = unknown();
+      out_->facts.globals[d->name.id] = unknown();
       StructInfo info;
       for (u32 i = 0; i < d->n_fields; i++) {
         const StructField &f = d->fields[i];
@@ -1576,7 +1576,7 @@ private:
       // handles both — it default-constructs the slot if missing.
       UnionInfo &info = out_->unions[d->name.id];
       if (d->is_newtype)
-        out_->newtype_unions.insert(d->name.id);
+        out_->facts.newtype_unions.insert(d->name.id);
       // union registered
       u32 base = u32(info.variants.size());
       // Track variant names introduced by THIS decl. Cross-decl
@@ -1606,8 +1606,8 @@ private:
         }
         u32 tag = base + i;
         info.variants.push_back(vi);
-        out_->globals[vi.name.id] = unknown();
-        out_->union_variant_ref[vi.name.id] = {d->name.id, i64(tag),
+        out_->facts.globals[vi.name.id] = unknown();
+        out_->facts.union_variant_ref[vi.name.id] = {d->name.id, i64(tag),
                                                u32(vi.payload_types.size())};
       }
       break;
@@ -1633,14 +1633,14 @@ private:
         }
         i64 tag = i64(base + i);
         info.variants.push_back(vn);
-        out_->globals[vn.id] = make_simple(arena_, TypeKind::Int);
-        out_->enum_variant_value[vn.id] = tag;
+        out_->facts.globals[vn.id] = make_simple(arena_, TypeKind::Int);
+        out_->facts.enum_variant_value[vn.id] = tag;
       }
       break;
     }
     case DeclKind::RegisterDef: {
       // A second `register r : T` would silently overwrite the first
-      // entry in out_->registers and out_->globals, and append a stale
+      // entry in out_->facts.registers and out_->facts.globals, and append a stale
       // initializer to register_init. Reject the duplicate up front.
       if (d->name.valid()) {
         if (check_redef(register_locs_, d->name.id, d->loc, "register",
@@ -1648,10 +1648,10 @@ private:
           break;
       }
       Type *rt = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
-      out_->globals[d->name.id] = rt;
-      out_->registers[d->name.id] = rt;
+      out_->facts.globals[d->name.id] = rt;
+      out_->facts.registers[d->name.id] = rt;
       if (d->expr)
-        out_->register_init.emplace_back(d->name.id, d->expr);
+        out_->facts.register_init.emplace_back(d->name.id, d->expr);
       break;
     }
     case DeclKind::Overload: {
@@ -1663,7 +1663,7 @@ private:
         // getters/setters); silently overwriting would drop the
         // GPR alternatives and route every B0 dispatch through the
         // memref setter, which has the wrong arg type.
-        auto &alts = out_->overloads[d->name.id];
+        auto &alts = out_->facts.overloads[d->name.id];
         for (u32 i = 0; i < d->bf_n_fields; i++) {
           alts.push_back(d->bf_field_names[i].id);
         }
@@ -1693,7 +1693,7 @@ private:
             bt->width <= 4096)
           bf_width = u32(bt->width);
       }
-      ElaboratedProgram::BitfieldInfo bi;
+      ElaboratedProgram::SemaFacts::BitfieldInfo bi;
       bi.width = bf_width;
       // Validate every field's bit range against the parent width and
       // against the hi >= lo invariant. The parser doesn't catch this
@@ -1709,13 +1709,13 @@ private:
         // If the parser recorded an identifier reference for either
         // endpoint, resolve it now through let_const_value.
         if (d->bf_field_hi_ref && d->bf_field_hi_ref[i].valid()) {
-          auto it = out_->let_const_value.find(d->bf_field_hi_ref[i].id);
-          if (it != out_->let_const_value.end())
+          auto it = out_->facts.let_const_value.find(d->bf_field_hi_ref[i].id);
+          if (it != out_->facts.let_const_value.end())
             hi = i32(it->second);
         }
         if (d->bf_field_lo_ref && d->bf_field_lo_ref[i].valid()) {
-          auto it = out_->let_const_value.find(d->bf_field_lo_ref[i].id);
-          if (it != out_->let_const_value.end())
+          auto it = out_->facts.let_const_value.find(d->bf_field_lo_ref[i].id);
+          if (it != out_->facts.let_const_value.end())
             lo = i32(it->second);
         }
         Symbol fname = d->bf_field_names[i];
@@ -1737,24 +1737,24 @@ private:
           continue;
         }
         bi.field_range[fname.id] = {hi, lo};
-        out_->bitfield_field[fname.id] = {hi, lo, bf_width};
+        out_->facts.bitfield_field[fname.id] = {hi, lo, bf_width};
       }
-      out_->bitfields[d->name.id] = std::move(bi);
+      out_->facts.bitfields[d->name.id] = std::move(bi);
       // Create a TypeNode for bits(width) and register it as the
       // type alias for the bitfield's name.
       TypeNode *tn = arena_.make<TypeNode>();
       tn->kind = TypeNodeKind::Bits;
       tn->bits_width = i64(bf_width);
-      out_->type_aliases[d->name.id] = tn;
+      out_->facts.type_aliases[d->name.id] = tn;
       // Mk_<name>: register the mangled-name id so the SIR builder
       // can identify the constructor at the call site.
       std::string mk = std::string("Mk_") + std::string(interner_.str(d->name));
       Symbol mk_sym = interner_.intern(mk);
-      out_->bitfield_mk[mk_sym.id] = d->name.id;
+      out_->facts.bitfield_mk[mk_sym.id] = d->name.id;
       // Also expose Mk_<name> as a global "function" so name lookups
       // resolve. The type is bits(N) -> bits(N).
       Type *bt = bits_t(i64(bf_width));
-      out_->globals[mk_sym.id] = make_fn(arena_, {bt}, bt);
+      out_->facts.globals[mk_sym.id] = make_fn(arena_, {bt}, bt);
       break;
     }
     default:
@@ -1767,8 +1767,8 @@ private:
     current_fn_name_ = fd->name;
     current_fn_loc_ = fd->body ? fd->body->range.begin : SourceLoc{};
     Type *fn = nullptr;
-    auto it = out_->globals.find(fd->name.id);
-    if (it != out_->globals.end())
+    auto it = out_->facts.globals.find(fd->name.id);
+    if (it != out_->facts.globals.end())
       fn = it->second;
     // Sail represents `(A, B) -> C` as `Fn{Tuple{A,B}}` — i.e. one
     // tuple child — but the source FunDef has two separate params.
@@ -1886,7 +1886,7 @@ private:
     // Unknown here is a deliberate non-answer; downstream passes read
     // the authoritative annotation from ElaboratedProgram.
     Type *annot = t ? t : unknown();
-    out_->pattern_types[p] = annot;
+    out_->facts.pattern_types[p] = annot;
     switch (p->kind) {
     case PatKind::Var:
     case PatKind::As:
@@ -1949,11 +1949,11 @@ private:
         // (shouldn't happen, but defensively) doesn't bypass the
         // simpler enum check.
         if (p->n_children > 0 &&
-            out_->enum_variant_value.contains(p->name.id)) {
+            out_->facts.enum_variant_value.contains(p->name.id)) {
           diag_.error(p->range.begin, "enum variant '{}' takes no arguments",
                       interner_.str(p->name));
         }
-        auto it = out_->union_variant_ref.find(p->name.id);
+        auto it = out_->facts.union_variant_ref.find(p->name.id);
         // Unknown constructor: name doesn't resolve to anything at
         // all in the global scope (not a union variant, not an enum
         // variant, not a builtin like Some/None/Cons/Nil, not a
@@ -1963,13 +1963,13 @@ private:
         // and mappings stay permissive — only completely unknown
         // names are flagged. Look for a near-miss in the union
         // variant table to suggest the intended name.
-        if (it == out_->union_variant_ref.end() &&
-            !out_->enum_variant_value.contains(p->name.id) &&
-            !out_->globals.contains(p->name.id)) {
+        if (it == out_->facts.union_variant_ref.end() &&
+            !out_->facts.enum_variant_value.contains(p->name.id) &&
+            !out_->facts.globals.contains(p->name.id)) {
           // Tolerate unknown constructors — may be mapping names or
           // auto-generated accessors in large models.
         }
-        if (it != out_->union_variant_ref.end()) {
+        if (it != out_->facts.union_variant_ref.end()) {
           // Cross-union check: when the scrutinee's type is a known
           // union, the pattern's constructor must belong to that
           // union. Catches `match (x : Maybe) { Color => ... }` and
@@ -2015,10 +2015,10 @@ private:
       // doesn't resolve to a known union variant.
       {
         const std::vector<Type *> *payload = nullptr;
-        const ElaboratedProgram::UnionVariantRef *variant_ref = nullptr;
+        const ElaboratedProgram::SemaFacts::UnionVariantRef *variant_ref = nullptr;
         if (p->name.valid()) {
-          auto rit = out_->union_variant_ref.find(p->name.id);
-          if (rit != out_->union_variant_ref.end()) {
+          auto rit = out_->facts.union_variant_ref.find(p->name.id);
+          if (rit != out_->facts.union_variant_ref.end()) {
             variant_ref = &rit->second;
             auto uit = out_->unions.find(rit->second.union_id);
             if (uit != out_->unions.end() &&
@@ -2300,9 +2300,9 @@ private:
       // If the Var name matches an enum variant or union constructor
       // it's a constructor pattern, not a variable binding.
       if (p->name.valid()) {
-        if (out_->enum_variant_value.contains(p->name.id))
+        if (out_->facts.enum_variant_value.contains(p->name.id))
           return false;
-        if (out_->union_variant_ref.contains(p->name.id))
+        if (out_->facts.union_variant_ref.contains(p->name.id))
           return false;
       }
       return true;
@@ -2582,8 +2582,8 @@ private:
   // The arity check only fires when the call's arg count falls
   // outside [N, N+K] (after wrapping-tuple tolerance).
   std::pair<u32, u32> source_level_arity(const FunDef *fd, u32 name_id) {
-    auto git = out_->globals.find(name_id);
-    if (git == out_->globals.end() || !git->second ||
+    auto git = out_->facts.globals.find(name_id);
+    if (git == out_->facts.globals.end() || !git->second ||
         git->second->kind != TypeKind::Fn)
       return {fd->n_params, fd->n_params};
     const Type *fn = git->second;
@@ -2664,13 +2664,13 @@ private:
   // variants (those stay in sir_build's Assign lowering).
   u32 resolve_overload_call(u32 set_id,
                             const std::vector<const Type *> &arg_types) {
-    auto oit = out_->overloads.find(set_id);
-    if (oit == out_->overloads.end() || oit->second.empty())
+    auto oit = out_->facts.overloads.find(set_id);
+    if (oit == out_->facts.overloads.end() || oit->second.empty())
       return 0;
     const u32 want_arity = u32(arg_types.size());
     for (u32 alt_id : oit->second) {
-      auto ait = out_->globals.find(alt_id);
-      if (ait == out_->globals.end() || !ait->second ||
+      auto ait = out_->facts.globals.find(alt_id);
+      if (ait == out_->facts.globals.end() || !ait->second ||
           ait->second->kind != TypeKind::Fn)
         continue;
       const Type *fn = ait->second;
@@ -2785,8 +2785,8 @@ private:
       return true;
     }
     if (arg->kind == ExprKind::Var && arg->name.valid()) {
-      auto it = out_->let_const_value.find(arg->name.id);
-      if (it != out_->let_const_value.end()) {
+      auto it = out_->facts.let_const_value.find(arg->name.id);
+      if (it != out_->facts.let_const_value.end()) {
         *out = it->second;
         return true;
       }
@@ -2844,7 +2844,7 @@ private:
       return;
     std::vector<std::pair<u32, i64>> sorted(bindings.begin(), bindings.end());
     std::sort(sorted.begin(), sorted.end());
-    out_->call_typevar_bindings[e] = std::move(sorted);
+    out_->facts.call_typevar_bindings[e] = std::move(sorted);
   }
 
   Type *check_expr(Expr *e) {
@@ -2882,15 +2882,15 @@ private:
       if (auto it = locals_.find(e->name.id); it != locals_.end()) {
         t = it->second;
         resolved = true;
-      } else if (auto git = out_->globals.find(e->name.id);
-                 git != out_->globals.end()) {
+      } else if (auto git = out_->facts.globals.find(e->name.id);
+                 git != out_->facts.globals.end()) {
         t = git->second;
         resolved = true;
-      } else if (out_->overloads.contains(e->name.id)) {
+      } else if (out_->facts.overloads.contains(e->name.id)) {
         // Overload set referenced as a value — used by sail-x86's
         // dispatch tables. Treat as resolved-but-typeless.
         resolved = true;
-      } else if (out_->bitfield_field.contains(e->name.id)) {
+      } else if (out_->facts.bitfield_field.contains(e->name.id)) {
         // Bitfield field name used as a Var, which happens inside
         // the `c[mode]` index syntax: the parser produces an Index
         // expression whose idx_lo is a Var(`mode`). Treat the
@@ -2916,8 +2916,8 @@ private:
       if (!resolved && e->name.valid()) {
         // Tolerate unknown names: auto-declare with Unknown type.
         // Only if not already declared (don't clobber val specs).
-        if (!out_->globals.contains(e->name.id))
-          out_->globals[e->name.id] = unknown();
+        if (!out_->facts.globals.contains(e->name.id))
+          out_->facts.globals[e->name.id] = unknown();
         t = unknown();
       }
       break;
@@ -2931,8 +2931,8 @@ private:
     }
     case ExprKind::Call: {
       Type *fnt = nullptr;
-      auto git = out_->globals.find(e->name.id);
-      if (git != out_->globals.end())
+      auto git = out_->facts.globals.find(e->name.id);
+      if (git != out_->facts.globals.end())
         fnt = git->second;
       // Unknown callee: name doesn't resolve to anything sema knows
       // about. By pass 2 every declared function, val spec, builtin,
@@ -2943,12 +2943,12 @@ private:
       // to a single name) — we already track in_assign_lhs_ for the
       // arity check, reuse it.
       if (e->name.valid() && in_assign_lhs_ == 0 &&
-          git == out_->globals.end() && !out_->overloads.contains(e->name.id)) {
+          git == out_->facts.globals.end() && !out_->facts.overloads.contains(e->name.id)) {
         // Tolerate unknown functions: declare them on the fly with
         // Unknown type. This allows large models (sail-riscv) to
         // pass sema even when not all prelude/generated functions
         // are pre-registered.
-        out_->globals[e->name.id] = unknown();
+        out_->facts.globals[e->name.id] = unknown();
         t = unknown();
       }
       // Re-check args under their declared parameter types so struct
@@ -2960,8 +2960,8 @@ private:
           const Type *const *ptypes = fnt->children;
           u32 n_ptypes = fnt->n_children;
           if (e->name.valid()) {
-            auto fit = out_->funcs_by_name.find(e->name.id);
-            if (fit != out_->funcs_by_name.end()) {
+            auto fit = out_->facts.funcs_by_name.find(e->name.id);
+            if (fit != out_->facts.funcs_by_name.end()) {
               const FunDef *fd = fit->second;
               if (n_ptypes == 1 && fnt->children[0] &&
                   fnt->children[0]->kind == TypeKind::Tuple &&
@@ -2993,8 +2993,8 @@ private:
       // them (its inline arithmetic fallback handles the cases where
       // resolution picks a non-function name).
       if (e->name.valid() && in_assign_lhs_ == 0 &&
-          !out_->globals.contains(e->name.id) &&
-          out_->overloads.contains(e->name.id)) {
+          !out_->facts.globals.contains(e->name.id) &&
+          out_->facts.overloads.contains(e->name.id)) {
         std::vector<const Type *> arg_types;
         arg_types.reserve(e->n_children);
         for (u32 i = 0; i < e->n_children; i++) {
@@ -3006,8 +3006,8 @@ private:
           e->name = Symbol{resolved};
           // Re-fetch the resolved callee's Fn type for the type
           // decisions below.
-          auto it2 = out_->globals.find(e->name.id);
-          if (it2 != out_->globals.end())
+          auto it2 = out_->facts.globals.find(e->name.id);
+          if (it2 != out_->facts.globals.end())
             fnt = it2->second;
         }
       }
@@ -3027,8 +3027,8 @@ private:
       // resolve only to a builtin / val spec / overload set — those
       // need a different path.
       if (e->name.valid() && in_assign_lhs_ == 0) {
-        auto fit = out_->funcs_by_name.find(e->name.id);
-        if (fit != out_->funcs_by_name.end()) {
+        auto fit = out_->facts.funcs_by_name.find(e->name.id);
+        if (fit != out_->facts.funcs_by_name.end()) {
           const FunDef *fd = fit->second;
           auto [arity_min, arity_max] = source_level_arity(fd, e->name.id);
           u32 got = e->n_children;
@@ -3092,8 +3092,8 @@ private:
         // (the Fn type wraps multi-param in a Tuple, which is
         // ambiguous with a single Tuple parameter).
         if (e->name.valid()) {
-          auto fit = out_->funcs_by_name.find(e->name.id);
-          if (fit != out_->funcs_by_name.end()) {
+          auto fit = out_->facts.funcs_by_name.find(e->name.id);
+          if (fit != out_->facts.funcs_by_name.end()) {
             const FunDef *fd = fit->second;
             // Extract the parameter type array from the Fn type.
             const Type *const *ptypes = fnt->children;
@@ -3141,8 +3141,8 @@ private:
       // Unknown and the match itself fall through to Unknown,
       // forcing sir_build to walk the body again.
       if (!is_concrete(t) && e->name.valid()) {
-        auto vit = out_->union_variant_ref.find(e->name.id);
-        if (vit != out_->union_variant_ref.end()) {
+        auto vit = out_->facts.union_variant_ref.find(e->name.id);
+        if (vit != out_->facts.union_variant_ref.end()) {
           Type *ut = make_simple(arena_, TypeKind::Union);
           ut->struct_name_id = vit->second.union_id;
           t = ut;
@@ -3150,7 +3150,7 @@ private:
       }
       // Overload set call (`read_mem(...)` → resolve_mem_data / ref /
       // etc.) — `fnt` came back null because the overload-set name
-      // lives in `out_->overloads`, not `out_->globals`. Adopt the
+      // lives in `out_->facts.overloads`, not `out_->facts.globals`. Adopt the
       // first alternative's declared return type as the call's type
       // so a clause body that forwards an overloaded call's result
       // (`function read_memref_val(os, m) = read_mem(m)`) narrows
@@ -3164,12 +3164,12 @@ private:
       // adopting a first-alt return here would mistype `level - 1`
       // as `bits`, flagging valid callers (paging.sail:108, 279).
       if (!is_concrete(t) && e->name.valid() &&
-          !out_->globals.contains(e->name.id)) {
-        auto oit = out_->overloads.find(e->name.id);
-        if (oit != out_->overloads.end()) {
+          !out_->facts.globals.contains(e->name.id)) {
+        auto oit = out_->facts.overloads.find(e->name.id);
+        if (oit != out_->facts.overloads.end()) {
           for (u32 alt_id : oit->second) {
-            auto ait = out_->globals.find(alt_id);
-            if (ait != out_->globals.end() && ait->second &&
+            auto ait = out_->facts.globals.find(alt_id);
+            if (ait != out_->facts.globals.end() && ait->second &&
                 ait->second->kind == TypeKind::Fn && ait->second->result &&
                 is_concrete(ait->second->result)) {
               t = ait->second->result;
@@ -3627,8 +3627,8 @@ private:
         // global bitfield_field map is keyed by field name id alone
         // (good enough because field names are typically unique
         // across bitfields in real Sail).
-        auto bf = out_->bitfield_field.find(e->name.id);
-        if (bf != out_->bitfield_field.end())
+        auto bf = out_->facts.bitfield_field.find(e->name.id);
+        if (bf != out_->facts.bitfield_field.end())
           ft = bits_t(bf->second.hi - bf->second.lo + 1);
       }
       // Receiver was definitively a known struct, the name didn't match
@@ -3769,7 +3769,7 @@ private:
       break;
     }
     }
-    out_->expr_types[e] = t;
+    out_->facts.expr_types[e] = t;
     return t;
   }
 };
