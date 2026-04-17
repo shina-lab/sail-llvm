@@ -244,6 +244,15 @@ __int128 pow2(__int128 n) {
   if (n < 0 || n >= 127) return 0;
   return (__int128)1 << (int)n;
 }
+/* Sail `add_int` / `sub_int` / `mult_int` / `neg_int`: the bare-named
+ * arithmetic builtins from `arith.sail`. `+`, `-`, `*`, and unary `-`
+ * all lower to these via the prelude's overload set; in sailc we
+ * fold the operator form intrinsically but still need the named
+ * symbols for direct calls. */
+__int128 add_int(__int128 a, __int128 b) { return a + b; }
+__int128 sub_int(__int128 a, __int128 b) { return a - b; }
+__int128 mult_int(__int128 a, __int128 b) { return a * b; }
+__int128 neg_int(__int128 a) { return -a; }
 /* Sail `shl_int` / `shr_int`: arithmetic left and right shifts on
  * the `int` type. The shift amount is also an `int` (i128); we
  * clamp negative amounts to zero because C `<<` / `>>` with a
