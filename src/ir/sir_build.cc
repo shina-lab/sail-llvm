@@ -5608,6 +5608,31 @@ private:
         }
         return v;
       }
+      // truncate_lsb(v, w): keep the top `w` bits of v, dropping the
+      // low `width(v) - w` bits. `truncate` keeps the low bits; this
+      // one is the high-bit counterpart. Implement as a logical shift
+      // right by the drop count, then a plain truncate to the target
+      // width.
+      if ((name == "truncate_lsb" || name == "sail_truncate_lsb") &&
+          e->n_children >= 1) {
+        ValueId v = lower_expr(e->children[0]);
+        SType vt = value_ty_for(v);
+        u32 src_w = vt.k == SKind::FBits ? vt.width : 64;
+        u32 target_w = 0;
+        if (e->n_children >= 2) {
+          i64 cv = 0;
+          if (eval_const_int_expr(e->children[1], &cv) && cv > 0)
+            target_w = u32(cv);
+        }
+        if (target_w == 0 || target_w > src_w) return v;
+        u32 drop = src_w - target_w;
+        if (drop == 0) return v;
+        ValueId shamt = emit_const_int(i64(drop), src_w);
+        ValueId shifted = emit_op(IKind::LShr, st(SKind::FBits, src_w),
+                                  {v, shamt});
+        return emit_op(IKind::Trunc, st(SKind::FBits, target_w),
+                       {shifted});
+      }
       // Union variant constructor: emit a UnionMake whose args carry
       // the variant's payload field values in declaration order. The
       // codegen layer is responsible for sizing the union storage and
