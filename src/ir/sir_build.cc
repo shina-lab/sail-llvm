@@ -2468,12 +2468,10 @@ private:
       }
     }
     if (e->kind == ExprKind::Call) {
-      if (e->n_children == 2) {
-        if (auto arith_k = lookup_arith_op(interner_.str(e->name)); arith_k) {
-          FiniteWidthInfo lhs = expr_finite_bits_width(e->children[0]);
-          if (has_finite_width_info(lhs))
-            return lhs;
-        }
+      if (e->n_children == 2 && interner_.str(e->name) == "+") {
+        FiniteWidthInfo lhs = expr_finite_bits_width(e->children[0]);
+        if (has_finite_width_info(lhs))
+          return lhs;
       }
       u32 resolved_id = e->name.id;
       const Type *fn = fn_global(resolved_id);
@@ -7069,30 +7067,44 @@ private:
         }
         FiniteWidthInfo rhs_width = expr_finite_bits_width(e->value);
         if (has_finite_width_info(rhs_width)) {
-          std::vector<SType> setter_arg_tys;
-          setter_arg_tys.reserve(lhs_arg_tys.size() + 1);
-          setter_arg_tys.push_back(st(SKind::FInt, kSailIntWidth));
-          setter_arg_tys.insert(setter_arg_tys.end(), lhs_arg_tys.begin(),
-                                lhs_arg_tys.end());
-          Symbol callee_name{resolve_overload(setter_root_id, setter_arg_tys,
+          // The case-split path synthesizes an explicit width literal as the
+          // first source argument, but that width still corresponds to the
+          // callee's leading implicit parameter. Don't count it twice during
+          // overload selection or setters like write_rm_val will miss and fall
+          // back to the overload root, which later re-resolves to a getter.
+          Symbol callee_name{resolve_overload(setter_root_id, lhs_arg_tys,
                                               /*extra_arity=*/1,
                                               /*require_unit_return=*/true)};
           CaseSplitResult split = lower_finite_int_case_split(
               rhs_width, [&](i64 lit) -> ValueId {
                 u32 old_n = lhs->n_children;
-                Expr **new_args = new Expr *[old_n + 2];
+                const Type *callee_fn = fn_global(callee_name.id);
+                u32 materialized_arity =
+                    callee_fn ? sema_param_count(callee_fn) : (old_n + 2);
+                u32 new_n = materialized_arity;
+                Expr **new_args = new Expr *[new_n];
                 Expr *width_lit = new Expr();
                 width_lit->kind = ExprKind::IntLit;
                 width_lit->int_val = lit;
                 width_lit->range = e->range;
-                new_args[0] = width_lit;
-                for (u32 i = 0; i < old_n; i++)
-                  new_args[i + 1] = lhs->children[i];
-                new_args[old_n + 1] = e->value;
+                if (materialized_arity == old_n + 1) {
+                  // Getter-shaped setter syntax like `v(os, rm) = rhs` already
+                  // carries the width witness in lhs->children[0]; specialize it
+                  // in place instead of prepending a second width argument.
+                  new_args[0] = width_lit;
+                  for (u32 i = 1; i < old_n; i++)
+                    new_args[i] = lhs->children[i];
+                  new_args[new_n - 1] = e->value;
+                } else {
+                  new_args[0] = width_lit;
+                  for (u32 i = 0; i < old_n; i++)
+                    new_args[i + 1] = lhs->children[i];
+                  new_args[new_n - 1] = e->value;
+                }
                 Expr *call = new Expr();
                 call->kind = ExprKind::Call;
                 call->name = callee_name;
-                call->n_children = old_n + 2;
+                call->n_children = new_n;
                 call->children = new_args;
                 call->range = e->range;
                 return lower_expr(call);
@@ -7776,32 +7788,6 @@ private:
           return emit_op(IKind::Trunc, st(SKind::FBits, 1), {masked});
         }
         return masked;
-      }
-      if (vt.k == SKind::FInt && e->idx_lo) {
-        i64 hi_v = 0;
-        if (eval_const_int_expr(e->idx_lo, &hi_v)) {
-          i64 lo_v = hi_v;
-          if (e->idx_hi && !eval_const_int_expr(e->idx_hi, &lo_v))
-            return v;
-          if (lo_v >= 0 && hi_v >= lo_v && hi_v < i64(vt.width)) {
-            ValueId shamt = emit_const_int(lo_v, vt.width);
-            ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});
-            return emit_op(IKind::Trunc,
-                           st(SKind::FBits, u32(hi_v - lo_v + 1)),
-                           {shifted});
-          }
-        }
-        if (e->idx_hi) {
-          i64 width_minus_1 = 0;
-          if (eval_const_diff(e->idx_lo, e->idx_hi, &width_minus_1) &&
-              width_minus_1 >= 0 && width_minus_1 < i64(vt.width)) {
-            u32 w = u32(width_minus_1) + 1;
-            ValueId off = lower_expr(e->idx_hi);
-            ValueId shamt = coerce(off, vt);
-            ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});
-            return emit_op(IKind::Trunc, st(SKind::FBits, w), {shifted});
-          }
-        }
       }
       // Fold a slice index expression at compile time. See
       // eval_const_int_expr below for the supported shapes.
