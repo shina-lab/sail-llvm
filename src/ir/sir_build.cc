@@ -2468,13 +2468,38 @@ private:
       }
     }
     if (e->kind == ExprKind::Call) {
-      const Type *fn = fn_global(e->name.id);
+      if (e->n_children == 2) {
+        if (auto arith_k = lookup_arith_op(interner_.str(e->name)); arith_k) {
+          FiniteWidthInfo lhs = expr_finite_bits_width(e->children[0]);
+          if (has_finite_width_info(lhs))
+            return lhs;
+        }
+      }
+      u32 resolved_id = e->name.id;
+      const Type *fn = fn_global(resolved_id);
+      if ((!fn || fn->kind != TypeKind::Fn) &&
+          overload_set(e->name.id) && !overload_set(e->name.id)->empty()) {
+        std::vector<SType> arg_tys;
+        arg_tys.reserve(e->n_children);
+        for (u32 i = 0; i < e->n_children; i++)
+          arg_tys.push_back(sema_ty(e->children[i]));
+        resolved_id = resolve_overload(e->name.id, arg_tys,
+                                       /*extra_arity=*/0,
+                                       /*require_unit_return=*/false);
+        fn = fn_global(resolved_id);
+      }
       const Type *rt = (fn && fn->kind == TypeKind::Fn) ? fn->result : nullptr;
       if (!(rt && rt->kind == TypeKind::Bits && rt->nexp))
         return {};
+      u32 implicit_off = 0;
+      if (fn) {
+        u32 source_n = sema_param_count(fn);
+        if (e->n_children < source_n)
+          implicit_off = leading_implicit_count(resolved_id);
+      }
       std::unordered_map<u32, FiniteWidthInfo> bindings;
       for (u32 i = 0; i < e->n_children; i++) {
-        const Type *pt = sema_param_at(fn, i);
+        const Type *pt = sema_param_at(fn, i + implicit_off);
         Expr *arg = e->children[i];
         if (!pt || !arg)
           continue;
@@ -7751,6 +7776,32 @@ private:
           return emit_op(IKind::Trunc, st(SKind::FBits, 1), {masked});
         }
         return masked;
+      }
+      if (vt.k == SKind::FInt && e->idx_lo) {
+        i64 hi_v = 0;
+        if (eval_const_int_expr(e->idx_lo, &hi_v)) {
+          i64 lo_v = hi_v;
+          if (e->idx_hi && !eval_const_int_expr(e->idx_hi, &lo_v))
+            return v;
+          if (lo_v >= 0 && hi_v >= lo_v && hi_v < i64(vt.width)) {
+            ValueId shamt = emit_const_int(lo_v, vt.width);
+            ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});
+            return emit_op(IKind::Trunc,
+                           st(SKind::FBits, u32(hi_v - lo_v + 1)),
+                           {shifted});
+          }
+        }
+        if (e->idx_hi) {
+          i64 width_minus_1 = 0;
+          if (eval_const_diff(e->idx_lo, e->idx_hi, &width_minus_1) &&
+              width_minus_1 >= 0 && width_minus_1 < i64(vt.width)) {
+            u32 w = u32(width_minus_1) + 1;
+            ValueId off = lower_expr(e->idx_hi);
+            ValueId shamt = coerce(off, vt);
+            ValueId shifted = emit_op(IKind::LShr, vt, {v, shamt});
+            return emit_op(IKind::Trunc, st(SKind::FBits, w), {shifted});
+          }
+        }
       }
       // Fold a slice index expression at compile time. See
       // eval_const_int_expr below for the supported shapes.
