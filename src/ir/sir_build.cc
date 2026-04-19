@@ -7970,6 +7970,17 @@ private:
           }
         }
       }
+      const Type *recv_sema_ty = expr_ty(e->value);
+      if (ok && vt.k == SKind::FInt && recv_sema_ty &&
+          recv_sema_ty->kind == TypeKind::Int) {
+        u32 w = u32(hi - lo + 1);
+        ValueId width_v = emit_const_int(i64(w));
+        ValueId lo_v = emit_const_int(lo);
+        ValueId sliced = emit_call("get_slice_int",
+                                   st(SKind::FInt, kSailIntWidth),
+                                   {width_v, v, lo_v});
+        return coerce(sliced, st(SKind::FBits, w));
+      }
       if (!ok || vt.k != SKind::FBits) {
         // Bits slice whose width didn't reduce to a compile-time
         // constant via eval_const_diff. Sail's type system would
