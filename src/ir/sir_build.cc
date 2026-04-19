@@ -610,6 +610,12 @@ private:
   // each concrete width and produce monomorphic specializations.
   std::unordered_map<u32, std::vector<i64>> int_var_set_;
 
+  // Recursive width queries can revisit the same expression through a
+  // self-shadowed let, e.g. `let sp = sp - zero_extend(...)`. In that
+  // case the logical width is still the sema-known bits width of the
+  // expression, but blindly chasing the shadowed rhs loops forever.
+  std::unordered_set<Expr *> finite_bits_width_visiting_;
+
   // Source location of the Sail expression currently being lowered.
   // Stamped into every emitted SInstr by `emit()` / `emit_void()` so
   // codegen can attach DWARF !dbg metadata. Updated by LocGuard at the
@@ -2520,6 +2526,25 @@ private:
       return {};
     if (e->kind == ExprKind::Cast && e->value)
       return expr_finite_bits_width(e->value);
+    if (!finite_bits_width_visiting_.insert(e).second) {
+      SType ety = sema_ty(e);
+      if (ety.k == SKind::FBits && ety.width > 0) {
+        FiniteWidthInfo info;
+        info.witness_e = e;
+        info.vals = {i64(ety.width)};
+        normalize_finite_width_info(&info);
+        return info;
+      }
+      return {};
+    }
+    struct VisitGuard {
+      std::unordered_set<Expr *> *set = nullptr;
+      Expr *expr = nullptr;
+      ~VisitGuard() {
+        if (set && expr)
+          set->erase(expr);
+      }
+    } visit_guard{&finite_bits_width_visiting_, e};
     if (e->kind == ExprKind::Var) {
       auto lit = locals_.find(e->name.id);
       if (lit != locals_.end()) {
