@@ -2556,7 +2556,7 @@ private:
       }
     }
     if (e->kind == ExprKind::Call) {
-      if (e->n_children == 2 && interner_.str(e->name) == "+") {
+      if (e->n_children == 2 && lookup_arith_op(interner_.str(e->name))) {
         FiniteWidthInfo lhs = expr_finite_bits_width(e->children[0]);
         if (has_finite_width_info(lhs))
           return lhs;
@@ -2590,16 +2590,28 @@ private:
         if (!pt || !arg)
           continue;
         const NExp *param_nexp =
-            (pt->kind == TypeKind::Int || pt->kind == TypeKind::Implicit)
+            (pt->kind == TypeKind::Int || pt->kind == TypeKind::Implicit ||
+             pt->kind == TypeKind::Bits)
                 ? pt->nexp
                 : nullptr;
         if (!(param_nexp && param_nexp->kind == NExpKind::Var &&
               param_nexp->name.valid()))
           continue;
         FiniteWidthInfo arg_info;
-        arg_info.witness_e = chase_local_let_rhs(arg);
-        if (!expr_finite_int_values(arg, &arg_info.vals))
-          continue;
+        if (pt->kind == TypeKind::Bits) {
+          arg_info = expr_finite_bits_width(arg);
+          if (!has_finite_width_info(arg_info)) {
+            SType aty = sema_ty(arg);
+            if (aty.k == SKind::FBits && aty.width > 0) {
+              arg_info.witness_e = chase_local_let_rhs(arg);
+              arg_info.vals = {i64(aty.width)};
+            }
+          }
+        } else {
+          arg_info.witness_e = chase_local_let_rhs(arg);
+          if (!expr_finite_int_values(arg, &arg_info.vals))
+            continue;
+        }
         normalize_finite_width_info(&arg_info);
         if (has_finite_width_info(arg_info))
           bindings[param_nexp->name.id] = std::move(arg_info);
@@ -6453,11 +6465,18 @@ private:
             call_fn ? sema_param_count(call_fn) : callee_fd->n_params;
         u32 call_leading_implicit_n =
             leading_implicit_count(callee_fd->name.id);
+        u32 call_explicit_prefix_n =
+            e->n_children > call_source_n ? (e->n_children - call_source_n) : 0;
         u32 call_implicit_off =
             e->n_children < call_source_n ? call_leading_implicit_n : 0;
         const Type *call_result_ty =
             (call_fn && call_fn->kind == TypeKind::Fn) ? call_fn->result
                                                        : nullptr;
+        auto call_arg_sig_pi = [&](u32 arg_i) -> const Type * {
+          if (arg_i < call_explicit_prefix_n)
+            return nullptr;
+          return call_sig_pi(arg_i - call_explicit_prefix_n + call_implicit_off);
+        };
         // Case-split-on-bounded-set rewrite. The Sail type checker
         // refines `let os = opsize(pfx)` to `{16, 32, 64}` and uses
         // it as a width parameter at call sites like
@@ -6527,7 +6546,7 @@ private:
                   continue;
               }
             }
-            const Type *pt = call_sig_pi(i + call_implicit_off);
+            const Type *pt = call_arg_sig_pi(i);
             if (!pt || pt->kind != TypeKind::Bits || pt->width != 0)
               continue;
             FiniteWidthInfo split_info = expr_finite_bits_width(arg);
@@ -6600,6 +6619,7 @@ private:
         // sail-x86's `push(16, v(reg))` lowers `v(reg)` with no
         // expected width and reads bits(64), so push gets routed to
         // the wide spec and the stack ends up holding the full GPR.
+        std::unordered_map<u32, i64> call_int_typevar_bindings;
         if (call_source_n > 0) {
           // Count source params and figure out the implicit-elide
           // offset (mirrors the enqueue/Source 1 logic).
@@ -6610,26 +6630,38 @@ private:
           // single-value int_var_set_).
           std::unordered_map<u32, i64> tv;
           for (u32 i = 0; i < e->n_children; i++) {
-            const Type *pt = call_sig_pi(i + call_implicit_off);
             Expr *arg_e = e->children[i];
-            if (!pt || !arg_e)
+            if (!arg_e)
               continue;
             i64 arg_val;
             if (!eval_const_int_expr(arg_e, &arg_val))
               continue;
-            // Int/Implicit params carry their typevar nexp on Type.
-            // sema lowers IntLit/Atom/Range/int('n) all to TypeKind::Int
-            // with `nexp` set, and Implicit to TypeKind::Implicit with
-            // `nexp` set.
-            const NExp *param_nexp =
-                (pt->kind == TypeKind::Int || pt->kind == TypeKind::Implicit)
-                    ? pt->nexp
-                    : nullptr;
+            const NExp *param_nexp = nullptr;
+            if (i < call_explicit_prefix_n && i < callee_fd->n_params) {
+              TypeNode *raw_ty = callee_fd->params[i]->ty;
+              if (raw_ty &&
+                  (raw_ty->kind == TypeNodeKind::Implicit ||
+                   raw_ty->kind == TypeNodeKind::IntLit ||
+                   raw_ty->kind == TypeNodeKind::Atom ||
+                   raw_ty->kind == TypeNodeKind::Range)) {
+                param_nexp = raw_ty->width_nexp;
+              }
+            } else if (const Type *pt = call_arg_sig_pi(i)) {
+              // Int/Implicit params carry their typevar nexp on Type.
+              // sema lowers IntLit/Atom/Range/int('n) all to TypeKind::Int
+              // with `nexp` set, and Implicit to TypeKind::Implicit with
+              // `nexp` set.
+              param_nexp =
+                  (pt->kind == TypeKind::Int || pt->kind == TypeKind::Implicit)
+                      ? pt->nexp
+                      : nullptr;
+            }
             if (param_nexp && param_nexp->kind == NExpKind::Var &&
                 param_nexp->name.valid()) {
               tv[param_nexp->name.id] = arg_val;
             }
           }
+          call_int_typevar_bindings = tv;
           // If the call passes the implicit explicitly (more args
           // than the globals-derived expected_param_tys), pad the
           // front with Unit sentinels so the indices line up with
@@ -6643,7 +6675,7 @@ private:
             for (u32 i = 0, n = std::min<u32>(e->n_children,
                                               expected_param_tys.size());
                  i < n; i++) {
-              const Type *pt = call_sig_pi(i + call_implicit_off);
+              const Type *pt = call_arg_sig_pi(i);
               if (!pt || pt->kind != TypeKind::Bits || !pt->nexp)
                 continue;
               if (pt->nexp->kind != NExpKind::Var || !pt->nexp->name.valid())
@@ -6657,12 +6689,13 @@ private:
         }
         std::vector<ValueId> args;
         std::vector<SType> arg_tys;
-        std::unordered_map<u32, i64> call_typevar_bindings;
+        std::unordered_map<u32, i64> call_typevar_bindings =
+            call_int_typevar_bindings;
         auto instantiate_call_expected = [&](u32 arg_idx) -> SType {
           if (arg_idx >= expected_param_tys.size())
             return st(SKind::Unit);
           SType want = expected_param_tys[arg_idx];
-          const Type *pt = call_sig_pi(arg_idx + call_implicit_off);
+          const Type *pt = call_arg_sig_pi(arg_idx);
           if (!pt)
             return want;
           if (pt->kind == TypeKind::Bits && pt->nexp) {
@@ -6746,7 +6779,7 @@ private:
               vt = inner_ty;
             }
           }
-          if (const Type *pt = call_sig_pi(i + call_implicit_off)) {
+          if (const Type *pt = call_arg_sig_pi(i)) {
             bind_typevars_into(pt, vt, &call_typevar_bindings);
           }
           args.push_back(v);
@@ -6785,7 +6818,7 @@ private:
         // expressions like zeros() or broadcast(...) may already have been
         // contextually widened and are not safe sources for rebinding.
         for (u32 i = 0; i < e->n_children; i++) {
-          const Type *pt = call_sig_pi(i + call_implicit_off);
+          const Type *pt = call_arg_sig_pi(i);
           Expr *arg = e->children[i];
           if (!pt)
             continue;
