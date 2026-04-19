@@ -1150,15 +1150,13 @@ private:
       default:
         break;
       }
-      // Width-polymorphic builtins (zero_extend / sign_extend /
-      // truncate / truncate_lsb / get_slice_int / to_bits /
-      // bits_of_int and their sail_* aliases) used to be pattern-
-      // matched here by peeking at the literal-width arg. Sema now
-      // narrows these calls' Expr.type to Bits(N) at check_expr time
-      // (see type_check.cc Call case), and the fast-path at the top
-      // of this function picks it up. Handles strictly more cases
-      // than the old peeking: sema's eval_const_expr folds let-
-      // constants and casts, not just bare ExprKind::IntLit.
+      // Width-polymorphic builtins (zero/sign_extend, truncate,
+      // get_slice_int, to_bits, ...) are usually recovered from
+      // Expr.type after sema narrows them to Bits(N). Keep a lowering-
+      // time fallback for singleton finite widths that sema cannot
+      // const-fold, such as a branch-narrowed `os * 2`.
+      if (auto w = width_polymorphic_builtin_width(body))
+        return st(SKind::FBits, *w);
       // List builtins. Cons and Nil are list constructors; the SIR
       // tracks every list as an opaque pointer regardless of its
       // element type.
@@ -2272,7 +2270,6 @@ private:
   }
 
   bool expr_finite_int_values(Expr *e, std::vector<i64> *out) {
-    e = chase_local_let_rhs(e);
     if (!e)
       return false;
     if (e->kind == ExprKind::Cast && e->value)
@@ -2292,6 +2289,9 @@ private:
         return expr_finite_int_values(rhs_it->second, out);
       return false;
     }
+    e = chase_local_let_rhs(e);
+    if (!e)
+      return false;
     if (e->kind == ExprKind::If && e->then_e && e->else_e) {
       std::vector<i64> lhs, rhs;
       if (!expr_finite_int_values(e->then_e, &lhs) ||
@@ -2343,6 +2343,36 @@ private:
       return true;
     }
     return false;
+  }
+
+  std::optional<u32> width_polymorphic_builtin_width(Expr *e) {
+    if (!e || e->kind != ExprKind::Call || !e->name.valid())
+      return std::nullopt;
+    auto width_at = [&](u32 arg_idx) -> std::optional<u32> {
+      if (arg_idx >= e->n_children || !e->children[arg_idx])
+        return std::nullopt;
+      std::vector<i64> vals;
+      if (!expr_finite_int_values(e->children[arg_idx], &vals) ||
+          vals.size() != 1)
+        return std::nullopt;
+      i64 w = vals[0];
+      if (w <= 0 || w > 4096)
+        return std::nullopt;
+      return u32(w);
+    };
+    std::string_view n = interner_.str(e->name);
+    if (e->n_children == 2) {
+      if (n == "zero_extend" || n == "sign_extend" || n == "to_bits" ||
+          n == "bits_of_int")
+        return width_at(0);
+      if (n == "sail_zero_extend" || n == "sail_sign_extend" ||
+          n == "truncate" || n == "truncate_lsb" ||
+          n == "sail_truncate" || n == "sail_truncate_lsb")
+        return width_at(1);
+    } else if (e->n_children == 3 && n == "get_slice_int") {
+      return width_at(0);
+    }
+    return std::nullopt;
   }
 
   void normalize_finite_width_info(FiniteWidthInfo *info) {
@@ -2902,6 +2932,81 @@ private:
     local_const_int_.erase(name_id);
     int_var_set_.erase(name_id);
     typevar_bindings_.erase(name_id);
+  }
+
+  struct BranchIntRefinement {
+    u32 name_id = 0;
+    std::vector<i64> then_vals;
+    std::vector<i64> else_vals;
+  };
+
+  bool branch_int_refinement(Expr *cond, BranchIntRefinement *out) {
+    if (!cond || !out || cond->kind != ExprKind::Call || cond->n_children != 2 ||
+        !cond->name.valid())
+      return false;
+    std::string_view op = interner_.str(cond->name);
+    if (op != "==" && op != "!=")
+      return false;
+    Expr *var_e = nullptr;
+    Expr *lit_e = nullptr;
+    if (cond->children[0] && cond->children[0]->kind == ExprKind::Var &&
+        cond->children[1] && cond->children[1]->kind == ExprKind::IntLit) {
+      var_e = cond->children[0];
+      lit_e = cond->children[1];
+    } else if (cond->children[1] && cond->children[1]->kind == ExprKind::Var &&
+               cond->children[0] && cond->children[0]->kind == ExprKind::IntLit) {
+      var_e = cond->children[1];
+      lit_e = cond->children[0];
+    } else {
+      return false;
+    }
+    std::vector<i64> vals;
+    if (!expr_finite_int_values(var_e, &vals) || vals.empty())
+      return false;
+    i64 lit = i64(lit_e->int_val);
+    std::sort(vals.begin(), vals.end());
+    vals.erase(std::unique(vals.begin(), vals.end()), vals.end());
+    std::vector<i64> eq_vals;
+    if (std::binary_search(vals.begin(), vals.end(), lit))
+      eq_vals = {lit};
+    std::vector<i64> neq_vals;
+    neq_vals.reserve(vals.size());
+    for (i64 v : vals) {
+      if (v != lit)
+        neq_vals.push_back(v);
+    }
+    out->name_id = var_e->name.id;
+    out->then_vals = (op == "==") ? eq_vals : neq_vals;
+    out->else_vals = (op == "==") ? neq_vals : eq_vals;
+    return !out->then_vals.empty() || !out->else_vals.empty();
+  }
+
+  void apply_branch_int_refinement(const BranchIntRefinement &ref, bool then_branch) {
+    if (ref.name_id == 0)
+      return;
+    const std::vector<i64> &vals = then_branch ? ref.then_vals : ref.else_vals;
+    if (vals.empty())
+      return;
+    int_var_set_[ref.name_id] = vals;
+    if (vals.size() != 1) {
+      local_const_int_.erase(ref.name_id);
+      return;
+    }
+    i64 lit = vals[0];
+    ValueId const_v = emit_const_int(lit, 64);
+    local_const_int_[ref.name_id] = lit;
+    locals_[ref.name_id] = const_v;
+    typevar_bindings_[ref.name_id] = lit;
+    Symbol name{ref.name_id};
+    if (Symbol alias = bare_alias_for_typevar_name(name); alias.valid() &&
+        alias.id != ref.name_id) {
+      locals_[alias.id] = const_v;
+      int_var_set_[alias.id] = vals;
+      local_const_int_[alias.id] = lit;
+      typevar_bindings_[alias.id] = lit;
+    }
+    std::string tv = "'" + std::string(interner_.str(name));
+    typevar_bindings_[interner_.intern(tv).id] = lit;
   }
 
   // Pattern binding: a match-arm Var/As pattern binds `name` to the
@@ -6875,6 +6980,17 @@ private:
       } else {
         ret_ty = sema_ty(e);
       }
+      // Width-polymorphic builtin calls can still carry only the ABI
+      // int result here when sema couldn't const-fold a singleton
+      // finite width (e.g. `get_slice_int(os * 2, ...)` inside an
+      // `if os == 64` branch). Recover the semantic Bits(N) result so
+      // extern call lowering can coerce the i128 runtime value back to
+      // the caller-visible bitvector width.
+      if (auto w = width_polymorphic_builtin_width(e);
+          w && (ret_ty.k == SKind::Unit || ret_ty.k == SKind::FInt ||
+                (ret_ty.k == SKind::FBits && ret_ty.width == 0))) {
+        ret_ty = st(SKind::FBits, *w);
+      }
       // Runtime externs have a fixed ABI return type (e.g. sail_int /
       // i128 for bit-vector helpers). When the callee is in the extern
       // table, its declared ret dominates: the call itself has to match
@@ -8199,6 +8315,8 @@ private:
       SType result_ty = sema_ty(e);
       ValueId cond = lower_expr(e->cond);
       cond = coerce(cond, st(SKind::Bool));
+      BranchIntRefinement refinement;
+      bool have_refinement = branch_int_refinement(e->cond, &refinement);
       u32 bb_then = cur_->fresh_block();
       u32 bb_else = cur_->fresh_block();
       u32 bb_join = cur_->fresh_block();
@@ -8211,6 +8329,8 @@ private:
       // type, so an Unknown sema-type can be improved by what the
       // body actually produces.
       emit_label(bb_then);
+      if (have_refinement)
+        apply_branch_int_refinement(refinement, /*then_branch=*/true);
       ValueId tv = lower_expr(e->then_e);
       if (result_ty.k == SKind::Unit && tv != kInvalidValue) {
         SType ttv = value_ty_for(tv);
@@ -8255,6 +8375,8 @@ private:
       // don't leak into else (would violate SSA dominance).
       if_scope.reset();
       emit_label(bb_else);
+      if (have_refinement)
+        apply_branch_int_refinement(refinement, /*then_branch=*/false);
       if (e->else_e) {
         ValueId ev = lower_expr(e->else_e);
         if (slot != kInvalidValue) {
