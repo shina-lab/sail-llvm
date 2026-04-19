@@ -2327,22 +2327,19 @@ private:
         out->assign(rt->set_vals, rt->set_vals + rt->n_set);
         return true;
       }
-      if (e->n_children == 2) {
-        std::vector<i64> lhs, rhs;
+      if (e->n_children == 2 && e->children[1] &&
+          e->children[1]->kind == ExprKind::IntLit) {
+        std::vector<i64> lhs;
         if (expr_finite_int_values(e->children[0], &lhs, depth + 1) &&
-            expr_finite_int_values(e->children[1], &rhs, depth + 1) &&
-            !lhs.empty() && !rhs.empty()) {
-          if (lhs.size() * rhs.size() > 64)
-            return false;
+            !lhs.empty()) {
           std::vector<i64> vals;
-          vals.reserve(lhs.size() * rhs.size());
-          for (i64 l : lhs) {
-            for (i64 r : rhs) {
-              i64 out_v = 0;
-              if (!apply_const_binop(interner_.str(e->name), l, r, &out_v))
-                return false;
-              vals.push_back(out_v);
-            }
+          vals.reserve(lhs.size());
+          i64 rhs = i64(e->children[1]->int_val);
+          for (i64 v : lhs) {
+            i64 out_v = 0;
+            if (!apply_const_binop(interner_.str(e->name), v, rhs, &out_v))
+              return false;
+            vals.push_back(out_v);
           }
           std::sort(vals.begin(), vals.end());
           vals.erase(std::unique(vals.begin(), vals.end()), vals.end());
@@ -3614,6 +3611,73 @@ private:
     return emit(std::move(i));
   }
 
+  ValueId emit_wide_bits_literal(std::string_view text, u32 width) {
+    auto emit_u64_chunk = [&](u64 chunk, u32 shift) -> ValueId {
+      ValueId part = emit_const_bits(static_cast<__int128>(chunk), width);
+      if (shift == 0)
+        return part;
+      ValueId shamt = emit_const_int(i64(shift), width);
+      return emit_op(IKind::Shl, st(SKind::FBits, width), {part, shamt});
+    };
+
+    ValueId acc = emit_const_bits(0, width ? width : 1);
+    if (width == 0 || text.size() < 2 || text[0] != '0')
+      return acc;
+
+    if (text[1] == 'x' || text[1] == 'X') {
+      std::string digits;
+      digits.reserve(text.size() - 2);
+      for (size_t i = 2; i < text.size(); i++)
+        if (text[i] != '_')
+          digits.push_back(text[i]);
+      u32 chunk_idx = 0;
+      for (size_t end = digits.size(); end > 0;) {
+        size_t start = (end >= 16) ? end - 16 : 0;
+        u64 chunk = 0;
+        for (size_t i = start; i < end; i++) {
+          char c = digits[i];
+          int d = 0;
+          if (c >= '0' && c <= '9')
+            d = c - '0';
+          else if (c >= 'a' && c <= 'f')
+            d = 10 + c - 'a';
+          else if (c >= 'A' && c <= 'F')
+            d = 10 + c - 'A';
+          chunk = (chunk << 4) | static_cast<u64>(d);
+        }
+        if (chunk != 0) {
+          ValueId part = emit_u64_chunk(chunk, chunk_idx * 64);
+          acc = emit_op(IKind::Or, st(SKind::FBits, width), {acc, part});
+        }
+        end = start;
+        chunk_idx++;
+      }
+      return acc;
+    }
+
+    if (text[1] == 'b' || text[1] == 'B') {
+      std::string digits;
+      digits.reserve(text.size() - 2);
+      for (size_t i = 2; i < text.size(); i++)
+        if (text[i] != '_')
+          digits.push_back(text[i]);
+      u32 bit_off = 0;
+      for (size_t end = digits.size(); end > 0;) {
+        size_t start = (end >= 64) ? end - 64 : 0;
+        u64 chunk = 0;
+        for (size_t i = start; i < end; i++)
+          chunk = (chunk << 1) | static_cast<u64>(digits[i] == '1');
+        if (chunk != 0) {
+          ValueId part = emit_u64_chunk(chunk, bit_off);
+          acc = emit_op(IKind::Or, st(SKind::FBits, width), {acc, part});
+        }
+        bit_off += u32(end - start);
+        end = start;
+      }
+    }
+    return acc;
+  }
+
   ValueId emit_const_bool(bool v) {
     SInstr i;
     i.k = IKind::ConstBool;
@@ -4796,7 +4860,6 @@ private:
     case ExprKind::BitsLit: {
       // The parser stored the literal text in e->name (e.g., "0xff", "0b1010").
       BitsLitVal bl = parse_bits_literal(interner_.str(e->name));
-      __int128 value = static_cast<__int128>(bl.value);
       u32 width = bl.width ? bl.width : 1;
       // If the surrounding context expects a wider FBits, widen the
       // literal up to that width. The literal value is the same;
@@ -4810,6 +4873,9 @@ private:
           target_w = exp.width;
         }
       }
+      if (target_w > 128)
+        return emit_wide_bits_literal(interner_.str(e->name), target_w);
+      __int128 value = static_cast<__int128>(bl.value);
       return emit_const_bits(value, target_w);
     }
     case ExprKind::Var: {
@@ -6451,6 +6517,16 @@ private:
               continue;
             if (local_bits_width_override_.contains(arg->name.id))
               continue;
+            if (local_let_rhs_.contains(arg->name.id)) {
+              Expr *rhs_src = chase_local_let_rhs(arg);
+              if (rhs_src && rhs_src->kind == ExprKind::Call &&
+                  rhs_src->n_children == 2) {
+                std::string_view rhs_name = interner_.str(rhs_src->name);
+                if (rhs_name == "-" || rhs_name == "sub_bits" ||
+                    rhs_name == "sub_bits_int")
+                  continue;
+              }
+            }
             const Type *pt = call_sig_pi(i + call_implicit_off);
             if (!pt || pt->kind != TypeKind::Bits || pt->width != 0)
               continue;
@@ -7366,6 +7442,10 @@ private:
                    eval_const_int_expr(e->value->children[0], &rhs_width) &&
                    rhs_width > 0) {
           suppress_inferred_pat_ty = true;
+        } else if ((rhs_name == "-" || rhs_name == "sub_bits" ||
+                    rhs_name == "sub_bits_int") &&
+                   e->value->n_children == 2) {
+          suppress_inferred_pat_ty = true;
         }
         // More generally, an unannotated let should not coerce a
         // width-polymorphic call result down to sema's default
@@ -7415,6 +7495,15 @@ private:
         ExpectedTyGuard _e(this, annotated_ty);
         v = lower_expr(e->value);
       }
+      bool unannotated_subtraction_let =
+          !has_explicit_pat_ty && e->value && e->value->kind == ExprKind::Call &&
+          e->value->name.valid();
+      if (unannotated_subtraction_let) {
+        std::string_view rhs_name = interner_.str(e->value->name);
+        unannotated_subtraction_let =
+            (rhs_name == "-" || rhs_name == "sub_bits" ||
+             rhs_name == "sub_bits_int");
+      }
       // Capture refined-set int information for the bound name. Used
       // by Call lowering's case-split-on-bounded-set rewrite for
       // patterns like `let os = opsize(pfx); fetch(os / 8)`. Read the
@@ -7444,6 +7533,8 @@ private:
           // right SIR width.
           if (annotated_ty.k != SKind::Unit)
             v = coerce(v, annotated_ty);
+          else if (unannotated_subtraction_let)
+            v = coerce(v, st(SKind::FInt, kSailIntWidth));
           bind_immutable_let(pat->name, v, e->value, bind_set);
         }
       } else if (e->pat && e->pat->kind == PatKind::Tuple) {

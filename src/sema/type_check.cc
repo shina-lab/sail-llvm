@@ -3341,38 +3341,29 @@ private:
           t = bool_t();
         }
       }
-      // Binary arithmetic / bitwise / shift ops: result type matches
-      // the first operand. Sail registers these in kOps as Unknown, so
-      // the Fn branch above gave `t = unknown()`. Mirror sir_build's
-      // walker rule: pick the first concrete operand's type. Lets a
-      // clause body like `n * 10` (with n bound by a constructor
-      // pattern to int) narrow to int at sema time so the write-back
-      // propagates the return type.
+      // Binary arithmetic / bitwise / shift ops: when sema cannot
+      // resolve the operator directly, recover the result type from
+      // the lhs only for the cases where Sail actually preserves the
+      // lhs representation. In particular, subtraction should not
+      // turn a `bits('n) - int` expression into `bits('n)`, because
+      // that leaks a width witness into later overload resolution.
       if (e->name.valid() && e->n_children == 2 && !is_concrete(t)) {
         std::string_view n = interner_.str(e->name);
-        constexpr std::string_view kArith[] = {
-            "+",  "-",   "*",   "/",   "%",  "&",   "|",
-            "^",  "<<",  ">>",  ">>>",
+        constexpr std::string_view kLhsPreserving[] = {
+            "+", "&", "|", "^", "<<", ">>", ">>>",
         };
-        if (std::any_of(std::begin(kArith), std::end(kArith),
+        if (std::any_of(std::begin(kLhsPreserving), std::end(kLhsPreserving),
                         [&](std::string_view k) { return k == n; })) {
-          // Only use the first operand. For shifts the return type
-          // follows the shifted value (lhs), never the shift count
-          // (rhs): `bits('m) << int('n) -> bits('m)`. Falling back to
-          // the rhs when the lhs isn't concrete would mistype a
-          // `(a @ b) << (cnt % 'eb)` as int, since `a @ b` can land
-          // here as Unknown (the @ narrowing at line 3148 only fires
-          // when both operand widths are concrete). When lhs is
-          // non-concrete, leave `t` alone and let sir_build's walker
-          // fall through to lookup_arith_op at lowering time.
           const Type *ta = expr_ty(e->children[0]);
           if (ta && is_concrete(ta)) {
-            // Arithmetic result width/kind follows the lhs, but a finite
-            // value set on the lhs does not generally survive through the
-            // operation itself. Reusing the lhs Type verbatim here leaks
-            // set-valued refinements like `{32,64}` onto expressions such
-            // as `os - clamped`, which later causes sir_build to case-split
-            // on the wrong values.
+            Type *lhs_like = arena_.make<Type>(*ta);
+            lhs_like->set_vals = nullptr;
+            lhs_like->n_set = 0;
+            t = lhs_like;
+          }
+        } else if ((n == "-" || n == "*" || n == "/" || n == "%")) {
+          const Type *ta = expr_ty(e->children[0]);
+          if (ta && is_concrete(ta) && ta->kind == TypeKind::Int) {
             Type *lhs_like = arena_.make<Type>(*ta);
             lhs_like->set_vals = nullptr;
             lhs_like->n_set = 0;
@@ -3446,7 +3437,16 @@ private:
           break;
         }
       }
-      bind_pattern(e->pat, ann ? ann : vt);
+      Type *bind_ty = ann ? ann : vt;
+      if (!ann && e->value && e->value->kind == ExprKind::Call &&
+          e->value->name.valid()) {
+        std::string_view rhs_name = interner_.str(e->value->name);
+        if (rhs_name == "-" || rhs_name == "sub_bits" ||
+            rhs_name == "sub_bits_int") {
+          bind_ty = unknown();
+        }
+      }
+      bind_pattern(e->pat, bind_ty);
       if (e->body)
         t = check_expr(e->body);
       else
