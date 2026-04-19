@@ -2327,19 +2327,22 @@ private:
         out->assign(rt->set_vals, rt->set_vals + rt->n_set);
         return true;
       }
-      if (e->n_children == 2 && e->children[1] &&
-          e->children[1]->kind == ExprKind::IntLit) {
-        std::vector<i64> lhs;
+      if (e->n_children == 2) {
+        std::vector<i64> lhs, rhs;
         if (expr_finite_int_values(e->children[0], &lhs, depth + 1) &&
-            !lhs.empty()) {
+            expr_finite_int_values(e->children[1], &rhs, depth + 1) &&
+            !lhs.empty() && !rhs.empty()) {
+          if (lhs.size() * rhs.size() > 64)
+            return false;
           std::vector<i64> vals;
-          vals.reserve(lhs.size());
-          i64 rhs = i64(e->children[1]->int_val);
-          for (i64 v : lhs) {
-            i64 out_v = 0;
-            if (!apply_const_binop(interner_.str(e->name), v, rhs, &out_v))
-              return false;
-            vals.push_back(out_v);
+          vals.reserve(lhs.size() * rhs.size());
+          for (i64 l : lhs) {
+            for (i64 r : rhs) {
+              i64 out_v = 0;
+              if (!apply_const_binop(interner_.str(e->name), l, r, &out_v))
+                return false;
+              vals.push_back(out_v);
+            }
           }
           std::sort(vals.begin(), vals.end());
           vals.erase(std::unique(vals.begin(), vals.end()), vals.end());
@@ -2423,6 +2426,16 @@ private:
 
   bool has_finite_width_info(const FiniteWidthInfo &info) const {
     return info.witness_e != nullptr && !info.vals.empty();
+  }
+
+  const SInstr *defining_instr(ValueId v) const {
+    if (v == kInvalidValue)
+      return nullptr;
+    for (auto it = cur_->instrs.rbegin(); it != cur_->instrs.rend(); ++it) {
+      if (it->result == v)
+        return &*it;
+    }
+    return nullptr;
   }
 
   FiniteWidthInfo value_width_for(ValueId v) const {
@@ -2523,6 +2536,18 @@ private:
       return {};
     }
     if (e->kind == ExprKind::Index && e->idx_lo && e->idx_hi) {
+      i64 hi = 0, lo = 0;
+      SType base_ty = sema_ty(e->value);
+      if (base_ty.k == SKind::FBits && eval_const_int_expr(e->idx_lo, &hi) &&
+          eval_const_int_expr(e->idx_hi, &lo) && hi >= lo &&
+          hi < i64(base_ty.width)) {
+        FiniteWidthInfo info;
+        info.witness_e = e;
+        info.vals = {hi - lo + 1};
+        normalize_finite_width_info(&info);
+        if (has_finite_width_info(info))
+          return info;
+      }
       if (Expr *w = low_slice_width_expr(e->idx_lo, e->idx_hi)) {
         FiniteWidthInfo info;
         info.witness_e = chase_local_let_rhs(w);
@@ -2586,6 +2611,33 @@ private:
       if (finite_width_info_from_nexp(rt->nexp, bindings, &ret_info) &&
           has_finite_width_info(ret_info)) {
         return ret_info;
+      }
+    }
+    if (e->kind == ExprKind::Match) {
+      std::vector<i64> scrut_vals;
+      if (expr_finite_int_values(e->body, &scrut_vals) &&
+          scrut_vals.size() == 1) {
+        i64 lit = scrut_vals[0];
+        for (u32 i = 0; i < e->n_arms; i++) {
+          MatchArm *a = &e->arms[i];
+          if (!a->pat || a->guard)
+            continue;
+          if (!pattern_matches_const_int(a->pat, lit))
+            continue;
+          Expr *chosen_body = a->body;
+          if (!chosen_body)
+            return {};
+          if (chosen_body->kind == ExprKind::Cast && chosen_body->value) {
+            SType outer_ty = sema_ty(chosen_body);
+            SType inner_ty = sema_ty(chosen_body->value);
+            if (outer_ty.k == inner_ty.k &&
+                (outer_ty.k == SKind::FBits || outer_ty.k == SKind::FInt) &&
+                inner_ty.width > 0 && outer_ty.width > inner_ty.width) {
+              chosen_body = chosen_body->value;
+            }
+          }
+          return expr_finite_bits_width(chosen_body);
+        }
       }
     }
     return {};
@@ -4252,6 +4304,31 @@ private:
   // Returns an i1 ValueId that's true iff the scrutinee matches the
   // given pattern. Wildcards / vars always match. Sub-patterns of a
   // tuple are tested element-by-element and ANDed.
+  bool pattern_matches_const_int(Pattern *p, i64 lit) const {
+    if (!p)
+      return false;
+    switch (p->kind) {
+    case PatKind::Wildcard:
+    case PatKind::Var:
+      return true;
+    case PatKind::IntLit:
+      return i64(p->int_val) == lit;
+    case PatKind::BoolLit:
+      return lit == (p->bool_val ? 1 : 0);
+    case PatKind::Typed:
+    case PatKind::As:
+      return p->inner ? pattern_matches_const_int(p->inner, lit) : false;
+    case PatKind::Or:
+      for (u32 i = 0; i < p->n_children; i++) {
+        if (pattern_matches_const_int(p->children[i], lit))
+          return true;
+      }
+      return false;
+    default:
+      return false;
+    }
+  }
+
   ValueId test_pattern(Pattern *p, ValueId scrut, SType scrut_ty) {
     if (!p)
       return emit_const_int(1, 1);
@@ -5546,6 +5623,16 @@ private:
         if (is_shift) {
           rty = (ta.k == SKind::FBits) ? st(SKind::FBits, wa)
                                        : st(SKind::FInt, wa);
+          if (ta.k == SKind::FBits) {
+            FiniteWidthInfo src_width = value_width_for(a);
+            if (!has_finite_width_info(src_width))
+              src_width = expr_finite_bits_width(e->children[0]);
+            if (has_finite_width_info(src_width) && src_width.vals.size() == 1) {
+              i64 w = src_width.vals[0];
+              if (w > 0 && u32(w) < wa)
+                rty = st(SKind::FBits, u32(w));
+            }
+          }
         } else if (ta.k == SKind::FBits && tb.k == SKind::FBits) {
           rty = st(SKind::FBits, std::max(wa, wb));
         } else if (ta.k == SKind::FBits) {
@@ -6220,9 +6307,20 @@ private:
         bool is_shift = (*arith_k == IKind::Shl || *arith_k == IKind::LShr ||
                          *arith_k == IKind::AShr);
             SType rty;
-            if (is_shift)
+            if (is_shift) {
               rty = ta;
-            else if (ta.k == SKind::FBits || tb.k == SKind::FBits)
+              if (ta.k == SKind::FBits) {
+                FiniteWidthInfo src_width = value_width_for(a);
+                if (!has_finite_width_info(src_width))
+                  src_width = expr_finite_bits_width(e->children[0]);
+                if (has_finite_width_info(src_width) &&
+                    src_width.vals.size() == 1) {
+                  i64 wlit = src_width.vals[0];
+                  if (wlit > 0 && u32(wlit) < ta.width)
+                    rty = st(SKind::FBits, u32(wlit));
+                }
+              }
+            } else if (ta.k == SKind::FBits || tb.k == SKind::FBits)
               rty = st(SKind::FBits, w);
             else
               rty = st(SKind::FInt, w);
@@ -7296,6 +7394,15 @@ private:
                   return eval_nexp(n, o);
                 })
               : st(SKind::Unit);
+      // An explicit polywidth annotation like `let x : bits('n) = ...`
+      // may still be unresolved at this point. Coercing the rhs to the
+      // default-width `bits(0) -> b64` loses the concrete width selected
+      // by a surrounding finite-width specialization or singleton match
+      // arm. Preserve the rhs width until the typevar is actually known.
+      if ((annotated_ty.k == SKind::FBits || annotated_ty.k == SKind::FInt) &&
+          annotated_ty.width == 0) {
+        annotated_ty = st(SKind::Unit);
+      }
       std::vector<i64> annotated_set;
       if (pat_ty && pat_ty->kind == TypeKind::Int && pat_ty->set_vals &&
           pat_ty->n_set > 0)
@@ -8357,6 +8464,56 @@ private:
       return emit_bits_slice(v, vt, u32(lo), u32(hi - lo + 1));
     }
     case ExprKind::Match: {
+      std::vector<i64> scrut_vals;
+      if (expr_finite_int_values(e->body, &scrut_vals) &&
+          scrut_vals.size() == 1) {
+        i64 lit = scrut_vals[0];
+        MatchArm *chosen = nullptr;
+        for (u32 i = 0; i < e->n_arms; i++) {
+          MatchArm *a = &e->arms[i];
+          if (!a->pat || a->guard)
+            continue;
+          if (pattern_matches_const_int(a->pat, lit)) {
+            chosen = a;
+            break;
+          }
+        }
+        if (chosen && chosen->body) {
+          ScopeSnapshot match_scope(this);
+          ValueId scrut = lower_expr(e->body);
+          SType scrut_ty = value_ty_for(scrut);
+          bind_pattern_locals(chosen->pat, scrut, scrut_ty);
+          Expr *chosen_body = chosen->body;
+          if (chosen_body->kind == ExprKind::Cast && chosen_body->value) {
+            SType outer_ty = sema_ty(chosen_body);
+            SType inner_ty = sema_ty(chosen_body->value);
+            if (outer_ty.k == inner_ty.k &&
+                (outer_ty.k == SKind::FBits || outer_ty.k == SKind::FInt) &&
+                inner_ty.width > 0 && outer_ty.width > inner_ty.width) {
+              chosen_body = chosen_body->value;
+            }
+          }
+          ValueId chosen_v = lower_expr(chosen_body);
+          FiniteWidthInfo chosen_width = expr_finite_bits_width(chosen_body);
+          if (!has_finite_width_info(chosen_width)) {
+            if (const SInstr *def = defining_instr(chosen_v);
+                def && (def->k == IKind::ZExt || def->k == IKind::SExt) &&
+                !def->args.empty()) {
+              SType inner_ty = value_ty_for(def->args[0]);
+              SType outer_ty = value_ty_for(chosen_v);
+              if (inner_ty.k == SKind::FBits && outer_ty.k == SKind::FBits &&
+                  inner_ty.width > 0 && inner_ty.width < outer_ty.width) {
+                chosen_width.witness_e = chosen_body;
+                chosen_width.vals = {i64(inner_ty.width)};
+              }
+            }
+          }
+          if (has_finite_width_info(chosen_width))
+            record_value_width(chosen_v, chosen_width);
+          return chosen_v;
+        }
+      }
+
       auto tuple_has_default = [](const SType &t) {
         if (t.k != SKind::Tuple)
           return false;

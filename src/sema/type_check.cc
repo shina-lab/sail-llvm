@@ -3366,8 +3366,18 @@ private:
           // non-concrete, leave `t` alone and let sir_build's walker
           // fall through to lookup_arith_op at lowering time.
           const Type *ta = expr_ty(e->children[0]);
-          if (ta && is_concrete(ta))
-            t = const_cast<Type *>(ta);
+          if (ta && is_concrete(ta)) {
+            // Arithmetic result width/kind follows the lhs, but a finite
+            // value set on the lhs does not generally survive through the
+            // operation itself. Reusing the lhs Type verbatim here leaks
+            // set-valued refinements like `{32,64}` onto expressions such
+            // as `os - clamped`, which later causes sir_build to case-split
+            // on the wrong values.
+            Type *lhs_like = arena_.make<Type>(*ta);
+            lhs_like->set_vals = nullptr;
+            lhs_like->n_set = 0;
+            t = lhs_like;
+          }
         }
       }
       // Unary bit/bool ops that preserve the operand type, and the
