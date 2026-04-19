@@ -595,6 +595,12 @@ private:
   std::vector<FiniteWidthInfo> value_width_;
   // Local name -> ValueId. Updated as the function body is walked.
   std::unordered_map<u32, ValueId> locals_;
+  // Branch-local override for direct var arguments whose logical bits
+  // width has been refined by a surrounding finite-width case split.
+  // This lets polymorphic call lowering recover the concrete width of
+  // an unannotated `let src = read_simd(vl)` after the value itself
+  // has been widened to the branch join type.
+  std::unordered_map<u32, u32> local_bits_width_override_;
 
   // Local name -> finite set of int values, when the local is bound
   // to an expression whose value is statically known to lie in that
@@ -2922,14 +2928,16 @@ private:
     std::unordered_map<u32, MutableSlot> saved_mutables;
     std::unordered_map<u32, Expr *> saved_local_let_rhs;
     std::unordered_map<u32, i64> saved_local_const_int;
-    std::unordered_map<u32, std::vector<i64>> saved_int_var_set;
-    std::unordered_map<u32, i64> saved_typevar_bindings;
-    explicit ScopeSnapshot(Builder *b_)
-        : b(b_), saved_locals(b_->locals_), saved_mutables(b_->mutables_),
-          saved_local_let_rhs(b_->local_let_rhs_),
-          saved_local_const_int(b_->local_const_int_),
-          saved_int_var_set(b_->int_var_set_),
-          saved_typevar_bindings(b_->typevar_bindings_) {}
+  std::unordered_map<u32, std::vector<i64>> saved_int_var_set;
+  std::unordered_map<u32, i64> saved_typevar_bindings;
+  std::unordered_map<u32, u32> saved_local_bits_width_override;
+  explicit ScopeSnapshot(Builder *b_)
+      : b(b_), saved_locals(b_->locals_), saved_mutables(b_->mutables_),
+        saved_local_let_rhs(b_->local_let_rhs_),
+        saved_local_const_int(b_->local_const_int_),
+        saved_int_var_set(b_->int_var_set_),
+        saved_typevar_bindings(b_->typevar_bindings_),
+        saved_local_bits_width_override(b_->local_bits_width_override_) {}
     // Copy the captured state back into the builder without ending
     // the snapshot. Used by dispatch_match_arms / If / replication
     // to reset to pre-arm state between iterations; the destructor
@@ -2941,6 +2949,7 @@ private:
       b->local_const_int_ = saved_local_const_int;
       b->int_var_set_ = saved_int_var_set;
       b->typevar_bindings_ = saved_typevar_bindings;
+      b->local_bits_width_override_ = saved_local_bits_width_override;
     }
     ~ScopeSnapshot() {
       b->locals_ = std::move(saved_locals);
@@ -2949,6 +2958,7 @@ private:
       b->local_const_int_ = std::move(saved_local_const_int);
       b->int_var_set_ = std::move(saved_int_var_set);
       b->typevar_bindings_ = std::move(saved_typevar_bindings);
+      b->local_bits_width_override_ = std::move(saved_local_bits_width_override);
     }
   };
 
@@ -2962,6 +2972,7 @@ private:
     local_const_int_.erase(name_id);
     int_var_set_.erase(name_id);
     typevar_bindings_.erase(name_id);
+    local_bits_width_override_.erase(name_id);
   }
 
   struct BranchIntRefinement {
@@ -5811,6 +5822,130 @@ private:
           return coerce(v, st(SKind::FBits, w));
         }
       }
+      // get_slice_int(len, unsigned(bits(N)), start) can be lowered
+      // directly from the bitvector without first routing through the
+      // runtime's i128 `int` representation. That matters for N > 128:
+      // materializing `unsigned(bits(256))` as i128 truncates the upper
+      // half before the slice, which is exactly what VPTESTNMB's mask
+      // extraction was doing in sail-x86.
+      if (name == "get_slice_int" && e->n_children == 3) {
+        auto unwrap_unsigned_bits = [&](Expr *arg) -> Expr * {
+          if (!arg)
+            return nullptr;
+          if (arg->kind == ExprKind::Call && arg->name.valid() &&
+              arg->n_children == 1) {
+            std::string_view an = interner_.str(arg->name);
+            if (an == "unsigned" || an == "sail_unsigned" ||
+                an == "int_of_bits")
+              return arg->children[0];
+          }
+          if (arg->kind == ExprKind::Cast && arg->value) {
+            SType cast_ty = sema_ty(arg);
+            SType src_ty = sema_ty(arg->value);
+            if (cast_ty.k == SKind::FInt && src_ty.k == SKind::FBits)
+              return arg->value;
+          }
+          return nullptr;
+        };
+        i64 len_cv = 0;
+        Expr *bits_arg = unwrap_unsigned_bits(e->children[1]);
+        if (bits_arg && eval_const_int_expr(e->children[0], &len_cv) &&
+            len_cv > 0 && len_cv <= i64(kSailIntWidth)) {
+          ValueId bits_v = lower_expr(bits_arg);
+          SType bits_ty = value_ty_for(bits_v);
+          if (bits_ty.k == SKind::FBits && bits_ty.width > 0) {
+            u32 slice_w = u32(len_cv);
+            SType slice_ty = st(SKind::FBits, slice_w);
+            ValueId start_v = lower_expr(e->children[2]);
+            start_v = coerce(start_v, st(SKind::FInt, kSailIntWidth));
+            ValueId zero_i = emit_const_int(0);
+            ValueId width_i = emit_const_int(i64(bits_ty.width));
+            ValueId ge_zero = emit_bool_op(IKind::ICmpSGe, start_v, zero_i);
+            ValueId lt_width = emit_bool_op(IKind::ICmpSLt, start_v, width_i);
+            ValueId in_range =
+                emit_op(IKind::And, st(SKind::Bool), {ge_zero, lt_width});
+            ValueId slot = emit_alloca(slice_ty);
+            u32 bb_then = cur_->fresh_block();
+            u32 bb_else = cur_->fresh_block();
+            u32 bb_join = cur_->fresh_block();
+            emit_cond_br(in_range, bb_then, bb_else);
+
+            emit_label(bb_then);
+            ValueId shamt = coerce(start_v, bits_ty);
+            ValueId shifted = emit_op(IKind::LShr, bits_ty, {bits_v, shamt});
+            ValueId sliced = shifted;
+            if (bits_ty.width > slice_w)
+              sliced = emit_op(IKind::Trunc, slice_ty, {shifted});
+            emit_store(slot, sliced, slice_ty);
+            emit_br(bb_join);
+
+            emit_label(bb_else);
+            emit_store(slot, emit_const_bits(0, slice_w), slice_ty);
+            emit_br(bb_join);
+
+            emit_label(bb_join);
+            ValueId slice_bits = emit_load(slot, slice_ty);
+            return emit_op(IKind::ZExt, st(SKind::FInt, kSailIntWidth),
+                           {slice_bits});
+          }
+        }
+        if (!bits_arg && eval_const_int_expr(e->children[0], &len_cv) &&
+            len_cv > 0 && len_cv <= i64(kSailIntWidth)) {
+          auto defining_instr = [&](ValueId v) -> const SInstr * {
+            for (auto it = cur_->instrs.rbegin(); it != cur_->instrs.rend();
+                 ++it) {
+              if (it->result == v)
+                return &*it;
+            }
+            return nullptr;
+          };
+          ValueId int_v = lower_expr(e->children[1]);
+          const SInstr *def = defining_instr(int_v);
+          if (def && def->k == IKind::ZExt && !def->args.empty()) {
+            ValueId bits_v = def->args[0];
+            SType bits_ty = value_ty_for(bits_v);
+            if (bits_ty.k == SKind::FBits && bits_ty.width > 0 &&
+                bits_ty.width > kSailIntWidth) {
+              u32 slice_w = u32(len_cv);
+              SType slice_ty = st(SKind::FBits, slice_w);
+              ValueId start_v = lower_expr(e->children[2]);
+              start_v = coerce(start_v, st(SKind::FInt, kSailIntWidth));
+              ValueId zero_i = emit_const_int(0);
+              ValueId width_i = emit_const_int(i64(bits_ty.width));
+              ValueId ge_zero =
+                  emit_bool_op(IKind::ICmpSGe, start_v, zero_i);
+              ValueId lt_width =
+                  emit_bool_op(IKind::ICmpSLt, start_v, width_i);
+              ValueId in_range =
+                  emit_op(IKind::And, st(SKind::Bool), {ge_zero, lt_width});
+              ValueId slot = emit_alloca(slice_ty);
+              u32 bb_then = cur_->fresh_block();
+              u32 bb_else = cur_->fresh_block();
+              u32 bb_join = cur_->fresh_block();
+              emit_cond_br(in_range, bb_then, bb_else);
+
+              emit_label(bb_then);
+              ValueId shamt = coerce(start_v, bits_ty);
+              ValueId shifted =
+                  emit_op(IKind::LShr, bits_ty, {bits_v, shamt});
+              ValueId sliced = shifted;
+              if (bits_ty.width > slice_w)
+                sliced = emit_op(IKind::Trunc, slice_ty, {shifted});
+              emit_store(slot, sliced, slice_ty);
+              emit_br(bb_join);
+
+              emit_label(bb_else);
+              emit_store(slot, emit_const_bits(0, slice_w), slice_ty);
+              emit_br(bb_join);
+
+              emit_label(bb_join);
+              ValueId slice_bits = emit_load(slot, slice_ty);
+              return emit_op(IKind::ZExt, st(SKind::FInt, kSailIntWidth),
+                             {slice_bits});
+            }
+          }
+        }
+      }
       // length(bv) for fixed-width bits is a compile-time constant.
       // For other (Vector / dynamic) inputs we still know it for the
       // fixed-vector case from value_ty_for.
@@ -6146,6 +6281,19 @@ private:
         }
       }
       if (FunDef *callee_fd = user_function(resolved_id)) {
+        const Type *call_fn = fn_global(callee_fd->name.id);
+        auto call_sig_pi = [&](u32 i) -> const Type * {
+          return sema_param_at(call_fn, i);
+        };
+        u32 call_source_n =
+            call_fn ? sema_param_count(call_fn) : callee_fd->n_params;
+        u32 call_leading_implicit_n =
+            leading_implicit_count(callee_fd->name.id);
+        u32 call_implicit_off =
+            e->n_children < call_source_n ? call_leading_implicit_n : 0;
+        const Type *call_result_ty =
+            (call_fn && call_fn->kind == TypeKind::Fn) ? call_fn->result
+                                                       : nullptr;
         // Case-split-on-bounded-set rewrite. The Sail type checker
         // refines `let os = opsize(pfx)` to `{16, 32, 64}` and uses
         // it as a width parameter at call sites like
@@ -6195,6 +6343,39 @@ private:
             if (split.emitted)
               return split.value;
           }
+          // Direct-var finite-width bits split. When an earlier let binds
+          // a width-polymorphic bits value and widens it to a join type,
+          // the later polymorphic call still needs the original concrete
+          // width to choose the right specialization.
+          for (u32 i = 0; i < e->n_children; i++) {
+            Expr *arg = e->children[i];
+            if (!arg || arg->kind != ExprKind::Var || !arg->name.valid())
+              continue;
+            if (local_bits_width_override_.contains(arg->name.id))
+              continue;
+            const Type *pt = call_sig_pi(i + call_implicit_off);
+            if (!pt || pt->kind != TypeKind::Bits || pt->width != 0)
+              continue;
+            FiniteWidthInfo split_info = expr_finite_bits_width(arg);
+            if (!has_finite_width_info(split_info) ||
+                split_info.vals.size() <= 1)
+              continue;
+            CaseSplitResult split = lower_finite_int_case_split(
+                split_info, [&](i64 lit) -> ValueId {
+                  auto it = local_bits_width_override_.find(arg->name.id);
+                  bool had = (it != local_bits_width_override_.end());
+                  u32 saved = had ? it->second : 0;
+                  local_bits_width_override_[arg->name.id] = u32(lit);
+                  ValueId vk = lower_expr(e);
+                  if (had)
+                    local_bits_width_override_[arg->name.id] = saved;
+                  else
+                    local_bits_width_override_.erase(arg->name.id);
+                  return vk;
+                });
+            if (split.emitted)
+              return split.value;
+          }
         }
         // Build a list of expected SIR types from the callee's
         // declared signature. We push these as the expected type
@@ -6238,18 +6419,6 @@ private:
         // we read typevar / implicit / set info directly off the param
         // Types rather than going back to the raw TypeNode via
         // fn_signature_node.
-        const Type *call_fn = fn_global(callee_fd->name.id);
-        auto call_sig_pi = [&](u32 i) -> const Type * {
-          return sema_param_at(call_fn, i);
-        };
-        u32 call_source_n =
-            call_fn ? sema_param_count(call_fn) : callee_fd->n_params;
-        u32 call_leading_implicit_n = leading_implicit_count(callee_fd->name.id);
-        u32 call_implicit_off =
-            e->n_children < call_source_n ? call_leading_implicit_n : 0;
-        const Type *call_result_ty =
-            (call_fn && call_fn->kind == TypeKind::Fn) ? call_fn->result
-                                                       : nullptr;
         // Width-propagation: when the val spec has a literal-int
         // arg paired with an Implicit('os) source param AND another
         // source param is bits('os), patch the corresponding spec
@@ -6415,6 +6584,9 @@ private:
           if (!arg)
             return st(SKind::Unit);
           if (arg->kind == ExprKind::Var) {
+            auto oit = local_bits_width_override_.find(arg->name.id);
+            if (oit != local_bits_width_override_.end() && oit->second > 0)
+              return st(SKind::FBits, oit->second);
             auto mit = mutables_.find(arg->name.id);
             if (mit != mutables_.end())
               return mit->second.ty;
@@ -7096,6 +7268,18 @@ private:
                    eval_const_int_expr(e->value->children[0], &rhs_width) &&
                    rhs_width > 0) {
           suppress_inferred_pat_ty = true;
+        }
+        // More generally, an unannotated let should not coerce a
+        // width-polymorphic call result down to sema's default
+        // bits(0)->b64 representation. Keep the lowered value's
+        // actual specialized width and let later consumers recover
+        // it through value_width_ / finite-width case splits.
+        if (!suppress_inferred_pat_ty) {
+          const Type *rhs_ty = expr_ty(e->value);
+          if (rhs_ty && rhs_ty->kind == TypeKind::Bits &&
+              rhs_ty->width == 0) {
+            suppress_inferred_pat_ty = true;
+          }
         }
       }
       if (pat && pat->kind == PatKind::Typed && pat->inner) {

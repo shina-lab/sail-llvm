@@ -1317,10 +1317,17 @@ private:
         value_map_[i.result] = llvm::ConstantInt::get(int_ty(w), (u64)i.int_val,
                                                       /*IsSigned=*/true);
       } else {
-        // For >64-bit constants, build an APInt from the i128 value.
-        u64 words[2] = {(u64)i.int_val, (u64)((unsigned __int128)i.int_val >> 64)};
+        // SIR stores scalar literals in i128. When the destination width is
+        // wider than 128 bits, preserve the low 128 bits and sign-extend the
+        // remaining words so negative bitvector literals like `0xffff...ffff`
+        // still materialize as full-width all-ones.
+        unsigned n_words = (w + 63) / 64;
+        std::vector<u64> words(n_words, i.int_val < 0 ? ~u64(0) : u64(0));
+        words[0] = (u64)i.int_val;
+        if (n_words > 1)
+          words[1] = (u64)((unsigned __int128)i.int_val >> 64);
         value_map_[i.result] = llvm::ConstantInt::get(
-            *ctx_, llvm::APInt(w, llvm::ArrayRef<u64>(words, 2)));
+            *ctx_, llvm::APInt(w, llvm::ArrayRef<u64>(words)));
       }
       break;
     }
