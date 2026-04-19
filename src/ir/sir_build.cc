@@ -2269,11 +2269,13 @@ private:
     return hi->children[0];
   }
 
-  bool expr_finite_int_values(Expr *e, std::vector<i64> *out) {
+  bool expr_finite_int_values(Expr *e, std::vector<i64> *out, int depth = 0) {
+    if (depth > 8)
+      return false;
     if (!e)
       return false;
     if (e->kind == ExprKind::Cast && e->value)
-      return expr_finite_int_values(e->value, out);
+      return expr_finite_int_values(e->value, out, depth + 1);
     if (e->kind == ExprKind::IntLit) {
       *out = {i64(e->int_val)};
       return true;
@@ -2286,16 +2288,22 @@ private:
       }
       auto rhs_it = local_let_rhs_.find(e->name.id);
       if (rhs_it != local_let_rhs_.end() && rhs_it->second)
-        return expr_finite_int_values(rhs_it->second, out);
+        return expr_finite_int_values(rhs_it->second, out, depth + 1);
       return false;
     }
     e = chase_local_let_rhs(e);
     if (!e)
       return false;
+    if (e->kind == ExprKind::Block) {
+      if (e->n_children == 0)
+        return false;
+      return expr_finite_int_values(e->children[e->n_children - 1], out,
+                                    depth + 1);
+    }
     if (e->kind == ExprKind::If && e->then_e && e->else_e) {
       std::vector<i64> lhs, rhs;
-      if (!expr_finite_int_values(e->then_e, &lhs) ||
-          !expr_finite_int_values(e->else_e, &rhs))
+      if (!expr_finite_int_values(e->then_e, &lhs, depth + 1) ||
+          !expr_finite_int_values(e->else_e, &rhs, depth + 1))
         return false;
       lhs.insert(lhs.end(), rhs.begin(), rhs.end());
       std::sort(lhs.begin(), lhs.end());
@@ -2316,7 +2324,8 @@ private:
       if (e->n_children == 2 && e->children[1] &&
           e->children[1]->kind == ExprKind::IntLit) {
         std::vector<i64> lhs;
-        if (expr_finite_int_values(e->children[0], &lhs) && !lhs.empty()) {
+        if (expr_finite_int_values(e->children[0], &lhs, depth + 1) &&
+            !lhs.empty()) {
           std::vector<i64> vals;
           vals.reserve(lhs.size());
           i64 rhs = i64(e->children[1]->int_val);
@@ -2332,9 +2341,30 @@ private:
           return true;
         }
       }
-      if (FunDef *fd = user_function(e->name.id);
-          fd && fd->n_params == 0 && fd->body) {
-        return expr_finite_int_values(fd->body, out);
+      if (FunDef *fd = user_function(e->name.id); fd && fd->body) {
+        ScopeSnapshot scope(this);
+        u32 explicit_n = e->n_children;
+        u32 first_fd_idx =
+            (fd->n_params > explicit_n) ? u32(fd->n_params - explicit_n) : 0;
+        for (u32 i = 0; i < explicit_n && (first_fd_idx + i) < fd->n_params; i++) {
+          Param *param = fd->params[first_fd_idx + i];
+          if (!param || !param->name.valid())
+            continue;
+          u32 param_id = param->name.id;
+          local_let_rhs_[param_id] = e->children[i];
+          std::vector<i64> arg_vals;
+          if (expr_finite_int_values(e->children[i], &arg_vals, depth + 1) &&
+              !arg_vals.empty()) {
+            std::sort(arg_vals.begin(), arg_vals.end());
+            arg_vals.erase(std::unique(arg_vals.begin(), arg_vals.end()),
+                           arg_vals.end());
+            int_var_set_[param_id] = arg_vals;
+          }
+          i64 cv = 0;
+          if (eval_const_int_expr(e->children[i], &cv))
+            local_const_int_[param_id] = cv;
+        }
+        return expr_finite_int_values(fd->body, out, depth + 1);
       }
     }
     i64 v = 0;
@@ -7048,10 +7078,31 @@ private:
       // and read the effective binding type from sema's Pattern.type,
       // which already reflects the let annotation when present.
       Pattern *pat = e->pat;
+      bool has_explicit_pat_ty =
+          (e->ty != nullptr) || (pat && pat->kind == PatKind::Typed);
+      bool suppress_inferred_pat_ty = false;
+      if (!has_explicit_pat_ty && e->value &&
+          e->value->kind == ExprKind::Call && e->value->name.valid()) {
+        std::string_view rhs_name = interner_.str(e->value->name);
+        i64 rhs_width = 0;
+        if ((rhs_name == "to_bits" || rhs_name == "to_bits_truncate" ||
+             rhs_name == "bits_of_int") &&
+            e->value->n_children == 2 && e->value->children[0] &&
+            eval_const_int_expr(e->value->children[0], &rhs_width) &&
+            rhs_width > 0) {
+          suppress_inferred_pat_ty = true;
+        } else if (rhs_name == "get_slice_int" && e->value->n_children == 3 &&
+                   e->value->children[0] &&
+                   eval_const_int_expr(e->value->children[0], &rhs_width) &&
+                   rhs_width > 0) {
+          suppress_inferred_pat_ty = true;
+        }
+      }
       if (pat && pat->kind == PatKind::Typed && pat->inner) {
         pat = pat->inner;
       }
-      const Type *pat_ty = pat ? pattern_ty(pat) : nullptr;
+      const Type *pat_ty =
+          (!suppress_inferred_pat_ty && pat) ? pattern_ty(pat) : nullptr;
       SType annotated_ty =
           (pat_ty && pat_ty->kind != TypeKind::Unknown &&
            pat_ty->kind != TypeKind::Error &&
