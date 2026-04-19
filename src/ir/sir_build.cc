@@ -6820,9 +6820,18 @@ private:
         // final unified width before we choose the specialization key.
         for (u32 i = 0; i < args.size(); i++) {
           SType want = instantiate_call_expected(i);
-          if (want.k == SKind::FBits && want.width > 0 &&
-              i < arg_tys.size() && arg_tys[i].k == SKind::FBits &&
-              arg_tys[i].width != want.width) {
+          if (i >= arg_tys.size())
+            continue;
+          // Once the full call-local typevar environment is known, numeric
+          // args must be coerced to the final declared param type before we
+          // choose the specialization key. Restricting this to FBits→FBits
+          // width fixes is not enough: a polymorphic bits arg can transiently
+          // lower as i128 (for example through an unannotated local binding)
+          // and otherwise slips through as an impossible mixed-width spec like
+          //   update_flags_sub$i128_B16_B16
+          // for   forall 'n. (bits('n), bits('n), bits('n)) -> unit
+          if (is_int_like(want.k) && is_int_like(arg_tys[i].k) &&
+              (arg_tys[i].k != want.k || arg_tys[i].width != want.width)) {
             args[i] = coerce(args[i], want);
             arg_tys[i] = want;
           }
