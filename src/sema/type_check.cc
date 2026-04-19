@@ -96,6 +96,77 @@ Type *clone_type_with_bits_width(Type *src, Arena &a, i64 bits_width) {
   return t;
 }
 
+bool fold_nexp_via_aliases(const NExp *n, const ElaboratedProgram *prog,
+                           i64 *out);
+
+bool eval_nexp_with_bindings(const NExp *n,
+                             const std::unordered_map<u32, i64> &bindings,
+                             const ElaboratedProgram *prog, i64 *out) {
+  if (!n || !out)
+    return false;
+  switch (n->kind) {
+  case NExpKind::Const:
+    *out = n->int_val;
+    return true;
+  case NExpKind::Var: {
+    auto it = bindings.find(n->name.id);
+    if (it != bindings.end()) {
+      *out = it->second;
+      return true;
+    }
+    return fold_nexp_via_aliases(n, prog, out);
+  }
+  case NExpKind::Add:
+  case NExpKind::Sub:
+  case NExpKind::Mul: {
+    i64 a = 0, b = 0;
+    if (!eval_nexp_with_bindings(n->l, bindings, prog, &a) ||
+        !eval_nexp_with_bindings(n->r, bindings, prog, &b))
+      return false;
+    switch (n->kind) {
+    case NExpKind::Add:
+      *out = a + b;
+      return true;
+    case NExpKind::Sub:
+      *out = a - b;
+      return true;
+    case NExpKind::Mul:
+      *out = a * b;
+      return true;
+    default:
+      return false;
+    }
+  }
+  default:
+    return fold_nexp_via_aliases(n, prog, out);
+  }
+}
+
+Type *instantiate_type_with_bindings(Type *src,
+                                     const std::unordered_map<u32, i64> &bindings,
+                                     Arena &a,
+                                     const ElaboratedProgram *prog) {
+  if (!src)
+    return make_simple(a, TypeKind::Unknown);
+  Type *t = a.make<Type>(*src);
+  if ((src->kind == TypeKind::Bits || src->kind == TypeKind::Int ||
+       src->kind == TypeKind::Implicit) &&
+      src->width == 0 && src->nexp) {
+    i64 w = 0;
+    if (eval_nexp_with_bindings(src->nexp, bindings, prog, &w) && w > 0)
+      t->width = u32(w);
+  }
+  if (src->n_children != 0 && src->children) {
+    Type **kids = a.make_array<Type *>(src->n_children);
+    for (u32 i = 0; i < src->n_children; i++)
+      kids[i] = instantiate_type_with_bindings(src->children[i], bindings, a, prog);
+    t->children = kids;
+  }
+  if (src->result)
+    t->result = instantiate_type_with_bindings(src->result, bindings, a, prog);
+  return t;
+}
+
 Type *lower_type_node(const TypeNode *tn, Arena &a,
                       const ElaboratedProgram *prog = nullptr);
 
@@ -2800,9 +2871,11 @@ private:
   // args matched against Bits('n) params). Store in
   // call_typevar_bindings keyed by the Call Expr. sir_build reads
   // these to pre-seed typevar_bindings_ at Call lowering time.
-  void record_call_typevar_bindings(Expr *e, const Type *fnt) {
+  std::unordered_map<u32, i64> derive_call_typevar_bindings(Expr *e,
+                                                            const Type *fnt) {
+    std::unordered_map<u32, i64> bindings;
     if (!e || !fnt || fnt->kind != TypeKind::Fn)
-      return;
+      return bindings;
     auto [params, n_params] = fn_param_span(fnt);
     // Determine whether the call elides leading implicits. If
     // n_params > e->n_children and there are leading implicit params,
@@ -2815,7 +2888,6 @@ private:
     }
     u32 implicit_off =
         (e->n_children < n_params) ? n_implicit : 0;
-    std::unordered_map<u32, i64> bindings;
     for (u32 i = 0; i < e->n_children; i++) {
       u32 pi = i + implicit_off;
       if (pi >= n_params || !params[pi] || !e->children[i])
@@ -2840,11 +2912,7 @@ private:
         });
       }
     }
-    if (bindings.empty())
-      return;
-    std::vector<std::pair<u32, i64>> sorted(bindings.begin(), bindings.end());
-    std::sort(sorted.begin(), sorted.end());
-    out_->facts.call_typevar_bindings[e] = std::move(sorted);
+    return bindings;
   }
 
   Type *check_expr(Expr *e) {
@@ -3017,8 +3085,16 @@ private:
       // time, so it doesn't re-derive the same bindings from lowered
       // SIR types. Runs after overload rewrite so the bindings key on
       // the resolved alt, not the overload-set name.
-      if (fnt && fnt->kind == TypeKind::Fn)
-        record_call_typevar_bindings(e, fnt);
+      std::unordered_map<u32, i64> call_tv_bindings;
+      if (fnt && fnt->kind == TypeKind::Fn) {
+        call_tv_bindings = derive_call_typevar_bindings(e, fnt);
+        if (!call_tv_bindings.empty()) {
+          std::vector<std::pair<u32, i64>> sorted(call_tv_bindings.begin(),
+                                                  call_tv_bindings.end());
+          std::sort(sorted.begin(), sorted.end());
+          out_->facts.call_typevar_bindings[e] = std::move(sorted);
+        }
+      }
       // Arity check against the source-level FunDef. Avoids the
       // lowered Fn type's two pitfalls: struct params lower to
       // Tuple{...} (looking like flat params), and val-spec
@@ -3086,6 +3162,12 @@ private:
         t = fnt;
       } else if (fnt && fnt->kind == TypeKind::Fn) {
         t = fnt->result;
+        if (t && !call_tv_bindings.empty()) {
+          Type *inst = instantiate_type_with_bindings(
+              t, call_tv_bindings, arena_, out_);
+          if (inst && inst->kind != TypeKind::Unknown)
+            t = inst;
+        }
         // Check argument types against declared parameter types.
         // Sail has no implicit int↔bits coercion at call sites.
         // Use the FunDef to determine the actual parameter count
