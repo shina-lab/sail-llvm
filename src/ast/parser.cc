@@ -2415,9 +2415,45 @@ private:
           t->set_vals = arena_.copy_vec(vals);
         }
       } else {
-        // Existential — Phase 2 skip body.
-        drain_to_close(TokKind::RBrace);
-        t->kind = TypeNodeKind::Unit; // placeholder
+        // Existential `{ 'tv [, constraint ...]. T }` — Sail's witness-of
+        // existential type form used for e.g. `type nfields = { 'q,
+        // nfields_range('q). int('q) }`. We don't model the quantifier
+        // / constraint part, but the body type after the `.` is what
+        // matters for value-shape checks downstream. Scan for the `.`
+        // at nesting depth 1 (ours), drain tokens before it, then parse
+        // the body type.
+        int depth = 0;
+        size_t save = pos_;
+        bool found_dot = false;
+        while (!at(TokKind::Eof)) {
+          if (at(TokKind::LParen) || at(TokKind::LBrace) ||
+              at(TokKind::LBracket)) {
+            depth++;
+          } else if (at(TokKind::RParen) || at(TokKind::RBrace) ||
+                     at(TokKind::RBracket)) {
+            if (depth == 0)
+              break;
+            depth--;
+          } else if (depth == 0 && at(TokKind::Dot)) {
+            advance();
+            found_dot = true;
+            break;
+          }
+          advance();
+        }
+        if (found_dot) {
+          TypeNode *body = parse_type();
+          expect(TokKind::RBrace);
+          if (body)
+            *t = *body;
+          else
+            t->kind = TypeNodeKind::Unit;
+        } else {
+          // No `.` — not an existential we recognize. Restore and skip.
+          pos_ = save;
+          drain_to_close(TokKind::RBrace);
+          t->kind = TypeNodeKind::Unit;
+        }
       }
       break;
     }

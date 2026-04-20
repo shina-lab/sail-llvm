@@ -3824,6 +3824,21 @@ private:
         check_expr(e->idx_lo);
       if (e->idx_hi)
         check_expr(e->idx_hi);
+      // Sail accepts `bf[FIELD_NAME]` as shorthand for extracting a
+      // named slice from a bitfield value (same bits shape as the
+      // `.FIELD` accessor). The parser produces an Index node with
+      // idx_lo = Var(FIELD_NAME) and no idx_hi. Without this case,
+      // sema falls through to Unknown, which breaks type-directed
+      // dispatch downstream — e.g. the mapping-call redirect sees
+      // Unknown args and can't pick a direction.
+      if (e->idx_lo && !e->idx_hi &&
+          e->idx_lo->kind == ExprKind::Var && e->idx_lo->name.valid()) {
+        auto bf = out_->facts.bitfield_field.find(e->idx_lo->name.id);
+        if (bf != out_->facts.bitfield_field.end()) {
+          t = bits_t(bf->second.hi - bf->second.lo + 1);
+          break;
+        }
+      }
       // Bits slice with literal endpoints. Sail writes `bv[hi..lo]`
       // so idx_lo holds the high bit and idx_hi the low bit.
       if (recv && recv->kind == TypeKind::Bits && e->idx_lo &&
