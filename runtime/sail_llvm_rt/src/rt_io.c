@@ -98,11 +98,22 @@ const char *sail_string_of_bits(unsigned __int128 val, int width) {
 static const char *hex_str_impl(__int128 n, int upper) {
   /* Sail's hex_str prints a "0x" prefix and case-selectable hex with
    * no zero-padding. Shared by both sail_hex_str (lowercase) and
-   * hex_str_upper (uppercase). */
-  int neg = 0;
-  unsigned __int128 u;
-  if (n < 0) { neg = 1; u = (unsigned __int128)(-(n + 1)) + 1u; }
-  else u = (unsigned __int128)n;
+   * hex_str_upper (uppercase).
+   *
+   * OCaml Sail's int is arbitrary-precision, so `unsigned(bits(N))`
+   * always yields a non-negative value and hex_str prints its full
+   * positive hex. In sailc int is i128, so `unsigned(bits(128))`
+   * whose high bit is set wraps into a negative i128 — the bit
+   * pattern is identical but the sign differs. Printing `-0x<abs>`
+   * in that case produces output like `-0xa7f8000` that bears no
+   * visual resemblance to the underlying bitvector, which is what
+   * hex_str is usually called on. For values whose magnitude
+   * requires the high bit (i.e. n < 0 under signed i128
+   * interpretation), print the full unsigned 128-bit hex pattern
+   * instead of a `-` prefix — this matches OCaml Sail's output for
+   * the common `hex_str(unsigned(b))` use and still matches for all
+   * non-negative i128 inputs. */
+  unsigned __int128 u = (unsigned __int128)n;
   char digits[33];
   int len = 0;
   char alpha = upper ? 'A' : 'a';
@@ -112,10 +123,9 @@ static const char *hex_str_impl(__int128 n, int upper) {
     digits[len++] = d < 10 ? (char)('0' + d) : (char)(alpha + d - 10);
     u >>= 4;
   }
-  size_t total = (size_t)len + 2 + (neg ? 1 : 0);
+  size_t total = (size_t)len + 2;
   char *out = (char *)malloc(total + 1);
   size_t p = 0;
-  if (neg) out[p++] = '-';
   out[p++] = '0';
   out[p++] = 'x';
   for (int i = len - 1; i >= 0; i--) out[p++] = digits[i];
