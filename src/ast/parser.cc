@@ -672,8 +672,32 @@ private:
     Symbol name = expect_decl_name("type");
     if (!name.valid())
       return nullptr;
-    // Optional type parameters: type T('n) or type T('n : Int) = ...
-    skip_paren_group();
+    // Optional type parameters: `type T('a)`, `type T('a : Type, 'n : Int)`.
+    // Capture the parameter names so lower_type_node can substitute App
+    // args into the alias body for polymorphic uses like
+    //   type MemoryOpResult('a : Type) = result('a, ExceptionType)
+    // Kind annotations and other decoration are skipped.
+    std::vector<Symbol> type_params;
+    if (consume(TokKind::LParen)) {
+      while (!at(TokKind::RParen) && !at(TokKind::Eof)) {
+        if (at(TokKind::TypeVar)) {
+          type_params.push_back(peek().value);
+          advance();
+          if (consume(TokKind::Colon)) {
+            // Kind annotation: `'a : Type`, `'n : Int`. Skip up to the
+            // next comma / close paren.
+            while (!at(TokKind::Comma) && !at(TokKind::RParen) &&
+                   !at(TokKind::Eof))
+              advance();
+          }
+        } else {
+          advance();
+        }
+        if (!consume(TokKind::Comma))
+          break;
+      }
+      expect(TokKind::RParen);
+    }
     // Optional constraint after params: `type T('v), constraint('v) = ...`
     // Skip everything between the closing paren and `=`, `:`, or `->`.
     while (at(TokKind::Comma)) {
@@ -740,6 +764,10 @@ private:
     Decl *d = make_decl(DeclKind::TypeAlias);
     d->name = name;
     d->type = t;
+    if (!type_params.empty()) {
+      d->n_type_params = u32(type_params.size());
+      d->type_params = arena_.copy_vec(type_params);
+    }
     return d;
   }
 

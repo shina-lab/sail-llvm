@@ -80,6 +80,11 @@ struct ElaboratedProgram {
     std::unordered_set<u32> newtype_unions;
     // Type aliases: alias name id -> the AST TypeNode it expands to.
     std::unordered_map<u32, TypeNode *> type_aliases;
+    // Type-parameter names for parameterised aliases (e.g. `type
+    // MyResult('a : Type) = result('a, ExceptionType)` keeps ['a] here).
+    // lower_type_node walks the alias body substituting App args in
+    // their declared order.
+    std::unordered_map<u32, std::vector<Symbol>> type_alias_params;
     // Registers: name id -> declared type. Become LLVM globals.
     std::unordered_map<u32, Type *> registers;
     // Optional initializer expression for a register.

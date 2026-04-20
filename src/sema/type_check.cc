@@ -245,6 +245,38 @@ bool fold_nexp_via_aliases(const NExp *n, const ElaboratedProgram *prog,
   }
 }
 
+// Recursively clone `tn`, replacing any Var / Named TypeNode whose
+// name matches a key in `subst` with the corresponding substitution
+// node. Used to expand a parameterised type alias at an App site:
+// `type MemoryOpResult('a : Type) = result('a, ExceptionType)`
+// applied to `MemoryOpResult(bits(N))` yields the substituted body
+// `result(bits(N), ExceptionType)` so downstream lowering produces
+// a Union with concrete payload args.
+TypeNode *substitute_type_params(
+    const TypeNode *tn,
+    const std::unordered_map<u32, const TypeNode *> &subst, Arena &a) {
+  if (!tn)
+    return nullptr;
+  if ((tn->kind == TypeNodeKind::Var || tn->kind == TypeNodeKind::Named) &&
+      tn->name.valid()) {
+    auto it = subst.find(tn->name.id);
+    if (it != subst.end() && it->second)
+      return const_cast<TypeNode *>(it->second);
+  }
+  TypeNode *out = a.make<TypeNode>(*tn);
+  if (tn->n_children > 0 && tn->children) {
+    TypeNode **kids = a.make_array<TypeNode *>(tn->n_children);
+    for (u32 i = 0; i < tn->n_children; i++)
+      kids[i] = substitute_type_params(tn->children[i], subst, a);
+    out->children = kids;
+  }
+  if (tn->result)
+    out->result = substitute_type_params(tn->result, subst, a);
+  if (tn->elem)
+    out->elem = substitute_type_params(tn->elem, subst, a);
+  return out;
+}
+
 // Allocate an arena array of Type* and lower each child TypeNode into
 // it. Shared by the Tuple and Fn cases of lower_type_node.
 Type **lower_children(TypeNode *const *src, u32 n, Arena &a,
@@ -386,9 +418,21 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     if (prog && tn->name.valid()) {
       auto ait = prog->facts.type_aliases.find(tn->name.id);
       if (ait != prog->facts.type_aliases.end()) {
-        // Expand the type alias. The alias body might reference type
-        // parameters which we don't substitute, but the base name
-        // (e.g. `result`) will resolve correctly.
+        // Expand the type alias. For parameterised aliases
+        // (`type MyResult('a, 'b) = ...`), substitute the App args
+        // into the body first so downstream lowering sees concrete
+        // payloads instead of Unknown-kind typevar references.
+        auto pit = prog->facts.type_alias_params.find(tn->name.id);
+        if (pit != prog->facts.type_alias_params.end() &&
+            pit->second.size() == tn->n_children && tn->n_children > 0) {
+          std::unordered_map<u32, const TypeNode *> subst;
+          for (u32 i = 0; i < tn->n_children; i++) {
+            if (pit->second[i].valid())
+              subst[pit->second[i].id] = tn->children[i];
+          }
+          TypeNode *body = substitute_type_params(ait->second, subst, a);
+          return lower_type_node(body, a, prog);
+        }
         return lower_type_node(ait->second, a, prog);
       }
       auto sit = prog->structs.find(tn->name.id);
@@ -1621,6 +1665,13 @@ private:
       // Register the alias so lower_type_node can expand it.
       if (d->type)
         out_->facts.type_aliases[d->name.id] = d->type;
+      // Stash the alias's type-parameter names so lower_type_node can
+      // substitute App args at expansion sites.
+      if (d->n_type_params > 0 && d->type_params) {
+        std::vector<Symbol> params(d->type_params,
+                                   d->type_params + d->n_type_params);
+        out_->facts.type_alias_params[d->name.id] = std::move(params);
+      }
       // For config-derived type aliases (type X : Int = config ...),
       // evaluate the expression and store as a compile-time constant
       // so sizeof(X) and let X = sizeof(X) resolve correctly.
