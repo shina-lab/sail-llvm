@@ -313,7 +313,7 @@ SType SpecializationCache::add(FunDef *fd, std::vector<SType> params, SType ret,
   // need more than a handful of specs per function; past the cap we
   // refuse to build a new one and return the existing mangle, which
   // may read a stale return type but avoids the infinite-spec loop.
-  constexpr u32 kSpecsPerFnCap = 64;
+  constexpr u32 kSpecsPerFnCap = 256;
   u32 &count = specs_per_fn_[fd->name.id];
   if (count >= kSpecsPerFnCap) {
     // Reuse an existing spec's return type if we have one. This is
