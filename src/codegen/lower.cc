@@ -106,6 +106,7 @@ public:
 
     for (const auto &fn : module_.functions)
       emit_function(fn);
+    emit_public_aliases();
 
     // DIBuilder must finalize before verifyModule so all temporary
     // metadata nodes get resolved into their final form. Skipping this
@@ -997,7 +998,9 @@ private:
 
   llvm::Function *declare_fn(const std::string &name,
                              const std::vector<SType> &param_tys, SType ret_ty,
-                             bool with_state, bool c_abi_boundary = false) {
+                             bool with_state, bool c_abi_boundary = false,
+                             llvm::GlobalValue::LinkageTypes linkage =
+                                 llvm::GlobalValue::ExternalLinkage) {
     auto it = fn_table_.find(name);
     if (it != fn_table_.end())
       return it->second;
@@ -1022,8 +1025,7 @@ private:
     llvm::Type *ll_ret =
         use_sret ? llvm::Type::getVoidTy(*ctx_) : llvm_type(ret_ty);
     auto *fty = llvm::FunctionType::get(ll_ret, params, /*isVarArg=*/false);
-    auto *fn = llvm::Function::Create(fty, llvm::GlobalValue::ExternalLinkage,
-                                      name, mod_.get());
+    auto *fn = llvm::Function::Create(fty, linkage, name, mod_.get());
     if (use_sret)
       fn->addParamAttr(0, llvm::Attribute::get(
                               *ctx_, llvm::Attribute::StructRet,
@@ -1059,11 +1061,81 @@ private:
                  /*with_state=*/false, /*c_abi_boundary=*/true);
   }
 
+  bool is_required_export(std::string_view raw_name) {
+    if (raw_name == "main" || raw_name == "sail_register_init")
+      return true;
+    auto dollar = raw_name.find('$');
+    std::string_view base =
+        (dollar == std::string_view::npos) ? raw_name : raw_name.substr(0, dollar);
+    for (u32 id : cpp_abi_->exported_funcs) {
+      if (interner_.str(Symbol{id}) == base)
+        return true;
+    }
+    return false;
+  }
+
   void declare_functions() {
     for (const auto &fn : module_.functions) {
+      llvm::GlobalValue::LinkageTypes linkage =
+          is_required_export(interner_.str(fn.name))
+              ? llvm::GlobalValue::ExternalLinkage
+              : llvm::GlobalValue::InternalLinkage;
       declare_fn(zencode(interner_.str(fn.name)), fn.param_tys,
                  fn.return_ty, /*with_state=*/true,
-                 /*c_abi_boundary=*/false);
+                 /*c_abi_boundary=*/false, linkage);
+    }
+  }
+
+  void emit_public_aliases() {
+    std::unordered_map<std::string, const SFunction *> alias_target;
+    std::unordered_set<std::string> ambiguous;
+    std::unordered_set<std::string> exact_defs;
+    for (const auto &fn : module_.functions) {
+      std::string_view raw_name = interner_.str(fn.name);
+      if (!is_required_export(raw_name))
+        continue;
+      auto dollar = raw_name.find('$');
+      if (dollar == std::string_view::npos) {
+        exact_defs.insert(std::string(raw_name));
+        continue;
+      }
+      std::string base(raw_name.substr(0, dollar));
+      if (ambiguous.contains(base))
+        continue;
+      auto [it, inserted] = alias_target.emplace(base, &fn);
+      if (!inserted) {
+        alias_target.erase(it);
+        ambiguous.insert(base);
+      }
+    }
+
+    for (const auto &[base, target] : alias_target) {
+      if (!target || exact_defs.contains(base))
+        continue;
+      std::string impl_name = zencode(interner_.str(target->name));
+      auto impl_it = fn_table_.find(impl_name);
+      if (impl_it == fn_table_.end() || !impl_it->second)
+        continue;
+      llvm::Function *impl = impl_it->second;
+      std::string alias_name = zencode(base);
+      if (fn_table_.contains(alias_name))
+        continue;
+      llvm::Function *wrapper = declare_fn(
+          alias_name, target->param_tys, target->return_ty,
+          /*with_state=*/true, /*c_abi_boundary=*/false,
+          llvm::GlobalValue::ExternalLinkage);
+      auto *bb = llvm::BasicBlock::Create(*ctx_, "entry", wrapper);
+      llvm::IRBuilder<> b(bb);
+      std::vector<llvm::Value *> args;
+      args.reserve(wrapper->arg_size());
+      for (llvm::Argument &arg : wrapper->args())
+        args.push_back(&arg);
+      llvm::CallInst *call = b.CreateCall(impl, args);
+      call->setCallingConv(impl->getCallingConv());
+      if (wrapper->getReturnType()->isVoidTy())
+        b.CreateRetVoid();
+      else
+        b.CreateRet(call);
     }
   }
 

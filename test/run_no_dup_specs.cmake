@@ -10,8 +10,8 @@
 # This test compiles crc.sail with --emit-ll and asserts that:
 #   1. The mangled spec is present (the form actually called from
 #      zmain). Symbol names are z-encoded.
-#   2. The bare-name wrapper is absent (no `define ... @zcrc32(` and
-#      no `define ... @zcrc_step(` at the top level).
+#   2. Any bare-name definition is only a thin forwarding wrapper,
+#      not a second full implementation seeded under the wrong key.
 #
 # Args (set with -D): SAILC, RT, SRC, OUT
 
@@ -37,19 +37,17 @@ if(NOT ll MATCHES "define[^\n]* @zcrc_stepz4B32_B32")
     "expected `define ... @zcrc_stepz4B32_B32` in the IR")
 endif()
 
-# The bare-name wrappers are the duplicate-spec leak. They must NOT
-# appear as definitions. Match `define ... @zcrc32(` (open paren rules
-# out the mangled `@zcrc32z4...` form).
-if(ll MATCHES "define[^\n]* @zcrc32\\(")
+# Bare exported aliases are now intentional, but they must remain
+# one-block forwarding wrappers into the mangled implementation.
+if(ll MATCHES "define[^\n]* @zcrc32\\(" AND
+   NOT ll MATCHES "define[^\n]* @zcrc32\\([^}]*call [^\n]*@zcrc32z4B32_B32_B32_B32")
   message(FATAL_ERROR
-    "found a bare `define ... @zcrc32(` in the IR — this is the\n"
-    "duplicate-spec regression: enqueue_from_signature is seeding the\n"
-    "default spec under the bare function name instead of going through\n"
-    "SpecializationCache::mangle, so the seed-spec and the call-site\n"
-    "spec live under different full_keys and both get lowered.")
+    "found a bare `define ... @zcrc32(` that is not a forwarding\n"
+    "wrapper into `@zcrc32z4B32_B32_B32_B32`.")
 endif()
-if(ll MATCHES "define[^\n]* @zcrc_step\\(")
+if(ll MATCHES "define[^\n]* @zcrc_step\\(" AND
+   NOT ll MATCHES "define[^\n]* @zcrc_step\\([^}]*call [^\n]*@zcrc_stepz4B32_B32")
   message(FATAL_ERROR
-    "found a bare `define ... @zcrc_step(` in the IR — duplicate-spec\n"
-    "regression (see crc32 message above for details).")
+    "found a bare `define ... @zcrc_step(` that is not a forwarding\n"
+    "wrapper into `@zcrc_stepz4B32_B32`.")
 endif()

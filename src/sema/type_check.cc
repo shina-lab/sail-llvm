@@ -1513,6 +1513,7 @@ private:
     case DeclKind::ValSpec: {
       Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
       out_->facts.globals[d->name.id] = ty;
+      out_->facts.exported_funcs.insert(d->name.id);
       // Record typevar Set constraints from the forall clause.
       if (d->n_tv_sets > 0) {
         auto &sets = out_->facts.fn_typevar_sets[d->name.id];
@@ -1528,6 +1529,7 @@ private:
     }
     case DeclKind::FunDef: {
       FunDef *fd = d->fun;
+      out_->facts.exported_funcs.insert(fd->name.id);
       // Reject a second non-clause definition of the same function name.
       // Multiple `function clause f ...` decls are deliberate (sema's
       // merge_clauses pass folds them into a single match function),

@@ -115,6 +115,10 @@ struct ElaboratedProgram {
         call_typevar_bindings;
     // Function name id -> FunDef *.
     std::unordered_map<u32, FunDef *> funcs_by_name;
+    // Source-level callable declarations that form the public C++ API.
+    // This is intentionally narrower than `globals`: globals is the
+    // type environment, while exported_funcs is the wrapper / linkage ABI.
+    std::unordered_set<u32> exported_funcs;
   };
 
   SemaFacts facts;

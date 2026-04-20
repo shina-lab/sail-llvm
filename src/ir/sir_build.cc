@@ -128,6 +128,7 @@ public:
   void build() {
     may_throw_funcs_ = prog_.facts.may_throw_funcs;
     cpp_abi_->may_throw_funcs = may_throw_funcs_;
+    cpp_abi_->exported_funcs = prog_.facts.exported_funcs;
     globals_.clear();
     for (const auto &[name_id, ty] : prog_.facts.globals)
       globals_[name_id] = ty;
@@ -460,14 +461,14 @@ public:
       }
     };
 
-    // Populate wrapper ABI metadata for ALL val declarations — both user
-    // externs AND Sail-defined functions. The wrapper emitter needs
-    // the Sail-level type info for all methods: user externs use it
-    // for the method signature, and Sail-defined functions use it
-    // to restore elided unit params (sailc drops unit params from
-    // SIR but OCaml Sail keeps them, so hand-written code that
-    // calls `model.zstep(UNIT)` needs the param to exist).
-    for (const auto &[name_id, fnt] : globals_) {
+    // Populate wrapper ABI metadata only for source-level exported
+    // callables. `globals_` is the whole type environment; not every
+    // internal helper should become part of the generated C++ surface.
+    for (u32 name_id : cpp_abi_->exported_funcs) {
+      auto it = globals_.find(name_id);
+      if (it == globals_.end())
+        continue;
+      const Type *fnt = it->second;
       if (!fnt || fnt->kind != TypeKind::Fn)
         continue;
       CppAbiMetadata::ExternAbi abi;
