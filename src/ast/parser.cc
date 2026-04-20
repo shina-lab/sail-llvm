@@ -1465,26 +1465,25 @@ private:
       // can't flip, the backwards function isn't synthesised.
       if (back_ok && !forwards_only) {
         if (backwards_only) {
-          // Backwards-only clause: pattern is on the left, body on the
-          // right, but for the backwards function the rhs (body) becomes
-          // the pattern and lhs (pat) becomes the body.
-          Pattern *bp = expr_to_pattern(a.body);
-          Expr *be = pattern_to_expr(a.pat);
-          if (bp && be) {
-            MatchArm b;
-            b.pat = bp;
-            b.body = be;
-            back_arms.push_back(b);
-          } else {
-            back_ok = false;
-            back_arms.clear();
-          }
+          // `backwards pat => expr` is already in backwards-direction
+          // shape: pat matches the backwards arg, expr is the result.
+          // Take it as-is instead of flipping.
+          MatchArm b;
+          b.pat = a.pat;
+          b.guard = a.guard;
+          b.body = a.body;
+          back_arms.push_back(b);
         } else {
+          // Bidirectional clause `pat <-> expr`: flip pat ↔ expr so
+          // the rhs becomes the backwards arm's pattern and the lhs
+          // becomes its result. Requires both sides be convertible
+          // (literals / Vars / tuples / constructors).
           Pattern *bp = expr_to_pattern(a.body);
           Expr *be = pattern_to_expr(a.pat);
           if (bp && be) {
             MatchArm b;
             b.pat = bp;
+            b.guard = a.guard;
             b.body = be;
             back_arms.push_back(b);
           } else {
