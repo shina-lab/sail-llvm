@@ -5502,9 +5502,12 @@ private:
       }
       // vector_update_subrange(vec, hi, lo, value) — splice `value`
       // into `vec` at bit range [hi..lo]. Also handles the prelude
-      // alias `update_subrange_bits`. Both bounds need to be
-      // compile-time constants so we know the slice width for the
-      // mask; fall back to a no-op (returning the base) otherwise.
+      // alias `update_subrange_bits`. When both bounds are compile-
+      // time constants we emit a masked-OR directly; when either is
+      // runtime (sail-riscv's vector-element writes compute
+      // `offset = index * EEW` dynamically), fall back to a runtime
+      // mask built from the value's bit width with `hi` / `lo` as
+      // i64 shift amounts.
       if ((name == "vector_update_subrange" ||
            name == "update_subrange_bits") &&
           e->n_children == 4) {
@@ -5512,32 +5515,52 @@ private:
         ValueId val = lower_expr(e->children[3]);
         SType vty = value_ty_for(vec);
         if (vty.k != SKind::FBits) return vec;
-        i64 hi = -1, lo = -1;
-        if (!eval_const_int_expr(e->children[1], &hi) ||
-            !eval_const_int_expr(e->children[2], &lo) ||
-            hi < lo || lo < 0) {
-          diag_.error(e->range.begin,
-                      "update_subrange: bounds must be non-negative "
-                      "constants with hi >= lo (got {}..{})", hi, lo);
-          return vec;
-        }
         u32 wb = vty.width;
-        u32 ws = u32(hi - lo + 1);
+        i64 hi_lit = -1, lo_lit = -1;
+        bool hi_const = eval_const_int_expr(e->children[1], &hi_lit);
+        bool lo_const = eval_const_int_expr(e->children[2], &lo_lit);
+        if (hi_const && lo_const && hi_lit >= lo_lit && lo_lit >= 0) {
+          u32 ws = u32(hi_lit - lo_lit + 1);
+          if (ws > wb) ws = wb;
+          ValueId val_ext = coerce(val, vty);
+          unsigned __int128 mask_low_bits =
+              (ws >= 128) ? ~(unsigned __int128)0
+                          : ((unsigned __int128)1 << ws) - 1;
+          ValueId mask_low =
+              emit_const_bits((i64)(__int128)mask_low_bits, wb);
+          ValueId lo_c = emit_const_int(lo_lit, wb);
+          ValueId mask = emit_op(IKind::Shl, vty, {mask_low, lo_c});
+          ValueId not_mask =
+              emit_op(IKind::Xor, vty, {mask, emit_const_bits(-1, wb)});
+          ValueId cleared = emit_op(IKind::And, vty, {vec, not_mask});
+          ValueId val_low = emit_op(IKind::And, vty, {val_ext, mask_low});
+          ValueId shifted = emit_op(IKind::Shl, vty, {val_low, lo_c});
+          return emit_op(IKind::Or, vty, {cleared, shifted});
+        }
+        // Runtime-bounds fallback. The value's lowered SIR type tells
+        // us the slice width; derive the low-mask at compile time and
+        // shift it by the runtime `lo`. If the value's type is wider
+        // than the slice (e.g. ExtInt FBits 64), the high bits get
+        // masked off by the AND-against-mask_low before shifting.
+        SType val_ty = value_ty_for(val);
+        u32 ws = (val_ty.k == SKind::FBits && val_ty.width > 0)
+                     ? val_ty.width
+                     : wb;
         if (ws > wb) ws = wb;
-        ValueId val_ext = coerce(val, vty);
-        // mask_low = (1 << ws) - 1 (masking val to ws bits)
         unsigned __int128 mask_low_bits =
             (ws >= 128) ? ~(unsigned __int128)0
                         : ((unsigned __int128)1 << ws) - 1;
         ValueId mask_low =
             emit_const_bits((i64)(__int128)mask_low_bits, wb);
-        ValueId lo_c = emit_const_int(lo, wb);
-        ValueId mask = emit_op(IKind::Shl, vty, {mask_low, lo_c});
+        ValueId lo_v = lower_expr(e->children[2]);
+        ValueId lo_b = coerce(lo_v, vty);
+        ValueId mask = emit_op(IKind::Shl, vty, {mask_low, lo_b});
         ValueId not_mask =
             emit_op(IKind::Xor, vty, {mask, emit_const_bits(-1, wb)});
         ValueId cleared = emit_op(IKind::And, vty, {vec, not_mask});
+        ValueId val_ext = coerce(val, vty);
         ValueId val_low = emit_op(IKind::And, vty, {val_ext, mask_low});
-        ValueId shifted = emit_op(IKind::Shl, vty, {val_low, lo_c});
+        ValueId shifted = emit_op(IKind::Shl, vty, {val_low, lo_b});
         return emit_op(IKind::Or, vty, {cleared, shifted});
       }
       // __config("path.key") — look up a compile-time value supplied via
