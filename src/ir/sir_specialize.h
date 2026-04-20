@@ -104,6 +104,10 @@ private:
   // Spec key (`spec_key()` output) -> mangled callee name.
   std::unordered_map<std::string, std::string> spec_cache_;
 
+  // Per-function count of specialisations cached so far. Used to cap
+  // runaway spec creation — see the comment in `add`.
+  std::unordered_map<u32, u32> specs_per_fn_;
+
   // Mangled name -> spec's (possibly may-throw-wrapped) return type.
   std::unordered_map<std::string, SType> spec_return_ty_;
 

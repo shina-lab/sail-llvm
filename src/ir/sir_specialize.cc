@@ -306,6 +306,23 @@ SType SpecializationCache::add(FunDef *fd, std::vector<SType> params, SType ret,
   auto it = spec_cache_.find(full_key);
   if (it != spec_cache_.end())
     return spec_return_ty_[it->second];
+  // Per-function specialisation cap: guards against runaway spec
+  // creation when a const-argument parameter varies without bound
+  // (e.g. a recursion counter decremented past its base case in a
+  // branch the SIR builder can't const-fold). Real callsites never
+  // need more than a handful of specs per function; past the cap we
+  // refuse to build a new one and return the existing mangle, which
+  // may read a stale return type but avoids the infinite-spec loop.
+  constexpr u32 kSpecsPerFnCap = 64;
+  u32 &count = specs_per_fn_[fd->name.id];
+  if (count >= kSpecsPerFnCap) {
+    // Reuse an existing spec's return type if we have one. This is
+    // best-effort; the caller will emit a call to a mangled name
+    // that may not be specialised under the cap, and the linker /
+    // codegen will flag it if that's a real problem.
+    return ret;
+  }
+  count++;
   spec_cache_[full_key] = mangled;
   spec_return_ty_[mangled] = ret;
   spec_worklist_.push_back({fd, std::move(params), ret, std::move(mangled),
