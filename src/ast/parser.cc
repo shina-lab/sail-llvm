@@ -1608,6 +1608,18 @@ private:
         *out_ref = peek().value;
         *out_lit = 0;
         advance();
+        // Accept `ident +/- int_lit` so bitfields like `xlen - 1`
+        // parse without losing the offset. sail-riscv writes
+        //   MXL : xlen - 1 .. xlen - 2
+        // on an xlenbits-typed bitfield. sema folds the ident via
+        // let_const_value and adds the stored offset.
+        if ((at(TokKind::Minus) || at(TokKind::Plus)) &&
+            peek(1).kind == TokKind::IntLit) {
+          bool neg = at(TokKind::Minus);
+          advance();
+          i32 off = i32(consume_int_lit_value(0));
+          *out_lit = neg ? -off : off;
+        }
         return true;
       }
       return false;
