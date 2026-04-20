@@ -297,6 +297,12 @@ struct Decl {
   // existing UnionInfo rather than creating a fresh one.
   bool is_clause = false;
   bool is_newtype = false; // from `newtype X = Ctor : T`
+  // Set when the decl originated from a `<->` mapping form — either
+  // `val name : A <-> B` or `mapping name : A <-> B = { ... }`. sema
+  // uses this to let call-sites call the mapping in either direction
+  // without flagging a type mismatch, even when no backwards FunDef
+  // could be synthesised from the clauses.
+  bool is_mapping_forwards = false;
   // Typevar Set constraints from `forall 'tv, 'tv in {v1, v2, ...}`.
   // Parallel arrays: tv_set_names[i] / tv_set_vals starting at
   // tv_set_offsets[i] with tv_set_counts[i] elements.

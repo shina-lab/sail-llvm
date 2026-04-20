@@ -1555,6 +1555,11 @@ private:
       return d;
     };
     Decl *d = build_match_fn(name, lhs_ty, rhs_ty, arms);
+    // Mark the forward decl as coming from a bidirectional mapping so
+    // sema can recognise calls in either direction even when it can't
+    // synthesise a backwards FunDef body from the clauses.
+    if (d && lhs_ty && rhs_ty)
+      d->is_mapping_forwards = true;
     // Synthesize the backwards function `<name>_backwards : RhsTy -> LhsTy`
     // when every clause flipped successfully and we have both type
     // annotations to populate the signature. Sail's convention is the
@@ -2069,6 +2074,8 @@ private:
     Decl *d = make_decl(DeclKind::ValSpec);
     d->name = name;
     d->type = ty;
+    if (rhs_ty)
+      d->is_mapping_forwards = true;
     if (rhs_ty && ty && ty->kind == TypeNodeKind::Fn && ty->n_children == 1 &&
         ty->children[0] && name.valid()) {
       Symbol back_name = interner_.intern(

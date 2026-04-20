@@ -1616,6 +1616,8 @@ private:
         out_->facts.globals[d->name.id] = ty;
       }
       out_->facts.exported_funcs.insert(d->name.id);
+      if (d->is_mapping_forwards && d->name.valid())
+        out_->facts.mapping_forwards.insert(d->name.id);
       // Record typevar Set constraints from the forall clause.
       if (d->n_tv_sets > 0) {
         auto &sets = out_->facts.fn_typevar_sets[d->name.id];
@@ -1632,6 +1634,8 @@ private:
     case DeclKind::FunDef: {
       FunDef *fd = d->fun;
       out_->facts.exported_funcs.insert(fd->name.id);
+      if (d->is_mapping_forwards && fd->name.valid())
+        out_->facts.mapping_forwards.insert(fd->name.id);
       // Reject a second non-clause definition of the same function name.
       // Multiple `function clause f ...` decls are deliberate (sema's
       // merge_clauses pass folds them into a single match function),
@@ -3393,13 +3397,23 @@ private:
             u32 offset =
                 (visible_ptypes > e->n_children) ? visible_ptypes - e->n_children
                                                  : 0;
+            // Bidirectional mapping calls: if the callee is declared
+            // as `val name : A <-> B` / `mapping name : A <-> B = ...`,
+            // tolerate a type mismatch against the forward direction —
+            // the caller is invoking the backwards direction and the
+            // redirect above didn't fire (no `_backwards` FunDef was
+            // synthesised from the clauses). sir_build's own _backwards
+            // redirect handles these at lowering time.
+            bool is_mapping_call = e->name.valid() &&
+                                   out_->facts.mapping_forwards.contains(
+                                       e->name.id);
             for (u32 i = 0; i < e->n_children; i++) {
               u32 pi = i + offset;
               if (pi >= n_ptypes) break;
               const Type *pt = ptypes[pi];
               const Type *at = expr_ty(e->children[i]);
               if (pt && at && is_concrete(pt) && is_concrete(at) &&
-                  !types_compatible(pt, at)) {
+                  !types_compatible(pt, at) && !is_mapping_call) {
                 diag_.error(e->children[i]->range.begin,
                             "argument has type {} but parameter expects {}",
                             type_name(at), type_name(pt));

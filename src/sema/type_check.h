@@ -124,6 +124,13 @@ struct ElaboratedProgram {
     // This is intentionally narrower than `globals`: globals is the
     // type environment, while exported_funcs is the wrapper / linkage ABI.
     std::unordered_set<u32> exported_funcs;
+    // Names declared with the bidirectional mapping form — either
+    // `val name : A <-> B` or `mapping name : A <-> B = { ... }`.
+    // sema tolerates arg-type mismatches on calls to these names when
+    // the arg types fit the other direction, letting sail-riscv's
+    // assembly mappings compile even when the clauses aren't flippable
+    // enough to synthesise a real `_backwards` FunDef.
+    std::unordered_set<u32> mapping_forwards;
   };
 
   SemaFacts facts;
