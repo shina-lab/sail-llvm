@@ -873,19 +873,17 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   std::string state_ptr = state_qual + " *";
   std::string class_ptr = "::" + opts.ns + "::" + opts.class_name + " *";
 
-  // ---- extern "C" forward declarations of .o symbols --------------------
+  // ---- C++ forward declarations bound to .o symbol names -----------------
   //
   // Each Sail-defined function is exposed by the .o as
   //   <ret> zencode(name)(ModelState*, args...)
   // Declare them here so the inline method bodies below can call them.
-  // The block lives outside the namespace (so the class method bodies
-  // can call `::zfoo(...)` to unambiguously reach the C function
-  // rather than recursing into the member), but a `using namespace`
-  // directive lets unqualified type names (enums, unions, structs)
-  // resolve correctly.
+  // These are not valid `extern "C"` declarations once a signature
+  // mentions C++-only wrapper types such as sail_bits_field<N> or a
+  // generated tuple struct. Keep normal C++ linkage and pin the linker
+  // symbol spelling with an asm label instead.
   os << "} // namespace " << opts.ns << "\n\n";
-  os << "extern \"C\" {\n";
-  os << "using namespace " << opts.ns << ";\n";
+  os << "namespace " << opts.ns << "::sail_abi_detail {\n";
   for (const auto &fn : mod.functions) {
     std::string ret_cpp;
     if (!cpp_type_for(fn.return_ty, &mod, &cpp_abi, &interner, &ret_cpp,
@@ -910,14 +908,16 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       std::string sret_param = ret_cpp + " *__sret";
       if (!param_list.empty())
         sret_param += ", ";
-      os << "  void " << zencode(interner.str(fn.name)) << "(" << sret_param
-         << param_list << ");\n";
+      std::string sym = zencode(interner.str(fn.name));
+      os << "  void " << sym << "(" << sret_param
+         << param_list << ") asm(\"" << sym << "\");\n";
     } else {
-      os << "  " << ret_cpp << " " << zencode(interner.str(fn.name)) << "("
-         << param_list << ");\n";
+      std::string sym = zencode(interner.str(fn.name));
+      os << "  " << ret_cpp << " " << sym << "("
+         << param_list << ") asm(\"" << sym << "\");\n";
     }
   }
-  os << "}\n\n";
+  os << "} // namespace " << opts.ns << "::sail_abi_detail\n\n";
   os << "namespace " << opts.ns << " {\n\n";
 
   // Class declaration. ModelState is the FIRST base unconditionally
@@ -1047,10 +1047,11 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "  " << ret_cpp << " " << zname << "(" << param_list << ") {\n";
     if (sret) {
       os << "    " << ret_cpp << " __result = {};\n";
-      os << "    ::" << zname << "(" << call_args << ");\n";
+      os << "    sail_abi_detail::" << zname << "(" << call_args << ");\n";
       os << "    return __result;\n";
     } else {
-      os << "    return ::" << zname << "(" << call_args << ");\n";
+      os << "    return sail_abi_detail::" << zname << "(" << call_args
+         << ");\n";
     }
     os << "  }\n";
   };
@@ -1304,7 +1305,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "struct OcamlUnionBuf { int64_t kind; uint8_t payload[256]; };\n\n";
     os << "} // namespace " << opts.ns << "\n\n";
     os << "// Reverse trampolines: .o native types <-> OCaml Sail C++ types.\n";
-    os << "extern \"C\" {\n";
+    os << "namespace " << opts.ns << "::sail_abi_detail {\n";
     for (const auto &[_, ext] : cpp_abi.externs) {
       if (!ext.has_native_symbol())
         continue;
@@ -1334,8 +1335,13 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
                       (ue.native_ret.k == SKind::Tuple && ue.native_ret.n_elems > 2);
       if (use_sret) {
         os << "__attribute__((weak)) void " << fwd << "("
+           << native_ret << " *__sret, " << native_params << ") asm(\""
+           << fwd << "\");\n";
+        os << "__attribute__((weak)) void " << fwd << "("
            << native_ret << " *__sret, " << native_params << ") {\n";
       } else {
+        os << "__attribute__((weak)) " << native_ret << " " << fwd << "("
+           << native_params << ") asm(\"" << fwd << "\");\n";
         os << "__attribute__((weak)) " << native_ret << " " << fwd << "("
            << native_params << ") {\n";
       }
@@ -1419,7 +1425,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       }
       os << "}\n\n";
     }
-    os << "} // extern \"C\"\n\n";
+    os << "} // namespace " << opts.ns << "::sail_abi_detail\n\n";
     os << "namespace " << opts.ns << " {\n";
   }
 
