@@ -58,6 +58,13 @@ typedef int unit;
 // return type of CONVERT_OF(mach_int, sail_int) and similar.
 typedef int64_t mach_int;
 
+// `mach_bits` is OCaml Sail's 64-bit fixed-width bitvector alias.
+// Hand-written extern code uses both `fbits` and `mach_bits` for
+// the same shape; provide the alias so upstream extern signatures
+// like `unit plat_term_write(mach_bits)` compile against sailc's
+// runtime header.
+typedef uint64_t mach_bits;
+
 // `sail_string` is a plain C string. Hand-written extern code
 // stores them as `const char *` with malloc/free lifetime.
 typedef const char *sail_string;
