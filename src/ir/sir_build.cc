@@ -1435,7 +1435,14 @@ private:
   }
 
   bool split_branch_expr(Expr *expr, Expr **cond_out, Expr **then_out,
-                         Expr **else_out) {
+                         Expr **else_out, u32 depth = 0) {
+    // Cap the recursion so a deep binary-Call tree (e.g. a long
+    // bits-concat chain lowered from a mapping's backwards arm) can't
+    // exhaust the stack. Real if-then-else splits show up at shallow
+    // depth; anything deeper than this almost certainly isn't a
+    // split-able shape.
+    if (depth > 64)
+      return false;
     Expr *e = chase_local_let_rhs(expr);
     if (!e)
       return false;
@@ -1451,7 +1458,8 @@ private:
       Expr *inner_cond = nullptr;
       Expr *inner_then = nullptr;
       Expr *inner_else = nullptr;
-      if (!split_branch_expr(e->value, &inner_cond, &inner_then, &inner_else))
+      if (!split_branch_expr(e->value, &inner_cond, &inner_then, &inner_else,
+                             depth + 1))
         return false;
       *cond_out = inner_cond;
       *then_out = make_scratch_cast(e, inner_then);
@@ -1465,10 +1473,10 @@ private:
       Expr *rhs_cond = nullptr;
       Expr *rhs_then = nullptr;
       Expr *rhs_else = nullptr;
-      bool lhs_split =
-          split_branch_expr(e->children[0], &lhs_cond, &lhs_then, &lhs_else);
-      bool rhs_split =
-          split_branch_expr(e->children[1], &rhs_cond, &rhs_then, &rhs_else);
+      bool lhs_split = split_branch_expr(e->children[0], &lhs_cond, &lhs_then,
+                                         &lhs_else, depth + 1);
+      bool rhs_split = split_branch_expr(e->children[1], &rhs_cond, &rhs_then,
+                                         &rhs_else, depth + 1);
       if (!lhs_split && !rhs_split)
         return false;
       if (lhs_split && rhs_split && !same_expr(lhs_cond, rhs_cond))

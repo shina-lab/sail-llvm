@@ -560,6 +560,38 @@ public:
   // constants, and Call nodes for the standard arith / bitwise / shift
   // operators applied to other constants. Public entry: no local
   // bindings are in scope (top-level let / type-alias initializer).
+  // True if `e` references the Var name `self_id` anywhere in its
+  // subtree. Used to detect the Sail idiom `let X = sizeof(X)` and
+  // similar self-referential let inits that would otherwise create
+  // an infinite expression-inline loop in sir_build.
+  bool let_init_references(const Expr *e, u32 self_id) const {
+    if (!e)
+      return false;
+    if (e->kind == ExprKind::Var && e->name.valid() && e->name.id == self_id)
+      return true;
+    for (u32 i = 0; i < e->n_children; i++) {
+      if (let_init_references(e->children[i], self_id))
+        return true;
+    }
+    if (let_init_references(e->cond, self_id))
+      return true;
+    if (let_init_references(e->then_e, self_id))
+      return true;
+    if (let_init_references(e->else_e, self_id))
+      return true;
+    if (let_init_references(e->value, self_id))
+      return true;
+    if (let_init_references(e->body, self_id))
+      return true;
+    for (u32 i = 0; i < e->n_arms; i++) {
+      if (let_init_references(e->arms[i].guard, self_id))
+        return true;
+      if (let_init_references(e->arms[i].body, self_id))
+        return true;
+    }
+    return false;
+  }
+
   bool eval_const_expr(const Expr *e, i64 *out_val) {
     std::unordered_map<u32, i64> local;
     return eval_const_expr_in(e, local, out_val);
@@ -1655,10 +1687,17 @@ private:
         i64 v;
         if (eval_const_expr(d->expr, &v)) {
           out_->facts.let_const_value[d->name.id] = v;
-        } else {
+        } else if (!let_init_references(d->expr, d->name.id)) {
           // Non-scalar initializer (tuple, struct, ...): keep the
           // expression so the SIR builder can inline it at use sites
-          // that need the real value.
+          // that need the real value. Skip when the init references
+          // the let's own name — sail-riscv uses the
+          //   let X = sizeof(X)
+          // idiom to bind a value-level name to a type-level alias of
+          // the same name; if sizeof didn't fold (config-driven width
+          // not provided), inlining the expression creates an
+          // infinite-recursion cycle in sir_build's Var-inlining
+          // path.
           out_->facts.let_decl_expr[d->name.id] = d->expr;
         }
       }
