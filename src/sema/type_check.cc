@@ -3241,13 +3241,21 @@ private:
             // Extract the parameter type array from the Fn type.
             const Type *const *ptypes = fnt->children;
             u32 n_ptypes = fnt->n_children;
-            // Unwrap only if the Fn type has a single anonymous
-            // Tuple AND the FunDef has multiple params (meaning
-            // the Tuple is a multi-param wrapper, not a real param).
+            // Unwrap a single anonymous Tuple param into its flat
+            // elements when either (a) the source FunDef already has
+            // multiple params (the common case — the Fn type just
+            // wraps them in a Tuple), or (b) the call's arg count
+            // matches the Tuple's width exactly. Case (b) covers
+            // `val f : (A, B, C) -> unit` paired with a stub body
+            // `function f(_) = ()` whose single wildcard pattern
+            // collapses fd->n_params to 1 even though the callable
+            // takes 3 args; without the unwrap, each arg would be
+            // compared against the whole Tuple and fail.
             if (n_ptypes == 1 && fnt->children[0] &&
                 fnt->children[0]->kind == TypeKind::Tuple &&
                 fnt->children[0]->struct_name_id == 0 &&
-                fd->n_params > 1) {
+                (fd->n_params > 1 ||
+                 fnt->children[0]->n_children == e->n_children)) {
               ptypes = fnt->children[0]->children;
               n_ptypes = fnt->children[0]->n_children;
             }
