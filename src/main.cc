@@ -30,6 +30,7 @@ void print_usage() {
       "  --dump-ast      print parsed AST and stop\n"
       "  --dump-sema     print elaborated sema program and stop\n"
       "  --rt <lib>      path to libsail_llvm_rt.a (required for linking)\n"
+      "  --mcpu <cpu>    LLVM target CPU name (default 'generic'; 'native' autodetects)\n"
       "  -Werror         treat warnings as errors\n"
       "  -v              verbose\n");
 }
@@ -66,6 +67,14 @@ int main(int argc, char **argv) {
       opts.dump_sema = true;
     } else if (a == "--rt" && i + 1 < argc) {
       opts.runtime_lib = argv[++i];
+    } else if (a == "--mcpu" && i + 1 < argc) {
+      opts.mcpu = argv[++i];
+    } else if (a.rfind("--mcpu=", 0) == 0) {
+      opts.mcpu = a.substr(std::string("--mcpu=").size());
+      if (opts.mcpu.empty()) {
+        std::fprintf(stderr, "sailc: --mcpu expects a non-empty CPU name\n");
+        return 1;
+      }
     } else if (a == "-O0") {
       opts.opt_level = 0;
     } else if (a == "-O1") {
@@ -117,6 +126,10 @@ int main(int argc, char **argv) {
   }
   if (opts.input_files.empty()) {
     print_usage();
+    return 1;
+  }
+  if (opts.mcpu.empty()) {
+    std::fprintf(stderr, "sailc: --mcpu expects a non-empty CPU name\n");
     return 1;
   }
   return sail::run_driver(opts);

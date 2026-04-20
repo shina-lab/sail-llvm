@@ -269,6 +269,16 @@ add_test(NAME emit_cpp_wrapper_smoke
     -DRT_LIB=$<TARGET_FILE:sail_llvm_rt>
     -P ${CMAKE_CURRENT_SOURCE_DIR}/run_cpp_wrapper_smoke.cmake)
 
+add_test(NAME emit_cpp_wrapper_smoke_mcpu_native
+  COMMAND ${CMAKE_COMMAND}
+    -DSAILC=$<TARGET_FILE:sailc>
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/hello.sail
+    -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/cpp_wrapper_smoke_mcpu_native
+    -DEXTRA_ARGS=--mcpu=native
+    -DRT_INCLUDE=${CMAKE_CURRENT_SOURCE_DIR}/../runtime/sail_llvm_rt/include
+    -DRT_LIB=$<TARGET_FILE:sail_llvm_rt>
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_cpp_wrapper_smoke.cmake)
+
 # Class-API end-to-end tests. Reuse a small handful of the e2e
 # corpus to prove the wrapper triple round-trips real Sail
 # programs through the OCaml-Sail-compatible C++ class API: sailc

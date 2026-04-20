@@ -129,7 +129,7 @@ before running the commands below.
     mkdir -p /tmp/sailc-build
 
     # 2. Compile the model to an object file + C++ header.
-    $sail_llvm/build/sailc --cpp -O3 \
+    $sail_llvm/build/sailc --cpp -O3 --mcpu=native \
         --cpp-namespace x86 \
         --cpp-class-name Model \
         --cpp-derive-from "public X86PlatformBase" \

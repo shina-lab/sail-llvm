@@ -40,6 +40,7 @@ struct DriverOptions {
   bool dump_sema = false;  // print elaborated sema program and exit
   std::string runtime_lib; // path to libsail_llvm_rt.a
   int opt_level = 0;       // -O0/-O1/-O2/-O3
+  std::string mcpu = "generic"; // LLVM target CPU name; `native` autodetects
   bool verbose = false;
   bool werror = false; // -Werror: treat warnings as errors
 };

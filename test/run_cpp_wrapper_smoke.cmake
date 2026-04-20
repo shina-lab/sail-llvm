@@ -6,12 +6,14 @@
 # and the .o defines `zmain` (the z-encoded entry point).
 #
 # Args (set with -D): SAILC, SRC, OUTDIR
+# Optional: EXTRA_ARGS (CMake list of extra sailc args)
 
 file(MAKE_DIRECTORY ${OUTDIR})
 set(_base ${OUTDIR}/MyModel)
 
 execute_process(
   COMMAND ${SAILC} --cpp
+                   ${EXTRA_ARGS}
                    --cpp-class-name MyModel
                    --cpp-namespace my::ns
                    --cpp-derive-from "public Base"

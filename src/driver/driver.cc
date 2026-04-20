@@ -136,10 +136,22 @@ llvm::CodeGenOptLevel codegen_opt_level(int o) {
 // keeping the construction in one place keeps the two paths in sync.
 std::unique_ptr<llvm::TargetMachine>
 make_target_machine(const llvm::Target *target, const llvm::Triple &triple,
-                    int opt_level) {
+                    std::string_view mcpu, int opt_level,
+                    std::string *err = nullptr) {
+  std::string cpu;
+  if (mcpu == "native") {
+    cpu = llvm::sys::getHostCPUName().str();
+    if (cpu.empty()) {
+      if (err)
+        *err = "unable to detect host CPU for --mcpu=native";
+      return nullptr;
+    }
+  } else {
+    cpu = std::string(mcpu);
+  }
   llvm::TargetOptions topts;
   return std::unique_ptr<llvm::TargetMachine>(target->createTargetMachine(
-      triple, /*CPU=*/"generic", /*Features=*/"", topts, llvm::Reloc::PIC_,
+      triple, /*CPU=*/cpu, /*Features=*/"", topts, llvm::Reloc::PIC_,
       std::nullopt, codegen_opt_level(opt_level)));
 }
 
@@ -334,7 +346,15 @@ int run_driver(const DriverOptions &opts) {
   // already-optimized IR. We run this before --emit-ll so that
   // `sailc -O2 --emit-ll` shows the optimized IR.
   {
-    auto opt_tm = make_target_machine(target, triple, opts.opt_level);
+    std::string tm_err;
+    auto opt_tm = make_target_machine(target, triple, opts.mcpu,
+                                      opts.opt_level, &tm_err);
+    if (!opt_tm) {
+      if (tm_err.empty())
+        tm_err = "createTargetMachine failed for --mcpu=" + opts.mcpu;
+      std::fprintf(stderr, "sailc: %s\n", tm_err.c_str());
+      return 1;
+    }
     run_ir_opts(*mod, opt_tm.get(), ir_opt_level(opts.opt_level));
   }
 
@@ -412,9 +432,13 @@ int run_driver(const DriverOptions &opts) {
     }
     std::unique_ptr<llvm::Module> part = std::move(*parsed);
 
-    auto tm = make_target_machine(target, triple, opts.opt_level);
+    std::string tm_err;
+    auto tm = make_target_machine(target, triple, opts.mcpu,
+                                  opts.opt_level, &tm_err);
     if (!tm) {
-      record_failure("createTargetMachine failed");
+      if (tm_err.empty())
+        tm_err = "createTargetMachine failed for --mcpu=" + opts.mcpu;
+      record_failure(std::move(tm_err));
       return;
     }
     part->setDataLayout(tm->createDataLayout());
