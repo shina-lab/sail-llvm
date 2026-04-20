@@ -1281,6 +1281,50 @@ private:
       e->kind = ExprKind::BoolLit;
       e->bool_val = p->bool_val;
       return e;
+    case PatKind::Var:
+      // A bare identifier pattern — typically an enum variant (the
+      // common case in `mapping priv_bits : ... <-> Privilege`) but
+      // also a regular bound variable. Emit it as ExprKind::Var;
+      // sema disambiguates by consulting enum_variant_value.
+      e->kind = ExprKind::Var;
+      e->name = p->name;
+      return e;
+    case PatKind::Tuple: {
+      e->kind = ExprKind::Tuple;
+      std::vector<Expr *> kids;
+      kids.reserve(p->n_children);
+      for (u32 i = 0; i < p->n_children; i++) {
+        Expr *k = pattern_to_expr(p->children[i]);
+        if (!k)
+          return nullptr;
+        kids.push_back(k);
+      }
+      e->n_children = u32(kids.size());
+      e->children = arena_.copy_vec(kids);
+      return e;
+    }
+    case PatKind::Constructor: {
+      // Zero-arg constructor (`None`, `User`, ...) reads as a Var in
+      // expression position. Multi-arg reads as a Call.
+      if (p->n_children == 0) {
+        e->kind = ExprKind::Var;
+        e->name = p->name;
+        return e;
+      }
+      e->kind = ExprKind::Call;
+      e->name = p->name;
+      std::vector<Expr *> kids;
+      kids.reserve(p->n_children);
+      for (u32 i = 0; i < p->n_children; i++) {
+        Expr *k = pattern_to_expr(p->children[i]);
+        if (!k)
+          return nullptr;
+        kids.push_back(k);
+      }
+      e->n_children = u32(kids.size());
+      e->children = arena_.copy_vec(kids);
+      return e;
+    }
     default:
       return nullptr;
     }
@@ -1311,6 +1355,44 @@ private:
       p->kind = PatKind::BoolLit;
       p->bool_val = e->bool_val;
       return p;
+    case ExprKind::Var:
+      // Mirror image of the Var/zero-arg-Constructor case in
+      // pattern_to_expr. Sema resolves whether this is a binding
+      // pattern or an enum-variant match.
+      p->kind = PatKind::Var;
+      p->name = e->name;
+      return p;
+    case ExprKind::Tuple: {
+      p->kind = PatKind::Tuple;
+      std::vector<Pattern *> kids;
+      kids.reserve(e->n_children);
+      for (u32 i = 0; i < e->n_children; i++) {
+        Pattern *k = expr_to_pattern(e->children[i]);
+        if (!k)
+          return nullptr;
+        kids.push_back(k);
+      }
+      p->n_children = u32(kids.size());
+      p->children = arena_.copy_vec(kids);
+      return p;
+    }
+    case ExprKind::Call: {
+      // Constructor-like call (`Some(x)`, `Ctor(a, b)`). Zero-arg
+      // constructors come in as ExprKind::Var (above).
+      p->kind = PatKind::Constructor;
+      p->name = e->name;
+      std::vector<Pattern *> kids;
+      kids.reserve(e->n_children);
+      for (u32 i = 0; i < e->n_children; i++) {
+        Pattern *k = expr_to_pattern(e->children[i]);
+        if (!k)
+          return nullptr;
+        kids.push_back(k);
+      }
+      p->n_children = u32(kids.size());
+      p->children = arena_.copy_vec(kids);
+      return p;
+    }
     default:
       return nullptr;
     }

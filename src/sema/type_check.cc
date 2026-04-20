@@ -2692,6 +2692,32 @@ private:
     return {fn->children, fn->n_children};
   }
 
+  // Does the call's argument list fit this Fn signature? Returns true
+  // when the source-level arity matches and no concrete argument has
+  // a kind that contradicts the corresponding parameter. Permissive
+  // on Unknown/Implicit/Error so an un-narrowed arg never vetoes a
+  // candidate. Used to pick between a mapping's forward and
+  // `_backwards` directions when the caller used the forward name.
+  static bool direction_fits(const Type *fn,
+                             const std::vector<const Type *> &args) {
+    auto [params, n] = fn_param_span(fn);
+    if (n != args.size())
+      return false;
+    for (size_t i = 0; i < n; i++) {
+      const Type *pt = params[i];
+      const Type *at = args[i];
+      if (!pt || pt->kind == TypeKind::Unknown ||
+          pt->kind == TypeKind::Implicit)
+        continue;
+      if (!at || at->kind == TypeKind::Unknown ||
+          at->kind == TypeKind::Error)
+        continue;
+      if (!types_compatible(pt, at))
+        return false;
+    }
+    return true;
+  }
+
   // Does an argument of sema Type `arg` match an overload alternative's
   // declared parameter Type `pt`? Used for resolving overload-set calls
   // at check time. Permissive on Unknown/Implicit. Int vs Bits are
@@ -3079,6 +3105,39 @@ private:
           auto it2 = out_->facts.globals.find(e->name.id);
           if (it2 != out_->facts.globals.end())
             fnt = it2->second;
+        }
+      }
+      // Bidirectional mapping redirect. A Sail `mapping foo : A <-> B`
+      // can legally be called as either `foo(a : A)` (forward) or
+      // `foo(b : B)` (backward); parse_mapping always synthesises a
+      // `<name>_backwards` companion for the latter. When the source
+      // uses the forward name but the arg types only fit backward,
+      // rewrite e->name to the backward symbol so the arity / type /
+      // typevar checks below see the direction actually being called.
+      // Without this, sail-riscv's prelude idiom
+      //   function bit_to_bool(x : bit) -> bool = bool_bit(x)
+      // errors out with "argument has type bits(1) but parameter
+      // expects bool" even though bool_bit is bidirectional.
+      if (e->name.valid() && in_assign_lhs_ == 0 &&
+          fnt && fnt->kind == TypeKind::Fn) {
+        Symbol back = interner_.intern(
+            std::string(interner_.str(e->name)) + "_backwards");
+        if (back.valid() && out_->facts.funcs_by_name.contains(back.id)) {
+          auto bit = out_->facts.globals.find(back.id);
+          const Type *back_fn =
+              (bit != out_->facts.globals.end()) ? bit->second : nullptr;
+          if (back_fn && back_fn->kind == TypeKind::Fn) {
+            std::vector<const Type *> arg_ts;
+            arg_ts.reserve(e->n_children);
+            for (u32 i = 0; i < e->n_children; i++)
+              arg_ts.push_back(expr_ty(e->children[i]));
+            bool fwd_ok = direction_fits(fnt, arg_ts);
+            bool back_ok = direction_fits(back_fn, arg_ts);
+            if (!fwd_ok && back_ok) {
+              e->name = back;
+              fnt = const_cast<Type *>(back_fn);
+            }
+          }
         }
       }
       // Derive and record call-site typevar bindings from the callee's
