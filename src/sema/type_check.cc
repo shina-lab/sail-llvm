@@ -2757,12 +2757,19 @@ private:
   }
 
   // Source-level parameter span for a sema Fn Type. Mirrors the sir_build
-  // sema_param_span helper: a single Tuple child unwraps to its elements.
+  // sema_param_span helper: a single anonymous Tuple child unwraps to
+  // its elements. Skips unwrap when the Tuple carries a struct identity
+  // (struct_name_id != 0) — that Tuple represents a whole struct-typed
+  // parameter, not a multi-param pack. Without this guard, a function
+  // like `function f(attr : PMA) -> string` where `PMA` is a struct of
+  // 10 fields gets seen as a 10-param function with the field types
+  // flattened, which throws off overload resolution and arity checks.
   static std::pair<const Type *const *, u32> fn_param_span(const Type *fn) {
     if (!fn || fn->kind != TypeKind::Fn)
       return {nullptr, 0};
     if (fn->n_children == 1 && fn->children[0] &&
-        fn->children[0]->kind == TypeKind::Tuple) {
+        fn->children[0]->kind == TypeKind::Tuple &&
+        fn->children[0]->struct_name_id == 0) {
       const Type *t = fn->children[0];
       return {t->children, t->n_children};
     }
