@@ -263,6 +263,19 @@ TypeNode *substitute_type_params(
     if (it != subst.end() && it->second)
       return const_cast<TypeNode *>(it->second);
   }
+  // `parse_type_or_nexp_arg` wraps any arg that starts with `'a` into
+  // a `TypeNodeKind::IntLit` node whose width_nexp is a Var. Catches
+  // parameterised aliases whose body is e.g. `result('a, ErrKind)`:
+  // the `'a` inside comes back as IntLit(nexp=Var('a)), not a bare
+  // Var TypeNode, and needs the same whole-TypeNode substitution so
+  // the App arg (a real TypeNode like `bits(8 * 'n)`) is dropped in.
+  if (tn->kind == TypeNodeKind::IntLit && tn->width_nexp &&
+      tn->width_nexp->kind == NExpKind::Var &&
+      tn->width_nexp->name.valid()) {
+    auto it = subst.find(tn->width_nexp->name.id);
+    if (it != subst.end() && it->second)
+      return const_cast<TypeNode *>(it->second);
+  }
   TypeNode *out = a.make<TypeNode>(*tn);
   if (tn->n_children > 0 && tn->children) {
     TypeNode **kids = a.make_array<TypeNode *>(tn->n_children);
