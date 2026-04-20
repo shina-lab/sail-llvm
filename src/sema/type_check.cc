@@ -1512,7 +1512,20 @@ private:
     switch (d->kind) {
     case DeclKind::ValSpec: {
       Type *ty = d->type ? lower_type_node(d->type, arena_, out_) : unknown();
-      out_->facts.globals[d->name.id] = ty;
+      // Don't clobber an existing real Fn signature with an Unknown
+      // one. `scattered function f` (no `:` annotation) lowers to a
+      // typeless ValSpec; if a real `val f : ...` already registered
+      // the Fn type, we'd otherwise lose the return's Union payload
+      // args (e.g. `result(xlenbits, unit)`) and break downstream
+      // constructor-pattern type inference.
+      auto existing = out_->facts.globals.find(d->name.id);
+      if (existing != out_->facts.globals.end() && existing->second &&
+          existing->second->kind == TypeKind::Fn &&
+          (!ty || ty->kind == TypeKind::Unknown)) {
+        // keep the existing fn
+      } else {
+        out_->facts.globals[d->name.id] = ty;
+      }
       out_->facts.exported_funcs.insert(d->name.id);
       // Record typevar Set constraints from the forall clause.
       if (d->n_tv_sets > 0) {
