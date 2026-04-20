@@ -2054,15 +2054,31 @@ private:
     if (at(TokKind::Kw_forall))
       parse_type_scheme();
     TypeNode *ty = parse_type();
-    // Mapping val spec: `val name : LhsTy <-> RhsTy`. We collapse it
-    // to a forward function type LhsTy -> RhsTy so the rest of the
-    // pipeline (which lowers mappings as match-dispatched functions)
-    // sees a regular signature. Backward direction is a follow-up.
-    if (consume(TokKind::BiArrow))
-      ty = make_fn_type_node(ty, parse_type());
+    // Mapping val spec: `val name : LhsTy <-> RhsTy`. Emit the forward
+    // ValSpec (LhsTy -> RhsTy) here; the sema mapping-redirect relies
+    // on `name_backwards` having a real Fn type in globals when the
+    // mapping body is too complex for parse_mapping to synthesise a
+    // backward FunDef. Queue a matching ValSpec for `name_backwards`
+    // via pending_decls_ so the call-site type-check picks the right
+    // direction even when only the forward body exists.
+    TypeNode *rhs_ty = nullptr;
+    if (consume(TokKind::BiArrow)) {
+      rhs_ty = parse_type();
+      ty = make_fn_type_node(ty, rhs_ty);
+    }
     Decl *d = make_decl(DeclKind::ValSpec);
     d->name = name;
     d->type = ty;
+    if (rhs_ty && ty && ty->kind == TypeNodeKind::Fn && ty->n_children == 1 &&
+        ty->children[0] && name.valid()) {
+      Symbol back_name = interner_.intern(
+          std::string(interner_.str(name)) + "_backwards");
+      TypeNode *back_fn = make_fn_type_node(rhs_ty, ty->children[0]);
+      Decl *bd = make_decl(DeclKind::ValSpec);
+      bd->name = back_name;
+      bd->type = back_fn;
+      pending_decls_.push_back(bd);
+    }
     // Stamp forall Set constraints onto the Decl.
     if (!forall_sets_.empty()) {
       u32 n = u32(forall_sets_.size());

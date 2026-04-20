@@ -3206,10 +3206,15 @@ private:
           fnt && fnt->kind == TypeKind::Fn) {
         Symbol back = interner_.intern(
             std::string(interner_.str(e->name)) + "_backwards");
-        if (back.valid() && out_->facts.funcs_by_name.contains(back.id)) {
+        if (back.valid()) {
           auto bit = out_->facts.globals.find(back.id);
           const Type *back_fn =
               (bit != out_->facts.globals.end()) ? bit->second : nullptr;
+          // Accept either a synthesised FunDef (parse_mapping flipping
+          // simple clauses) or a ValSpec-only declaration
+          // (parse_val's `<->` form auto-generates one). sir_build's
+          // own _backwards resolution handles the missing-body case at
+          // lowering time.
           if (back_fn && back_fn->kind == TypeKind::Fn) {
             std::vector<const Type *> arg_ts;
             arg_ts.reserve(e->n_children);
