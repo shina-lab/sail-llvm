@@ -312,6 +312,7 @@ add_class_api_test(wide_bits_register)
 add_class_api_test(bank)
 add_class_api_test(register_option)
 add_class_api_test(multi_arity_union)
+add_class_api_test(nested_union_types)
 
 add_test(NAME class_api_extern_option_bits64
   COMMAND ${CMAKE_COMMAND}

@@ -670,87 +670,85 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "};\n";
   };
 
-  // Phase 1: emit unions that DON'T reference struct types.
-  if (!cpp_abi.union_info.empty()) {
-    os << "// Sail tagged-union types (phase 1: no struct deps).\n";
-    for (const auto &[uid, variants] : cpp_abi.union_info) {
-      if (unions_needing_structs.contains(uid))
-        continue;
-      emit_union_def(uid, variants);
-    }
-    os << "\n";
-  }
-
-  // Sail record types — emitted before tagged unions because
-  // union variant payloads reference struct types by value.
-  if (!cpp_abi.struct_info.empty()) {
-    os << "// Sail record types referenced from this model.\n";
-    auto referenced_struct_ids =
-        [&](const std::vector<CppAbiMetadata::StructFieldInfo> &fields,
-            std::vector<u32> *out_ids) {
-          for (const auto &f : fields) {
-            const SType *cur = &f.type;
-            while (cur->k == SKind::Vector && cur->n_elems && cur->elems)
-              cur = &cur->elems[0];
-            if (cur->k == SKind::Tuple && cur->struct_name_id != 0 &&
-                cpp_abi.struct_info.contains(cur->struct_name_id))
-              out_ids->push_back(cur->struct_name_id);
-          }
-        };
+  // Unified struct + union topological emission.
+  //
+  // Sail's record types (structs) and tagged unions can reference
+  // each other by value in their fields / variant payloads. The
+  // emitted C++ header must place every referenced type definition
+  // BEFORE its use — no forward declarations, because the payload
+  // layout (size / alignment) has to be known to the enclosing
+  // type.
+  //
+  // Walk the graph of (struct_id, union_id) -> referenced
+  // (struct_id, union_id), topologically order it, and emit in that
+  // order. The (void)unions_needing_structs mark keeps the earlier
+  // classification silent-legal even though the unified sort below
+  // renders it redundant.
+  (void)unions_needing_structs;
+  if (!cpp_abi.struct_info.empty() || !cpp_abi.union_info.empty()) {
+    os << "// Sail user-defined types (structs + tagged unions), emitted\n"
+          "// in dependency order so every referenced type is fully\n"
+          "// defined before its use.\n";
+    // Collect referenced user-type ids from an SType. Walks through
+    // Vector element types to reach the underlying struct/union.
+    auto collect_deps_from_type = [&](const SType &t, std::vector<u32> *out) {
+      const SType *cur = &t;
+      while (cur->k == SKind::Vector && cur->n_elems && cur->elems)
+        cur = &cur->elems[0];
+      u32 sid = cur->struct_name_id;
+      if (sid == 0)
+        return;
+      if (cur->k == SKind::Tuple && cpp_abi.struct_info.contains(sid))
+        out->push_back(sid);
+      else if (cur->k == SKind::Union && cpp_abi.union_info.contains(sid))
+        out->push_back(sid);
+    };
+    auto collect_deps = [&](u32 id, std::vector<u32> *out) {
+      if (auto sit = cpp_abi.struct_info.find(id); sit != cpp_abi.struct_info.end()) {
+        for (const auto &f : sit->second)
+          collect_deps_from_type(f.type, out);
+      } else if (auto uit = cpp_abi.union_info.find(id); uit != cpp_abi.union_info.end()) {
+        for (const auto &payload : uit->second)
+          for (const auto &pt : payload)
+            collect_deps_from_type(pt, out);
+      }
+    };
     std::unordered_map<u32, int> state;
     std::vector<u32> emit_order;
     std::function<void(u32)> visit = [&](u32 id) {
       auto it = state.find(id);
-      if (it != state.end() && it->second == 2)
-        return;
-      if (it != state.end() && it->second == 1)
-        return;
+      if (it != state.end())
+        return; // mark=1 handles mutual cycles; mark=2 handles done
       state[id] = 1;
-      auto fit = cpp_abi.struct_info.find(id);
-      if (fit != cpp_abi.struct_info.end()) {
-        std::vector<u32> deps;
-        referenced_struct_ids(fit->second, &deps);
-        for (u32 d : deps)
-          visit(d);
-      }
+      std::vector<u32> deps;
+      collect_deps(id, &deps);
+      for (u32 d : deps)
+        visit(d);
       state[id] = 2;
       emit_order.push_back(id);
     };
     for (const auto &kv : cpp_abi.struct_info)
       visit(kv.first);
+    for (const auto &kv : cpp_abi.union_info)
+      visit(kv.first);
     for (u32 id : emit_order) {
-      auto it = cpp_abi.struct_info.find(id);
-      if (it == cpp_abi.struct_info.end())
-        continue;
-      os << "struct " << zencode(interner.str(Symbol{id})) << " {\n";
-      for (const auto &f : it->second)
-        os << "  "
-           << render_field_decl(f.type, zencode(interner.str(f.name)), &mod,
-                                &cpp_abi,
-                                &interner)
-           << ";\n";
-      if (it->second.empty())
-        os << "  char __sail_struct_padding = 0;\n";
-      os << "};\n";
+      if (auto sit = cpp_abi.struct_info.find(id);
+          sit != cpp_abi.struct_info.end()) {
+        os << "struct " << zencode(interner.str(Symbol{id})) << " {\n";
+        for (const auto &f : sit->second)
+          os << "  "
+             << render_field_decl(f.type, zencode(interner.str(f.name)), &mod,
+                                  &cpp_abi, &interner)
+             << ";\n";
+        if (sit->second.empty())
+          os << "  char __sail_struct_padding = 0;\n";
+        os << "};\n";
+      } else if (auto uit = cpp_abi.union_info.find(id);
+                 uit != cpp_abi.union_info.end()) {
+        emit_union_def(id, uit->second);
+      }
     }
     os << "\n";
-  }
-
-  // Phase 2: emit unions that DO reference struct types (now that
-  // structs are fully defined above).
-  if (!cpp_abi.union_info.empty()) {
-    bool any = false;
-    for (const auto &[uid, variants] : cpp_abi.union_info) {
-      if (!unions_needing_structs.contains(uid))
-        continue;
-      if (!any) {
-        os << "// Sail tagged-union types (phase 2: struct deps).\n";
-        any = true;
-      }
-      emit_union_def(uid, variants);
-    }
-    if (any)
-      os << "\n";
   }
 
   // OCaml Sail parameterized type name aliases. OCaml Sail mangles
