@@ -490,8 +490,17 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "\n";
   os << "#ifndef SAIL_BITS_FIELD_DEFINED\n";
   os << "#define SAIL_BITS_FIELD_DEFINED 1\n";
+  // LLVM aligns _BitInt / iN with N > 64 to 16 bytes on x86-64 and
+  // rounds the alloc size up to the alignment boundary. A plain
+  // `uint64_t __value[ceil(N/64)]` has natural alignment 8 and size
+  // ceil(N/64)*8 bytes, which differs from LLVM's alloc size
+  // whenever ceil(N/64)*8 is not a multiple of 16 (e.g. bits(192) →
+  // C++ 24 vs LLVM 32). That divergence shows up as a ModelState
+  // offset drift in the header's static_assert. Give the template
+  // the 16-byte alignment upstream LLVM uses for N > 64 so sizeof
+  // lines up with getTypeAllocSize.
   os << "template <int N>\n";
-  os << "struct sail_bits_field {\n";
+  os << "struct alignas((N) > 64 ? 16 : alignof(uint64_t)) sail_bits_field {\n";
   os << "  uint64_t __value[(N + 63) / 64] = {};\n";
   os << "  static constexpr uint64_t len = N;\n";
   os << "  operator lbits() const {\n";
@@ -1265,16 +1274,31 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     if (already_declared.contains(name_id))
       continue;
     const auto &sig = ext.sail_sig;
-    bool has_rop = ocaml_sail_needs_out_ptr(sig.ret);
+    // Fall back to the native SIR signature when the Sail-level
+    // kind vector is empty but the callsite (which drives
+    // native_params) saw real args. Happens for builtins whose
+    // val spec lives in a $include'd prelude file sailc doesn't
+    // parse (e.g. float/nan.sail's `float_is_qnan : fp_bits ->
+    // bool`): sail_sig.params stays empty, so the method would
+    // emit as zero-arg while the asm wrapper below still calls
+    // `self->zfoo(arg0)`, tripping the C++ arity check.
+    bool use_native = sig.params.empty() && !ext.native_params.empty();
+    bool has_rop = !use_native && ocaml_sail_needs_out_ptr(sig.ret);
     std::string ret_cpp;
     if (has_rop) {
       ret_cpp = "void";
-    } else if (sig.ret == CppAbiMetadata::SailCppKind::Other &&
+    } else if (!use_native && sig.ret == CppAbiMetadata::SailCppKind::Other &&
                sig.ret_sir_type.k == SKind::Tuple &&
                sig.ret_sir_type.struct_name_id == 0 &&
                sig.ret_sir_type.n_elems > 0) {
       // Anonymous tuple return — use the OCaml Sail tuple name.
       ret_cpp = "struct " + ocaml_tuple_name(sig.ret_sir_type);
+    } else if (use_native) {
+      std::string s;
+      if (cpp_type_for(ext.native_ret, &mod, &cpp_abi, &interner, &s))
+        ret_cpp = s;
+      else
+        ret_cpp = "int64_t";
     } else {
       ret_cpp = ocaml_sail_cpp_type(sig.ret, sig.ret_name_id, &interner);
     }
@@ -1286,12 +1310,24 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
          << " *rop";
       first = false;
     }
-    for (size_t i = 0; i < sig.params.size(); i++) {
-      if (!first)
-        os << ", ";
-      u32 pid = i < sig.param_name_ids.size() ? sig.param_name_ids[i] : 0;
-      os << ocaml_sail_cpp_type(sig.params[i], pid, &interner) << " arg" << i;
-      first = false;
+    if (use_native) {
+      for (size_t i = 0; i < ext.native_params.size(); i++) {
+        if (!first)
+          os << ", ";
+        std::string s;
+        if (!cpp_type_for(ext.native_params[i], &mod, &cpp_abi, &interner, &s))
+          s = "int64_t";
+        os << s << " arg" << i;
+        first = false;
+      }
+    } else {
+      for (size_t i = 0; i < sig.params.size(); i++) {
+        if (!first)
+          os << ", ";
+        u32 pid = i < sig.param_name_ids.size() ? sig.param_name_ids[i] : 0;
+        os << ocaml_sail_cpp_type(sig.params[i], pid, &interner) << " arg" << i;
+        first = false;
+      }
     }
     os << ");\n";
   }

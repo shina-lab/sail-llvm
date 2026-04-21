@@ -344,7 +344,19 @@ static inline void append(lbits *out, const lbits hi, const lbits lo) {
 
 #define SAIL_BITS_FIELD_DEFINED 1
 
-template <int N> struct sail_bits_field {
+// LLVM aligns _BitInt / iN with N > 64 to 16 bytes on x86-64 and
+// rounds the alloc size up to the alignment boundary. The natural
+// `uint64_t __value[ceil(N/64)]` has alignment 8 and size
+// ceil(N/64)*8, which differs from LLVM's alloc size whenever the
+// latter isn't a multiple of 16 (e.g. bits(192) → C++ 24 vs LLVM
+// 32). That shows up as ModelState offset drift under --cpp. For
+// N > 64 force alignas(16) so sizeof matches getTypeAllocSize; for
+// N <= 64 keep the natural uint64_t alignment (8), since alignas
+// below the type's minimum alignment is a compile error and narrow
+// bits(N) field values never reach sail_bits_field in ModelState
+// (cpp_type_for returns uint8_t / uint16_t / ... for N <= 64).
+template <int N>
+struct alignas((N) > 64 ? 16 : alignof(uint64_t)) sail_bits_field {
   uint64_t __value[(N + 63) / 64] = {};
 
   // lbits-compatible read-only members.
