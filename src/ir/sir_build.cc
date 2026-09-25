@@ -3261,6 +3261,38 @@ private:
     return it->second;
   }
 
+  // Argument expressions need the callee's source parameter types before
+  // lowering chooses specializations for nested calls. This applies to
+  // externs as well as functions with Sail bodies: coercing an already
+  // evaluated argument to the ABI type cannot fix a read at the wrong width.
+  std::vector<SType> call_expected_param_types(const Type *fn, u32 n_args) {
+    std::vector<SType> result;
+    if (!fn)
+      return result;
+    auto push_param = [&](const Type *pt) {
+      // An unresolved bits('n) is not a 64-bit expectation. Let the
+      // argument or the call's typevar bindings determine its width.
+      SType ty = pt && pt->kind == TypeKind::Bits && pt->width == 0
+                     ? st(SKind::Unit)
+                     : lower_type_into(out_, pt);
+      result.push_back(ty);
+    };
+    // A multi-parameter val spec can be represented by one anonymous
+    // tuple. Preserve named structs and actual tuple-valued arguments.
+    if (fn->n_children == 1 && fn->children[0] &&
+        fn->children[0]->kind == TypeKind::Tuple &&
+        fn->children[0]->struct_name_id == 0 &&
+        fn->children[0]->n_children == n_args) {
+      const Type *tuple = fn->children[0];
+      for (u32 i = 0; i < tuple->n_children; i++)
+        push_param(tuple->children[i]);
+    } else {
+      for (u32 i = 0; i < fn->n_children; i++)
+        push_param(fn->children[i]);
+    }
+    return result;
+  }
+
   // Look up a name as a union variant constructor. Returns the
   // (union_id, tag, arity) record sema registered for it, or
   // nullptr if the name isn't a union variant.
@@ -6627,44 +6659,8 @@ private:
               return split.value;
           }
         }
-        // Build a list of expected SIR types from the callee's
-        // declared signature. We push these as the expected type
-        // around each lower_expr so StructLit args can pick up the
-        // right struct_name_id (otherwise the call-driven spec gets
-        // an anonymous tuple key and field accesses in the spec body
-        // can't find the struct registry).
-        std::vector<SType> expected_param_tys;
-        if (const Type *fnt = fn_global(callee_fd->name.id)) {
-          // fn_global may represent multi-parameter functions as a
-          // single Tuple child (e.g. `(segreg_idx, word) -> unit`
-          // stored as Fn({Tuple(segreg_idx, word)}, unit)).  Flatten
-          // such cases so expected_param_tys has one entry per
-          // call-site argument.
-          auto push_param = [&](const Type *cty) {
-            SType pty = lower_type_into(out_, cty);
-            // For polymorphic-width Bits (`bits('n)` with no
-            // concrete width on the source TypeNode), don't push
-            // the i64-default-widened version as the expected
-            // type — it would force every BitsLit arg up to
-            // bits(64) and break specialization on the natural
-            // literal width.
-            if (cty && cty->kind == TypeKind::Bits && cty->width == 0) {
-              pty = st(SKind::Unit); // sentinel: no expected
-            }
-            expected_param_tys.push_back(pty);
-          };
-          if (fnt->n_children == 1 && fnt->children[0] &&
-              fnt->children[0]->kind == TypeKind::Tuple &&
-              fnt->children[0]->struct_name_id == 0 &&
-              fnt->children[0]->n_children == e->n_children) {
-            const Type *tup = fnt->children[0];
-            for (u32 i = 0; i < tup->n_children; i++)
-              push_param(tup->children[i]);
-          } else {
-            for (u32 i = 0; i < fnt->n_children; i++)
-              push_param(fnt->children[i]);
-          }
-        }
+        std::vector<SType> expected_param_tys =
+            call_expected_param_types(call_fn, e->n_children);
         // Callee signature as sema Types. With step D's lossless Type,
         // we read typevar / implicit / set info directly off the param
         // Types rather than going back to the raw TypeNode via
@@ -7419,9 +7415,15 @@ private:
         callee = e->name;
       }
 
+      std::vector<SType> expected_param_tys =
+          call_expected_param_types(fn_global(resolved_id), e->n_children);
       std::vector<ValueId> args;
-      for (u32 i = 0; i < e->n_children; i++)
+      for (u32 i = 0; i < e->n_children; i++) {
+        ExpectedTyGuard expected_arg(
+            this, i < expected_param_tys.size() ? expected_param_tys[i]
+                                               : st(SKind::Unit));
         args.push_back(lower_expr(e->children[i]));
+      }
       // Prefer the callee's declared signature for the result type;
       // fall back to sema's inferred expression type. The signature is
       // authoritative because sema's permissive elaborator may not have
