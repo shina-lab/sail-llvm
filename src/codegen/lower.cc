@@ -1426,16 +1426,54 @@ private:
     case IKind::Add:
     case IKind::Sub:
     case IKind::Mul:
-    case IKind::SDiv:
-    case IKind::SRem:
-    case IKind::UDiv:
-    case IKind::URem:
     case IKind::And:
     case IKind::Or:
     case IKind::Xor: {
       llvm::Type *ity = int_ty(type_width(i.ty));
       auto [a, c] = load_int_binop_args(b, i, ity);
       value_map_[i.result] = b.CreateBinOp(binop_for_kind(i.k), a, c);
+      break;
+    }
+    case IKind::SDiv:
+    case IKind::SRem:
+    case IKind::UDiv:
+    case IKind::URem: {
+      llvm::Type *ity = int_ty(type_width(i.ty));
+      auto [a, c] = load_int_binop_args(b, i, ity);
+      auto *zero = llvm::ConstantInt::get(ity, 0);
+      llvm::Value *divisor_is_zero = b.CreateICmpEQ(c, zero);
+      bool rem = i.k == IKind::SRem || i.k == IKind::URem;
+      llvm::Value *aneg = nullptr;
+      llvm::Value *negative = nullptr;
+      auto op = binop_for_kind(i.k);
+      if (i.unsigned_args) {
+        // Use unsigned magnitudes when just one integer operand retains an
+        // unsigned view. Negation has no nsw flag, so abs(INT_MIN) is valid
+        // as an unsigned magnitude at the same width.
+        aneg = (i.unsigned_args & 1) ? b.getFalse() : b.CreateICmpSLT(a, zero);
+        llvm::Value *cneg = (i.unsigned_args & 2)
+                                ? b.getFalse() : b.CreateICmpSLT(c, zero);
+        a = b.CreateSelect(aneg, b.CreateNeg(a), a);
+        c = b.CreateSelect(cneg, b.CreateNeg(c), c);
+        negative = rem ? aneg : b.CreateXor(aneg, cneg);
+        op = rem ? llvm::Instruction::URem : llvm::Instruction::UDiv;
+      }
+      if (i.zero_divisor_returns_zero)
+        c = b.CreateSelect(divisor_is_zero, llvm::ConstantInt::get(ity, 1), c);
+      llvm::Value *result = b.CreateBinOp(op, a, c);
+      if (i.euclidean_division && aneg) {
+        llvm::Value *r = rem ? result : b.CreateURem(a, c);
+        llvm::Value *adjust = b.CreateAnd(aneg, b.CreateICmpNE(r, zero));
+        llvm::Value *adjusted = rem
+            ? b.CreateSub(c, r)
+            : b.CreateAdd(result, llvm::ConstantInt::get(ity, 1));
+        result = b.CreateSelect(adjust, adjusted, result);
+      }
+      if (negative && !(rem && i.euclidean_division))
+        result = b.CreateSelect(negative, b.CreateNeg(result), result);
+      if (i.zero_divisor_returns_zero)
+        result = b.CreateSelect(divisor_is_zero, zero, result);
+      value_map_[i.result] = result;
       break;
     }
     case IKind::Shl:
@@ -1475,7 +1513,25 @@ private:
       u32 wb = type_width(sty_for(i.args[1]));
       llvm::Type *ity = int_ty(std::max(wa, wb));
       auto [a, c] = load_int_binop_args(b, i, ity);
-      value_map_[i.result] = b.CreateICmp(predicate_for_kind(i.k), a, c);
+      auto pred = predicate_for_kind(i.k);
+      llvm::Value *result;
+      if (i.unsigned_args) {
+        // A negative signed operand sorts before every unsigned view and
+        // cannot be equal to one, even if their i128 bit patterns match.
+        bool signed_lhs = !(i.unsigned_args & 1);
+        llvm::Value *s = signed_lhs ? a : c;
+        auto *zero = llvm::ConstantInt::get(ity, 0);
+        llvm::Value *negative = b.CreateICmpSLT(s, zero);
+        bool negative_result = pred == llvm::CmpInst::ICMP_NE ||
+            (pred != llvm::CmpInst::ICMP_EQ &&
+             ((pred == llvm::CmpInst::ICMP_SLT ||
+               pred == llvm::CmpInst::ICMP_SLE) == signed_lhs));
+        result = b.CreateICmp(llvm::ICmpInst::getUnsignedPredicate(pred), a, c);
+        result = b.CreateSelect(negative, b.getInt1(negative_result), result);
+      } else {
+        result = b.CreateICmp(pred, a, c);
+      }
+      value_map_[i.result] = result;
       break;
     }
     case IKind::Neg: {

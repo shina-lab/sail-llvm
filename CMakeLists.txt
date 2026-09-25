@@ -36,6 +36,7 @@ add_executable(sailc
   src/sema/sema_dump.cc
   src/ir/sir_build.cc
   src/ir/sir_dump.cc
+  src/ir/sir_int.cc
   src/ir/sir_specialize.cc
   src/codegen/lower.cc
   src/codegen/cpp_emit.cc

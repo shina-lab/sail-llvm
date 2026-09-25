@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "ir/sir_int.h"
 #include "ir/sir_specialize.h"
 #include "sema/builtins.h"
 #include "support/bits_lit.h"
@@ -9023,6 +9024,7 @@ void build_sir(const ElaboratedProgram &prog, Interner &interner,
                CppAbiMetadata *cpp_abi) {
   Builder b(prog, interner, diag, config, out, cpp_abi);
   b.build();
+  lower_integer_ops(*out, interner);
 }
 
 } // namespace sail

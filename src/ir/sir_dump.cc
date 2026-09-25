@@ -231,6 +231,12 @@ void format_instr(std::string &out, const SInstr &i, const Interner &interner,
   default:
     break;
   }
+  if (i.unsigned_args)
+    out += std::format(" unsigned_args={}", i.unsigned_args);
+  if (i.zero_divisor_returns_zero)
+    out += " zero_divisor_returns_zero";
+  if (i.euclidean_division)
+    out += " euclidean";
   if (!i.args.empty()) {
     out += " (";
     for (size_t a = 0; a < i.args.size(); a++) {

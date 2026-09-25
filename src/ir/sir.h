@@ -152,6 +152,14 @@ struct SInstr {
   bool bool_val = false;
   Symbol str_val; // ConstStr (interned)
   Symbol callee;  // Call
+  // Mixed-domain integer division and comparison: bit n means operand n
+  // is a nonnegative integer view, whose top representation bit is not a
+  // sign bit. Both-unsigned operations use UDiv/URem/ICmpU* directly.
+  u8 unsigned_args = 0;
+  // Named integer division builtins retain the runtime's zero-divisor result.
+  bool zero_divisor_returns_zero = false;
+  // Euclidean division adjusts the quotient to leave a nonnegative remainder.
+  bool euclidean_division = false;
   // Source location of the originating Sail expression. Used by codegen
   // to attach DWARF !dbg metadata to the resulting llvm::Instruction.
   // Default-constructed SourceLoc has file()==0 — codegen treats that
