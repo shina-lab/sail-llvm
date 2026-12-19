@@ -528,6 +528,7 @@ private:
     local_let_rhs_.clear();
     value_ty_.clear();
     value_width_.clear();
+    signed_bits_.clear();
   }
 
   const Type *expr_ty(const Expr *e) const {
@@ -607,6 +608,16 @@ private:
   // lowering can consult this table to recover the width witness
   // without re-deriving it at every consumer.
   std::vector<FiniteWidthInfo> value_width_;
+  // A finite-width join stores the ordinary zero-extended value. Signed
+  // consumers need the sign bit of the selected arm, which may be narrower
+  // than that storage type.
+  std::unordered_map<ValueId, ValueId> signed_bits_;
+
+  ValueId signed_bits_for(ValueId v) const {
+    auto it = signed_bits_.find(v);
+    return it == signed_bits_.end() ? v : it->second;
+  }
+
   // Local name -> ValueId. Updated as the function body is walked.
   std::unordered_map<u32, ValueId> locals_;
   // Branch-local override for direct var arguments whose logical bits
@@ -2754,6 +2765,8 @@ private:
 
     u32 bb_join = cur_->fresh_block();
     ValueId slot = kInvalidValue;
+    ValueId signed_slot = kInvalidValue;
+    bool need_signed = false;
     SType result_ty = st(SKind::Unit);
     bool have_result = false;
 
@@ -2776,9 +2789,21 @@ private:
           result_ty = value_ty_for(vk);
           if (result_ty.k != SKind::Unit)
             slot = emit_alloca(result_ty);
+          if (result_ty.k == SKind::FBits)
+            signed_slot = emit_alloca(result_ty);
           have_result = true;
         }
         if (slot != kInvalidValue) {
+          if (signed_slot != kInvalidValue) {
+            ValueId sv = signed_bits_for(vk);
+            SType src_ty = value_ty_for(sv);
+            if (src_ty.k == SKind::FBits && src_ty.width < result_ty.width)
+              sv = emit_op(IKind::SExt, result_ty, {sv});
+            else
+              sv = coerce(sv, result_ty);
+            need_signed |= sv != vk;
+            emit_store(signed_slot, sv, result_ty);
+          }
           vk = coerce(vk, result_ty);
           emit_store(slot, vk, result_ty);
         }
@@ -2793,6 +2818,8 @@ private:
     out.emitted = true;
     if (slot != kInvalidValue)
       out.value = emit_load(slot, result_ty);
+    if (need_signed)
+      signed_bits_[out.value] = emit_load(signed_slot, result_ty);
     return out;
   }
 
@@ -6197,6 +6224,8 @@ private:
         bool is_sign = (name == "signed" || name == "sail_signed");
         ValueId v = lower_expr(e->children[0]);
         SType vt = value_ty_for(v);
+        if (is_sign)
+          v = signed_bits_for(v);
         // Convert bits(N) → int. The FInt width must be large enough
         // to represent all possible values:
         //   unsigned(bits(N)): range [0, 2^N-1], needs N+1 bits
@@ -6258,6 +6287,8 @@ private:
           SuppressExpectedTy _suppress(this);
           v = lower_expr(val_child);
         }
+        if (is_sign)
+          v = signed_bits_for(v);
         SType src_ty = sema_ty(val_child);
         bool preserve_literal_width =
             val_child && val_child->kind == ExprKind::BitsLit;
