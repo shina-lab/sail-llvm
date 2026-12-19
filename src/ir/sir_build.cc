@@ -2662,6 +2662,17 @@ private:
         return ret_info;
       }
     }
+    if (e->kind == ExprKind::If && e->then_e && e->else_e) {
+      // A join can use a wider storage type than either branch. Preserve
+      // the logical width when both arms depend on the same witness.
+      FiniteWidthInfo lhs = expr_finite_bits_width(e->then_e);
+      if (!has_finite_width_info(lhs))
+        return {};
+      FiniteWidthInfo rhs = expr_finite_bits_width(e->else_e);
+      if (lhs.vals == rhs.vals &&
+          (lhs.vals.size() == 1 || same_expr(lhs.witness_e, rhs.witness_e)))
+        return lhs;
+    }
     if (e->kind == ExprKind::Match) {
       std::vector<i64> scrut_vals;
       if (expr_finite_int_values(e->body, &scrut_vals) &&
