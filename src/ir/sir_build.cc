@@ -5617,59 +5617,22 @@ private:
       if (e->n_children == 2 && cur_in_overload_id_ != e->name.id) {
         dispatch_via_overload = overload_has_user_alt_.contains(e->name.id);
       }
-      // Logical and / or (Sail's &&, ||): lower as bool binops.
-      // We don't yet implement true short-circuit evaluation, but
-      // we do correctly produce a Bool result and avoid the
-      // user-function call path that would otherwise mangle the
-      // operator name into a symbol.
-      // `&` and `|` on two bool operands resolve through the Sail
-      // prelude overloads (and_bool / or_bool) which are documented
-      // as short-circuiting. Treat them the same as `&&` / `||` when
-      // the lowered lhs is bool. (Bitwise `&` / `|` on FBits / FInt
-      // still goes through the arith path below.) `&&` / `||` always
-      // short-circuit regardless of operand type; for `&` and `|`
-      // we peek at the lowered lhs value's type before committing.
-      bool is_short_bool_op = false;
-      bool short_circuit_is_and = false;
-      ValueId peeked_lhs = kInvalidValue;
-      if ((name == "&&" || name == "||" ||
-           name == "and_bool" || name == "or_bool") &&
-          e->n_children == 2) {
-        is_short_bool_op = true;
-        short_circuit_is_and = (name == "&&" || name == "and_bool");
-      } else if ((name == "&" || name == "|") && e->n_children == 2) {
-        peeked_lhs = lower_expr(e->children[0]);
-        SType lt = value_ty_for(peeked_lhs);
-        if (lt.k == SKind::Bool) {
-          is_short_bool_op = true;
-          short_circuit_is_and = (name == "&");
-        }
-      }
-      if (is_short_bool_op) {
-        // Short-circuit evaluation: the right-hand side only runs
-        // when the left-hand side can't decide the result. Without
-        // this, side effects on the rhs fire even for `true || _`
-        // or `false && _`, which breaks sail-x86 helpers like
-        // `if rm == 4 && fetch_sib() then ...`.
-        bool is_and = short_circuit_is_and;
-        ValueId lhs_val = (peeked_lhs != kInvalidValue)
-                              ? peeked_lhs
-                              : lower_expr(e->children[0]);
-        ValueId a = coerce(lhs_val, st(SKind::Bool));
+      // The caller has already evaluated the left operand. Only the
+      // right operand belongs in the conditional block.
+      auto short_circuit = [&](ValueId lhs) {
+        bool is_or = name == "||" || name == "or_bool" || name == "|";
+        ValueId a = coerce(lhs, st(SKind::Bool));
         ValueId slot = emit_alloca(st(SKind::Bool));
         u32 bb_eval_rhs = cur_->fresh_block();
         u32 bb_skip = cur_->fresh_block();
         u32 bb_join = cur_->fresh_block();
-        // For &&: go to rhs when lhs is true, skip otherwise.
-        // For ||: go to rhs when lhs is false, skip otherwise.
-        if (is_and)
-          emit_cond_br(a, bb_eval_rhs, bb_skip);
-        else
+        if (is_or)
           emit_cond_br(a, bb_skip, bb_eval_rhs);
+        else
+          emit_cond_br(a, bb_eval_rhs, bb_skip);
         emit_label(bb_skip);
-        // On the skip path the result is the lhs (which is
-        // false for && and true for ||).
-        emit_store(slot, emit_const_bool(!is_and), st(SKind::Bool));
+        // False short-circuits AND to false and implication to true.
+        emit_store(slot, emit_const_bool(is_or || name == "==>"), st(SKind::Bool));
         emit_br(bb_join);
         emit_label(bb_eval_rhs);
         ValueId b = coerce(lower_expr(e->children[1]), st(SKind::Bool));
@@ -5677,27 +5640,11 @@ private:
         emit_br(bb_join);
         emit_label(bb_join);
         return emit_load(slot, st(SKind::Bool));
-      }
-      // Logical implication: a ==> b is equivalent to !a || b.
-      if (name == "==>" && e->n_children == 2) {
-        // a ==> b  <=>  !a || b. Short-circuit semantics match ||:
-        // don't evaluate the consequent b when a is false.
-        ValueId a = coerce(lower_expr(e->children[0]), st(SKind::Bool));
-        ValueId slot = emit_alloca(st(SKind::Bool));
-        u32 bb_eval_rhs = cur_->fresh_block();
-        u32 bb_skip = cur_->fresh_block();
-        u32 bb_join = cur_->fresh_block();
-        emit_cond_br(a, bb_eval_rhs, bb_skip);
-        emit_label(bb_skip);
-        emit_store(slot, emit_const_bool(true), st(SKind::Bool));
-        emit_br(bb_join);
-        emit_label(bb_eval_rhs);
-        ValueId b = coerce(lower_expr(e->children[1]), st(SKind::Bool));
-        emit_store(slot, b, st(SKind::Bool));
-        emit_br(bb_join);
-        emit_label(bb_join);
-        return emit_load(slot, st(SKind::Bool));
-      }
+      };
+      if (e->n_children == 2 &&
+          (name == "&&" || name == "||" || name == "==>" ||
+           name == "and_bool" || name == "or_bool"))
+        return short_circuit(lower_expr(e->children[0]));
       if (auto arith_k = lookup_arith_op(name);
           arith_k && e->n_children == 2 && !dispatch_via_overload) {
         // Lower operands under the enclosing expression's elaborated
@@ -5721,6 +5668,11 @@ private:
         }
         SType rhs_expected = expr_ty;
         SType lhs_ty = value_ty_for(a);
+        // & and | short-circuit on booleans. Inspect the same value
+        // that the bitwise path consumes: a second evaluation can
+        // repeat effects such as reading and clearing exception flags.
+        if ((name == "&" || name == "|") && lhs_ty.k == SKind::Bool)
+          return short_circuit(a);
         auto intlike = [](const SType &t) {
           return t.k == SKind::FBits || t.k == SKind::FInt;
         };
