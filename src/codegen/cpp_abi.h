@@ -14,6 +14,19 @@ namespace sail {
 // consumed by cpp_emit.cc and intentionally kept separate from SModule
 // so the core IR stays focused on executable lowering state.
 struct CppAbiMetadata {
+  // C++ sees fixed-width bitvectors as structs, LLVM as iN. Pass the
+  // wide ones by pointer at the C++ boundary so their calling conventions
+  // cannot disagree about which registers or stack slots carry the bits.
+  static bool indirect_bits(const SType &t) {
+    return t.k == SKind::FBits && t.width > 64;
+  }
+  // Match the inline buffer in the runtime lbits struct.
+  static constexpr u32 lbits_words = 16;
+  static bool lbits_result(const SType &t) {
+    return indirect_bits(t) && t.width <= lbits_words * 64;
+  }
+  std::unordered_map<u32, std::string> bit_bridges;
+
   // LLVM-computed layout of ModelState. This is stamped into the C++
   // header as `static_assert`s so the wrapper's field layout matches
   // the object file byte-for-byte.

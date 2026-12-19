@@ -426,7 +426,8 @@ bool render_param_list(const std::vector<SType> &param_tys,
                        const SModule *mod = nullptr,
                        const CppAbiMetadata *cpp_abi = nullptr,
                        const Interner *interner = nullptr,
-                       const AnonTupleRegistry *anon_tuples = nullptr) {
+                       const AnonTupleRegistry *anon_tuples = nullptr,
+                       bool bridge = false) {
   std::string buf;
   if (!state_qual.empty()) {
     buf = std::string(state_qual);
@@ -439,8 +440,10 @@ bool render_param_list(const std::vector<SType> &param_tys,
       return false;
     if (!buf.empty())
       buf += ", ";
-    buf += pty;
-    buf += " arg";
+    if (bridge && CppAbiMetadata::indirect_bits(param_tys[i]))
+      buf += "const " + pty + " *arg";
+    else
+      buf += pty + " arg";
     buf += std::to_string(i);
   }
   *out = std::move(buf);
@@ -509,13 +512,17 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "struct alignas((N) > 64 ? 16 : alignof(uint64_t)) sail_bits_field {\n";
   os << "  uint64_t __value[(N + 63) / 64] = {};\n";
   os << "  static constexpr uint64_t len = N;\n";
+  os << "  sail_bits_field() = default;\n";
+  os << "  sail_bits_field(const lbits &src) { *this = src; }\n";
   os << "  operator lbits() const {\n";
   os << "    lbits r = {};\n";
   os << "    r.len = N;\n";
-    os << "    std::memcpy(r.bits, &__value, sizeof(__value));\n";
+  os << "    static_assert(sizeof(__value) <= sizeof(r.bits));\n";
+  os << "    std::memcpy(r.bits, &__value, sizeof(__value));\n";
   os << "    return r;\n";
   os << "  }\n";
   os << "  sail_bits_field &operator=(const lbits &lb) {\n";
+  os << "    static_assert(sizeof(__value) <= sizeof(lb.bits));\n";
   os << "    std::memset(__value, 0, sizeof(__value));\n";
   os << "    std::memcpy(&__value, lb.bits, sizeof(__value));\n";
   os << "    return *this;\n";
@@ -932,21 +939,24 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     if (!params_ok)
       continue;
     std::string param_list;
+    auto bridge = cpp_abi.bit_bridges.find(fn.name.id);
+    bool indirect = bridge != cpp_abi.bit_bridges.end();
     render_param_list(fn.param_tys, state_qual, &param_list, &mod, &cpp_abi,
-                      &interner, &anon_tuples);
+                      &interner, &anon_tuples, indirect);
+    std::string sym = zencode(interner.str(fn.name));
+    const auto &link_name = indirect ? bridge->second : sym;
     bool sret = (fn.return_ty.k == SKind::Tuple && fn.return_ty.n_elems > 2) ||
-                 fn.return_ty.k == SKind::Union;
+                fn.return_ty.k == SKind::Union ||
+                CppAbiMetadata::indirect_bits(fn.return_ty);
     if (sret) {
       std::string sret_param = ret_cpp + " *__sret";
       if (!param_list.empty())
         sret_param += ", ";
-      std::string sym = zencode(interner.str(fn.name));
       os << "  void " << sym << "(" << sret_param
-         << param_list << ") asm(\"" << sym << "\");\n";
+         << param_list << ") asm(\"" << link_name << "\");\n";
     } else {
-      std::string sym = zencode(interner.str(fn.name));
       os << "  " << ret_cpp << " " << sym << "("
-         << param_list << ") asm(\"" << sym << "\");\n";
+         << param_list << ") asm(\"" << link_name << "\");\n";
     }
   }
   os << "} // namespace " << opts.ns << "::sail_abi_detail\n\n";
@@ -1036,6 +1046,16 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         "}\n";
   os << "\n";
 
+  // Offer the same output-pointer convention as the upstream C++
+  // backend while retaining the native value-returning overload.
+  auto emit_bits_out = [&](const std::string &name, const std::string &params,
+                           const std::string &args) {
+    os << "  void " << name << "(lbits *rop";
+    if (!params.empty())
+      os << ", " << params;
+    os << ") { *rop = " << name << "(" << args << "); }\n";
+  };
+
   // One inline method definition per Sail function. The body is a
   // one-line forward into the extern "C" symbol declared above,
   // passing `static_cast<ModelState *>(this)` as the state pointer.
@@ -1087,14 +1107,14 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       }
     }
     bool sret = (ret.k == SKind::Tuple && ret.n_elems > 2) ||
-                 ret.k == SKind::Union;
+                ret.k == SKind::Union || CppAbiMetadata::indirect_bits(ret);
     std::string zname = zencode(name);
     std::string call_args;
     if (sret)
       call_args = "&__result, ";
     call_args += "static_cast<" + state_ptr + ">(this)";
     for (size_t i = 0; i < params.size(); i++) {
-      call_args += ", arg";
+      call_args += CppAbiMetadata::indirect_bits(params[i]) ? ", &arg" : ", arg";
       call_args += std::to_string(i);
     }
     os << "  " << ret_cpp << " " << zname << "(" << param_list << ") {\n";
@@ -1107,6 +1127,13 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
          << ");\n";
     }
     os << "  }\n";
+    if (CppAbiMetadata::lbits_result(ret) &&
+        name.find('$') == std::string_view::npos) {
+      std::string args;
+      for (size_t i = 0; i < params.size(); ++i)
+        args += (i ? ", arg" : "arg") + std::to_string(i);
+      emit_bits_out(zname, param_list, args);
+    }
   };
 
   // Sailc-implemented Sail functions become class methods.
@@ -1140,6 +1167,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     struct AliasEntry {
       std::string full_name, ret_cpp, param_decl, arg_pass;
       bool may_throw = false;
+      bool wide_return = false;
     };
     // key = base_name + ":" + param_type_key
     std::unordered_map<std::string, std::vector<AliasEntry>> alias_groups;
@@ -1180,7 +1208,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       std::string group_key = base + ":" + param_key;
       alias_groups[group_key].push_back(
           {full_name, ret_cpp, param_decl, arg_pass,
-           may_throw_names.contains(base_raw)});
+           may_throw_names.contains(base_raw),
+           CppAbiMetadata::lbits_result(fn.return_ty)});
     }
     // Emit one alias per erased public signature. If a group contains
     // multiple equivalent specializations, pick a canonical
@@ -1222,6 +1251,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       } else {
         os << "  " << e->ret_cpp << " " << base << "(" << e->param_decl
            << ") { return " << e->full_name << "(" << e->arg_pass << "); }\n";
+        if (e->wide_return)
+          emit_bits_out(base, e->param_decl, e->arg_pass);
       }
     }
     os << "\n";
@@ -1326,6 +1357,17 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       }
     }
     os << ");\n";
+    if (has_rop && sig.ret == CppAbiMetadata::SailCppKind::Lbits) {
+      // Register storage omits the lbits length. Return through a
+      // temporary and copy the payload into the destination field.
+      auto method = zencode(interner.str(Symbol{name_id}));
+      os << "  template <int N, class... Args> void " << method
+         << "(sail_bits_field<N> *rop, Args... args) {\n";
+      os << "    lbits value = {};\n";
+      os << "    " << method << "(&value, args...);\n";
+      os << "    *rop = value;\n";
+      os << "  }\n";
+    }
   }
 
   os << "};\n";

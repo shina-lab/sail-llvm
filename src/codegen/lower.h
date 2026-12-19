@@ -33,7 +33,8 @@ struct EmittedModule {
 // storage size and the LLVM-computed %ModelState byte layout that
 // cpp_emit uses for C++ `static_assert(offsetof / sizeof)` checks.
 EmittedModule emit_llvm(SModule &module, Interner &interner,
-                        const SourceManager &sm, CppAbiMetadata *cpp_abi);
+                        const SourceManager &sm, CppAbiMetadata *cpp_abi,
+                        bool emit_cpp);
 
 } // namespace sail
 

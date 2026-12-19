@@ -90,7 +90,8 @@ file(GLOB _e2e_sail
      CONFIGURE_DEPENDS
      RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/e2e
      ${CMAKE_CURRENT_SOURCE_DIR}/e2e/*.sail)
-list(REMOVE_ITEM _e2e_sail struct_call.sail extern_option_bits64.sail may_throw_alias.sail lbits_byval_callsite_o2.sail)
+list(REMOVE_ITEM _e2e_sail struct_call.sail extern_option_bits64.sail
+     may_throw_alias.sail lbits_byval_callsite_o2.sail wide_bits_out_params.sail)
 list(SORT _e2e_sail)
 foreach(_src IN LISTS _e2e_sail)
   get_filename_component(_name ${_src} NAME_WE)
@@ -321,6 +322,7 @@ add_class_api_test(let_constants)
 add_class_api_test(wide_let_constants)
 add_class_api_test(register_array_init)
 add_class_api_test(wide_bits_register)
+add_class_api_test(wide_bits_out_params)
 add_class_api_test(bank)
 add_class_api_test(register_option)
 add_class_api_test(option_nested)

@@ -362,16 +362,21 @@ struct alignas((N) > 64 ? 16 : alignof(uint64_t)) sail_bits_field {
   // lbits-compatible read-only members.
   static constexpr uint64_t len = N;
 
+  sail_bits_field() = default;
+  sail_bits_field(const lbits &src) { *this = src; }
+
   // Implicit conversion to lbits (by-value pass to helpers).
   operator lbits() const {
     lbits r = {};
     r.len = N;
+    static_assert(sizeof(__value) <= sizeof(r.bits));
     std::memcpy(r.bits, &__value, sizeof(__value));
     return r;
   }
 
   // Assignment from lbits (results of bytes_to_bits etc.).
   sail_bits_field &operator=(const lbits &lb) {
+    static_assert(sizeof(__value) <= sizeof(lb.bits));
     std::memset(__value, 0, sizeof(__value));
     std::memcpy(&__value, lb.bits, sizeof(__value));
     return *this;

@@ -51,7 +51,7 @@ public:
         ctx_(std::make_unique<llvm::LLVMContext>()),
         mod_(std::make_unique<llvm::Module>("sail", *ctx_)) {}
 
-  EmittedModule run() {
+  EmittedModule run(bool emit_cpp) {
     llvm::Triple triple(llvm::sys::getDefaultTargetTriple());
     mod_->setTargetTriple(triple);
     // Debug info module flags must be set before any DIBuilder calls.
@@ -107,6 +107,9 @@ public:
     for (const auto &fn : module_.functions)
       emit_function(fn);
     emit_public_aliases();
+    if (emit_cpp)
+      for (const auto &fn : module_.functions)
+        emit_bit_bridge(fn);
 
     // DIBuilder must finalize before verifyModule so all temporary
     // metadata nodes get resolved into their final form. Skipping this
@@ -337,13 +340,16 @@ private:
 
   // Helpers ----------------------------------------------------------------
 
+  llvm::ArrayType *lbits_data_type() {
+    return llvm::ArrayType::get(int_ty(64), CppAbiMetadata::lbits_words);
+  }
+
   // The LLVM struct type matching the C `lbits` layout:
   // { uint64_t len; uint64_t bits[16]; }
   llvm::StructType *lbits_llvm_type() {
     if (!lbits_ty_)
       lbits_ty_ = llvm::StructType::create(
-          *ctx_, {int_ty(64), llvm::ArrayType::get(int_ty(64), 16)},
-          "sail.lbits");
+          *ctx_, {int_ty(64), lbits_data_type()}, "sail.lbits");
     return lbits_ty_;
   }
 
@@ -781,7 +787,7 @@ private:
     llvm::Value *bits0_ptr =
         b.CreateStructGEP(lbits_llvm_type(), ptr, 1);
     llvm::Value *elem0_ptr = b.CreateConstInBoundsGEP2_32(
-        llvm::ArrayType::get(int_ty(64), 16), bits0_ptr, 0, 0);
+        lbits_data_type(), bits0_ptr, 0, 0);
     llvm::Value *lo = b.CreateLoad(int_ty(64), elem0_ptr);
     if (w <= 64) {
       return b.CreateTrunc(lo, int_ty(w));
@@ -791,7 +797,7 @@ private:
     llvm::Value *result = b.CreateZExt(lo, int_ty(w));
     for (u32 i = 1; i < n_words; i++) {
       llvm::Value *elem_ptr = b.CreateConstInBoundsGEP2_32(
-          llvm::ArrayType::get(int_ty(64), 16), bits0_ptr, 0, i);
+          lbits_data_type(), bits0_ptr, 0, i);
       llvm::Value *word = b.CreateLoad(int_ty(64), elem_ptr);
       llvm::Value *word_wide = b.CreateZExt(word, int_ty(w));
       llvm::Value *shifted = b.CreateShl(word_wide,
@@ -820,7 +826,7 @@ private:
     llvm::AllocaInst *alloca = entry_b.CreateAlloca(lbits_llvm_type());
     // Zero-initialize the struct.
     b.CreateMemSet(alloca, b.getInt8(0),
-                   b.getInt64(8 + 8 * 16), // sizeof(lbits)
+                   b.getInt64(8 + 8 * CppAbiMetadata::lbits_words),
                    llvm::MaybeAlign());
     // Store len.
     llvm::Value *len_ptr = b.CreateStructGEP(lbits_llvm_type(), alloca, 0);
@@ -828,7 +834,7 @@ private:
     // Store bits[0].
     llvm::Value *bits_ptr = b.CreateStructGEP(lbits_llvm_type(), alloca, 1);
     llvm::Value *elem0_ptr = b.CreateConstInBoundsGEP2_32(
-        llvm::ArrayType::get(int_ty(64), 16), bits_ptr, 0, 0);
+        lbits_data_type(), bits_ptr, 0, 0);
     if (w <= 64) {
       llvm::Value *v64 = b.CreateZExt(val, int_ty(64));
       b.CreateStore(v64, elem0_ptr);
@@ -837,7 +843,7 @@ private:
       u32 n_words = (w + 63) / 64;
       for (u32 i = 0; i < n_words; i++) {
         llvm::Value *word_ptr = b.CreateConstInBoundsGEP2_32(
-            llvm::ArrayType::get(int_ty(64), 16), bits_ptr, 0, i);
+            lbits_data_type(), bits_ptr, 0, i);
         llvm::Value *word;
         if (i == 0) {
           word = b.CreateTrunc(val, int_ty(64));
@@ -1084,6 +1090,54 @@ private:
                  fn.return_ty, /*with_state=*/true,
                  /*c_abi_boundary=*/false, linkage);
     }
+  }
+
+  // A large LLVM integer may be split across registers and the stack,
+  // while a C++ struct of the same size is passed entirely in memory.
+  // Keep all Sail-to-Sail calls native and adapt just the C++ entry point.
+  void emit_bit_bridge(const SFunction &fn) {
+    const auto indirect = CppAbiMetadata::indirect_bits;
+    bool out = indirect(fn.return_ty);
+    if (!out && !std::any_of(fn.param_tys.begin(), fn.param_tys.end(), indirect))
+      return;
+
+    auto *impl = fn_table_.at(zencode(interner_.str(fn.name)));
+    if (impl->hasLocalLinkage())
+      return;
+    // State and any existing sret pointer precede the Sail arguments.
+    unsigned prefix = impl->arg_size() - fn.param_tys.size();
+    auto by_pointer = [&](unsigned i) {
+      return i >= prefix && indirect(fn.param_tys[i - prefix]);
+    };
+    std::vector<llvm::Type *> params;
+    if (out)
+      params.push_back(ptr_ty());
+    for (auto &arg : impl->args())
+      params.push_back(by_pointer(arg.getArgNo()) ? ptr_ty() : arg.getType());
+    auto *ret = out ? llvm::Type::getVoidTy(*ctx_) : impl->getReturnType();
+    auto *bridge = llvm::Function::Create(
+        llvm::FunctionType::get(ret, params, false),
+        llvm::GlobalValue::ExternalLinkage, "__sail_cpp_" + impl->getName(),
+        mod_.get());
+    cpp_abi_->bit_bridges[fn.name.id] = bridge->getName().str();
+
+    llvm::IRBuilder<> b(llvm::BasicBlock::Create(*ctx_, "entry", bridge));
+    std::vector<llvm::Value *> args;
+    for (auto &arg : impl->args()) {
+      unsigned i = arg.getArgNo();
+      llvm::Value *v = bridge->getArg(i + out);
+      if (by_pointer(i))
+        v = b.CreateLoad(arg.getType(), v);
+      args.push_back(v);
+    }
+    llvm::CallInst *call = b.CreateCall(impl, args);
+    call->setAttributes(impl->getAttributes());
+    if (out)
+      b.CreateStore(call, bridge->getArg(0));
+    if (ret->isVoidTy())
+      b.CreateRetVoid();
+    else
+      b.CreateRet(call);
   }
 
   void emit_public_aliases() {
@@ -1984,9 +2038,10 @@ private:
 } // namespace
 
 EmittedModule emit_llvm(SModule &module, Interner &interner,
-                        const SourceManager &sm, CppAbiMetadata *cpp_abi) {
+                        const SourceManager &sm, CppAbiMetadata *cpp_abi,
+                        bool emit_cpp) {
   Lowerer l(module, interner, sm, cpp_abi);
-  return l.run();
+  return l.run(emit_cpp);
 }
 
 } // namespace sail

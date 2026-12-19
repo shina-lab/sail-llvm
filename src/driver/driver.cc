@@ -311,9 +311,9 @@ int run_driver(const DriverOptions &opts) {
                      opts.output_path);
   }
 
-  // In wrapper mode, user externs take a state pointer so the
   // ---- Build llvm::Module from SIR ----
-  EmittedModule emitted = emit_llvm(module, interner, sm, &cpp_abi);
+  EmittedModule emitted =
+      emit_llvm(module, interner, sm, &cpp_abi, opts.emit_cpp);
   llvm::Module *mod = emitted.mod.get();
 
   // Determine output path.
