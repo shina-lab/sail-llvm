@@ -289,8 +289,10 @@ add_test(NAME emit_cpp_wrapper_smoke_mcpu_native
 # tests for now (the wrapper's type emitter handles scalars and
 # narrow bits in Phase 3 — aggregate types come later in Phase 5).
 function(add_class_api_test name)
-  set(_harness ${CMAKE_CURRENT_SOURCE_DIR}/e2e/${name}_harness.cpp)
-  if(EXISTS ${_harness})
+  # Detect new harnesses even for previously configured Sail tests.
+  file(GLOB _harness CONFIGURE_DEPENDS
+       ${CMAKE_CURRENT_SOURCE_DIR}/e2e/${name}_harness.cpp)
+  if(_harness)
     set(_harness_arg -DHARNESS=${_harness})
   endif()
   add_test(NAME class_api_${name}

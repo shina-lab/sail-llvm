@@ -566,6 +566,10 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "\n";
   os << "namespace " << opts.ns << " {\n";
   os << "\n";
+  // Qualified calls skip ADL. Keep the field overloads visible alongside
+  // any lbits helpers an application defines in the model namespace.
+  os << "using ::bits_to_bytes;\n";
+  os << "using ::bytes_to_bits;\n\n";
 
   // ---- Anonymous tuple collection -----------------------------------
   //
