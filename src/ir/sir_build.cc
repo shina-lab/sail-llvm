@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <format>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -5037,6 +5038,7 @@ private:
       // Returns the joined value of the last replicated child, or
       // kInvalidValue if the replicas produced no value. The join
       // slot type is taken from the first replica's value.
+      std::function<ValueId(u32)> lower_tail;
       auto run_replication = [&](u32 i, u32 dispatch_var_id, ValueId xv,
                                  const std::vector<i64> &vals,
                                  u32 binding_name_id, bool bind_let_value,
@@ -5087,24 +5089,15 @@ private:
               }
             },
             [&](i64) -> ValueId {
-              // Lower the rest of the block. The replicated block's
-              // *last* child is the value position — capture its result
-              // so functions whose body is `let X = setty_call; ...; ret`
-              // (e.g. sail-x86's `pop`) don't lose their return value.
-              ValueId last_v = kInvalidValue;
-              for (u32 j = i; j < e->n_children; j++) {
-                ValueId rv = lower_expr(e->children[j]);
-                if (j + 1 == e->n_children)
-                  last_v = rv;
-              }
-              return last_v;
+              // Later lets can introduce further finite widths. Apply the
+              // same specialization rules in each branch before joining.
+              return lower_tail(i);
             },
             [&](i64) { restore_env(); });
         restore_env();
         return split.value;
       };
-      ValueId replication_result = kInvalidValue;
-      auto try_replicate_let = [&](u32 i) -> bool {
+      auto try_replicate_let = [&](u32 i, ValueId &replication_result) -> bool {
         Expr *let_e = e->children[i];
         if (!let_e || let_e->kind != ExprKind::Let)
           return false;
@@ -5192,13 +5185,16 @@ private:
       // persist regardless, because the alloca pointer lives in the
       // snapshot we restore.
       ScopeSnapshot _ss(this);
-      ValueId last = kInvalidValue;
-      for (u32 i = 0; i < e->n_children; i++) {
-        if (try_replicate_let(i))
-          return replication_result; // _ss restores on return
-        last = lower_expr(e->children[i]);
-      }
-      return last;
+      lower_tail = [&](u32 start) -> ValueId {
+        ValueId last = kInvalidValue;
+        for (u32 i = start; i < e->n_children; i++) {
+          if (try_replicate_let(i, last))
+            return last;
+          last = lower_expr(e->children[i]);
+        }
+        return last;
+      };
+      return lower_tail(0);
     }
     case ExprKind::Call: {
       std::string_view name = interner_.str(e->name);
