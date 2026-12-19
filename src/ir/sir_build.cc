@@ -3835,6 +3835,31 @@ private:
     }
   }
 
+  // C++ externs signal exceptions through Model::have_exception, even
+  // across calls whose Sail signatures have no exception channel.
+  // At the end of a try body, consume that flag before entering the
+  // handler so a subsequent try cannot observe the same exception.
+  void check_external_exception() {
+    Symbol exn = interner_.intern("exception");
+    if (!prog_.unions.contains(exn.id))
+      return;
+    Symbol &pending = cpp_abi_->pending_exception_register;
+    if (!pending.valid()) {
+      pending = interner_.intern("__exn$cpp$pending");
+      out_->registers.push_back({pending, st(SKind::Bool)});
+    }
+    u32 raised = cur_->fresh_block();
+    u32 normal = cur_->fresh_block();
+    emit_cond_br(emit_reg_load(pending.id, st(SKind::Bool)), raised, normal);
+    emit_label(raised);
+    emit_reg_store(pending.id, st(SKind::Bool), emit_const_bool(false));
+    ValueId payload = emit_reg_load(exception_register(exn.id).id,
+                                    out_->make_union_ty(exn.id));
+    emit_exception_propagation(
+        emit_op(IKind::UnionTag, st(SKind::FInt, 64), {payload}));
+    emit_label(normal);
+  }
+
   // Emit an inline error return from the current may-throw function:
   // builds the {zero, exn_tag} tuple and Rets it, where exn_tag is
   // the variant tag + 1 (so 0 = success, >0 = exception). The
@@ -8240,6 +8265,7 @@ private:
       u32 bb_join = cur_->fresh_block();
       exn_landing_stack_.push_back({bb_handler, payload_slot});
       ValueId bv = lower_expr(e->body);
+      check_external_exception();
       exn_landing_stack_.pop_back();
       // Narrow result_ty from the actual body type when sema's
       // tuple is `Tuple{?, ...}` and the body produced concrete

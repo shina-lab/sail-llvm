@@ -176,6 +176,9 @@ if(SAIL_ENABLE_OFFICIAL_E2E AND SAIL_OFFICIAL)
   add_official_cpp_harness_test(tuple_alias
     EXTRA_CPP tuple_alias_impl.cpp
     PRESERVE words)
+  add_official_cpp_harness_test(extern_exception
+    EXTRA_CPP extern_exception_impl.cpp
+    PRESERVE execute)
 endif()
 
 # SIR source-location plumbing test: invokes sailc --dump-sir -v on a

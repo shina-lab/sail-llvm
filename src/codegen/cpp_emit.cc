@@ -852,6 +852,12 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "struct alignas(" << max_align << ") ModelState {\n";
   else
     os << "struct ModelState {\n";
+  // Share the C++ exception flag with Sail catch handlers.
+  auto field_name = [&](Symbol reg) {
+    if (reg == cpp_abi.pending_exception_register)
+      return std::string("have_exception");
+    return zencode(interner.str(reg));
+  };
   for (size_t ri = 0; ri < mod.registers.size(); ri++) {
     const auto &r = mod.registers[ri];
     u64 sz = (ri < cpp_abi.state_layout.field_sizes.size())
@@ -861,8 +867,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
                  ? cpp_abi.state_layout.field_aligns[ri]
                  : 0;
     os << "  "
-       << render_field_decl(r.ty, zencode(interner.str(r.name)), &mod,
-                            &cpp_abi,
+       << render_field_decl(r.ty, field_name(r.name), &mod, &cpp_abi,
                             &interner, sz, al)
        << ";\n";
   }
@@ -898,10 +903,10 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
                              cpp_abi.state_layout.field_offsets.size());
          i < n; i++) {
       os << "static_assert(offsetof(ModelState, "
-         << zencode(interner.str(mod.registers[i].name))
+         << field_name(mod.registers[i].name)
          << ") == " << cpp_abi.state_layout.field_offsets[i]
          << ", \"offset of "
-         << zencode(interner.str(mod.registers[i].name)) << "\");\n";
+         << field_name(mod.registers[i].name) << "\");\n";
     }
     os << "\n";
   }
@@ -1001,7 +1006,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   }
   // OCaml Sail compatibility fields and lifecycle methods.
   os << "  struct zexception *current_exception = nullptr;\n";
-  os << "  bool have_exception = false;\n";
+  if (!cpp_abi.pending_exception_register.valid())
+    os << "  bool have_exception = false;\n";
   os << "  sail_string *throw_location = nullptr;\n";
   if (has_exception_union)
     os << "  bool owns_current_exception_ = false;\n";
@@ -1489,10 +1495,19 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         method_args += "arg" + std::to_string(sir_idx);
       }
 
+      bool returns_value =
+          !has_rop && native_ret != "void" && native_ret != "unit";
       os << "  ";
-      if (!has_rop && native_ret != "void" && native_ret != "unit")
-        os << "return ";
+      if (returns_value)
+        os << "auto __result = ";
       os << "self->" << method << "(" << method_args << ");\n";
+      if (cpp_abi.pending_exception_register.valid()) {
+        os << "  if (self->have_exception && self->current_exception)\n";
+        os << "    self->" << zencode(interner.str(cpp_abi.exception_register))
+           << " = *self->current_exception;\n";
+      }
+      if (returns_value)
+        os << "  return __result;\n";
 
       if (has_rop) {
         if (ret_kind == CppAbiMetadata::SailCppKind::SailInt) {
