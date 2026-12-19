@@ -1,9 +1,11 @@
 // Two successive finite choices determine the number of vector lanes.
 // The second choice must be evaluated once and reach the outer call
+
 // before the result of the inner call is widened to a common type.
 
 default Order dec
 $include <prelude.sail>
+overload operator / = {tdiv_int}
 
 register reads : int
 
@@ -16,7 +18,7 @@ function choose_vector(wide : bool) -> {16, 32} = {
 }
 
 val vector_bits : forall 'n, 'n in {16, 32}. int('n) -> bits('n)
-function vector_bits(n) = zeros()
+function vector_bits(n) = sail_zeros(n)
 
 val lanes : forall 'n 'e, 'n in {16, 32} & 'e in {8, 16}.
   (int('e), bits('n)) -> int
