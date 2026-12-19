@@ -1695,6 +1695,11 @@ private:
         return false;
       return eval_const_int_expr(cond ? e->then_e : e->else_e, out);
     }
+    // Like sema and lower_expr, evaluate sizeof(n) as the numeric
+    // expression n so it can determine fixed slice and bitvector widths.
+    if (e->kind == ExprKind::Call && e->n_children == 1 &&
+        interner_.str(e->name) == "sizeof")
+      return eval_const_int_expr(e->children[0], out);
     if (e->kind == ExprKind::Call && e->n_children == 2) {
       i64 l = 0, r = 0;
       if (!eval_const_int_expr(e->children[0], &l))

@@ -718,9 +718,11 @@ private:
       }
     }
     expect(TokKind::Equal);
-    // When the kind is Int or Bool, the RHS is a value expression
-    // (not a type). Parse it as an expression and store in `expr`.
-    if (has_int_kind || at(TokKind::Kw_config) || at(TokKind::Kw_if)) {
+    // Numeric aliases such as `type width = 32` can omit the Int
+    // annotation. Parse these like explicit Int and Bool aliases so
+    // constant folding can resolve both bits(width) and sizeof(width).
+    if (has_int_kind || at(TokKind::IntLit) || at(TokKind::Minus) ||
+        at(TokKind::Kw_config) || at(TokKind::Kw_if)) {
       // RHS is either `config path.key`, `2 ^ vlen_exp`,
       // `if cond then 5 else 6`, `'v in {32, 39, 48, 57}`, etc.
       Expr *e = parse_expr();
