@@ -3731,7 +3731,14 @@ private:
     return emit(std::move(i));
   }
 
-  ValueId emit_wide_bits_literal(std::string_view text, u32 width) {
+  // Patterns and expressions must use the same full-width constant.
+  ValueId emit_bits_literal(Symbol name, u32 min_width = 1) {
+    std::string_view text = interner_.str(name);
+    BitsLitVal literal = parse_bits_literal(text);
+    u32 width = std::max(literal.width, min_width);
+    if (width <= 128)
+      return emit_const_bits(static_cast<__int128>(literal.value), width);
+
     std::vector<u64> words;
     parse_bits_literal(text, &words);
     ValueId acc = emit_const_bits(0, width);
@@ -4517,8 +4524,7 @@ private:
     case PatKind::BitsLit: {
       if (!is_int_like(scrut_ty.k))
         return emit_const_int(0, 1);
-      BitsLitVal bl = parse_bits_literal(interner_.str(p->name));
-      ValueId k = emit_const_bits(i64(bl.value), bl.width ? bl.width : 1);
+      ValueId k = emit_bits_literal(p->name);
       return emit_bool_op(IKind::ICmpEq, scrut, k);
     }
     case PatKind::StringLit: {
@@ -4886,25 +4892,15 @@ private:
     case ExprKind::UnitLit:
       return emit_const_unit();
     case ExprKind::BitsLit: {
-      // The parser stored the literal text in e->name (e.g., "0xff", "0b1010").
-      BitsLitVal bl = parse_bits_literal(interner_.str(e->name));
-      u32 width = bl.width ? bl.width : 1;
-      // If the surrounding context expects a wider FBits, widen the
-      // literal up to that width. The literal value is the same;
-      // only the SIR width changes. Avoids the trap where
-      // \`scaled(0x4, 4)\` builds a bits(4) spec because the natural
-      // width of \`0x4\` is 4 bits and no expected type was honoured.
-      u32 target_w = width;
+      // A wider expected type can determine the specialization at a
+      // call site. Never narrow a literal to the surrounding width.
+      u32 min_width = 1;
       if (!expected_ty_stack_.empty()) {
         const SType &exp = expected_ty_stack_.back();
-        if (exp.k == SKind::FBits && exp.width >= width) {
-          target_w = exp.width;
-        }
+        if (exp.k == SKind::FBits && exp.width > 0)
+          min_width = exp.width;
       }
-      if (target_w > 128)
-        return emit_wide_bits_literal(interner_.str(e->name), target_w);
-      __int128 value = static_cast<__int128>(bl.value);
-      return emit_const_bits(value, target_w);
+      return emit_bits_literal(e->name, min_width);
     }
     case ExprKind::Var: {
       // Mutable read: load from the slot.
