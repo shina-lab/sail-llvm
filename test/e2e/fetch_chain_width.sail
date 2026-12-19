@@ -173,4 +173,4 @@ function main() -> unit = {
 }
 
 // EXPECT:
-// 0x000000000000006C
+// 0x006C

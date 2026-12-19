@@ -4344,9 +4344,7 @@ private:
   // declared payload, calling `visit(child, field_value, field_ty)`
   // once per payload slot. Handles the `Pair((a,b))`-style explicit
   // tuple wrapper by walking the inner Tuple's children when the
-  // wrapper's arity matches the variant's payload count. Polymorphic
-  // 'a payload (which lowers to Unit) is read back as i64 — its
-  // underlying storage is a plain integer / pointer slot.
+  // wrapper's arity matches the variant's payload count.
   template <typename Visit>
   void walk_union_payload_fields(Pattern *p,
                                  const ElaboratedProgram::SemaFacts::UnionVariantRef &uvr,
@@ -4367,6 +4365,16 @@ private:
       if (ety.k == SKind::Unit)
         ety = st(SKind::FInt, kSailIntWidth);
       ValueId child = emit_union_get_field(scrut, uvr.tag, i, ety);
+      // Polymorphic unions can store scalar payloads in a common integer
+      // slot. Restore the instantiated type before testing or binding the
+      // pattern so that operations such as bit slices see the right width.
+      if (ety.k == SKind::FInt) {
+        SType logical = pattern_annotated_ty_or_unit(children[i]);
+        if (is_int_like(logical.k) && logical.width <= ety.width) {
+          child = coerce(child, logical);
+          ety = logical;
+        }
+      }
       visit(children[i], child, ety);
     }
   }

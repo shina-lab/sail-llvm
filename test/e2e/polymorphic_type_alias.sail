@@ -15,6 +15,7 @@
 default Order dec
 
 $include <prelude.sail>
+$include <result.sail>
 
 enum ErrKind = { Oops }
 
@@ -38,10 +39,5 @@ function main() = {
   test()
 }
 
-// Runtime width reflects sir_build's Ok payload slot (the prelude's
-// result union stores payloads in a 64-bit slot regardless of 'a),
-// not the sema-level bits(16). Checking that compilation itself
-// succeeds and the payload round-trips is the interesting invariant.
-//
 // EXPECT:
-// 0x000000000000FFFF
+// 0xFFFF
