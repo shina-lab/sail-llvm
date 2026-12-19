@@ -34,6 +34,9 @@ enum class TypeKind : u8 {
 
 struct Type {
   TypeKind kind = TypeKind::Unknown;
+  // Distinguish constrained integer types (range, atom, set) from
+  // plain int even after expanding aliases.
+  bool bounded_int = false;
   // Bits width (for kind == Bits).
   i64 width = 0;
   // Tuple elements / fn params.

@@ -55,6 +55,7 @@ struct CppAbiMetadata {
   // return). Used by the wrapper emitter to generate method
   // declarations that match the OCaml Sail C++ convention.
   enum class SailCppKind : u8 {
+    MachInt, // Bounded integer constant -> int64_t
     SailInt, // Sail `int` -> C++ `sail_int` (pointer-passing)
     Lbits,   // Sail `bits('n)` (polymorphic) or bits(>64) -> `lbits`
     Fbits,   // Sail `bits(N<=64)` -> `uint64_t`
@@ -66,6 +67,13 @@ struct CppAbiMetadata {
     Union,   // tagged union
     Other,   // everything else
   };
+
+  struct LetConstant {
+    Symbol name;
+    SailCppKind kind;
+    i64 value;
+  };
+  std::vector<LetConstant> constants;
 
   // OCaml Sail C++ wrapper signature for one callable symbol.
   struct SailCppSig {

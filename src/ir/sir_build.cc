@@ -458,6 +458,23 @@ public:
       }
     };
 
+    // Keep scalar constants available to the C++ wrapper even when all
+    // their uses have been inlined. The constant cache holds one i64,
+    // so it cannot represent general lbits or aggregate initializers.
+    for (Symbol name : prog_.facts.constant_lets) {
+      using Kind = CppAbiMetadata::SailCppKind;
+      const Type *t = globals_.at(name.id);
+      Kind kind = classify_sail_type(t);
+      if (kind == Kind::SailInt) {
+        if (t->bounded_int)
+          kind = Kind::MachInt;
+      } else if (kind != Kind::Bool && kind != Kind::Fbits) {
+        continue;
+      }
+      cpp_abi_->constants.push_back(
+          {name, kind, let_const_values_.at(name.id)});
+    }
+
     // Populate wrapper ABI metadata only for source-level exported
     // callables. `globals_` is the whole type environment; not every
     // internal helper should become part of the generated C++ surface.

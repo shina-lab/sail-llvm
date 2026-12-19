@@ -329,6 +329,7 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     // Preserve the typevar nexp so sir_build can resolve typevar
     // bindings from Type alone, without consulting fn_signature_node.
     Type *t = make_simple(a, TypeKind::Int);
+    t->bounded_int = true;
     t->nexp = tn->width_nexp;
     return t;
   }
@@ -337,6 +338,7 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
     // sir_build's case-split-on-bounded-set replication can read from
     // Type directly.
     Type *t = make_simple(a, TypeKind::Int);
+    t->bounded_int = true;
     t->set_vals = tn->set_vals;
     t->n_set = tn->n_set;
     return t;
@@ -509,6 +511,7 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
            arg->kind == TypeNodeKind::Range) &&
           arg->width_nexp) {
         Type *t = make_simple(a, TypeKind::Int);
+        t->bounded_int = true;
         t->nexp = arg->width_nexp;
         return t;
       }
@@ -855,7 +858,9 @@ public:
           check_fundef(d->fun);
         else if (d->kind == DeclKind::Let && d->expr) {
           locals_.clear();
-          check_expr(d->expr);
+          Type *inferred = check_expr(d->expr);
+          if (!d->type && out_->facts.let_const_value.contains(d->name.id))
+            out_->facts.globals[d->name.id] = inferred;
         } else if (d->kind == DeclKind::RegisterDef && d->expr) {
           // Type-check register initializer expressions so sir_build
           // can read elaborated Expr.type. Without this, a cast like
@@ -1697,6 +1702,7 @@ private:
         i64 v;
         if (eval_const_expr(d->expr, &v)) {
           out_->facts.let_const_value[d->name.id] = v;
+          out_->facts.constant_lets.push_back(d->name);
         } else if (!let_init_references(d->expr, d->name.id)) {
           // Non-scalar initializer (tuple, struct, ...): keep the
           // expression so the SIR builder can inline it at use sites
@@ -3086,6 +3092,7 @@ private:
     switch (e->kind) {
     case ExprKind::IntLit:
       t = int_t();
+      t->bounded_int = true;
       break;
     case ExprKind::StringLit:
       t = string_t();
@@ -3591,23 +3598,18 @@ private:
         constexpr std::string_view kLhsPreserving[] = {
             "+", "&", "|", "^", "<<", ">>", ">>>",
         };
-        if (std::any_of(std::begin(kLhsPreserving), std::end(kLhsPreserving),
-                        [&](std::string_view k) { return k == n; })) {
-          const Type *ta = expr_ty(e->children[0]);
-          if (ta && is_concrete(ta)) {
-            Type *lhs_like = arena_.make<Type>(*ta);
-            lhs_like->set_vals = nullptr;
-            lhs_like->n_set = 0;
-            t = lhs_like;
-          }
-        } else if ((n == "-" || n == "*" || n == "/" || n == "%")) {
-          const Type *ta = expr_ty(e->children[0]);
-          if (ta && is_concrete(ta) && ta->kind == TypeKind::Int) {
-            Type *lhs_like = arena_.make<Type>(*ta);
-            lhs_like->set_vals = nullptr;
-            lhs_like->n_set = 0;
-            t = lhs_like;
-          }
+        const Type *ta = expr_ty(e->children[0]);
+        bool preserves_lhs = std::any_of(
+            std::begin(kLhsPreserving), std::end(kLhsPreserving),
+            [&](std::string_view k) { return k == n; });
+        bool int_op = n == "-" || n == "*" || n == "/" || n == "%";
+        if (ta && is_concrete(ta) &&
+            (preserves_lhs || (int_op && ta->kind == TypeKind::Int))) {
+          const Type *tb = expr_ty(e->children[1]);
+          t = arena_.make<Type>(*ta);
+          t->set_vals = nullptr;
+          t->n_set = 0;
+          t->bounded_int = ta->bounded_int && tb && tb->bounded_int;
         }
       }
       // Unary bit/bool ops that preserve the operand type, and the

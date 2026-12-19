@@ -108,6 +108,9 @@ struct ElaboratedProgram {
     std::unordered_map<u32, std::vector<u32>> overloads;
     std::unordered_set<u32> overload_has_user_alt;
     std::unordered_map<u32, u32> overload_set_of_alt;
+    // Only value-level lets, in source order. let_const_value also
+    // contains numeric type aliases, which have no C++ value binding.
+    std::vector<Symbol> constant_lets;
     // Top-level `let` constant caches.
     std::unordered_map<u32, i64> let_const_value;
     std::unordered_map<u32, u32> let_const_width;

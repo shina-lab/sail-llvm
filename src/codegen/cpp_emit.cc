@@ -371,6 +371,8 @@ std::string ocaml_sail_cpp_type(CppAbiMetadata::SailCppKind k,
                                 u32 name_id = 0,
                                 const Interner *interner = nullptr) {
   switch (k) {
+  case CppAbiMetadata::SailCppKind::MachInt:
+    return "int64_t";
   case CppAbiMetadata::SailCppKind::SailInt:
     return "sail_int";
   case CppAbiMetadata::SailCppKind::Lbits:
@@ -966,6 +968,22 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "  " << opts.class_name << " &operator=(const " << opts.class_name
      << " &) = delete;\n";
   os << "\n";
+  // Top-level lets are immutable and already inlined in compiled Sail.
+  // Expose them without adding per-instance storage to the model.
+  for (const auto &c : cpp_abi.constants) {
+    using Kind = CppAbiMetadata::SailCppKind;
+    os << "  static constexpr " << ocaml_sail_cpp_type(c.kind) << " "
+       << zencode(interner.str(c.name)) << " = {";
+    if (c.kind == Kind::Fbits)
+      os << u64(c.value) << "ULL";
+    else if (c.kind == Kind::Bool)
+      os << (c.value ? "true" : "false");
+    else if (c.value == INT64_MIN)
+      os << "INT64_MIN";
+    else
+      os << c.value;
+    os << "};\n";
+  }
   // OCaml Sail compatibility fields and lifecycle methods.
   os << "  struct zexception *current_exception = nullptr;\n";
   os << "  bool have_exception = false;\n";
