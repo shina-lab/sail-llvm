@@ -667,16 +667,8 @@ private:
     return nullptr;
   }
 
-  Decl *parse_type_alias() {
-    expect(TokKind::Kw_type);
-    Symbol name = expect_decl_name("type");
-    if (!name.valid())
-      return nullptr;
-    // Optional type parameters: `type T('a)`, `type T('a : Type, 'n : Int)`.
-    // Capture the parameter names so lower_type_node can substitute App
-    // args into the alias body for polymorphic uses like
-    //   type MemoryOpResult('a : Type) = result('a, ExceptionType)
-    // Kind annotations and other decoration are skipped.
+  // Collect type parameters in declaration order, skipping kind annotations.
+  std::vector<Symbol> parse_type_params() {
     std::vector<Symbol> type_params;
     if (consume(TokKind::LParen)) {
       while (!at(TokKind::RParen) && !at(TokKind::Eof)) {
@@ -698,6 +690,15 @@ private:
       }
       expect(TokKind::RParen);
     }
+    return type_params;
+  }
+
+  Decl *parse_type_alias() {
+    expect(TokKind::Kw_type);
+    Symbol name = expect_decl_name("type");
+    if (!name.valid())
+      return nullptr;
+    auto type_params = parse_type_params();
     // Optional constraint after params: `type T('v), constraint('v) = ...`
     // Skip everything between the closing paren and `=`, `:`, or `->`.
     while (at(TokKind::Comma)) {
@@ -876,8 +877,7 @@ private:
     Symbol name = expect_decl_name("struct");
     if (!name.valid())
       return nullptr;
-    // Optional type parameters
-    skip_paren_group();
+    auto type_params = parse_type_params();
     // Optional constraint after parameters: struct T(...), 'n > 0 = {...}
     if (consume(TokKind::Comma)) {
       while (!at(TokKind::Eof) && !at(TokKind::Equal))
@@ -904,6 +904,8 @@ private:
     expect_ctx(TokKind::RBrace, "to close struct definition");
     Decl *d = make_decl(DeclKind::StructDef);
     d->name = name;
+    d->n_type_params = u32(type_params.size());
+    d->type_params = arena_.copy_vec(type_params);
     d->n_fields = u32(fields.size());
     d->fields = arena_.copy_vec(fields);
     return d;

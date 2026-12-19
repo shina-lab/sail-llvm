@@ -312,9 +312,8 @@ struct Decl {
   u32 *tv_set_counts = nullptr;
   i64 *tv_set_vals = nullptr;
   u32 n_tv_sets = 0;
-  // Type-parameter names for TypeAlias decls (e.g. `type MyResult('a, 'b)
-  // = result('a, 'b)`). Used by lower_type_node to substitute App
-  // arguments into the alias body. Empty for non-parameterised aliases.
+  // Type-parameter names for TypeAlias and StructDef declarations.
+  // Used to substitute application arguments into the body or fields.
   Symbol *type_params = nullptr;
   u32 n_type_params = 0;
 };

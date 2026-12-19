@@ -78,24 +78,6 @@ Type *resolve_struct_or_union(u32 name_id, Arena &a,
   return nullptr;
 }
 
-Type *clone_type_with_bits_width(Type *src, Arena &a, i64 bits_width) {
-  if (!src)
-    return make_simple(a, TypeKind::Unknown);
-  Type *t = a.make<Type>(*src);
-  if (src->kind == TypeKind::Bits && src->width == 0 && bits_width > 0) {
-    t->width = bits_width;
-  }
-  if (src->n_children != 0 && src->children) {
-    Type **kids = a.make_array<Type *>(src->n_children);
-    for (u32 i = 0; i < src->n_children; i++)
-      kids[i] = clone_type_with_bits_width(src->children[i], a, bits_width);
-    t->children = kids;
-  }
-  if (src->result)
-    t->result = clone_type_with_bits_width(src->result, a, bits_width);
-  return t;
-}
-
 bool fold_nexp_via_aliases(const NExp *n, const ElaboratedProgram *prog,
                            i64 *out);
 
@@ -245,6 +227,28 @@ bool fold_nexp_via_aliases(const NExp *n, const ElaboratedProgram *prog,
   }
 }
 
+// Substitute a numeric argument throughout a field width, including
+// expressions such as bits(2 * 'n). The argument may itself be symbolic.
+NExp *substitute_width(NExp *n,
+                       const std::unordered_map<u32, const TypeNode *> &subst,
+                       Arena &a) {
+  if (!n)
+    return nullptr;
+  if (n->kind == NExpKind::Var) {
+    auto it = subst.find(n->name.id);
+    if (it != subst.end() && it->second && it->second->width_nexp)
+      return it->second->width_nexp;
+  }
+  NExp *l = substitute_width(n->l, subst, a);
+  NExp *r = substitute_width(n->r, subst, a);
+  if (l == n->l && r == n->r)
+    return n;
+  NExp *result = a.make<NExp>(*n);
+  result->l = l;
+  result->r = r;
+  return result;
+}
+
 // Recursively clone `tn`, replacing any Var / Named TypeNode whose
 // name matches a key in `subst` with the corresponding substitution
 // node. Used to expand a parameterised type alias at an App site:
@@ -277,6 +281,7 @@ TypeNode *substitute_type_params(
       return const_cast<TypeNode *>(it->second);
   }
   TypeNode *out = a.make<TypeNode>(*tn);
+  out->width_nexp = substitute_width(tn->width_nexp, subst, a);
   if (tn->n_children > 0 && tn->children) {
     TypeNode **kids = a.make_array<TypeNode *>(tn->n_children);
     for (u32 i = 0; i < tn->n_children; i++)
@@ -452,25 +457,23 @@ Type *lower_type_node(const TypeNode *tn, Arena &a,
       }
       auto sit = prog->structs.find(tn->name.id);
       if (sit != prog->structs.end()) {
-        i64 app_width = 0;
-        if (tn->n_children > 0 && tn->children[0]) {
-          const TypeNode *arg = tn->children[0];
-          if (arg->kind == TypeNodeKind::IntLit && arg->width_nexp &&
-              arg->width_nexp->kind == NExpKind::Const) {
-            app_width = arg->width_nexp->int_val;
+        // Instantiate each field using the declared parameter names.
+        // Widths may differ between fields, and their order need not
+        // agree with the order of the type arguments.
+        const StructInfo &info = sit->second;
+        const Decl *d = info.decl;
+        Type *t = lower_struct_as_tuple(info, tn->name.id, a);
+        if (d && d->n_type_params && d->n_type_params == tn->n_children) {
+          std::unordered_map<u32, const TypeNode *> subst;
+          for (u32 i = 0; i < d->n_type_params; i++)
+            subst[d->type_params[i].id] = tn->children[i];
+          Type **kids = a.make_array<Type *>(d->n_fields);
+          for (u32 i = 0; i < d->n_fields; i++) {
+            TypeNode *field = substitute_type_params(d->fields[i].ty, subst, a);
+            kids[i] = lower_type_node(field, a, prog);
           }
+          t->children = kids;
         }
-        Type *t = make_simple(a, TypeKind::Tuple);
-        t->n_children = u32(sit->second.field_types.size());
-        Type **kids = a.make_array<Type *>(t->n_children);
-        for (u32 i = 0; i < t->n_children; i++)
-          kids[i] = clone_type_with_bits_width(sit->second.field_types[i], a,
-                                               app_width);
-        t->children = kids;
-        t->struct_name_id = tn->name.id;
-        // Preserve App args so consumers can extract typevars from
-        // `Writemask('nm)` even after clone_type_with_bits_width
-        // substituted the width into field types.
         if (tn->n_children > 0) {
           Type **args = a.make_array<Type *>(tn->n_children);
           for (u32 i = 0; i < tn->n_children; i++)
@@ -1762,6 +1765,7 @@ private:
       type_names_.insert(d->name.id);
       out_->facts.globals[d->name.id] = unknown();
       StructInfo info;
+      info.decl = d;
       for (u32 i = 0; i < d->n_fields; i++) {
         const StructField &f = d->fields[i];
         // Reject a duplicate field name within the same struct decl.
@@ -2991,10 +2995,10 @@ private:
       for (u32 i = 0, n = std::min(pt->n_children, at->n_children); i < n; i++)
         walk_call_tv_bindings(pt->children[i], at->children[i], record);
     }
-    // Applied struct/union with typevar args (`Writemask('nm)`): match
-    // by struct_name_id and extract typevars from pt's app_args
-    // against the arg's lowered children/field types.
-    if ((pt->kind == TypeKind::Tuple || pt->kind == TypeKind::Union) &&
+    // Struct arguments were substituted into their fields, so the
+    // tuple walk above already handles them. In particular a fixed bit
+    // field says nothing about the width of another, symbolic field.
+    if (pt->kind == TypeKind::Union &&
         pt->app_args && pt->n_app_args > 0 && at->kind == pt->kind &&
         at->struct_name_id == pt->struct_name_id) {
       for (u32 j = 0; j < pt->n_app_args; j++) {

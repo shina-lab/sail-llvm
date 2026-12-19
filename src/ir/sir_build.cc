@@ -1763,8 +1763,9 @@ private:
 
   // Source-level parameter span of a sema Fn type, accounting for
   // sema's `(A,B) -> C` collapse to `Fn{[Tuple{A,B}], C}` — exactly
-  // one Fn child that is itself a Tuple unwraps to that tuple's
-  // children. Returns {nullptr, 0} for null / non-Fn inputs.
+  // one anonymous Tuple child unwraps to its children. A named
+  // struct is always a single argument. Returns {nullptr, 0} for
+  // null / non-Fn inputs.
   struct SemaParamSpan {
     const Type *const *items;
     u32 n;
@@ -1773,7 +1774,8 @@ private:
     if (!fn || fn->kind != TypeKind::Fn)
       return {nullptr, 0};
     if (fn->n_children == 1 && fn->children[0] &&
-        fn->children[0]->kind == TypeKind::Tuple) {
+        fn->children[0]->kind == TypeKind::Tuple &&
+        !fn->children[0]->struct_name_id) {
       const Type *t = fn->children[0];
       return {t->children, t->n_children};
     }
@@ -2990,36 +2992,6 @@ private:
     if (t->kind == TypeKind::Tuple && sty.k == SKind::Tuple) {
       for (u32 i = 0, n = std::min(t->n_children, sty.n_elems); i < n; i++)
         walk_typevar_bindings(t->children[i], sty.elems[i], record);
-    }
-    // App-applied struct or union (`Writemask('nm)`, `option(bits('n))`).
-    // sema preserves the lowered App args on `t->app_args`. Extract
-    // typevar nexps from the arg Types and match against SIR tuple
-    // field widths.
-    if ((t->kind == TypeKind::Tuple || t->kind == TypeKind::Union) &&
-        t->app_args && t->n_app_args > 0 && sty.k == SKind::Tuple &&
-        sty.struct_name_id != 0 && t->struct_name_id == sty.struct_name_id) {
-      for (u32 j = 0; j < t->n_app_args; j++) {
-        const Type *arg = t->app_args[j];
-        if (!arg)
-          continue;
-        u32 tv_id = 0;
-        if ((arg->kind == TypeKind::Int || arg->kind == TypeKind::Implicit ||
-             arg->kind == TypeKind::Bits) &&
-            arg->nexp && arg->nexp->kind == NExpKind::Var &&
-            arg->nexp->name.valid()) {
-          tv_id = arg->nexp->name.id;
-        }
-        if (tv_id == 0)
-          continue;
-        for (u32 i = 0; i < sty.n_elems; i++) {
-          const SType &field = sty.elems[i];
-          if ((field.k == SKind::FBits || field.k == SKind::Vector) &&
-              field.width > 0) {
-            record(tv_id, i64(field.width));
-            break;
-          }
-        }
-      }
     }
     if (t->kind == TypeKind::Vector && sty.k == SKind::Vector) {
       if (t->nexp && t->nexp->kind == NExpKind::Var && t->nexp->name.valid())
@@ -4870,6 +4842,20 @@ private:
       emit_br(bb_join);
       emit_label(bb_next);
     }
+  }
+
+  // Before lowering, a field may still depend on a call-site width.
+  // Do not mistake its fallback representation for a source annotation.
+  static bool has_symbolic_width(const Type *t) {
+    if (!t)
+      return false;
+    if (t->kind == TypeKind::Bits)
+      return t->width == 0;
+    if (t->kind == TypeKind::Tuple)
+      for (u32 i = 0; i < t->n_children; i++)
+        if (has_symbolic_width(t->children[i]))
+          return true;
+    return false;
   }
 
   ValueId lower_expr(Expr *e) {
@@ -7545,10 +7531,7 @@ private:
         // it through value_width_ / finite-width case splits.
         if (!suppress_inferred_pat_ty) {
           const Type *rhs_ty = expr_ty(e->value);
-          if (rhs_ty && rhs_ty->kind == TypeKind::Bits &&
-              rhs_ty->width == 0) {
-            suppress_inferred_pat_ty = true;
-          }
+          suppress_inferred_pat_ty = has_symbolic_width(rhs_ty);
         }
       }
       if (pat && pat->kind == PatKind::Typed && pat->inner) {
@@ -8149,23 +8132,29 @@ private:
       // type so a nested StructLit field initializer picks up the
       // right struct identity (instead of falling through to the
       // anonymous-tuple fallback).
+      // For a parameterized record the declaration alone has no field
+      // widths. Prefer the instantiated layout from this use site.
+      const SType *field_types = si->field_types.data();
+      if (!expected_ty_stack_.empty()) {
+        const SType &expected = expected_ty_stack_.back();
+        if (expected.k == SKind::Tuple && expected.struct_name_id == struct_id &&
+            expected.n_elems == si->field_types.size())
+          field_types = expected.elems;
+      }
       std::vector<ValueId> vals(si->field_names.size(), kInvalidValue);
       for (u32 i = 0; i < e->n_fields; i++) {
         auto it = si->field_index.find(e->fields[i].name.id);
         if (it == si->field_index.end())
           continue;
         u32 fidx = it->second;
-        SType expected = (fidx < si->field_types.size())
-                             ? si->field_types[fidx]
-                             : st(SKind::Unit);
-        ExpectedTyGuard _e(this, expected);
+        ExpectedTyGuard _e(this, field_types[fidx]);
         vals[fidx] = lower_expr(e->fields[i].value);
       }
       // Fill missing fields and coerce each one to the field's LLVM
       // type so insertvalue gets matching widths.
       std::vector<SType> elem_tys;
       for (size_t i = 0; i < si->field_types.size(); i++) {
-        SType etyp = si->field_types[i];
+        SType etyp = field_types[i];
         if (etyp.k == SKind::Unit)
           etyp = st(SKind::FInt, kSailIntWidth);
         elem_tys.push_back(etyp);

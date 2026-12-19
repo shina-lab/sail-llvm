@@ -17,6 +17,8 @@ namespace sail {
 // Result of sema for one file: a symbol table with elaborated function types
 // and the AST nodes' `type` fields populated.
 struct StructInfo {
+  // Retain the original field types for parameter substitution at App sites.
+  const Decl *decl = nullptr;
   // Fields in declaration order. The map gives O(1) lookup by name.
   std::vector<Symbol> field_names;
   std::vector<Type *> field_types;
