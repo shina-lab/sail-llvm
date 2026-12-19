@@ -974,7 +974,12 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     using Kind = CppAbiMetadata::SailCppKind;
     os << "  static constexpr " << ocaml_sail_cpp_type(c.kind) << " "
        << zencode(interner.str(c.name)) << " = {";
-    if (c.kind == Kind::Fbits)
+    if (c.kind == Kind::Lbits) {
+      os << c.width << ", {";
+      for (u64 word : c.words)
+        os << word << "ULL, ";
+      os << "}";
+    } else if (c.kind == Kind::Fbits)
       os << u64(c.value) << "ULL";
     else if (c.kind == Kind::Bool)
       os << (c.value ? "true" : "false");

@@ -73,6 +73,8 @@ struct CppAbiMetadata {
     Symbol name;
     SailCppKind kind;
     i64 value;
+    u32 width = 0;
+    std::vector<u64> words = {}; // Lbits, low word first
   };
   std::vector<LetConstant> constants;
 

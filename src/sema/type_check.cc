@@ -618,7 +618,12 @@ public:
       return true;
     }
     if (e->kind == ExprKind::BitsLit) {
-      *out_val = i64(parse_bits_literal(interner_.str(e->name)).value);
+      // The scalar cache cannot represent wide bitvectors. Keep their
+      // original initializer for full-width lowering instead.
+      BitsLitVal bits = parse_bits_literal(interner_.str(e->name));
+      if (bits.width > 64)
+        return false;
+      *out_val = i64(bits.value);
       return true;
     }
     if (e->kind == ExprKind::Var) {
@@ -859,7 +864,8 @@ public:
         else if (d->kind == DeclKind::Let && d->expr) {
           locals_.clear();
           Type *inferred = check_expr(d->expr);
-          if (!d->type && out_->facts.let_const_value.contains(d->name.id))
+          if (!d->type && (d->expr->kind == ExprKind::BitsLit ||
+                           out_->facts.let_const_value.contains(d->name.id)))
             out_->facts.globals[d->name.id] = inferred;
         } else if (d->kind == DeclKind::RegisterDef && d->expr) {
           // Type-check register initializer expressions so sir_build
@@ -1715,6 +1721,8 @@ private:
           // infinite-recursion cycle in sir_build's Var-inlining
           // path.
           out_->facts.let_decl_expr[d->name.id] = d->expr;
+          if (d->expr->kind == ExprKind::BitsLit)
+            out_->facts.constant_lets.push_back(d->name);
         }
       }
       break;

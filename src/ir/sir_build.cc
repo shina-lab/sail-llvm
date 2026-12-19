@@ -439,11 +439,19 @@ public:
       }
     };
 
-    // Keep scalar constants available to the C++ wrapper even when all
-    // their uses have been inlined. The constant cache holds one i64,
-    // so it cannot represent general lbits or aggregate initializers.
+    // Keep constants available to the C++ wrapper even when all their
+    // uses have been inlined. Wide bit literals retain their initializer
+    // instead of going through the i64 scalar cache.
     for (Symbol name : prog_.facts.constant_lets) {
       using Kind = CppAbiMetadata::SailCppKind;
+      auto init = let_decl_exprs_.find(name.id);
+      if (init != let_decl_exprs_.end()) {
+        CppAbiMetadata::LetConstant c{name, Kind::Lbits, 0};
+        c.width = parse_bits_literal(interner_.str(init->second->name),
+                                     &c.words).width;
+        cpp_abi_->constants.push_back(std::move(c));
+        continue;
+      }
       const Type *t = globals_.at(name.id);
       Kind kind = classify_sail_type(t);
       if (kind == Kind::SailInt) {
@@ -3724,68 +3732,18 @@ private:
   }
 
   ValueId emit_wide_bits_literal(std::string_view text, u32 width) {
-    auto emit_u64_chunk = [&](u64 chunk, u32 shift) -> ValueId {
-      ValueId part = emit_const_bits(static_cast<__int128>(chunk), width);
-      if (shift == 0)
-        return part;
-      ValueId shamt = emit_const_int(i64(shift), width);
-      return emit_op(IKind::Shl, st(SKind::FBits, width), {part, shamt});
-    };
-
-    ValueId acc = emit_const_bits(0, width ? width : 1);
-    if (width == 0 || text.size() < 2 || text[0] != '0')
-      return acc;
-
-    if (text[1] == 'x' || text[1] == 'X') {
-      std::string digits;
-      digits.reserve(text.size() - 2);
-      for (size_t i = 2; i < text.size(); i++)
-        if (text[i] != '_')
-          digits.push_back(text[i]);
-      u32 chunk_idx = 0;
-      for (size_t end = digits.size(); end > 0;) {
-        size_t start = (end >= 16) ? end - 16 : 0;
-        u64 chunk = 0;
-        for (size_t i = start; i < end; i++) {
-          char c = digits[i];
-          int d = 0;
-          if (c >= '0' && c <= '9')
-            d = c - '0';
-          else if (c >= 'a' && c <= 'f')
-            d = 10 + c - 'a';
-          else if (c >= 'A' && c <= 'F')
-            d = 10 + c - 'A';
-          chunk = (chunk << 4) | static_cast<u64>(d);
-        }
-        if (chunk != 0) {
-          ValueId part = emit_u64_chunk(chunk, chunk_idx * 64);
-          acc = emit_op(IKind::Or, st(SKind::FBits, width), {acc, part});
-        }
-        end = start;
-        chunk_idx++;
+    std::vector<u64> words;
+    parse_bits_literal(text, &words);
+    ValueId acc = emit_const_bits(0, width);
+    for (u32 i = 0; i < words.size(); ++i) {
+      if (words[i] == 0)
+        continue;
+      ValueId part = emit_const_bits(static_cast<__int128>(words[i]), width);
+      if (i != 0) {
+        ValueId shift = emit_const_int(i * 64, width);
+        part = emit_op(IKind::Shl, st(SKind::FBits, width), {part, shift});
       }
-      return acc;
-    }
-
-    if (text[1] == 'b' || text[1] == 'B') {
-      std::string digits;
-      digits.reserve(text.size() - 2);
-      for (size_t i = 2; i < text.size(); i++)
-        if (text[i] != '_')
-          digits.push_back(text[i]);
-      u32 bit_off = 0;
-      for (size_t end = digits.size(); end > 0;) {
-        size_t start = (end >= 64) ? end - 64 : 0;
-        u64 chunk = 0;
-        for (size_t i = start; i < end; i++)
-          chunk = (chunk << 1) | static_cast<u64>(digits[i] == '1');
-        if (chunk != 0) {
-          ValueId part = emit_u64_chunk(chunk, bit_off);
-          acc = emit_op(IKind::Or, st(SKind::FBits, width), {acc, part});
-        }
-        bit_off += u32(end - start);
-        end = start;
-      }
+      acc = emit_op(IKind::Or, st(SKind::FBits, width), {acc, part});
     }
     return acc;
   }
