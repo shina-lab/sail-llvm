@@ -289,6 +289,10 @@ add_test(NAME emit_cpp_wrapper_smoke_mcpu_native
 # tests for now (the wrapper's type emitter handles scalars and
 # narrow bits in Phase 3 — aggregate types come later in Phase 5).
 function(add_class_api_test name)
+  set(_harness ${CMAKE_CURRENT_SOURCE_DIR}/e2e/${name}_harness.cpp)
+  if(EXISTS ${_harness})
+    set(_harness_arg -DHARNESS=${_harness})
+  endif()
   add_test(NAME class_api_${name}
     COMMAND ${CMAKE_COMMAND}
       -DSAILC=$<TARGET_FILE:sailc>
@@ -298,6 +302,7 @@ function(add_class_api_test name)
       -DRT_LIB=$<TARGET_FILE:sail_llvm_rt>
       -DCLASS_NAME=Model_${name}
       -DNAMESPACE=sail_test::${name}
+      ${_harness_arg}
       -P ${CMAKE_CURRENT_SOURCE_DIR}/run_class_api_e2e.cmake)
 endfunction()
 
@@ -313,15 +318,5 @@ add_class_api_test(bank)
 add_class_api_test(register_option)
 add_class_api_test(multi_arity_union)
 add_class_api_test(nested_union_types)
-
-add_test(NAME class_api_extern_option_bits64
-  COMMAND ${CMAKE_COMMAND}
-    -DSAILC=$<TARGET_FILE:sailc>
-    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}/e2e/extern_option_bits64.sail
-    -DOUTDIR=${CMAKE_CURRENT_BINARY_DIR}/class_api/extern_option_bits64
-    -DRT_INCLUDE=${CMAKE_CURRENT_SOURCE_DIR}/../runtime/sail_llvm_rt/include
-    -DRT_LIB=$<TARGET_FILE:sail_llvm_rt>
-    -DCLASS_NAME=Model_extern_option_bits64
-    -DNAMESPACE=sail_test::extern_option_bits64
-    -DHARNESS=${CMAKE_CURRENT_SOURCE_DIR}/e2e/extern_option_bits64_harness.cpp
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_class_api_e2e.cmake)
+add_class_api_test(extern_option_bits64)
+add_class_api_test(register_enum)

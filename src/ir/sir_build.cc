@@ -737,6 +737,7 @@ private:
     case TypeKind::String:
       return st(SKind::Str);
     case TypeKind::Int:
+      return lower_type_into(out_, t);
     case TypeKind::Implicit:
       return st(SKind::FInt, kSailIntWidth);
     case TypeKind::Bits: {

@@ -28,8 +28,11 @@ SType lower_type_into(SModule *out, const Type *t) {
     return st(SKind::Unit);
   case TypeKind::Bool:
     return st(SKind::Bool);
-  case TypeKind::Int:
-    return st(SKind::FInt, kSailIntWidth);
+  case TypeKind::Int: {
+    SType ty = st(SKind::FInt, kSailIntWidth);
+    ty.struct_name_id = t->struct_name_id;
+    return ty;
+  }
   case TypeKind::String:
     return st(SKind::Str);
   case TypeKind::Bits:

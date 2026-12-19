@@ -50,6 +50,7 @@ struct SType {
   // field index via the sema StructInfo registry.
   // For Union: name id of the originating Sail union — used to look up
   // the per-variant payload layout in SModule::union_info.
+  // For FInt: originating enum name id for C++ fields, 0 for plain int.
   u32 struct_name_id = 0;
 };
 

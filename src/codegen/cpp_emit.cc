@@ -304,7 +304,10 @@ std::string render_field_decl(const SType &t, std::string_view name,
 
   std::string type_prefix;
   std::string s;
-  if (cpp_type_for(*cur, mod, cpp_abi, interner, &s)) {
+  if (cur->k == SKind::FInt && cur->struct_name_id && cpp_abi &&
+      cpp_abi->enum_info.contains(cur->struct_name_id)) {
+    type_prefix = "enum " + zencode(interner->str(Symbol{cur->struct_name_id}));
+  } else if (cpp_type_for(*cur, mod, cpp_abi, interner, &s)) {
     type_prefix = s;
   } else if (llvm_size > 0 && suffix.empty()) {
     // The type mapper can't render this type (anonymous tuple,
@@ -586,7 +589,8 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     os << "// Sail enum types.\n";
     for (const auto &kv : cpp_abi.enum_info) {
       std::string enum_name = zencode(interner.str(Symbol{kv.first}));
-      os << "enum " << enum_name << " {\n";
+      // LLVM stores enum fields as Sail ints, including in arrays.
+      os << "enum " << enum_name << " : __int128 {\n";
       for (const auto &v : kv.second) {
         os << "  " << zencode(interner.str(v.name)) << " = " << v.tag << ",\n";
       }
