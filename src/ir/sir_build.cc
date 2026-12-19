@@ -6608,27 +6608,35 @@ private:
             Expr *arg = e->children[i];
             if (!arg)
               continue;
-            std::vector<i64> vals;
-            if (!expr_finite_int_values(arg, &vals) || vals.empty())
-              continue;
-            if (vals.size() == 1 && arg->kind == ExprKind::IntLit)
-              continue;
-            Expr **mut_children = const_cast<Expr **>(e->children);
-            Expr *saved = mut_children[i];
+            Expr **operand = const_cast<Expr **>(&e->children[i]);
+            // For a slice with a fixed low bound, its high bound
+            // determines the implicit width. Split the whole call on
+            // that bound before the slice arms join at the widest type.
+            if (arg->kind == ExprKind::Index) {
+              const Type *pt = call_arg_sig_pi(i);
+              i64 lo;
+              if (!pt || pt->kind != TypeKind::Bits || pt->width != 0 ||
+                  !arg->idx_lo || !arg->idx_hi ||
+                  !eval_const_int_expr(arg->idx_hi, &lo))
+                continue;
+              operand = &arg->idx_lo;
+            }
+            Expr *saved = *operand;
             FiniteWidthInfo split_info;
-            split_info.witness_e = chase_local_let_rhs(arg);
-            split_info.vals = vals;
+            if (saved->kind == ExprKind::IntLit ||
+                !expr_finite_int_values(saved, &split_info.vals))
+              continue;
+            split_info.witness_e = chase_local_let_rhs(saved);
             CaseSplitResult split = lower_finite_int_case_split(
                 split_info, [&](i64 lit) -> ValueId {
                   Expr synth_lit{};
                   synth_lit.kind = ExprKind::IntLit;
                   synth_lit.int_val = lit;
-                  mut_children[i] = &synth_lit;
+                  *operand = &synth_lit;
                   ValueId vk = lower_expr(e);
-                  mut_children[i] = saved;
+                  *operand = saved;
                   return vk;
                 });
-            mut_children[i] = saved;
             if (split.emitted)
               return split.value;
           }
