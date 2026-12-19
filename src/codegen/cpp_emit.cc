@@ -1116,7 +1116,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     // wrapper instead of exposing only mangled specialized names.
     struct AliasEntry {
       std::string full_name, ret_cpp, param_decl, arg_pass;
-      u32 fn_name_id = 0;
+      bool may_throw = false;
     };
     // key = base_name + ":" + param_type_key
     std::unordered_map<std::string, std::vector<AliasEntry>> alias_groups;
@@ -1157,7 +1157,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       std::string group_key = base + ":" + param_key;
       alias_groups[group_key].push_back(
           {full_name, ret_cpp, param_decl, arg_pass,
-           may_throw_names.contains(base_raw) ? 1u : 0u});
+           may_throw_names.contains(base_raw)});
     }
     // Emit one alias per erased public signature. If a group contains
     // multiple equivalent specializations, pick a canonical
@@ -1168,7 +1168,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       bool ambiguous = false;
       for (size_t i = 1; i < entries.size(); i++) {
         if (entries[i].ret_cpp != e->ret_cpp ||
-            entries[i].fn_name_id != e->fn_name_id) {
+            entries[i].may_throw != e->may_throw) {
           ambiguous = true;
           break;
         }
@@ -1181,7 +1181,9 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       if (ambiguous)
         continue;
       std::string base = key.substr(0, key.find(':'));
-      if (e->fn_name_id != 0) {
+      // Only throwing functions wrap the Sail result in an extra
+      // (value, exception tag) pair. Forward ordinary tuples intact.
+      if (e->may_throw) {
         u32 exn_uid = 0;
         for (const auto &[uid, _variants] : cpp_abi.union_variant_names) {
           if (interner.str(Symbol{uid}) == "exception") {
@@ -1230,9 +1232,6 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         os << "    }\n";
         os << "    return __ret.ztup0;\n";
         os << "  }\n";
-      } else if (e->ret_cpp.starts_with("ztuple_")) {
-        os << "  auto " << base << "(" << e->param_decl << ") { return "
-           << e->full_name << "(" << e->arg_pass << ").ztup0; }\n";
       } else {
         os << "  " << e->ret_cpp << " " << base << "(" << e->param_decl
            << ") { return " << e->full_name << "(" << e->arg_pass << "); }\n";
