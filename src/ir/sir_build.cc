@@ -25,10 +25,6 @@ namespace sail {
 
 namespace {
 
-// `lower_type_into` lives in `sir_specialize.cc` and is declared in
-// `sir_specialize.h` so both files can call it. Keeping it in one place
-// avoids duplicating the sema-Type → SIR-SType bridge.
-
 // Operator-name → SIR opcode lookup table. Used both as the
 // is_known_<arith|cmp>_op predicate and as the dispatch table at the
 // binop emission site so the spelling lives in one place.
@@ -308,7 +304,7 @@ public:
         std::vector<SType> payload;
         payload.reserve(v.payload_types.size());
         for (const Type *pt : v.payload_types)
-          payload.push_back(lower_type_into(out_, pt));
+          payload.push_back(cache_->lower_type(pt));
         abi_slot.push_back(payload);
         slot.push_back(std::move(payload));
         name_slot.push_back(v.name);
@@ -356,7 +352,7 @@ public:
       lowered.field_types.reserve(si.field_types.size());
       lowered.field_index = si.field_index;
       for (size_t i = 0; i < si.field_names.size(); i++) {
-        SType lowered_ty = lower_type_into(out_, si.field_types[i]);
+        SType lowered_ty = cache_->lower_type(si.field_types[i]);
         lowered.field_types.push_back(lowered_ty);
         CppAbiMetadata::StructFieldInfo f;
         f.name = si.field_names[i];
@@ -377,7 +373,7 @@ public:
                          interner_.str(Symbol{b.first});
                 });
       for (const auto &kv : sorted_regs) {
-        register_tys_[kv.first] = lower_type_into(out_, kv.second);
+        register_tys_[kv.first] = cache_->lower_type(kv.second);
         SModule::Register r;
         r.name = Symbol{kv.first};
         r.ty = register_tys_[kv.first];
@@ -477,15 +473,21 @@ public:
       abi.raw_name = std::string(interner_.str(Symbol{name_id}));
       CppAbiMetadata::SailCppSig sig;
       sig.ret = classify_sail_type(fnt->result);
-      sig.ret_name_id = fnt->result ? fnt->result->struct_name_id : 0;
-      sig.ret_sir_type = lower_type_into(out_, fnt->result);
+      sig.ret_sir_type = cache_->lower_type(fnt->result);
+      auto abi_name = [](const Type *t, SType sty) {
+        if (sty.k == SKind::Union)
+          return sty.struct_name_id;
+        return t ? t->struct_name_id : 0;
+      };
+      sig.ret_name_id = abi_name(fnt->result, sig.ret_sir_type);
       // Sail function types pack params as children of a single
       // Tuple wrapper (for multi-param functions) or as direct
       // children (for single-param). Unwrap accordingly.
       auto add_param = [&](const Type *pt) {
         sig.params.push_back(classify_sail_type(pt));
-        sig.param_name_ids.push_back(pt ? pt->struct_name_id : 0);
-        sig.param_sir_types.push_back(lower_type_into(out_, pt));
+        SType sty = cache_->lower_type(pt);
+        sig.param_name_ids.push_back(abi_name(pt, sty));
+        sig.param_sir_types.push_back(sty);
       };
       if (fnt->n_children == 1 && fnt->children[0] &&
           fnt->children[0]->kind == TypeKind::Tuple &&
@@ -501,6 +503,10 @@ public:
       cpp_abi_->externs[name_id] = std::move(abi);
     }
 
+    for (u32 id : cache_->option_instances()) {
+      cpp_abi_->union_info[id] = out_->union_info.at(id);
+      cpp_abi_->union_templates[id] = cache_->option_id();
+    }
   }
 
 private:
@@ -737,7 +743,7 @@ private:
     case TypeKind::String:
       return st(SKind::Str);
     case TypeKind::Int:
-      return lower_type_into(out_, t);
+      return cache_->lower_type(t);
     case TypeKind::Implicit:
       return st(SKind::FInt, kSailIntWidth);
     case TypeKind::Bits: {
@@ -764,6 +770,8 @@ private:
       return out_->make_vector_ty(elem, u32(t->width));
     }
     case TypeKind::Union:
+      if (t->struct_name_id == cache_->option_id() && t->n_app_args == 1)
+        return cache_->option_type(sty_from_type_generic(t->app_args[0], resolve));
       return out_->make_union_ty(t->struct_name_id);
     case TypeKind::List:
       return st(SKind::List);
@@ -807,7 +815,7 @@ private:
     const Type *annot = pattern_ty(pat);
     SType my_ty = (annot && annot->kind != TypeKind::Unknown &&
                    annot->kind != TypeKind::Error)
-                      ? lower_type_into(out_, annot)
+                      ? cache_->lower_type(annot)
                       : scrut_ty;
     switch (pat->kind) {
     case PatKind::Var:
@@ -884,7 +892,7 @@ private:
     // or at width-0 polymorphic bits — the walker has special-case
     // handling for `zero_extend(N, b)` / `@` / slices that resolves
     // the concrete width from literal args. Check the sema Type
-    // directly: lower_type_into defaults Bits(0)→FBits(64) and
+    // directly: lower_type defaults Bits(0)→FBits(64) and
     // Unknown→Unit, so a lowered SType hides the "don't know" cases
     // the walker recovers. Shape matches the `needs_reinfer` predicate
     // used at the spec-cache enqueue site.
@@ -905,7 +913,7 @@ private:
         }
       }
       if (!width_poly && !tuple_with_poly)
-        return lower_type_into(out_, annot);
+        return cache_->lower_type(annot);
     }
     switch (body->kind) {
     case ExprKind::IntLit:
@@ -1112,7 +1120,7 @@ private:
     case ExprKind::StructLit: {
       if (const Type *eat = expr_ty(body)) {
         if (eat->kind == TypeKind::Tuple && eat->struct_name_id != 0)
-          return lower_type_into(out_, eat);
+          return cache_->lower_type(eat);
       }
       return st(SKind::Unit);
     }
@@ -1196,7 +1204,7 @@ private:
       // handles them without reaching this switch.
       // Look up declared return type.
       if (const Type *fnt = fn_global(body->name.id))
-        return lower_type_into(out_, fnt->result);
+        return cache_->lower_type(fnt->result);
       // Overload set: walk every alternative and return the first
       // alt with a non-Unit declared return. Without this,
       // \`function read_memref_val(os, m) = read_mem(m)\` would
@@ -1210,7 +1218,7 @@ private:
           const Type *fnt = fn_global(alt_id);
           if (!fnt || !fnt->result)
             continue;
-          SType t = lower_type_into(out_, fnt->result);
+          SType t = cache_->lower_type(fnt->result);
           if (t.k != SKind::Unit)
             return t;
         }
@@ -1776,7 +1784,7 @@ private:
   bool overload_arg_matches(const SType &aty, const Type *pt) {
     if (!pt)
       return false;
-    SType pty = lower_type_into(out_, pt);
+    SType pty = cache_->lower_type(pt);
     if (pty.k == SKind::Unit)
       return true; // Unknown declared type — accept.
     // FInt and FBits are interchangeable for overload picking — they
@@ -1904,7 +1912,7 @@ private:
     if (const Type *fnt = fn_global(fd->name.id);
         fnt && cur_->param_tys.size() == fnt->n_children) {
       for (u32 i = 0; i < fnt->n_children; i++) {
-        SType decl = lower_type_into(out_, fnt->children[i]);
+        SType decl = cache_->lower_type(fnt->children[i]);
         if (decl.k == SKind::Tuple && decl.struct_name_id != 0 &&
             cur_->param_tys[i].k == SKind::Tuple &&
             cur_->param_tys[i].struct_name_id == 0) {
@@ -3253,13 +3261,13 @@ private:
     const Type *annot = expr_ty(e);
     if (!annot)
       return st(SKind::Unit);
-    return lower_type_into(out_, annot);
+    return cache_->lower_type(annot);
   }
 
   // Look up a register's declared type and lower it through the
   // sema-Type → SIR-SType bridge. Returns Unit when the name isn't a
   // register. Wraps the four sites that did the same prog_.facts.registers
-  // lookup + lower_type_into pair inline.
+  // lookup + lower_type pair inline.
   SType register_ty(u32 reg_id) {
     auto it = register_tys_.find(reg_id);
     if (it == register_tys_.end())
@@ -3292,7 +3300,7 @@ private:
       // argument or the call's typevar bindings determine its width.
       SType ty = pt && pt->kind == TypeKind::Bits && pt->width == 0
                      ? st(SKind::Unit)
-                     : lower_type_into(out_, pt);
+                     : cache_->lower_type(pt);
       result.push_back(ty);
     };
     // A multi-parameter val spec can be represented by one anonymous
@@ -4293,7 +4301,7 @@ private:
     if (it == globals_.end() || !it->second ||
         it->second->kind != TypeKind::Fn)
       return st(SKind::FInt, kSailIntWidth);
-    return lower_type_into(out_, it->second->result);
+    return cache_->lower_type(it->second->result);
   }
 
   // Number of bits in a BitsLit literal's source text (`0x12` -> 8,
@@ -4344,7 +4352,7 @@ private:
                                  const ElaboratedProgram::SemaFacts::UnionVariantRef &uvr,
                                  ValueId scrut, Visit visit) {
     const std::vector<SType> *payload =
-        union_variant_payload(uvr.union_id, uvr.tag);
+        union_variant_payload(value_ty_for(scrut).struct_name_id, uvr.tag);
     Pattern *const *children = p->children;
     u32 n_children = p->n_children;
     if (n_children == 1 && p->children[0] &&
@@ -5856,6 +5864,12 @@ private:
         // from lowering the xor subtree with no width context.
         SType lhs_expected = sema_ty(e->children[0]);
         SType rhs_expected = sema_ty(e->children[1]);
+        if (cache_->is_option(lhs_expected) && cache_->is_option(rhs_expected)) {
+          if (lhs_expected.struct_name_id == cache_->option_id())
+            lhs_expected = rhs_expected;
+          else
+            rhs_expected = lhs_expected;
+        }
         ValueId a;
         {
           ExpectedTyGuard expected_lhs(this, lhs_expected);
@@ -6071,7 +6085,7 @@ private:
           // type annotation. The expected type is more reliable when type
           // variables are involved (e.g. bits('os * 2) in a bounded-set
           // specialization): sema_ty returns the original unresolved
-          // annotation, which lower_type_into defaults to FBits(64),
+          // annotation, which lower_type defaults to FBits(64),
           // while the expected type reflects the specialized width.
           val_child = e->children[0];
           if (!expected_ty_stack_.empty()) {
@@ -6430,12 +6444,33 @@ private:
       // bitcasting the payload through the variant's struct type, so
       // we don't widen or i64-coerce the payload values here.
       if (auto *uref = union_variant_for(e->name.id)) {
-        const std::vector<SType> *expected_tys =
-            union_variant_payload(uref->union_id, uref->tag);
+        u32 uid = uref->union_id;
+        bool option = uid == cache_->option_id();
+        if (option) {
+          // None has no payload to infer from. Context also matters for
+          // Some(None()), where the two constructors have distinct types.
+          SType opt = sema_ty(e);
+          if (!expected_ty_stack_.empty() &&
+              cache_->is_option(expected_ty_stack_.back()))
+            opt = expected_ty_stack_.back();
+          if (cache_->is_option(opt))
+            uid = opt.struct_name_id;
+        }
+        const auto *expected_tys = union_variant_payload(uid, uref->tag);
         std::vector<ValueId> vals;
         vals.reserve(e->n_children);
         for (u32 i = 0; i < e->n_children; i++) {
+          SType expected = st(SKind::Unit);
+          if (option && uid != uref->union_id && expected_tys &&
+              i < expected_tys->size())
+            expected = (*expected_tys)[i];
+          ExpectedTyGuard guard(this, expected);
           ValueId v = lower_expr(e->children[i]);
+          if (option && uref->arity == 1) {
+            // Specialization can refine an otherwise unknown payload.
+            uid = cache_->option_type(value_ty_for(v)).struct_name_id;
+            expected_tys = union_variant_payload(uid, uref->tag);
+          }
           // Coerce numeric payload fields to the variant's declared
           // SIR type so e.g. an int literal supplied for a bits(N)
           // payload gets a width-correct ZExt/Trunc inserted now,
@@ -6447,7 +6482,7 @@ private:
           }
           vals.push_back(v);
         }
-        return emit_union_make(uref->union_id, uref->tag, std::move(vals));
+        return emit_union_make(uid, uref->tag, std::move(vals));
       }
       // Overload resolution: walk every alternative and pick the
       // first one whose declared parameter list (after deciding
@@ -7321,7 +7356,7 @@ private:
           bool sema_concrete = sema_t && sema_t->kind != TypeKind::Unknown &&
                                !type_has_default(sema_t);
           if (decl_concrete) {
-            ret_ty = lower_type_into(out_, decl_rt);
+            ret_ty = cache_->lower_type(decl_rt);
           } else if (sema_concrete) {
             ret_ty = sema_ty(e);
           } else {
@@ -7453,11 +7488,11 @@ private:
       // Prefer the callee's declared signature for the result type;
       // fall back to sema's inferred expression type. The signature is
       // authoritative because sema's permissive elaborator may not have
-      // resolved every operator/builtin. Use lower_type_into so tuple
+      // resolved every operator/builtin. Use lower_type so tuple
       // returns get a proper SType::Tuple instead of degrading to Unit.
       SType ret_ty = st(SKind::Unit);
       if (const Type *fnt = fn_global(e->name.id)) {
-        ret_ty = lower_type_into(out_, fnt->result);
+        ret_ty = cache_->lower_type(fnt->result);
         // If the return type is polymorphic bits (width defaulted to
         // 64), resolve the actual width. Try two sources:
         // 1. TypeNode signature + typevar bindings (specialized calls)
@@ -8821,6 +8856,8 @@ private:
       if (result_ty.k != SKind::Unit)
         slot = emit_alloca(result_ty);
       u32 bb_join = cur_->fresh_block();
+      ExpectedTyGuard expected_option(
+          this, cache_->is_option(result_ty) ? result_ty : st(SKind::Unit));
       dispatch_match_arms(e->arms, e->n_arms, scrut, scrut_ty, slot, result_ty,
                           bb_join);
       emit_br(bb_join);
@@ -8941,6 +8978,8 @@ private:
       emit_label(bb_then);
       if (have_refinement)
         apply_branch_int_refinement(refinement, /*then_branch=*/true);
+      ExpectedTyGuard expected_option(
+          this, cache_->is_option(result_ty) ? result_ty : st(SKind::Unit));
       ValueId tv = lower_expr(e->then_e);
       if (result_ty.k == SKind::Unit && tv != kInvalidValue) {
         SType ttv = value_ty_for(tv);

@@ -1178,6 +1178,15 @@ private:
     return expected_type_stack_.empty() ? nullptr : expected_type_stack_.back();
   }
 
+  // A constructor without a payload (e.g. None()) cannot determine the
+  // type argument. Prefer a sibling branch that has one.
+  static bool refines_union(const Type *candidate, const Type *current) {
+    return candidate && current && candidate->kind == TypeKind::Union &&
+           current->kind == TypeKind::Union &&
+           candidate->struct_name_id == current->struct_name_id &&
+           candidate->n_app_args && !current->n_app_args;
+  }
+
   struct ExpectedTypeScope {
     Sema *tc;
     bool pushed = false;
@@ -1549,11 +1558,8 @@ private:
     // and corrupts both the storage layout and the match dispatch).
     // Sail's prelude defines this as
     //   union option ('a : Type) = { Some : 'a, None : unit }
-    // Our type system has no polymorphic unions yet — register a single
-    // monomorphic copy with an i64 payload, which covers every scalar
-    // `option(T)` where T is at most 64 bits (qword/word/dword/int/
-    // ranges/enums). Aggregate-payload uses still need a real
-    // instantiation pass, tracked separately.
+    // This entry provides the scalar ABI. Applied option types retain
+    // their argument so SIR can specialize layouts for other payloads.
     {
       Symbol opt_name = interner_.intern("option");
       type_names_.insert(opt_name.id);
@@ -3207,6 +3213,12 @@ private:
           if (pi < n_ptypes)
             param_ty = const_cast<Type *>(ptypes[pi]);
         }
+        Type *expected = current_expected_type();
+        if (expected && expected->kind == TypeKind::Union &&
+            expected->n_app_args == 1 &&
+            expected->struct_name_id == interner_.intern("option").id &&
+            e->name == interner_.intern("Some"))
+          param_ty = expected->app_args[0];
         ExpectedTypeScope expected_arg(this, param_ty);
         check_expr(e->children[i]);
       }
@@ -3441,6 +3453,19 @@ private:
         if (vit != out_->facts.union_variant_ref.end()) {
           Type *ut = make_simple(arena_, TypeKind::Union);
           ut->struct_name_id = vit->second.union_id;
+          if (ut->struct_name_id == interner_.intern("option").id) {
+            Type *expected = current_expected_type();
+            if (expected && expected->kind == TypeKind::Union &&
+                expected->struct_name_id == ut->struct_name_id &&
+                expected->n_app_args) {
+              ut = expected;
+            } else if (vit->second.arity && e->n_children == 1) {
+              Type **args = arena_.make_array<Type *>(1);
+              args[0] = out_->facts.expr_types.at(e->children[0]);
+              ut->children = ut->app_args = args;
+              ut->n_children = ut->n_app_args = 1;
+            }
+          }
           t = ut;
         }
       }
@@ -3690,7 +3715,7 @@ private:
       // this, sail-x86's read_gpr_ref's `if os == 8 then ... else
       // read_gpr(idx)` made every 16/32/64-bit register read collapse
       // to its low byte.
-      t = ta;
+      t = refines_union(tb, ta) ? tb : ta;
       if (ta && tb && ta->kind == TypeKind::Bits &&
           tb->kind == TypeKind::Bits) {
         // Polymorphic-width Bits (width == 0) wins over a concrete
@@ -3792,7 +3817,7 @@ private:
         locals_ = saved_locals;
         if (!arm_t || !is_concrete(arm_t))
           continue;
-        if (!widest ||
+        if (!widest || refines_union(arm_t, widest) ||
             (arm_t->kind == widest->kind && arm_t->width > widest->width))
           widest = arm_t;
       }

@@ -34,6 +34,18 @@ public:
   SpecializationCache(const ElaboratedProgram &prog, Interner &interner,
                       SModule *out_module);
 
+  // Lower a semantic type, interning concrete option layouts in the
+  // same module as function specializations.
+  SType lower_type(const Type *t);
+  SType option_type(SType payload);
+  u32 option_id() const { return option_id_; }
+  bool is_option(SType t) const {
+    return t.k == SKind::Union &&
+           (t.struct_name_id == option_id_ ||
+            option_instances_.contains(t.struct_name_id));
+  }
+  const auto &option_instances() const { return option_instances_; }
+
   // True iff `fd`'s declared signature has no typevars or unresolved bits
   // widths. Used by the SIR builder's initial pass to seed monomorphic
   // roots from `prog_.functions`.
@@ -42,7 +54,7 @@ public:
   // Initial-pass enqueue: schedule the default spec for a monomorphic-root
   // function (one for which `signature_is_concrete` returned true). The
   // params come from the declared signature, lowered through
-  // `lower_type_into`; Unit params are skipped to keep the LLVM ABI free
+  // `lower_type`; Unit params are skipped to keep the LLVM ABI free
   // of `void` parameters. When the declared return type is Unknown the
   // signature lowers it to Unit by default — callers that have already
   // inferred a real return type from the function body can pass it via
@@ -98,6 +110,8 @@ private:
   const ElaboratedProgram &prog_;
   Interner &interner_;
   SModule *out_module_;
+  u32 option_id_;
+  std::unordered_set<u32> option_instances_;
   std::unordered_map<u32, const Type *> globals_;
   std::unordered_set<u32> may_throw_funcs_;
 
@@ -133,11 +147,6 @@ private:
 
   void append_type_key(std::string &s, const SType &p) const;
 };
-
-// Convert a sema `Type *` into the SIR's `SType`. Defined in
-// `sir_specialize.cc` so both `sir_build.cc` and `sir_specialize.cc` can
-// share it.
-SType lower_type_into(SModule *out, const Type *t);
 
 } // namespace sail
 

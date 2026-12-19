@@ -484,6 +484,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   os << "#ifndef SAIL_GENERATED_" << opts.class_name << "_H\n";
   os << "#define SAIL_GENERATED_" << opts.class_name << "_H\n";
   os << "\n";
+  os << "#include <array>\n";
   os << "#include <cstddef>\n";
   os << "#include <cstring>\n";
   os << "#include <cstdint>\n";
@@ -622,10 +623,12 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
   auto emit_union_def = [&](u32 uid,
                             const std::vector<std::vector<SType>> &variants) {
     std::string union_name = zencode(interner.str(Symbol{uid}));
-    auto nit = cpp_abi.union_variant_names.find(uid);
+    auto tmpl = cpp_abi.union_templates.find(uid);
+    bool instance = tmpl != cpp_abi.union_templates.end();
+    auto nit = cpp_abi.union_variant_names.find(instance ? tmpl->second : uid);
     bool has_variants = nit != cpp_abi.union_variant_names.end();
     // Kind enum
-    if (has_variants) {
+    if (has_variants && !instance) {
       os << "enum Kind_" << union_name << " {\n";
       for (size_t i = 0; i < nit->second.size(); i++)
         os << "  Kind_" << zencode(interner.str(nit->second[i])) << " = " << i
@@ -664,8 +667,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
             if (cpp_type_for(pt, &mod, &cpp_abi, &interner, &tmp, nullptr))
               pty = tmp;
             else
-              pty = "uint8_t __v" + std::to_string(vi) + "[" +
-                    std::to_string(payload_sz) + "]";
+              pty = "std::array<uint8_t, " + std::to_string(payload_sz) + ">";
           }
           os << "    " << pty << " " << vn << ";\n";
           for (const char *a : {"b", "i"})

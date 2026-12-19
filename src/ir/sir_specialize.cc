@@ -11,7 +11,7 @@
 namespace sail {
 
 // ---------------------------------------------------------------------------
-// lower_type_into — sema `Type *` → SIR `SType`
+// lower_type — sema `Type *` → SIR `SType`
 //
 // Shared between `sir_build.cc` and this file. The bridge collapses sema's
 // `TypeKind::Unknown` into `SKind::Unit`, which is the load-bearing
@@ -20,7 +20,8 @@ namespace sail {
 // plan for the full backstory of why we don't collapse `Type` and `SType`.
 // ---------------------------------------------------------------------------
 
-SType lower_type_into(SModule *out, const Type *t) {
+SType SpecializationCache::lower_type(const Type *t) {
+  SModule *out = out_module_;
   if (!t)
     return st(SKind::Unit);
   switch (t->kind) {
@@ -40,19 +41,21 @@ SType lower_type_into(SModule *out, const Type *t) {
   case TypeKind::Tuple: {
     std::vector<SType> elems;
     for (u32 i = 0; i < t->n_children; i++)
-      elems.push_back(lower_type_into(out, t->children[i]));
+      elems.push_back(lower_type(t->children[i]));
     SType st_t = out->make_tuple_ty(std::move(elems));
     st_t.struct_name_id = t->struct_name_id;
     return st_t;
   }
   case TypeKind::Vector: {
     if (t->n_children > 0 && t->children[0]) {
-      return out->make_vector_ty(lower_type_into(out, t->children[0]),
+      return out->make_vector_ty(lower_type(t->children[0]),
                                  u32(t->width));
     }
     return st(SKind::Vector, u32(t->width));
   }
   case TypeKind::Union:
+    if (t->struct_name_id == option_id_ && t->n_app_args == 1)
+      return option_type(lower_type(t->app_args[0]));
     return out->make_union_ty(t->struct_name_id);
   case TypeKind::List:
     // The element type isn't tracked in SIR — every list is an opaque
@@ -71,9 +74,35 @@ SpecializationCache::SpecializationCache(const ElaboratedProgram &prog,
                                          Interner &interner,
                                          SModule *out_module)
     : prog_(prog), interner_(interner), out_module_(out_module),
+      option_id_(interner.intern("option").id),
       may_throw_funcs_(prog.facts.may_throw_funcs) {
   for (const auto &[name_id, ty] : prog.facts.globals)
     globals_[name_id] = ty;
+}
+
+SType SpecializationCache::option_type(SType payload) {
+  // Keep the scalar ABI for values that round-trip through the prelude's
+  // integer slot. A record, vector, pointer or wider bitvector needs its
+  // own typed payload both when building Some and when matching it.
+  if (payload.k == SKind::Unit ||
+      (is_int_like(payload.k) && payload.width <= kSailIntWidth))
+    return out_module_->make_union_ty(option_id_);
+
+  std::string key = "option$";
+  append_type_key(key, payload);
+  u32 id = interner_.intern(key).id;
+  if (option_instances_.insert(id).second) {
+    // Use the actual tags: an explicit option declaration may have
+    // assigned different tags from those of the implicit prelude.
+    const auto &variants = prog_.unions.at(option_id_).variants;
+    auto &layout = out_module_->union_info[id];
+    layout.resize(variants.size());
+    Symbol some = interner_.intern("Some");
+    for (size_t tag = 0; tag < variants.size(); tag++)
+      if (variants[tag].name == some)
+        layout[tag] = {payload};
+  }
+  return out_module_->make_union_ty(id);
 }
 
 bool SpecializationCache::signature_is_concrete(FunDef *fd) const {
@@ -103,12 +132,12 @@ void SpecializationCache::enqueue_from_signature(FunDef *fd,
       it->second->kind == TypeKind::Fn) {
     const Type *fnt = it->second;
     for (u32 i = 0; i < fnt->n_children; i++) {
-      SType pty = lower_type_into(out_module_, fnt->children[i]);
+      SType pty = lower_type(fnt->children[i]);
       if (pty.k == SKind::Unit)
         continue;
       params.push_back(pty);
     }
-    ret = lower_type_into(out_module_, fnt->result);
+    ret = lower_type(fnt->result);
   }
   // Caller-supplied return type wins when the signature's declared
   // return collapsed to Unit / a tuple-of-unit (because the global
