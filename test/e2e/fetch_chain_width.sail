@@ -1,6 +1,18 @@
 default Order dec
 
 $include <prelude.sail>
+
+val zeros : forall 'n, 'n >= 0. implicit('n) -> bits('n)
+function zeros(n) = sail_zeros(n)
+
+val sign_extend : forall 'n 'm, 'm >= 'n. (implicit('m), bits('n)) -> bits('m)
+function sign_extend(m, v) = sail_sign_extend(v, m)
+
+val quot_positive_round_zero = pure {interpreter: "quot_round_zero", lem: "hardware_quot", c: "tdiv_int", cpp: "tdiv_int"}
+  : forall 'n 'm, 'n >= 0 & 'm > 0. (int('n), int('m)) -> int(div('n, 'm))
+overload operator / = {quot_positive_round_zero}
+overload ~ = {not_bool}
+
 type byte = bits(8)
 type word = bits(16)
 type dword = bits(32)
@@ -85,8 +97,16 @@ function get_seg_base(idx) = SegCache[idx].seg_base
 val __read_mem : forall 'n, 'n > 0. (qword, int('n)) -> bits('n)
 function __read_mem(addr, n) = match n {
   1 => 0b1,
-  8 => MEM[unsigned(addr)],
-  16 => MEM[unsigned(addr) + 1] @ MEM[unsigned(addr)],
+  8 => {
+    let i = unsigned(addr);
+    assert(i < 1024);
+    MEM[i]
+  },
+  16 => {
+    let i = unsigned(addr);
+    assert(i < 1023);
+    MEM[i + 1] @ MEM[i]
+  },
   _ => zeros()
 }
 
@@ -156,11 +176,11 @@ function main() -> unit = {
     SegCache[i] = default_seg_desc_cache()
   };
   SegCache[CS].seg_base = 0x0000000000000200;
-  MEM[0x200] = 0xEB;
-  MEM[0x201] = 0x6A;
-  RIP = 0x0;
-  decode_pos = 0x0;
-  insn_start = 0x0;
+  MEM[512] = 0xEB;
+  MEM[513] = 0x6A;
+  RIP = 0x0000000000000000;
+  decode_pos = 0x0000000000000000;
+  insn_start = 0x0000000000000000;
   try {
     decode_execute();
     match next_rip {
