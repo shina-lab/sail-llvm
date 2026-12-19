@@ -45,6 +45,7 @@ struct CppAbiMetadata {
   std::unordered_map<u32, u32> union_templates;
   std::unordered_map<u32, std::vector<Symbol>> union_variant_names;
   std::unordered_map<u32, u64> union_payload_size;
+  Symbol exception_register; // ModelState field holding the thrown exception
   std::unordered_set<u32> may_throw_funcs;
   // Source-level callable names that should be surfaced through the
   // generated C++ wrapper. Specializations inherit visibility from

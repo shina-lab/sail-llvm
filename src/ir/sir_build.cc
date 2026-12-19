@@ -381,25 +381,6 @@ public:
       }
     }
 
-    // Side-band globals carrying the per-throw constructor arguments.
-    // The exception payload itself remains a single i64 holding the
-    // constructor's tag (so the may-throw 2-tuple stays {T, i64}
-    // and nothing else has to know about exceptions). When `throw
-    // Foo(a, b)` runs, the SIR builder stores `a`/`b` to these
-    // globals and then propagates the tag through the existing path;
-    // a `catch { Foo(x, y) => ... }` arm reloads them when binding
-    // the constructor's children. Sized to the maximum-arity variant
-    // we need to handle in sail-x86 (Fault and VMExit are both 2-ary).
-    for (const char *nm :
-         {"__exn_arg0", "__exn_arg1", "__exn_arg2", "__exn_arg3",
-          "__exn_arg4", "__exn_arg5", "__exn_arg6", "__exn_arg7"}) {
-      SModule::Register r;
-      r.name = interner_.intern(nm);
-      r.ty = st(SKind::FInt, 64);
-      out_->registers.push_back(r);
-      exn_arg_ids_.push_back(r.name.id);
-    }
-
     // Find every monomorphic root: any function whose declared
     // signature has fully concrete parameter types. These are the
     // entry points; everything else is reached on-demand from their
@@ -885,15 +866,25 @@ private:
     });
   }
 
-  // Side-band global register ids for exception constructor arguments.
-  // Populated in `build()` from the same `out_->registers` table that
-  // holds Sail registers, so codegen emits one i64 global per id.
-  // Indexed by argument position (0..3). Used by ExprKind::Throw to
-  // stash a thrown constructor's args before propagating just the
-  // constructor tag through the may-throw return tuple, and by the
-  // catch-arm pattern matcher (test_pattern / bind_pattern_locals)
-  // to recover them.
-  std::vector<u32> exn_arg_ids_;
+  // May-throw functions propagate only the tag in their return value.
+  // Keep the full thrown union in model state so catch patterns and C++
+  // callers can use its ordinary layout, including wide or nested fields.
+  std::unordered_map<u32, Symbol> exception_regs_;
+
+  Symbol exception_register(u32 union_id) {
+    auto &reg = exception_regs_[union_id];
+    if (!reg.valid()) {
+      auto name = interner_.str(Symbol{union_id});
+      reg = interner_.intern("__exn$" + std::string(name));
+      SModule::Register r;
+      r.name = reg;
+      r.ty = out_->make_union_ty(union_id);
+      out_->registers.push_back(r);
+      if (name == "exception")
+        cpp_abi_->exception_register = reg;
+    }
+    return reg;
+  }
 
   // Walk a function body and try to determine its result type without
   // actually lowering anything. Used so the Call instruction at the
@@ -4624,10 +4615,7 @@ private:
         ValueId k = emit_const_int(*eval, w);
         return emit_bool_op(IKind::ICmpEq, scrut, k);
       }
-      // Side-band catch path: scrutinee is the i64 exception payload
-      // holding the constructor's variant tag, and the constructor's
-      // children come from __exn_arg<i> globals. Used by catch arms
-      // like `Fault(vec, err) => ...` against the i64 exn payload.
+      // A catch handler receives the tag in the i64 exception channel.
       if (auto *uvr = union_variant_for(p->name.id);
           uvr && is_int_like(scrut_ty.k)) {
         u32 w = scrut_ty.width ? scrut_ty.width : 64;
@@ -4816,61 +4804,14 @@ private:
         bind_pattern_locals(p->children[0], v, lhs_ty);
         return;
       }
-      // Side-band catch path: scrutinee is the i64 exception payload
-      // (the variant tag). The constructor's argument values are in
-      // the __exn_arg<i> globals stashed by the matching `throw`.
-      // Used by sail-x86 catches like `Fault(vec, err) => ...`
-      // against the i64-tag payload.
-      if (auto *uvr = union_variant_for(p->name.id);
-          uvr && is_int_like(scrut_ty.k)) {
-        // The throw side stores payload fields into flat __exn_arg<i>
-        // slots. Consume sema's Pattern.type annotations here instead
-        // of reaching back into the union registry to rediscover the
-        // payload types during lowering.
-        u32 arg_idx = 0;
-        for (u32 i = 0; i < p->n_children; i++) {
-          Pattern *c = p->children[i];
-          SType fty = pattern_annotated_ty_or_unit(c);
-          if (fty.k == SKind::Unit)
-            fty = st(SKind::FInt, 64);
-          if (c && c->kind == PatKind::Tuple) {
-            for (u32 j = 0; j < c->n_children; j++) {
-              if (arg_idx >= exn_arg_ids_.size()) break;
-              SType ety = (fty.k == SKind::Tuple && j < fty.n_elems)
-                              ? fty.elems[j]
-                              : st(SKind::FInt, 64);
-              ValueId v =
-                  emit_reg_load(exn_arg_ids_[arg_idx++], st(SKind::FInt, 64));
-              v = coerce(v, ety);
-              bind_pattern_locals(c->children[j], v, ety);
-            }
-          } else if (fty.k == SKind::Tuple && fty.n_elems > 0) {
-            // Reassemble the struct from consecutive exn_args.
-            std::vector<ValueId> elems;
-            elems.reserve(fty.n_elems);
-            for (u32 j = 0; j < fty.n_elems; j++) {
-              if (arg_idx >= exn_arg_ids_.size()) break;
-              ValueId v =
-                  emit_reg_load(exn_arg_ids_[arg_idx++], st(SKind::FInt, 64));
-              v = coerce(v, fty.elems[j]);
-              elems.push_back(v);
-            }
-            ValueId agg = emit_op(IKind::MakeTuple, fty, elems);
-            bind_pattern_locals(c, agg, fty);
-          } else {
-            if (arg_idx >= exn_arg_ids_.size()) break;
-            ValueId v =
-                emit_reg_load(exn_arg_ids_[arg_idx++], st(SKind::FInt, 64));
-            v = coerce(v, fty);
-            bind_pattern_locals(c, v, fty);
-          }
-        }
-        return;
+      // For a catch arm the scrutinee holds just the tag. Reload the
+      // union stored by throw before binding the constructor's fields.
+      auto *uvr = union_variant_for(p->name.id);
+      if (uvr && is_int_like(scrut_ty.k)) {
+        scrut_ty = out_->make_union_ty(uvr->union_id);
+        scrut = emit_reg_load(exception_register(uvr->union_id).id, scrut_ty);
       }
-      // Union pattern: extract each payload field at the variant's
-      // declared SIR type via UnionGetField.
-      if (auto *uvr = union_variant_for(p->name.id);
-          uvr && scrut_ty.k == SKind::Union) {
+      if (uvr && scrut_ty.k == SKind::Union) {
         walk_union_payload_fields(
             p, *uvr, scrut,
             [&](Pattern *child, ValueId field_v, SType field_ty) {
@@ -6496,16 +6437,25 @@ private:
             uid = cache_->option_type(value_ty_for(v)).struct_name_id;
             expected_tys = union_variant_payload(uid, uref->tag);
           }
-          // Coerce numeric payload fields to the variant's declared
-          // SIR type so e.g. an int literal supplied for a bits(N)
-          // payload gets a width-correct ZExt/Trunc inserted now,
-          // before codegen sees a width mismatch.
-          if (expected_tys && i < expected_tys->size()) {
+          vals.push_back(v);
+        }
+        // Pair((a, b)) supplies one tuple for two declared fields.
+        // Keep single-field struct payloads intact.
+        if (vals.size() == 1 && expected_tys && expected_tys->size() > 1) {
+          ValueId tuple = vals.front();
+          SType ty = value_ty_for(tuple);
+          if (ty.k == SKind::Tuple && ty.n_elems == expected_tys->size()) {
+            vals.clear();
+            for (u32 i = 0; i < ty.n_elems; i++)
+              vals.push_back(emit_tuple_field(tuple, i, ty.elems[i]));
+          }
+        }
+        if (expected_tys) {
+          for (size_t i = 0; i < vals.size() && i < expected_tys->size(); i++) {
             const SType &want = (*expected_tys)[i];
             if (is_int_like(want.k))
-              v = coerce(v, want);
+              vals[i] = coerce(vals[i], want);
           }
-          vals.push_back(v);
         }
         return emit_union_make(uid, uref->tag, std::move(vals));
       }
@@ -8276,56 +8226,13 @@ private:
       return emit_op(IKind::MakeTuple, tt, vals);
     }
     case ExprKind::Throw: {
-      // Pure-SIR error propagation. The payload is carried inline:
-      //   - Inside a `try`: store it into the handler's payload
-      //     alloca and branch to the handler block. The handler
-      //     loads it back and binds the catch pattern.
-      //   - At function level: build {zero, tag+1} and Ret.
-      // Inference guarantees one of the two cases applies.
-      //
-      // Constructor payloads (`throw Foo(a, b)`): the payload field
-      // of the may-throw 2-tuple is just an i64 holding the variant
-      // tag, and the per-argument values are stashed in the
-      // __exn_arg<i> side-band globals so the catch arm can recover
-      // them when binding the constructor's children. This avoids
-      // widening the may-throw return shape across the entire call
-      // graph just to carry exception field bytes.
-      ValueId payload;
-      if (e->value && e->value->kind == ExprKind::Call) {
-        if (auto *uvr = union_variant_for(e->value->name.id)) {
-          // Flatten Tuple-typed payload values (including struct
-          // literals that lower to Tuple SSA values) into individual
-          // exn_arg registers. `throw Err2((a, b))` or
-          // `throw MyErr(struct{x=.., y=..})` produce a Tuple at the
-          // SSA level — expand each field so the catch pattern can
-          // bind elements independently.
-          std::vector<ValueId> flat_vals;
-          for (u32 i = 0; i < e->value->n_children; i++) {
-            ValueId av = lower_expr(e->value->children[i]);
-            SType at = value_ty_for(av);
-            if (at.k == SKind::Tuple && at.n_elems > 0) {
-              for (u32 j = 0; j < at.n_elems; j++)
-                flat_vals.push_back(emit_tuple_field(av, j, at.elems[j]));
-            } else {
-              flat_vals.push_back(av);
-            }
-          }
-          for (u32 i = 0,
-                   n = std::min<u32>(u32(flat_vals.size()), u32(exn_arg_ids_.size()));
-               i < n; i++) {
-            ValueId av = coerce(flat_vals[i], st(SKind::FInt, 64));
-            emit_reg_store(exn_arg_ids_[i], st(SKind::FInt, 64), av);
-          }
-          payload = emit_const_int(uvr->tag, 64);
-        } else {
-          payload = lower_expr(e->value);
-          payload = coerce(payload, st(SKind::FInt, 64));
-        }
-      } else if (e->value) {
-        payload = lower_expr(e->value);
-        payload = coerce(payload, st(SKind::FInt, 64));
+      ValueId payload = e->value ? lower_expr(e->value) : emit_const_int(0, 64);
+      SType ty = value_ty_for(payload);
+      if (ty.k == SKind::Union) {
+        emit_reg_store(exception_register(ty.struct_name_id).id, ty, payload);
+        payload = emit_op(IKind::UnionTag, st(SKind::FInt, 64), {payload});
       } else {
-        payload = emit_const_int(0, 64);
+        payload = coerce(payload, st(SKind::FInt, 64));
       }
       emit_exception_propagation(payload);
       // Open a fresh dead block so subsequent statements in the

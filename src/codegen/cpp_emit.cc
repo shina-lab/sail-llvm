@@ -659,7 +659,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
           const SType &pt = ptys[0];
           std::string pty;
           u32 w = 64;
-          if (pt.k == SKind::FBits && pt.width > 0)
+          if ((pt.k == SKind::FBits || pt.k == SKind::FInt) && pt.width > 0)
             w = pt.width;
           if (pt.k == SKind::FBits || pt.k == SKind::FInt ||
               pt.k == SKind::Bool || pt.k == SKind::Unit)
@@ -1202,51 +1202,15 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       // Only throwing functions wrap the Sail result in an extra
       // (value, exception tag) pair. Forward ordinary tuples intact.
       if (e->may_throw) {
-        u32 exn_uid = 0;
-        for (const auto &[uid, _variants] : cpp_abi.union_variant_names) {
-          if (interner.str(Symbol{uid}) == "exception") {
-            exn_uid = uid;
-            break;
-          }
-        }
-        auto nit = cpp_abi.union_variant_names.find(exn_uid);
-        auto uit = cpp_abi.union_info.find(exn_uid);
         os << "  auto " << base << "(" << e->param_decl << ") {\n";
         os << "    auto __ret = " << e->full_name << "(" << e->arg_pass << ");\n";
         os << "    if (__ret.ztup1 != 0) {\n";
         os << "      have_exception = true;\n";
-        os << "      if (current_exception) {\n";
-        os << "        int64_t __tag = __ret.ztup1 - 1;\n";
-        os << "        current_exception->kind = __tag;\n";
-        if (nit != cpp_abi.union_variant_names.end() &&
-            uit != cpp_abi.union_info.end()) {
-          const auto &vnames = nit->second;
-          const auto &variants = uit->second;
-          os << "        switch (__tag) {\n";
-          for (size_t vi = 0, vcnt = std::min(vnames.size(), variants.size());
-               vi < vcnt; vi++) {
-            std::string vn = zencode(interner.str(vnames[vi]));
-            os << "        case Kind_" << vn << ":\n";
-            const auto &ptys = variants[vi];
-            if (ptys.size() == 1) {
-              os << "          std::memcpy(&current_exception->variants." << vn
-                 << ", &z__exn_arg0, sizeof(current_exception->variants." << vn
-                 << "));\n";
-            } else {
-              for (size_t ei = 0; ei < ptys.size() && ei < 4; ei++) {
-                os << "          std::memcpy(&current_exception->variants." << vn
-                   << ".ztup" << ei << ", &z__exn_arg" << ei
-                   << ", sizeof(current_exception->variants." << vn << ".ztup"
-                   << ei << "));\n";
-              }
-            }
-            os << "          break;\n";
-          }
-          os << "        default:\n";
-          os << "          break;\n";
-          os << "        }\n";
+        if (cpp_abi.exception_register.valid()) {
+          os << "      if (current_exception)\n";
+          os << "        *current_exception = "
+             << zencode(interner.str(cpp_abi.exception_register)) << ";\n";
         }
-        os << "      }\n";
         os << "    }\n";
         os << "    return __ret.ztup0;\n";
         os << "  }\n";
