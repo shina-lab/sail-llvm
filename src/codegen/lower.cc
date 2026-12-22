@@ -1267,6 +1267,8 @@ private:
     abi.native_symbol = callee;
     abi.native_params = param_tys;
     abi.native_ret = ret_ty;
+    abi.native_sret = fn->hasStructRetAttr();
+    cpp_abi_->mark_extern_record(ret_ty);
     return fn;
   }
 

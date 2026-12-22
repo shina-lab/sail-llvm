@@ -440,6 +440,32 @@ public:
       }
     };
 
+    // The upstream C++ backend returns a record by value only when all
+    // its fields are stack types. Check the original types here, before
+    // a symbolic bit width becomes a concrete SIR width.
+    auto is_stack_type = [&](auto &self, const Type *t) -> bool {
+      if (!t)
+        return false;
+      if (t->kind == TypeKind::Tuple) {
+        for (u32 i = 0; i < t->n_children; ++i)
+          if (!self(self, t->children[i]))
+            return false;
+        return true;
+      }
+      using Kind = CppAbiMetadata::SailCppKind;
+      switch (classify_sail_type(t)) {
+      case Kind::Unit:
+      case Kind::Bool:
+      case Kind::Enum:
+      case Kind::Fbits:
+        return true;
+      case Kind::SailInt:
+        return t->bounded_int;
+      default:
+        return false;
+      }
+    };
+
     // Keep constants available to the C++ wrapper even when all their
     // uses have been inlined. Wide bit literals retain their initializer
     // instead of going through the i64 scalar cache.
@@ -480,6 +506,11 @@ public:
       abi.raw_name = std::string(interner_.str(Symbol{name_id}));
       CppAbiMetadata::SailCppSig sig;
       sig.ret = classify_sail_type(fnt->result);
+      using Kind = CppAbiMetadata::SailCppKind;
+      sig.ret_by_pointer = sig.ret == Kind::SailInt || sig.ret == Kind::Lbits ||
+                           sig.ret == Kind::Union ||
+                           (sig.ret == Kind::Struct &&
+                            !is_stack_type(is_stack_type, fnt->result));
       sig.ret_sir_type = cache_->lower_type(fnt->result);
       auto abi_name = [](const Type *t, SType sty) {
         if (sty.k == SKind::Union)

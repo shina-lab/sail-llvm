@@ -27,4 +27,8 @@ int main() {
   for (int i = 1; i < 8; ++i)
     if (out.bits[i] != in.bits[i])
       return 2;
+  m.zreplace_low(&m.zwide, false, in, 99);
+  lbits field = m.zwide;
+  if (field.len != 512 || field.bits[0] != 99 || field.bits[7] != 8)
+    return 4;
 }

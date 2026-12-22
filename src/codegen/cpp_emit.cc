@@ -172,6 +172,8 @@ bool cpp_type_for(const SType &t, const SModule *mod,
       auto it = cpp_abi->struct_info.find(t.struct_name_id);
       if (it != cpp_abi->struct_info.end()) {
         *out = zencode(interner->str(Symbol{t.struct_name_id}));
+        if (cpp_abi->wide_extern_records.contains(t.struct_name_id))
+          *out += "::storage";
         return true;
       }
     }
@@ -360,13 +362,6 @@ std::string render_field_decl(const SType &t, std::string_view name,
 // monomorphized SIR type) to determine the C++ type and calling
 // convention that the OCaml Sail backend would use.
 
-bool ocaml_sail_needs_out_ptr(CppAbiMetadata::SailCppKind k) {
-  return k == CppAbiMetadata::SailCppKind::SailInt ||
-         k == CppAbiMetadata::SailCppKind::Lbits ||
-         k == CppAbiMetadata::SailCppKind::Struct ||
-         k == CppAbiMetadata::SailCppKind::Union;
-}
-
 std::string ocaml_sail_cpp_type(CppAbiMetadata::SailCppKind k,
                                 u32 name_id = 0,
                                 const Interner *interner = nullptr) {
@@ -385,6 +380,8 @@ std::string ocaml_sail_cpp_type(CppAbiMetadata::SailCppKind k,
     return "unit";
   case CppAbiMetadata::SailCppKind::Str:
     return "sail_string";
+  case CppAbiMetadata::SailCppKind::Struct:
+    return "struct " + zencode(interner->str(Symbol{name_id}));
   case CppAbiMetadata::SailCppKind::Enum:
     if (name_id && interner)
       return "enum " + zencode(interner->str(Symbol{name_id}));
@@ -401,9 +398,9 @@ std::string ocaml_sail_out_ptr_type(CppAbiMetadata::SailCppKind k,
     return "sail_int";
   if (k == CppAbiMetadata::SailCppKind::Lbits)
     return "lbits";
-  if ((k == CppAbiMetadata::SailCppKind::Union ||
-       k == CppAbiMetadata::SailCppKind::Struct) &&
-      name_id && interner) {
+  if (k == CppAbiMetadata::SailCppKind::Struct)
+    return ocaml_sail_cpp_type(k, name_id, interner);
+  if (k == CppAbiMetadata::SailCppKind::Union && name_id && interner) {
     // Use the parameterized alias name (e.g. zoptionzIbzK) since
     // that's what hand-written extern code spells in method sigs.
     // Default to the "b" (bitvector) suffix — the most common
@@ -762,14 +759,43 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     for (u32 id : emit_order) {
       if (auto sit = cpp_abi.struct_info.find(id);
           sit != cpp_abi.struct_info.end()) {
-        os << "struct " << zencode(interner.str(Symbol{id})) << " {\n";
+        std::string name = zencode(interner.str(Symbol{id}));
+        bool wide = cpp_abi.wide_extern_records.contains(id);
+        os << "struct " << name << " {\n";
+        if (wide)
+          os << "  struct storage {\n";
         for (const auto &f : sit->second)
-          os << "  "
+          os << (wide ? "    " : "  ")
              << render_field_decl(f.type, zencode(interner.str(f.name)), &mod,
                                   &cpp_abi, &interner)
              << ";\n";
         if (sit->second.empty())
           os << "  char __sail_struct_padding = 0;\n";
+        if (wide) {
+          // A hand-written extern can pass &result.field to a helper
+          // taking lbits*. Convert at the boundary, keeping the native
+          // storage layout intact in registers and the object file.
+          std::string fields;
+          for (const auto &f : sit->second) {
+            if (!fields.empty())
+              fields += ", ";
+            fields += zencode(interner.str(f.name));
+          }
+          os << "    operator " << name << "() const { return {" << fields
+             << "}; }\n  };\n";
+          for (const auto &f : sit->second) {
+            std::string field = zencode(interner.str(f.name));
+            if (CppAbiMetadata::lbits_result(f.type))
+              os << "  lbits";
+            else if (f.type.k == SKind::Tuple &&
+                     cpp_abi.wide_extern_records.contains(f.type.struct_name_id))
+              os << "  " << zencode(interner.str(Symbol{f.type.struct_name_id}));
+            else
+              os << "  decltype(storage::" << field << ")";
+            os << " " << field << " = {};\n";
+          }
+          os << "  operator storage() const { return {" << fields << "}; }\n";
+        }
         os << "};\n";
       } else if (auto uit = cpp_abi.union_info.find(id);
                  uit != cpp_abi.union_info.end()) {
@@ -1054,12 +1080,14 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
 
   // Offer the same output-pointer convention as the upstream C++
   // backend while retaining the native value-returning overload.
-  auto emit_bits_out = [&](const std::string &name, const std::string &params,
-                           const std::string &args) {
-    os << "  void " << name << "(lbits *rop";
-    if (!params.empty())
-      os << ", " << params;
-    os << ") { *rop = " << name << "(" << args << "); }\n";
+  auto emit_bits_out = [&](const std::string &name, const std::string &ret,
+                           const std::string &params, const std::string &args) {
+    for (const auto &dst : {std::string("lbits"), ret}) {
+      os << "  void " << name << "(" << dst << " *rop";
+      if (!params.empty())
+        os << ", " << params;
+      os << ") { *rop = " << name << "(" << args << "); }\n";
+    }
   };
 
   // One inline method definition per Sail function. The body is a
@@ -1138,7 +1166,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       std::string args;
       for (size_t i = 0; i < params.size(); ++i)
         args += (i ? ", arg" : "arg") + std::to_string(i);
-      emit_bits_out(zname, param_list, args);
+      emit_bits_out(zname, ret_cpp, param_list, args);
     }
   };
 
@@ -1258,7 +1286,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
         os << "  " << e->ret_cpp << " " << base << "(" << e->param_decl
            << ") { return " << e->full_name << "(" << e->arg_pass << "); }\n";
         if (e->wide_return)
-          emit_bits_out(base, e->param_decl, e->arg_pass);
+          emit_bits_out(base, e->ret_cpp, e->param_decl, e->arg_pass);
       }
     }
     os << "\n";
@@ -1316,7 +1344,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     // emit as zero-arg while the asm wrapper below still calls
     // `self->zfoo(arg0)`, tripping the C++ arity check.
     bool use_native = sig.params.empty() && !ext.native_params.empty();
-    bool has_rop = !use_native && ocaml_sail_needs_out_ptr(sig.ret);
+    bool has_rop = !use_native && sig.ret_by_pointer;
     std::string ret_cpp;
     if (has_rop) {
       ret_cpp = "void";
@@ -1422,13 +1450,10 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
 
       std::string fwd = ue.native_symbol;
       std::string method = zencode(ue.raw_name);
-      bool has_rop = ocaml_sail_needs_out_ptr(ret_kind);
-
-      // Union returns are > 16 bytes ({i64, i128}), so LLVM uses
-      // sret (hidden first pointer). Emit the trampoline with
-      // matching sret signature so the calling conventions agree.
-      bool use_sret = (ue.native_ret.k == SKind::Union) ||
-                      (ue.native_ret.k == SKind::Tuple && ue.native_ret.n_elems > 2);
+      // LLVM uses sret for every named record at the extern boundary,
+      // even when the C++ method returns that record by value.
+      bool has_rop = sig.ret_by_pointer;
+      bool use_sret = ue.native_sret;
       if (use_sret) {
         os << "__attribute__((weak)) void " << fwd << "("
            << native_ret << " *__sret, " << native_params << ") asm(\""
@@ -1447,8 +1472,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       if (has_rop) {
         std::string rop_type =
             ocaml_sail_out_ptr_type(ret_kind, ret_name_id2, &interner);
-        if (ret_kind == CppAbiMetadata::SailCppKind::Union ||
-            ret_kind == CppAbiMetadata::SailCppKind::Struct) {
+        if (ret_kind == CppAbiMetadata::SailCppKind::Union) {
           os << "  " << "::" << opts.ns << "::OcamlUnionBuf __rop_buf = {};\n";
           os << "  auto *__rop = reinterpret_cast<" << rop_type
              << " *>(&__rop_buf);\n";
@@ -1507,13 +1531,14 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
            << " = *self->current_exception;\n";
       }
       if (returns_value)
-        os << "  return __result;\n";
+        os << (use_sret ? "  *__sret = __result;\n" : "  return __result;\n");
 
       if (has_rop) {
         if (ret_kind == CppAbiMetadata::SailCppKind::SailInt) {
           os << "  return __rop[0];\n";
-        } else if (ret_kind == CppAbiMetadata::SailCppKind::Lbits) {
-          os << "  return __rop;\n";
+        } else if (ret_kind == CppAbiMetadata::SailCppKind::Lbits ||
+                   ret_kind == CppAbiMetadata::SailCppKind::Struct) {
+          os << "  *__sret = __rop;\n";
         } else {
           os << "  " << native_ret << " __ret = {};\n";
           os << "  __ret.kind = __rop_buf.kind;\n";

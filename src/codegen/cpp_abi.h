@@ -43,6 +43,20 @@ struct CppAbiMetadata {
     SType type;
   };
   std::unordered_map<u32, std::vector<StructFieldInfo>> struct_info;
+  // Only records crossing an extern boundary need a public lbits view
+  // in addition to the inline bitvector storage used by LLVM.
+  std::unordered_set<u32> wide_extern_records;
+
+  bool mark_extern_record(const SType &t) {
+    if (t.k != SKind::Tuple || !t.struct_name_id)
+      return lbits_result(t);
+    bool wide = false;
+    for (u32 i = 0; i < t.n_elems; ++i)
+      wide |= mark_extern_record(t.elems[i]);
+    if (wide)
+      wide_extern_records.insert(t.struct_name_id);
+    return wide;
+  }
 
   struct EnumVariantInfo {
     Symbol name;
@@ -95,6 +109,7 @@ struct CppAbiMetadata {
   // OCaml Sail C++ wrapper signature for one callable symbol.
   struct SailCppSig {
     SailCppKind ret = SailCppKind::Other;
+    bool ret_by_pointer = false; // The C++ method takes a leading rop.
     u32 ret_name_id = 0;
     SType ret_sir_type;
     std::vector<SailCppKind> params;
@@ -113,6 +128,7 @@ struct CppAbiMetadata {
     std::string native_symbol;
     std::vector<SType> native_params;
     SType native_ret;
+    bool native_sret = false; // The LLVM caller supplies result storage.
 
     bool has_native_symbol() const { return !native_symbol.empty(); }
   };
