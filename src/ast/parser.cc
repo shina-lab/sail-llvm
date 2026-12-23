@@ -65,10 +65,6 @@ private:
   Interner &interner_;
   DiagEngine &diag_;
   size_t pos_ = 0;
-  // Preprocessor symbol table for $define/$ifdef/$ifndef.
-  // Shared across all files in the same compilation unit via
-  // the static member.
-  static inline std::unordered_set<u32> pp_defines_;
   // Side channel for parsers that produce more than one Decl per call
   // (parse_mapping synthesises both a forward and a backwards FunDef).
   std::vector<Decl *> pending_decls_;
@@ -423,98 +419,6 @@ private:
   }
 
   // ---- Top-level decl ----
-  // Handle the conditional-compilation triplet `$ifdef NAME ... $else
-  // ... $endif`. We don't have a -D symbol table, so every $ifdef is
-  // treated as defined: the if-branch is left in place and parsed
-  // normally by subsequent parse_decl calls, while any $else branch is
-  // skipped token-by-token until its matching $endif. Stray $else /
-  // $endif at top level are consumed as no-ops so files that close an
-  // outer block at the top level keep parsing.
-  Decl *parse_ifdef_directive() {
-    // $define NAME — add to preprocessor symbol table.
-    if (consume(TokKind::HashDefine)) {
-      if (at(TokKind::Ident)) {
-        pp_defines_.insert(peek().value.id);
-        advance();
-      }
-      return make_decl(DeclKind::Pragma);
-    }
-    // $ifdef NAME / $ifndef NAME — conditional compilation.
-    bool is_ifndef = at(TokKind::HashIfndef);
-    if (consume(TokKind::HashIfdef) || consume(TokKind::HashIfndef)) {
-      bool is_defined = false;
-      if (at(TokKind::Ident)) {
-        is_defined = pp_defines_.contains(peek().value.id);
-        advance();
-      }
-      // For $ifdef: take if-branch when defined.
-      // For $ifndef: take if-branch when NOT defined.
-      bool take_if_branch = is_ifndef ? !is_defined : is_defined;
-      if (take_if_branch) {
-        // The if-branch is included as-is. parse_file's main loop will
-        // consume the body as ordinary decls until it hits $else or
-        // $endif.
-        return make_decl(DeclKind::Pragma);
-      } else {
-        // Skip the if-branch until $else or $endif.
-        int depth = 0;
-        while (!at(TokKind::Eof)) {
-          if (at(TokKind::HashIfdef) || at(TokKind::HashIfndef)) {
-            depth++;
-            advance();
-            continue;
-          }
-          if (at(TokKind::HashElse) && depth == 0) {
-            advance();
-            // Now parse the else-branch normally.
-            return make_decl(DeclKind::Pragma);
-          }
-          if (at(TokKind::HashEndif)) {
-            if (depth == 0) {
-              advance();
-              return make_decl(DeclKind::Pragma);
-            }
-            depth--;
-          }
-          advance();
-        }
-        return make_decl(DeclKind::Pragma);
-      }
-    }
-    if (consume(TokKind::HashElse)) {
-      // We always took the if-branch, so the else-branch is dead.
-      // Skip tokens until we see the matching $endif (or EOF). Track
-      // nesting so an inner $ifdef ... $endif inside the else doesn't
-      // terminate us early.
-      int depth = 0;
-      while (!at(TokKind::Eof)) {
-        if (at(TokKind::HashIfdef) || at(TokKind::HashIfndef)) {
-          depth++;
-          advance();
-          continue;
-        }
-        if (at(TokKind::HashEndif)) {
-          if (depth == 0) {
-            advance();
-            break;
-          }
-          depth--;
-          advance();
-          continue;
-        }
-        advance();
-      }
-      return make_decl(DeclKind::Pragma);
-    }
-    // Stray $endif at top level: consume and continue.
-    if (consume(TokKind::HashEndif)) {
-      return make_decl(DeclKind::Pragma);
-    }
-    // Shouldn't get here, but be defensive.
-    advance();
-    return nullptr;
-  }
-
   // Capture the loc of the introducing token once and stamp it onto the
   // returned Decl. parse_decl_impl is the original dispatcher; this
   // wrapper exists so every code path through it picks up a loc without
@@ -569,12 +473,6 @@ private:
       return parse_include();
     case TokKind::HashOption:
       return parse_option();
-    case TokKind::HashDefine:
-    case TokKind::HashIfdef:
-    case TokKind::HashIfndef:
-    case TokKind::HashEndif:
-    case TokKind::HashElse:
-      return parse_ifdef_directive();
     case TokKind::Kw_pure:
       // `pure val ...` style — skip pure and recurse.
       advance();
@@ -590,28 +488,6 @@ private:
       return make_decl(DeclKind::Pragma);
     }
     case TokKind::Hash: {
-      // Generic $directive. Handle $iftarget: skip to matching $endif
-      // since we're not targeting any proof assistant.
-      std::string_view dir = interner_.str(peek().value);
-      if (dir == "$iftarget") {
-        advance();
-        // Skip target name.
-        if (at(TokKind::Ident))
-          advance();
-        // Skip everything until $endif.
-        int depth = 1;
-        while (!at(TokKind::Eof) && depth > 0) {
-          if (at(TokKind::HashIfdef) ||
-              (at(TokKind::Hash) &&
-               interner_.str(peek().value) == "$iftarget")) {
-            depth++;
-          } else if (at(TokKind::HashEndif)) {
-            depth--;
-          }
-          advance();
-        }
-        return make_decl(DeclKind::Pragma);
-      }
       // Unknown $directive — skip to next top-level decl.
       advance();
       skip_balanced_until([&] { return at_top_level_decl_start(); },
@@ -1739,8 +1615,6 @@ private:
       // to consume the keyword so the rest of the file parses cleanly.
       if (!consume(TokKind::Kw_dec) && !consume(TokKind::Kw_inc))
         diag_.error(peek().loc, "expected 'dec' or 'inc'");
-      // Set _DEFAULT_ORDER_SET for $ifndef guards in standard library.
-      pp_defines_.insert(interner_.intern("_DEFAULT_ORDER_SET").id);
     } else {
       // Skip unrecognised default for now.
       while (!at(TokKind::Eof) && !at(TokKind::Kw_function) &&
@@ -3482,6 +3356,70 @@ private:
 };
 
 } // namespace
+
+void preprocess(std::vector<std::vector<Token>> &files, const SourceManager &sm,
+                Interner &interner, std::string_view target, DiagEngine &diag) {
+  std::unordered_set<u32> defines;
+  const Symbol iftarget = interner.intern("$iftarget");
+  struct Conditional {
+    SourceLoc loc;
+    bool parent_active;
+    bool take_else;
+  };
+  for (auto &tokens : files) {
+    std::vector<Conditional> stack;
+    bool active = true;
+    size_t out = 0;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+      const Token tok = tokens[i];
+      if (tok.kind == TokKind::Hash && tok.value == iftarget) {
+        // The target list ends at the newline, even if the next declaration
+        // starts with an identifier.
+        size_t end = sm.text(tok.loc.file()).find('\n', tok.loc.offset());
+        bool matches = false;
+        while (tokens[i + 1].kind != TokKind::Eof &&
+               tokens[i + 1].loc.offset() < end) {
+          const Token &name = tokens[++i];
+          if (name.kind == TokKind::Ident && interner.str(name.value) == target)
+            matches = true;
+        }
+        stack.push_back({tok.loc, active, active && !matches});
+        active = active && matches;
+      } else if (tok.kind == TokKind::HashDefine ||
+                 tok.kind == TokKind::HashIfdef || tok.kind == TokKind::HashIfndef) {
+        if (tokens[i + 1].kind != TokKind::Ident) {
+          diag.error(tok.loc, "expected preprocessor symbol");
+          continue;
+        }
+        u32 name = tokens[++i].value.id;
+        if (tok.kind == TokKind::HashDefine) {
+          if (active)
+            defines.insert(name);
+        } else {
+          bool matches = defines.contains(name) == (tok.kind == TokKind::HashIfdef);
+          stack.push_back({tok.loc, active, active && !matches});
+          active = active && matches;
+        }
+      } else if (tok.kind == TokKind::HashElse || tok.kind == TokKind::HashEndif) {
+        if (stack.empty()) {
+          diag.error(tok.loc, "unmatched {}", tok_kind_str(tok.kind));
+        } else if (tok.kind == TokKind::HashElse) {
+          active = stack.back().take_else;
+        } else {
+          active = stack.back().parent_active;
+          stack.pop_back();
+        }
+      } else if (active || tok.kind == TokKind::Eof) {
+        if (tok.kind == TokKind::Kw_default && tokens[i + 1].kind == TokKind::Kw_Order)
+          defines.insert(interner.intern("_DEFAULT_ORDER_SET").id);
+        tokens[out++] = tok;
+      }
+    }
+    tokens.resize(out);
+    if (!stack.empty())
+      diag.error(stack.back().loc, "missing $endif");
+  }
+}
 
 File parse_file(const std::vector<Token> &tokens, u32 file_id, Arena &arena,
                 Interner &interner, DiagEngine &diag) {

@@ -253,6 +253,10 @@ int run_driver(const DriverOptions &opts) {
   if (report_if_errors(diag))
     return 1;
 
+  preprocess(token_streams, sm, interner, opts.emit_cpp ? "cpp" : "c", diag);
+  if (report_if_errors(diag))
+    return 1;
+
   // ---- Parallel parse ----
   // Each file gets its own arena so threads don't fight over allocations.
   // The Files vector is sized once, so writes by index are race-free.
