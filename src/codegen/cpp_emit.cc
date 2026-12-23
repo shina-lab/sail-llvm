@@ -1080,6 +1080,20 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
     }
   };
 
+  // The internal ABI returns (value, exception tag). A public method
+  // exposes the value and records any exception on the model.
+  auto emit_throw_result = [&]() {
+    os << "    if (__ret.ztup1 != 0) {\n";
+    os << "      have_exception = true;\n";
+    if (cpp_abi.exception_register.valid()) {
+      os << "      if (current_exception)\n";
+      os << "        *current_exception = "
+         << zencode(interner.str(cpp_abi.exception_register)) << ";\n";
+    }
+    os << "    }\n";
+    os << "    return __ret.ztup0;\n";
+  };
+
   // One inline method definition per Sail function. The body is a
   // one-line forward into the extern "C" symbol declared above,
   // passing `static_cast<ModelState *>(this)` as the state pointer.
@@ -1141,8 +1155,16 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       call_args += CppAbiMetadata::indirect_bits(params[i]) ? ", &arg" : ", arg";
       call_args += std::to_string(i);
     }
-    os << "  " << ret_cpp << " " << zname << "(" << param_list << ") {\n";
-    if (sret) {
+    // Specialized functions have a separate public alias below.
+    bool unwrap = cpp_abi.may_throw_funcs.contains(name_id) &&
+                  name.find('$') == std::string_view::npos;
+    os << "  " << (unwrap ? "auto" : ret_cpp) << " " << zname << "("
+       << param_list << ") {\n";
+    if (unwrap) {
+      os << "    auto __ret = sail_abi_detail::" << zname << "(" << call_args
+         << ");\n";
+      emit_throw_result();
+    } else if (sret) {
       os << "    " << ret_cpp << " __result = {};\n";
       os << "    sail_abi_detail::" << zname << "(" << call_args << ");\n";
       os << "    return __result;\n";
@@ -1262,15 +1284,7 @@ std::string emit_cpp_header(const SModule &mod, const Interner &interner,
       if (e->may_throw) {
         os << "  auto " << base << "(" << e->param_decl << ") {\n";
         os << "    auto __ret = " << e->full_name << "(" << e->arg_pass << ");\n";
-        os << "    if (__ret.ztup1 != 0) {\n";
-        os << "      have_exception = true;\n";
-        if (cpp_abi.exception_register.valid()) {
-          os << "      if (current_exception)\n";
-          os << "        *current_exception = "
-             << zencode(interner.str(cpp_abi.exception_register)) << ";\n";
-        }
-        os << "    }\n";
-        os << "    return __ret.ztup0;\n";
+        emit_throw_result();
         os << "  }\n";
       } else {
         os << "  " << e->ret_cpp << " " << base << "(" << e->param_decl
