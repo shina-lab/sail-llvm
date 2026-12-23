@@ -97,6 +97,10 @@ const char *kind_str(IKind k) {
     return "reg_load";
   case IKind::RegStore:
     return "reg_store";
+  case IKind::ListCons:
+    return "list_cons";
+  case IKind::ListHead:
+    return "list_head";
   case IKind::VecAccess:
     return "vec_access";
   case IKind::VecLit:

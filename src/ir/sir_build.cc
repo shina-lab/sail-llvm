@@ -205,12 +205,13 @@ public:
                {st(SKind::Str), st(SKind::Str)});
     add_extern("sail_string_of_bits", st(SKind::Str),
                {st(SKind::FInt, kSailIntWidth), st(SKind::FInt, 32)});
-    // list(int) helpers — see runtime/sail_llvm_rt for the C side.
-    // Lists are represented as opaque pointers (SKind::List).
+    // Lists are opaque pointers. ListCons and ListHead also pass a
+    // pointer to the element and its allocation size.
     add_extern("sail_list_nil", st(SKind::List), {});
     add_extern("sail_list_cons", st(SKind::List),
-               {st(SKind::FInt, kSailIntWidth), st(SKind::List)});
-    add_extern("sail_list_head", st(SKind::FInt, kSailIntWidth), {st(SKind::List)});
+               {st(SKind::Str), st(SKind::FInt, 64), st(SKind::List)});
+    add_extern("sail_list_head", st(SKind::Unit),
+               {st(SKind::Str), st(SKind::FInt, 64), st(SKind::List)});
     add_extern("sail_list_tail", st(SKind::List), {st(SKind::List)});
     add_extern("sail_list_is_empty", st(SKind::Bool), {st(SKind::List)});
     add_extern("sail_list_length", st(SKind::FInt, kSailIntWidth), {st(SKind::List)});
@@ -826,6 +827,8 @@ private:
         return cache_->option_type(sty_from_type_generic(t->app_args[0], resolve));
       return out_->make_union_ty(t->struct_name_id);
     case TypeKind::List:
+      if (t->n_children && t->children[0])
+        return out_->make_list_ty(sty_from_type_generic(t->children[0], resolve));
       return st(SKind::List);
     default:
       return st(SKind::Unit);
@@ -1242,9 +1245,7 @@ private:
       // const-fold, such as a branch-narrowed `os * 2`.
       if (auto w = width_polymorphic_builtin_width(body))
         return st(SKind::FBits, *w);
-      // List builtins. Cons and Nil are list constructors; the SIR
-      // tracks every list as an opaque pointer regardless of its
-      // element type.
+      // Fallback for list builtins without a concrete element type.
       switch (lookup_builtin(n)) {
       case BuiltinOp::ListNil:
       case BuiltinOp::ListCons:
@@ -3695,6 +3696,10 @@ private:
     return emit(std::move(ext));
   }
 
+  static SType list_element(SType list) {
+    return list.elems ? list.elems[0] : st(SKind::FInt, kSailIntWidth);
+  }
+
   // Emit a runtime / user Call instruction. The callee is interned
   // from the supplied name. Wraps the standard SInstr-construction
   // pattern used for every direct Call site.
@@ -4603,8 +4608,7 @@ private:
       return emit_bool_op(IKind::ICmpEq, scrut, k);
     }
     case PatKind::Constructor: {
-      // list(int) constructor patterns: Nil() / Cons(h, t) over an
-      // SKind::List scrutinee. Routes through the runtime helpers.
+      // List constructor patterns: Nil() / Cons(h, t).
       if (scrut_ty.k == SKind::List) {
         BuiltinOp ctor = lookup_builtin(interner_.str(p->name));
         if (ctor == BuiltinOp::ListNil && p->n_children == 0) {
@@ -4614,10 +4618,11 @@ private:
           ValueId empty =
               emit_call("sail_list_is_empty", st(SKind::Bool), {scrut});
           ValueId notempty = emit_op(IKind::Not, st(SKind::Bool), {empty});
-          ValueId h = emit_call("sail_list_head", st(SKind::FInt, kSailIntWidth), {scrut});
-          ValueId t_ = emit_call("sail_list_tail", st(SKind::List), {scrut});
-          ValueId hc = test_pattern(p->children[0], h, st(SKind::FInt, kSailIntWidth));
-          ValueId tc = test_pattern(p->children[1], t_, st(SKind::List));
+          SType elem = list_element(scrut_ty);
+          ValueId h = emit_op(IKind::ListHead, elem, {scrut});
+          ValueId t_ = emit_call("sail_list_tail", scrut_ty, {scrut});
+          ValueId hc = test_pattern(p->children[0], h, elem);
+          ValueId tc = test_pattern(p->children[1], t_, scrut_ty);
           ValueId acc = emit_bool_op(IKind::And, notempty, hc);
           return emit_bool_op(IKind::And, acc, tc);
         }
@@ -4797,16 +4802,15 @@ private:
       }
     }
     if (p->kind == PatKind::Constructor) {
-      // list(int) constructor: Cons(h, t) over an SKind::List
-      // scrutinee. Extract head/tail via the runtime helpers and
-      // recursively bind into the sub-patterns. Nil() binds nothing.
+      // Recursively bind the head and tail. Nil() binds nothing.
       if (scrut_ty.k == SKind::List) {
         BuiltinOp ctor = lookup_builtin(interner_.str(p->name));
         if (ctor == BuiltinOp::ListCons && p->n_children == 2) {
-          ValueId h = emit_call("sail_list_head", st(SKind::FInt, kSailIntWidth), {scrut});
-          ValueId t_ = emit_call("sail_list_tail", st(SKind::List), {scrut});
-          bind_pattern_locals(p->children[0], h, st(SKind::FInt, kSailIntWidth));
-          bind_pattern_locals(p->children[1], t_, st(SKind::List));
+          SType elem = list_element(scrut_ty);
+          ValueId h = emit_op(IKind::ListHead, elem, {scrut});
+          ValueId t_ = emit_call("sail_list_tail", scrut_ty, {scrut});
+          bind_pattern_locals(p->children[0], h, elem);
+          bind_pattern_locals(p->children[1], t_, scrut_ty);
           return;
         }
         if (ctor == BuiltinOp::ListNil)
@@ -5249,10 +5253,7 @@ private:
       if (name == "extz") name = "zero_extend";
       if (name == "exts") name = "sign_extend";
       if (name == "trunc") name = "truncate";
-      // list(int) builtins. Routed to runtime helpers; the SIR
-      // sees lists as opaque pointers (SKind::List). Element type
-      // isn't tracked — non-int element types ride through the
-      // same i64 head slot via implicit zext/trunc at use sites.
+      // Preserve the element type across cons, tail and pattern matching.
       switch (lookup_builtin(name)) {
       case BuiltinOp::ListNil:
         if (e->n_children == 0)
@@ -5262,20 +5263,20 @@ private:
         if (e->n_children == 2) {
           ValueId h = lower_expr(e->children[0]);
           ValueId t_ = lower_expr(e->children[1]);
-          h = coerce(h, st(SKind::FInt, kSailIntWidth));
-          return emit_call("sail_list_cons", st(SKind::List), {h, t_});
+          SType ty = out_->make_list_ty(value_ty_for(h));
+          return emit_op(IKind::ListCons, ty, {h, t_});
         }
         break;
       case BuiltinOp::ListHead:
         if (e->n_children == 1) {
           ValueId l = lower_expr(e->children[0]);
-          return emit_call("sail_list_head", st(SKind::FInt, kSailIntWidth), {l});
+          return emit_op(IKind::ListHead, list_element(value_ty_for(l)), {l});
         }
         break;
       case BuiltinOp::ListTail:
         if (e->n_children == 1) {
           ValueId l = lower_expr(e->children[0]);
-          return emit_call("sail_list_tail", st(SKind::List), {l});
+          return emit_call("sail_list_tail", value_ty_for(l), {l});
         }
         break;
       case BuiltinOp::ListIsEmpty:

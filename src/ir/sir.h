@@ -42,7 +42,7 @@ struct SType {
   u32 width = 0; // FBits/FInt width in bits, Vector length
   // For Tuple: pointer to a heap-allocated array of element types,
   // owned by the SModule. n_elems is the count.
-  // For Vector: elems[0] is the element type; n_elems is unused (use width).
+  // For Vector and List: elems[0] is the element type when known.
   const SType *elems = nullptr;
   u32 n_elems = 0;
   // For Tuple: optional name of the originating Sail struct (Symbol id),
@@ -115,6 +115,8 @@ enum class IKind : u8 {
   // Register access (str_val carries the register name as a Symbol).
   RegLoad,  // result := load <ty>, ptr @<reg>
   RegStore, // store <ty> args[0], ptr @<reg>
+  ListCons, // prepend args[0] to args[1]
+  ListHead, // read the element of type ty from args[0]
   // Vector dynamic access via stack temp + GEP.
   VecAccess, // result := load(GEP(alloca(args[0]), 0, args[1]))
   // Vector literal: i.args = element values, i.ty = vector SType.
@@ -224,6 +226,14 @@ struct SModule {
     SType t;
     t.k = SKind::Vector;
     t.width = length;
+    t.elems = tuple_element_pool.back().data();
+    t.n_elems = 1;
+    return t;
+  }
+
+  SType make_list_ty(SType elem) {
+    tuple_element_pool.push_back({elem});
+    SType t = st(SKind::List);
     t.elems = tuple_element_pool.back().data();
     t.n_elems = 1;
     return t;

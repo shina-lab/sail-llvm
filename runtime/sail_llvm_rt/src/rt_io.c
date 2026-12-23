@@ -474,26 +474,33 @@ void sail_exit(int code) {
   exit(code);
 }
 
-/* ---- list(int) ---- */
+/* ---- lists ---- */
 
 struct sail_list_cell {
-  __int128 head;
   struct sail_list_cell *tail;
+  uint64_t size;
+  unsigned char head[];
 };
 
 void *sail_list_nil(void) { return NULL; }
 
-void *sail_list_cons(__int128 head, void *tail) {
-  struct sail_list_cell *c =
-      (struct sail_list_cell *)malloc(sizeof(struct sail_list_cell));
-  c->head = head;
-  c->tail = (struct sail_list_cell *)tail;
+void *sail_list_cons(const void *head, uint64_t size, void *tail) {
+  struct sail_list_cell *c = malloc(sizeof(*c) + size);
+  c->tail = tail;
+  c->size = size;
+  memcpy(c->head, head, size);
   return c;
 }
 
-__int128 sail_list_head(void *list) {
-  if (!list) return 0;
-  return ((struct sail_list_cell *)list)->head;
+void sail_list_head(void *out, uint64_t size, void *list) {
+  // Nested pattern tests can inspect the head before checking for Nil.
+  const struct sail_list_cell *c = list;
+  if (!c)
+    memset(out, 0, size);
+  else {
+    if (c->size != size) abort();
+    memcpy(out, c->head, size);
+  }
 }
 
 void *sail_list_tail(void *list) {
@@ -507,7 +514,7 @@ int sail_list_equal(void *a, void *b) {
   struct sail_list_cell *p = (struct sail_list_cell *)a;
   struct sail_list_cell *q = (struct sail_list_cell *)b;
   while (p && q) {
-    if (p->head != q->head) return 0;
+    if (p->size != q->size || memcmp(p->head, q->head, p->size)) return 0;
     p = p->tail;
     q = q->tail;
   }

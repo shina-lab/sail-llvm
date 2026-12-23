@@ -58,8 +58,8 @@ SType SpecializationCache::lower_type(const Type *t) {
       return option_type(lower_type(t->app_args[0]));
     return out->make_union_ty(t->struct_name_id);
   case TypeKind::List:
-    // The element type isn't tracked in SIR — every list is an opaque
-    // pointer to a runtime cons-cell chain whose head is i64.
+    if (t->n_children && t->children[0])
+      return out->make_list_ty(lower_type(t->children[0]));
     return st(SKind::List);
   default:
     return st(SKind::Unit);
@@ -202,7 +202,7 @@ void SpecializationCache::append_type_key(std::string &s,
       append_type_key(s, p.elems[i]);
     }
     s += "]";
-  } else if (p.k == SKind::Vector) {
+  } else if (p.k == SKind::Vector || p.k == SKind::List) {
     s += "<";
     if (p.n_elems > 0 && p.elems)
       append_type_key(s, p.elems[0]);
@@ -280,6 +280,8 @@ void SpecializationCache::append_mangle(std::string &s, const SType &p) const {
     break;
   case SKind::List:
     s += "L";
+    if (p.elems)
+      append_mangle(s, p.elems[0]);
     break;
   }
 }

@@ -385,9 +385,7 @@ private:
     case SKind::Union:
       return union_storage_type(t.struct_name_id);
     case SKind::List:
-      // Lists are an opaque pointer to a runtime cons-cell chain.
-      // The element type isn't tracked in LLVM-land — every cell
-      // stores an i64 head and the runtime helpers do the work.
+      // Only ListCons and ListHead need the element's layout.
       return ptr_ty();
     }
     return llvm::Type::getVoidTy(*ctx_);
@@ -1941,6 +1939,30 @@ private:
       value_map_[i.result] =
           insert_into_aggregate(b, arr_ty, i.args, arr_ty->getNumElements(),
                                 [&](unsigned) { return et; });
+      break;
+    }
+    case IKind::ListCons:
+    case IKind::ListHead: {
+      // Pass a copy through an entry-block slot. Elements can be wider
+      // than a Sail int, including structs with target-dependent padding.
+      bool cons = i.k == IKind::ListCons;
+      llvm::Type *ty = value_llvm_type(cons ? i.ty.elems[0] : i.ty);
+      llvm::IRBuilder<> entry_b(
+          &b.GetInsertBlock()->getParent()->getEntryBlock(),
+          b.GetInsertBlock()->getParent()->getEntryBlock().begin());
+      auto *slot = entry_b.CreateAlloca(ty);
+      auto size = mod_->getDataLayout().getTypeAllocSize(ty).getFixedValue();
+      auto *list = val_at(b, i.args.back(), ptr_ty());
+      if (cons) {
+        // Zero padding so list equality sees deterministic bytes.
+        b.CreateMemSet(slot, b.getInt8(0), size, slot->getAlign());
+        b.CreateStore(val_at(b, i.args[0], ty), slot);
+        value_map_[i.result] = b.CreateCall(fn_table_.at("sail_list_cons"),
+                                            {slot, b.getInt64(size), list});
+      } else {
+        b.CreateCall(fn_table_.at("sail_list_head"), {slot, b.getInt64(size), list});
+        value_map_[i.result] = b.CreateLoad(ty, slot);
+      }
       break;
     }
     case IKind::VecAccess: {

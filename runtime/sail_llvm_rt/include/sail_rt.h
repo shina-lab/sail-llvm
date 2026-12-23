@@ -1,6 +1,8 @@
 #ifndef SAIL_RT_H
 #define SAIL_RT_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -74,15 +76,14 @@ __int128 min(__int128 a, __int128 b);
 __int128 max(__int128 a, __int128 b);
 __int128 abs_int(__int128 n);
 
-/* Sail `list(int)` support. The runtime represents a list as a
+/* Sail list support. The runtime represents a list as a
  * NULL-terminated singly-linked chain of cons cells. Cells are
  * heap-allocated and never freed — short-running spec programs are
- * the expected workload. The element type is i128; lists of other
- * scalar types ride through these same helpers via zero-extension.
+ * the expected workload. Each cell owns a copy of its element.
  */
 void *sail_list_nil(void);
-void *sail_list_cons(__int128 head, void *tail);
-__int128 sail_list_head(void *list);
+void *sail_list_cons(const void *head, uint64_t size, void *tail);
+void sail_list_head(void *out, uint64_t size, void *list);
 void *sail_list_tail(void *list);
 int sail_list_is_empty(void *list);
 __int128 sail_list_length(void *list);
