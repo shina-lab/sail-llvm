@@ -816,7 +816,10 @@ private:
       SType elem = (t->n_children > 0 && t->children[0])
                        ? sty_from_type_generic(t->children[0], resolve)
                        : st(SKind::FInt, kSailIntWidth);
-      return out_->make_vector_ty(elem, u32(t->width));
+      i64 length = t->width;
+      if (length == 0 && t->nexp)
+        (void)resolve(t->nexp, &length);
+      return out_->make_vector_ty(elem, length > 0 ? u32(length) : 0);
     }
     case TypeKind::Union:
       if (t->struct_name_id == cache_->option_id() && t->n_app_args == 1)
@@ -5937,22 +5940,55 @@ private:
             (xt.k == SKind::Bool) ? st(SKind::Bool) : st(SKind::FBits, w);
         return emit_op(IKind::Not, rty, {coerce(x, rty)});
       }
-      // option / list constructors and other zero-impl builtins:
-      // lower as a constant 0 placeholder so the IR doesn't reference
-      // an undefined function symbol. BUT: if the name is also a
-      // user-defined union variant, fall through to the variant
-      // constructor path below — the user's definition takes
-      // precedence over the stdlib stub.
+      // The byte at index zero contains the least significant bits.
+      // Both functions allow Sail's implicit byte count to be supplied.
+      if ((name == "to_bytes_le" || name == "from_bytes_le") &&
+          (e->n_children == 1 || e->n_children == 2)) {
+        SuppressExpectedTy suppress(this);
+        if (e->n_children == 2)
+          lower_expr(e->children[0]);
+        ValueId input = lower_expr(e->children[e->n_children - 1]);
+        SType ty = value_ty_for(input);
+        SType byte = st(SKind::FBits, 8);
+        if (name == "to_bytes_le" && ty.k == SKind::FBits && ty.width &&
+            ty.width % 8 == 0) {
+          std::vector<ValueId> bytes;
+          for (u32 lo = 0; lo < ty.width; lo += 8)
+            bytes.push_back(emit_bits_slice(input, ty, lo, 8));
+          return emit_op(IKind::VecLit, out_->make_vector_ty(byte, ty.width / 8),
+                         std::move(bytes));
+        }
+        if (name == "from_bytes_le" && ty.k == SKind::Vector && ty.width) {
+          SType bits = st(SKind::FBits, ty.width * 8);
+          ValueId result = emit_const_bits(0, bits.width);
+          for (u32 i = 0; i < ty.width; ++i) {
+            ValueId elem = emit_op(IKind::VecAccess, byte,
+                                   {input, emit_const_int(i, 64)});
+            ValueId part = coerce(elem, bits);
+            if (i)
+              part = emit_op(IKind::Shl, bits,
+                             {part, emit_const_int(8 * i, bits.width)});
+            result = emit_op(IKind::Or, bits, {result, part});
+          }
+          return result;
+        }
+        diag_.error(e->range.begin, "{} requires a statically sized input", name);
+        return input;
+      }
       if (name == "vector_init" && e->n_children >= 1 &&
           !union_variant_for(e->name.id)) {
-        ValueId init_val = lower_expr(e->children[0]);
-        // Look for the target vector length from the expected type.
-        u32 length = 0;
-        if (!expected_ty_stack_.empty()) {
-          const SType &exp = expected_ty_stack_.back();
-          if (exp.k == SKind::Vector && exp.width > 0)
-            length = exp.width;
+        // The explicit form takes (length, value). In the implicit form
+        // the expected vector type supplies the length.
+        SType expected = expected_ty_stack_.empty() ? SType{} : expected_ty_stack_.back();
+        u32 length = expected.k == SKind::Vector ? expected.width : 0;
+        if (e->n_children == 2) {
+          i64 n;
+          if (eval_const_int_expr(e->children[0], &n) && n > 0)
+            length = u32(n);
+          else
+            lower_expr(e->children[0]);
         }
+        ValueId init_val = lower_expr(e->children[e->n_children - 1]);
         if (length > 0) {
           SType ety = value_ty_for(init_val);
           SType vt = out_->make_vector_ty(ety, length);
@@ -5961,6 +5997,12 @@ private:
         }
         return emit_const_int(0);
       }
+      // option / list constructors and other zero-impl builtins:
+      // lower as a constant 0 placeholder so the IR doesn't reference
+      // an undefined function symbol. BUT: if the name is also a
+      // user-defined union variant, fall through to the variant
+      // constructor path below — the user's definition takes
+      // precedence over the stdlib stub.
       if ((name == "None" || name == "Some" || name == "Nil" ||
            name == "Cons" || name == "Ok" || name == "Err" || name == "head" ||
            name == "tail" || name == "list_length") &&
