@@ -292,16 +292,8 @@ std::string render_field_decl(const SType &t, std::string_view name,
       break;
     cur = &cur->elems[0];
   }
-  // OCaml Sail wraps vectors in a struct with a `.data` member:
-  // `struct { T data[N]; }`. Hand-written extern code accesses
-  // `m.zx87_ST.data[i]`. We match this convention when the
-  // element type is a wide bits field (sail_bits_field), so the
-  // `.data` member access compiles without modification. For
-  // vectors of narrow types (uint64_t, int64_t, etc.) we use
-  // plain arrays since OCaml Sail does the same.
-  // OCaml Sail wraps ALL vectors in a struct with `.data[N]`.
-  // Hand-written code accesses `m.zGPR.data[i]` for narrow vectors
-  // too, not just wide-bits ones.
+  // Sail exposes each vector's length and element storage as .len and
+  // .data. The length is constant here, so it needs no storage.
   bool wrap_in_data_struct = !suffix.empty();
 
   std::string type_prefix;
@@ -339,11 +331,9 @@ std::string render_field_decl(const SType &t, std::string_view name,
   }
   std::string out;
   if (wrap_in_data_struct) {
-    // Emit `struct { T data[N]; } name = {};` so hand-written
-    // code that does `m.zx87_ST.data[i]` compiles. The struct
-    // wrapper has the same size as the plain array.
-    out = align_prefix + "struct { " + type_prefix + " data" + suffix + "; } " +
-          std::string(name) + " = {}";
+    out = align_prefix + "struct { enum : uint64_t { len = " +
+          std::to_string(t.width) + " }; " + type_prefix + " data" + suffix +
+          "; } " + std::string(name) + " = {}";
   } else {
     out = align_prefix + type_prefix;
     out += ' ';
